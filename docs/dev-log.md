@@ -5,6 +5,16 @@
 
 ---
 
+## [2026-12-16] Spec 010 切片 3 本地同步后端、切片 2 Tauri 命令与切片 1 遗留
+
+- 修复远端回放。未知键和非法值跳过且不推进字段时钟，异常实体整条跳过，批量审计仅记录计数。保留本地严格校验。支持 `dashboard todo add "买牛奶" --day 2026-12-16`，原 `--title` 仍可单独使用。
+- 增加 `sync.protocol/v1` 与独立的 `dashboard-sync`。服务端数据库与迁移由 storage 的 `sync-server` 特性提供，按令牌摘要隔离空间。配置、备份、Docker、systemd 与 HTTPS 见 [自建说明](../apps/sync-server/README.md)。离线构建复用锁文件内的 httparse、toml、subtle 和 getrandom，无新增异步运行时。
+- CLI 沿用切片 1 已启用的 schema 7，新增 `dashboard sync config --url <地址> --token-stdin`、只读 `sync config`、`sync status` 和 `sync run`。配置仅返回 url、token_set，状态返回 pending_count、cursor、last_success_at、last_error。网络与协议失败使用 unavailable 和退出码 1。客户端 V9 与 Widget v1 不变。改地址或令牌会重置进度并重传本地操作，本地库不按令牌隔离。
+- 本地操作分批确认，远端逐页合并并原子保存游标，图片按哈希补齐。协议不兼容时零写入。Tauri 注册 18 个待办、附件与同步命令，网络和图片 I/O 使用已有的 spawn_blocking。未改前端、自动触发或部署。偏离与取舍见 [实施记录](../openspec/changes/010-todo-sync-mobile/tasks.md#实施记录)。
+- **验证**。沙箱阻止监听，沙箱外离线执行 `bash scripts/check.sh rust`，格式、Clippy（-D warnings）、测试和构建全通过。137 通过、0 失败、0 忽略，较切片 1 增 15 项（core 1、CLI 2、服务端 HTTP 5、跨端同步 5、Tauri 2）。用临时库和回环服务覆盖停服重启、并发、跨页、缺图续传及协议不兼容。另实跑两个二进制，验证临时生成令牌、仅摘要服务配置、标准输入配置、A 写 B 读，并检查服务端文件、活动和同步输出无令牌原文。未验证线上环境或桌面界面。
+
+---
+
 ## [2026-12-15] Spec 010 切片 1 · 待办核心与 CLI
 
 - 新增独立待办、链接与本地图片附件。数据库从 V8 增量升级至 V9，保留既有任务与打卡数据，拒绝打开高于 V9 的数据库。新增显式数据目录入口，保留 macOS 缺省路径和 `DASHBOARD_DB_PATH`。
