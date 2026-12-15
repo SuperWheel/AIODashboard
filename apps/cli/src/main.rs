@@ -8,6 +8,7 @@
 //! - 环境变量 `DASHBOARD_ACTOR=ai|cli|automation|user`：标记操作来源，写入审计日志
 
 mod output;
+mod todo_cmd;
 mod util;
 
 use std::io::Read;
@@ -42,6 +43,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 按日待办（支持完整 ID 或唯一后缀）
+    Todo {
+        #[command(subcommand)]
+        cmd: todo_cmd::TodoCmd,
+    },
     /// 任务管理
     Task {
         #[command(subcommand)]
@@ -626,6 +632,7 @@ fn main() {
 
 fn dispatch(cmd: Commands) -> CoreResult<Out> {
     match cmd {
+        Commands::Todo { cmd } => todo_cmd::run(cmd),
         Commands::Task { cmd } => task_cmd(cmd),
         Commands::Library { cmd } => library_cmd(cmd),
         Commands::Project { cmd } => project_cmd(cmd),
@@ -1727,6 +1734,8 @@ fn context_cmd(cmd: ContextCmd) -> CoreResult<Out> {
                 ctx.stats.missed_last_7d,
                 ctx.open_inbox_count
             );
+            let _ = writeln!(text, "-- 今日待办（逾期 {}）", ctx.overdue_todo_count);
+            let _ = writeln!(text, "{}", todo_cmd::agenda_text(&ctx.today_todos));
             let _ = writeln!(text, "-- 今日任务");
             for v in &ctx.today_tasks {
                 let target = v.target.map(|t| t.to_string()).unwrap_or("-".into());

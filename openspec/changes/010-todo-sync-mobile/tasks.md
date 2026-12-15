@@ -25,9 +25,9 @@
 - [x] HLC：同毫秒递增、时钟回拨仍单调、见到更大的远端值后本地继续递增
 - [x] 合并纯函数：不同字段都保留；同字段后写生效；重复应用不变；全排列乱序收敛；完成与改期并发；删除后旧修改不复活；未知实体按缺省建行
 - [x] 附件：链接仅 http/https；图片类型与 10 MB 上限；同一文件只存一份；软删除
-- [ ] CLI 链路（`integration.rs`）：`todo add` → core 读取；core 创建 → `todo list --json`；完成 / 改期 / 逾期；`--stdin` 批量；后缀 ID 匹配；不存在 → 退出码 3；`schema_version = "7"`
-- [ ] `context today` 含 `today_todos` 与 `overdue_todo_count`
-- [ ] `todo import-once-tasks`：dry-run 无副作用；导入并归档；二次执行为空
+- [x] CLI 链路（`integration.rs`）：`todo add` → core 读取；core 创建 → `todo list --json`；完成 / 改期 / 逾期；`--stdin` 批量；后缀 ID 匹配；不存在 → 退出码 3；`schema_version = "7"`
+- [x] `context today` 含 `today_todos` 与 `overdue_todo_count`
+- [x] `todo import-once-tasks`：dry-run 无副作用；导入并归档；二次执行为空
 
 实现：
 
@@ -35,8 +35,8 @@
 - [x] storage：`SCHEMA_V9`、`with_tx`、版本上限保护、`todo_repo`、`attachment_repo`、`sync_repo`、`settings_repo`
 - [x] storage：数据目录显式入口（MODIFIED-2），macOS 缺省路径不变
 - [x] core：`todo_view`（纯函数）、`todo_service`、`sync_merge`（纯函数）、`blob_store`、`CoreError::Unavailable`
-- [ ] protocol：`SCHEMA_VERSION = "7"`
-- [ ] cli：`todo` 命令组（新文件 `todo_cmd.rs`）、`context today` 扩展
+- [x] protocol：`SCHEMA_VERSION = "7"`
+- [x] cli：`todo` 命令组（新文件 `todo_cmd.rs`）、`context today` 扩展
 - [ ] `bash scripts/check.sh rust` 通过；dev-log 记录
 
 ## 切片 2：新界面（桌面）

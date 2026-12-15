@@ -17,10 +17,12 @@
 //!   字段，task create/update 增 --priority
 //! - "6"：插件安全加固（变更包 008）——插件列表完整性/授权/修订字段，
 //!   permission_denied 错误和默认停用安装；插件协议 v2，数据库 V8。
+//! - "7"：按日待办（变更包 010）——新增 todo 命令组，context today 增加
+//!   today_todos、overdue_todo_count；已有字段不变。
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "6";
+pub const SCHEMA_VERSION: &str = "7";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
