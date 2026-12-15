@@ -972,3 +972,17 @@ fn todo_import_only_active_once_and_archive_once() {
     );
     assert_eq!(dashboard_storage::sync_repo::list(&c).unwrap().len(), 1);
 }
+
+#[test]
+fn todo_add_positional_or_flag() {
+    let env = Env::new();
+    let t = todo_json(&env, &["add", "买牛奶", "--day", "2026-12-16"]);
+    assert_eq!(t["title"], "买牛奶");
+    assert_eq!(t["planned_day"], "2026-12-16");
+    assert_eq!(
+        todo_json(&env, &["add", "--title", "兼容"])["title"],
+        "兼容"
+    );
+    assert_eq!(env.cli(&["todo", "add", "x", "--title", "y"]).0, 2);
+    assert_eq!(env.cli(&["todo", "add", "x", "--stdin"]).0, 2);
+}

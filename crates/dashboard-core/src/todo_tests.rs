@@ -278,7 +278,7 @@ fn merge_all_permutations_are_equal_and_idempotent() {
 }
 
 #[test]
-fn remote_batch_replay_observation_and_rollback() {
+fn remote_batch_replay_observes_clock() {
     let c = db();
     let future = Utc::now().timestamp_millis() + 90_000_000;
     let ops = [
@@ -295,15 +295,6 @@ fn remote_batch_replay_observation_and_rollback() {
     let log = list_activity(&c, 10, Some(Actor::System)).unwrap();
     assert_eq!(log.len(), 1);
     assert_eq!(log[0].action, "sync.apply");
-    assert!(apply_remote_ops(
-        &c,
-        &[
-            op(3, json!({"title":"rollback"})),
-            op(4, json!({"planned_day":"bad"}))
-        ]
-    )
-    .is_err());
-    assert_eq!(todo_repo::get(&c, "tdo_a").unwrap().unwrap(), t);
     edit_todo(&c, "tdo_a", None, Some("local"), None, Actor::User).unwrap();
     let logs = sync_repo::list(&c).unwrap();
     assert_eq!(logs.len(), 3);
@@ -427,4 +418,53 @@ fn attachment_order_is_a_separate_patch() {
     let ops = sync_repo::list(&c).unwrap();
     assert_eq!(ops[3].patch, json!({"sort_order":-1.}));
     assert_eq!(list_activity(&c, 10, None).unwrap().len(), 4);
+}
+
+#[test]
+fn remote_bad_fields_do_not_advance_clocks_or_block_replay() {
+    let mut ops = [
+        op(1, json!({"planned_day":"2026-01-01","title":"first"})),
+        op(
+            2,
+            json!({"planned_day":"bad","notes":"ok","future":42,"title":" "}),
+        ),
+        op(3, json!({"title":"last","completion":{"status":"done"}})),
+        op(4, json!({"deleted":true})),
+        op(5, json!({"deleted":true})),
+        op(
+            6,
+            json!({"meta":{"todo_id":"tdo_a","kind":"link","url":"file:///bad"},"sort_order":1}),
+        ),
+        op(7, json!({"title":"bad"})),
+    ];
+    ops[3].entity_type = "future".into();
+    ops[4].entity_id = "att_a".into();
+    ops[5].entity_type = "todo_attachment".into();
+    ops[5].entity_id = "att_a".into();
+    ops[6].hlc = Hlc("malformed".into());
+    let mut results = vec![];
+    for _ in 0..2 {
+        let c = db();
+        assert_eq!(apply_remote_ops(&c, &ops).unwrap(), 4);
+        let logs = list_activity(&c, 10, None).unwrap();
+        assert_eq!(apply_remote_ops(&c, &ops).unwrap(), 0);
+        let t = get_todo(&c, "tdo_a").unwrap();
+        assert_eq!(t.title, "last");
+        assert_eq!(t.notes, "ok");
+        assert_eq!(t.planned_day, "2026-01-01");
+        let clocks = sync_repo::clocks(&c, "tdo_a").unwrap();
+        assert_eq!(clocks.len(), 3);
+        assert_eq!(clocks["planned_day"], op(1, json!({})).hlc);
+        let a = attachment_repo::get(&c, "att_a").unwrap().unwrap();
+        assert!(a.meta.url.is_none());
+        assert_eq!(a.sort_order, 1.);
+        assert_eq!(sync_repo::clocks(&c, "att_a").unwrap().len(), 1);
+        assert_eq!(sync_repo::list(&c).unwrap().len(), 4);
+        assert_eq!(logs[0].detail["skipped_ops"], 3);
+        assert_eq!(logs[0].detail["skipped_fields"], 5);
+        assert!(move_todo(&c, "tdo_a", "bad", Actor::Cli).is_err());
+        results.push((t, clocks, a));
+        ops.reverse();
+    }
+    assert_eq!(results[0], results[1]);
 }

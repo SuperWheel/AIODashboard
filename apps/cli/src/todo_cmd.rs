@@ -17,6 +17,8 @@ use crate::{actor, read_stdin_json, util, Out};
 pub enum TodoCmd {
     /// 添加一条待办，或用 --stdin 批量创建
     Add {
+        #[arg(value_name="TITLE", conflicts_with_all=["title","stdin"])]
+        positional: Option<String>,
         #[arg(long)]
         title: Option<String>,
         /// 计划日 YYYY-MM-DD，默认今天
@@ -168,6 +170,7 @@ pub(super) fn run(cmd: TodoCmd) -> CoreResult<Out> {
         }
         TodoCmd::Add {
             title,
+            positional,
             day,
             notes,
             links,
@@ -175,7 +178,8 @@ pub(super) fn run(cmd: TodoCmd) -> CoreResult<Out> {
         } => {
             let input = CreateTodoInput {
                 title: title
-                    .ok_or_else(|| CoreError::Validation("缺少 --title 或 --stdin".into()))?,
+                    .or(positional)
+                    .ok_or_else(|| CoreError::Validation("缺少标题或 --stdin".into()))?,
                 planned_day: day,
                 notes: notes.unwrap_or_default(),
                 links,

@@ -125,8 +125,9 @@ fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResu
         }
         "notes" => t.notes = decode(v)?,
         "planned_day" => {
-            t.planned_day = decode(v)?;
-            validate_day(&t.planned_day)?;
+            let day: String = decode(v)?;
+            validate_day(&day)?;
+            t.planned_day = day;
         }
         "completion" => {
             let c: Completion = decode(v)?;
@@ -154,8 +155,9 @@ fn attachment_field(
 ) -> CoreResult<()> {
     match key {
         "meta" => {
-            a.meta = decode(v)?;
-            validate_meta(&a.meta)?;
+            let meta = decode(v)?;
+            validate_meta(&meta)?;
+            a.meta = meta;
         }
         "sort_order" => a.sort_order = decode(v)?,
         "deleted" => a.deleted_at = decode::<bool>(v)?.then_some(ts),
@@ -167,6 +169,15 @@ fn attachment_field(
 /// 未知实体允许先收到改期或删除。时间边界取操作时间的最小/最大值，
 /// 缺少计划日时暂用最早操作的 UTC 日期，不依赖回放机器的时区和到达顺序。
 pub fn merge(state: &MergeState, op: &SyncOp) -> CoreResult<MergeState> {
+    merge_fields(state, op, Some(&mut 0))
+}
+
+// 远端提供跳过计数器；本地不提供，任何非法字段都使事务失败。
+fn merge_fields(
+    state: &MergeState,
+    op: &SyncOp,
+    mut skipped: Option<&mut usize>,
+) -> CoreResult<MergeState> {
     if parts(&op.hlc)?.2 != op.device_id {
         return Err(invalid_hlc());
     }
@@ -228,21 +239,30 @@ pub fn merge(state: &MergeState, op: &SyncOp) -> CoreResult<MergeState> {
         _ => return Err(invalid_field("entity_type/entity_id")),
     }
     for (field, value) in fields {
-        if next.clocks.get(field).is_some_and(|old| old >= &op.hlc) {
-            continue;
+        // 即使已有更新的值，也校验旧字段以便乱序时统计口径一致。
+        let stale = next.clocks.get(field).is_some_and(|old| old >= &op.hlc);
+        let result = match (&mut next.todo, &mut next.attachment) {
+            (Some(t), _) if stale => todo_field(&mut t.clone(), field, value, ts),
+            (Some(t), _) => todo_field(t, field, value, ts),
+            (_, Some(a)) if stale => attachment_field(&mut a.clone(), field, value, ts),
+            (_, Some(a)) => attachment_field(a, field, value, ts),
+            _ => return Err(invalid_field("entity_type")),
+        };
+        match result {
+            Err(e) => match skipped.as_deref_mut() {
+                Some(n) => *n += 1,
+                None => return Err(e),
+            },
+            Ok(()) if !stale => {
+                next.clocks.insert(field.clone(), op.hlc.clone());
+            }
+            Ok(()) => {}
         }
-        if let Some(t) = &mut next.todo {
-            todo_field(t, field, value, ts)?;
-        }
-        if let Some(a) = &mut next.attachment {
-            attachment_field(a, field, value, ts)?;
-        }
-        next.clocks.insert(field.clone(), op.hlc.clone());
     }
     Ok(next)
 }
 
-fn apply(tx: &Connection, op: &SyncOp) -> CoreResult<MergeState> {
+fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResult<MergeState> {
     let id = &op.entity_id;
     let mut current = MergeState {
         clocks: sync_repo::clocks(tx, id)?,
@@ -253,7 +273,7 @@ fn apply(tx: &Connection, op: &SyncOp) -> CoreResult<MergeState> {
         ATTACHMENT => current.attachment = attachment_repo::get(tx, id)?,
         _ => return Err(invalid_field("entity_type")),
     }
-    let next = merge(&current, op)?;
+    let next = merge_fields(&current, op, skipped)?;
     if let Some(t) = &next.todo {
         todo_repo::save(tx, t)?;
     }
@@ -295,7 +315,7 @@ pub(crate) fn local_change(
         created_at: now,
         server_seq: None,
     };
-    let next = apply(tx, &op)?;
+    let next = apply(tx, &op, None)?;
     if !sync_repo::append(tx, &op, "local")? {
         return Err(CoreError::Conflict("重复操作号".into()));
     }
@@ -312,22 +332,40 @@ pub(crate) fn local_change(
 }
 
 pub fn apply_remote_ops(conn: &Connection, ops: &[SyncOp]) -> CoreResult<usize> {
-    let count = with_tx(conn, |tx| -> CoreResult<usize> {
+    let (count, skipped_ops) = with_tx(conn, |tx| -> CoreResult<_> {
         let now = Utc::now();
         let mut count = 0;
         let mut ahead = 0;
+        let mut skipped_ops = 0;
+        let mut skipped_fields = 0;
         for op in ops {
+            // 坏时钟不能写入日志，否则 max_hlc 会阻断后续本机写入。
+            let known = match op.entity_type.as_str() {
+                TODO => op.entity_id.starts_with("tdo_"),
+                ATTACHMENT => op.entity_id.starts_with("att_"),
+                _ => false,
+            };
+            let Ok((ms, _, device)) = parts(&op.hlc) else {
+                skipped_ops += 1;
+                continue;
+            };
+            if !known
+                || device != op.device_id
+                || !op.patch.as_object().is_some_and(|v| !v.is_empty())
+            {
+                skipped_ops += 1;
+                continue;
+            }
             if !sync_repo::append(tx, op, "remote")? {
                 continue;
             }
-            if parts(&op.hlc)?.0 > now.timestamp_millis() + 86_400_000 {
+            if ms > now.timestamp_millis() + 86_400_000 {
                 ahead += 1;
-                eprintln!("[dashboard] 远端时钟超前超过 24 小时: {}", op.device_id);
             }
-            apply(tx, op)?;
+            apply(tx, op, Some(&mut skipped_fields))?;
             count += 1;
         }
-        if count > 0 {
+        if count + skipped_ops > 0 {
             log_activity(
                 tx,
                 now,
@@ -335,12 +373,12 @@ pub fn apply_remote_ops(conn: &Connection, ops: &[SyncOp]) -> CoreResult<usize> 
                 "sync.apply",
                 "sync",
                 None,
-                &json!({"count":count,"clock_warnings":ahead}),
+                &json!({"count":count,"clock_warnings":ahead,"skipped_fields":skipped_fields,"skipped_ops":skipped_ops}),
             );
         }
-        Ok(count)
+        Ok((count, skipped_ops))
     })?;
-    if count > 0 {
+    if count + skipped_ops > 0 {
         snapshot::refresh(conn);
     }
     Ok(count)

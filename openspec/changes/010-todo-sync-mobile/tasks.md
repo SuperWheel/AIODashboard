@@ -39,6 +39,8 @@
 - [x] cli：`todo` 命令组（新文件 `todo_cmd.rs`）、`context today` 扩展
 - [x] `bash scripts/check.sh rust` 通过；dev-log 记录
 
+- [x] 验收遗留：远端逐字段容错、异常操作计数、乱序重放测试；标题支持位置参数并与 `--title` 互斥
+
 ## 切片 2：新界面（桌面）
 
 - [ ] Tauri command：按日视图、月汇总、待办与附件操作、设置读写
