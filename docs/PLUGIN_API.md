@@ -53,9 +53,9 @@ dashboard plugin safe-mode
 {
   "id": "com.example.hello",
   "name": "示例插件",
-  "version": "0.1.0",
+  "version": "0.0.3",
   "api_version": "plugin.protocol/v2",
-  "min_host_version": "0.1.0",
+  "min_host_version": "0.0.3",
   "entry": "main.js",
   "author": "作者",
   "license": "MIT",

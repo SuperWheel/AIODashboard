@@ -647,7 +647,7 @@ fn plugin_install_default_off_metadata_upgrade_rollback_and_safe_mode() {
     std::fs::write(&manifest, m.to_string()).unwrap();
     assert_eq!(env.cli(&["plugin", "enable", id, "--json"]).0, 4);
     // 从独立来源升级，使旧版本备份保持正确的摘要。
-    std::fs::write(&manifest, m.to_string().replace("0.2.0", "0.1.0")).unwrap();
+    std::fs::write(&manifest, m.to_string().replace("0.2.0", "0.0.3")).unwrap();
     let source = env._dir.path().join(id);
     std::fs::create_dir(&source).unwrap();
     std::fs::write(source.join("manifest.json"), m.to_string()).unwrap();
@@ -661,12 +661,12 @@ fn plugin_install_default_off_metadata_upgrade_rollback_and_safe_mode() {
     );
     let two = read();
     assert_eq!(two["installed_version"], "0.2.0");
-    assert_eq!(two["previous_version"], "0.1.0");
+    assert_eq!(two["previous_version"], "0.0.3");
     assert_eq!(two["enabled"], false);
     assert_eq!(env.cli(&["plugin", "rollback", id, "--json"]).0, 0);
     let restored = read();
-    assert_eq!(restored["version"], "0.1.0");
-    assert_eq!(restored["installed_version"], "0.1.0");
+    assert_eq!(restored["version"], "0.0.3");
+    assert_eq!(restored["installed_version"], "0.0.3");
     assert_eq!(restored["source"], "zip");
     assert_eq!(restored["sha256"], one["sha256"]);
     assert_eq!(restored["enabled"], false);

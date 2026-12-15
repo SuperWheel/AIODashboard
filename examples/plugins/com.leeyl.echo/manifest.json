@@ -1,7 +1,7 @@
 {
   "id": "com.leeyl.echo",
   "name": "Echo 示例",
-  "version": "0.1.0",
+  "version": "0.0.3",
   "api_version": "plugin.protocol/v2",
   "entry": "main.js",
   "description": "插件系统最小示例：KV 计数 + Today 卡片注册",

@@ -1,6 +1,6 @@
 # @aiodashboard/plugin-test
 
-plugin.protocol/v2 离线测试桩（0.2.0），与宿主共用 SDK 权限与 Lifecycle。使用 `createPluginTestContext(manifest, options?)` 创建上下文，再调用插件 `onload(ctx.api)`；`ctx.dispose()` 清理注册资源。
+plugin.protocol/v2 离线测试桩（0.0.3），与宿主共用 SDK 权限与 Lifecycle。使用 `createPluginTestContext(manifest, options?)` 创建上下文，再调用插件 `onload(ctx.api)`；`ctx.dispose()` 清理注册资源。
 
 - 检查默认拒绝、Core/UI、KV UTF-8 quota、事件命名空间与 disposer。
 - 网络必须提供 fixture；未实现的 Core 用例显式抛错，不伪装真实宿主。

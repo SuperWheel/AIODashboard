@@ -1,6 +1,6 @@
 # @aiodashboard/plugin-sdk
 
-AIODashboard plugin.protocol/v2 的 TypeScript 公共类型与共享权限/生命周期实现（0.2.0）。插件运行时由宿主注入 `api`，不要把宿主 React 或 Tauri 依赖打包进插件。
+AIODashboard plugin.protocol/v2 的 TypeScript 公共类型与共享权限/生命周期实现（0.0.3）。插件运行时由宿主注入 `api`，不要把宿主 React 或 Tauri 依赖打包进插件。
 
 ```ts
 import type { PluginApi } from "@aiodashboard/plugin-sdk";

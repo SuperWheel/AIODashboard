@@ -5,6 +5,26 @@
 
 ---
 
+## [2026-12-15] 版本号统一重编号为 0.0.3
+
+**需求简述**：把应用、公共 SDK/test、示例插件的 x.y.z 版本号统一改为 0.0.3，并同步 GitHub。
+**模式**：Vibe（只改版本号与对外文案，不改功能、协议和数据库）
+**关键决策**：
+- 改写范围为所有 x.y.z 版本号：应用 0.1.0、SDK/test 0.2.0、示例插件 0.1.0/0.2.0 → 0.0.3。CLI schema 6、插件协议 plugin.protocol/v2、数据库 V8、widget.snapshot/v1 是兼容性编号，保持不变。
+- 撤下 GitHub 上的 v0.1.0 发行、标签与安装包，只打 `v0.0.3` 源码标签，暂不提供预编译包；README 与项目主页的下载入口改为「从源码运行」。等使用逻辑修正后再正式发行。
+- 本日志、`docs/plans/` 和 `openspec/` 中此前的条目按当时的编号保留原文，不回写；其中的 0.1.0 / 0.2.0 即今天的 0.0.3。测试夹具里虚构插件的版本号也不动（回滚测试需要两个不同版本）。
+- `apps/desktop/src/plugins/manifest.ts` 原先把宿主版本 0.1.0 写死在比较式里，改为 `HOST_VERSION` 常量加逐段比较；以后升版须与 `Cargo.toml` 一起改。
+**变更文件**：
+- `Cargo.toml`、`Cargo.lock`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/package.json` 及锁文件 — 应用版本
+- `packages/plugin-sdk`、`packages/plugin-test`、根 `package-lock.json` — SDK/test 版本与依赖
+- `examples/plugins/*` — 示例插件 `version` 与 `min_host_version`
+- `apps/cli/src/main.rs`、`apps/cli/tests/integration.rs`、`docs/PLUGIN_API.md` — 脚手架、对应断言与手册里的示例 manifest
+- `README.md`、`docs/index.html`、`docs/assets/README.md`、`docs/releases/v0.0.3.md`（由 `v0.1.0.md` 改名）— 对外文案
+**验证结果**：✅ `bash scripts/check.sh full` 通过（104 项 Rust 测试、45 项 Vitest、7 项 SDK/示例测试）。首轮有 1 项集成测试失败：回滚测试以脚手架版本为基线，断言里写死了 0.1.0，已随脚手架改为 0.0.3 后重跑通过。
+**注意**：本机数据目录里已安装的示例插件仍声明 `min_host_version: 0.1.0`，用 0.0.3 重新构建的应用会判定宿主版本过低，需从 `examples/plugins/` 重新导入。
+
+---
+
 ## [2026-09-09] 番茄钟插件升级 0.2.0：周期/暂停/设置 + 圆环 UI
 
 **分级**：Plan 级（仅示例插件，不涉及 Core/schema/CLI 协议）。按 AGENTS.md 本应先确认方案再动手；本会话补对齐后继续。

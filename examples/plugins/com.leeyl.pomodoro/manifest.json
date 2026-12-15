@@ -1,9 +1,9 @@
 {
   "id": "com.leeyl.pomodoro",
   "name": "番茄钟",
-  "version": "0.2.0",
+  "version": "0.0.3",
   "api_version": "plugin.protocol/v2",
-  "min_host_version": "0.1.0",
+  "min_host_version": "0.0.3",
   "entry": "main.js",
   "author": "leeyl",
   "license": "MIT",

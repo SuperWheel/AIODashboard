@@ -4,6 +4,9 @@
 import type { PluginManifest } from "./types";
 import { KNOWN_EVENTS } from "./types";
 
+/** 宿主（应用）版本 [major, minor, patch]；须与 Cargo.toml 的 workspace 版本一致（Rust 侧取 CARGO_PKG_VERSION）。 */
+const HOST_VERSION = [0, 0, 3];
+
 const SEG_RE = /^[a-z0-9-]+$/;
 
 function isValidPluginId(id: string): boolean {
@@ -58,7 +61,8 @@ export function validateManifest(m: PluginManifest): string[] {
       errors.push("min_host_version 必须为 x.y.z 稳定版本");
     else {
       const v = m.min_host_version.split(".").map(Number);
-      if (v[0] > 0 || v[1] > 1 || (v[1] === 1 && v[2] > 0))
+      const newer = v.findIndex((n, i) => n !== HOST_VERSION[i]);
+      if (newer !== -1 && v[newer] > HOST_VERSION[newer])
         errors.push("宿主版本低于 min_host_version");
     }
   }

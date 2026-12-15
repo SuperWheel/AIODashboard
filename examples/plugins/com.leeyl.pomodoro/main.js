@@ -1,4 +1,4 @@
-// 番茄钟 0.2.0：完整周期（专注/短休/长休）+ 暂停继续 + 设置 + 圆环 UI。
+// 番茄钟 0.0.3：完整周期（专注/短休/长休）+ 暂停继续 + 设置 + 圆环 UI。
 //
 // 状态权威仍是 KV 时间戳，不是组件内存：
 // - 运行中：session.ends_at
@@ -811,7 +811,7 @@ export async function onload(api) {
   await tick();
   // 宿主托管定时器：停用自动清理；负责到点结算，不依赖 UI 是否打开
   api.registerInterval(tick, 1000);
-  api.log.info("pomodoro 0.2.0 onload 完成");
+  api.log.info("pomodoro 0.0.3 onload 完成");
 }
 
 export async function onunload() {

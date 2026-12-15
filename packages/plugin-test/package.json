@@ -1,6 +1,6 @@
 {
   "name": "@aiodashboard/plugin-test",
-  "version": "0.2.0",
+  "version": "0.0.3",
   "type": "module",
   "exports": {
     ".": {
@@ -16,7 +16,7 @@
     "build": "tsc"
   },
   "dependencies": {
-    "@aiodashboard/plugin-sdk": "0.2.0",
+    "@aiodashboard/plugin-sdk": "0.0.3",
     "react": "^18.3.1"
   },
   "devDependencies": {

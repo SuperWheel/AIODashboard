@@ -3,14 +3,14 @@
 <h1 align="center">AIODashboard</h1>
 <p align="center"><strong>把今天、长期目标和灵感，放进自己的工作台。</strong></p>
 <p align="center">本地优先 · macOS 桌面 · 可扩展插件 · 面向 AI 的 JSON CLI</p>
-<p align="center"><a href="https://github.com/SuperWheel/AIODashboard/releases/tag/v0.1.0">下载 v0.1.0</a> · <a href="https://superwheel.github.io/AIODashboard/">项目主页</a> · <a href="docs/PLUGIN_API.md">插件开发</a> · <a href="https://github.com/SuperWheel/AIODashboard/issues">反馈问题</a></p>
-<p align="center"><a href="https://github.com/SuperWheel/AIODashboard/actions/workflows/ci.yml"><img src="https://github.com/SuperWheel/AIODashboard/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <img src="https://img.shields.io/badge/version-0.1.0-059669" alt="Version 0.1.0"> <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-1b1d23" alt="macOS Apple Silicon"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a></p>
+<p align="center"><a href="#从源码运行">从源码运行</a> · <a href="https://superwheel.github.io/AIODashboard/">项目主页</a> · <a href="docs/PLUGIN_API.md">插件开发</a> · <a href="https://github.com/SuperWheel/AIODashboard/issues">反馈问题</a></p>
+<p align="center"><a href="https://github.com/SuperWheel/AIODashboard/actions/workflows/ci.yml"><img src="https://github.com/SuperWheel/AIODashboard/actions/workflows/ci.yml/badge.svg" alt="CI"></a> <img src="https://img.shields.io/badge/version-0.0.3-059669" alt="Version 0.0.3"> <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-1b1d23" alt="macOS Apple Silicon"> <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License"></a></p>
 
 AIODashboard 是个人 All-in-One Dashboard：用任务打卡积累日常进度，用重要日连接长期目标，用笔记与收件箱接住灵感。数据保存在自己的电脑上，桌面界面与 CLI 共用 Rust Core；AI 工具也能通过结构化命令参与工作。
 
 ## 看看它的样子
 
-以下为 **v0.1.0 发行构建的真实界面**，使用独立临时数据库中的演示内容。顶部品牌封面是 AI 生成的概念视觉，不代表软件界面。
+以下为 **0.0.3 构建的真实界面**，使用独立临时数据库中的演示内容。顶部品牌封面是 AI 生成的概念视觉，不代表软件界面。
 
 ![今天：任务进度、重要日与最近笔记](docs/assets/today-light.jpg)
 
@@ -20,7 +20,7 @@ AIODashboard 是个人 All-in-One Dashboard：用任务打卡积累日常进度�
 
 ## 一个工作台，几种进入方式
 
-| 你想做的事 | v0.1.0 提供的能力 |
+| 你想做的事 | 0.0.3 提供的能力 |
 |---|---|
 | 看清今天 | 今日任务、完成率、近一年热力、重要日、最近笔记与活跃项目 |
 | 让习惯持续 | 目标次数、循环规则、打卡与撤销、周/月/年总览、星级与拖拽排序 |
@@ -33,15 +33,11 @@ AIODashboard 是个人 All-in-One Dashboard：用任务打卡积累日常进度�
 
 ## 下载与安装
 
-前往 [v0.1.0 Release](https://github.com/SuperWheel/AIODashboard/releases/tag/v0.1.0)：
+0.0.3 是开发中的早期版本，暂不提供预编译安装包，请按下方「[从源码运行](#从源码运行)」自行构建。目前只在 Apple Silicon Mac 上验证过；Intel Mac、Windows 与 Linux 尚未验证。自行构建的应用没有 Apple Developer ID 签名和公证。
 
-- **桌面端**：<code>AIODashboard_0.1.0_aarch64.dmg</code>，适用于 Apple Silicon Mac（M1 及以后）。打开后将应用拖入「应用程序」。
-- **CLI**：<code>dashboard_0.1.0_aarch64-apple-darwin.tar.gz</code>，解压后运行 <code>./dashboard --help</code>。
-- **校验**：将附件和 <code>SHA256SUMS.txt</code> 放在同一目录，运行 <code>shasum -a 256 -c SHA256SUMS.txt</code>。
-
-本次发行未使用 Apple Developer ID 分发签名，也未经过 Apple 公证。macOS 可能提示无法验证开发者；确认来源和校验和后，按系统「隐私与安全性」中的提示处理。无需关闭系统整体安全保护。Intel Mac、Windows 与 Linux 暂无本次发行的预编译包。
-
-> **早期版本**：升级前退出应用并备份数据目录。v0.1.0 包含数据库 V8 迁移，旧插件会停用，需要迁移 manifest 并重新审阅权限。[完整发行说明](docs/releases/v0.1.0.md)
+> **早期版本**：升级前退出应用并备份数据目录。0.0.3 包含数据库 V8 迁移，旧插件会停用，需要迁移 manifest 并重新审阅权限。[版本说明](docs/releases/v0.0.3.md)
+>
+> **版本号说明**：本版本曾在 2026-09-17 以 0.1.0 编号发行，2026-12-15 重编号为 0.0.3，功能相同；原 v0.1.0 发行与安装包已撤下。
 
 ## 让 AI 和你使用同一份数据
 
@@ -75,7 +71,7 @@ dashboard plugin install ./com.example.my-tool.zip
 dashboard plugin safe-mode  # 故障时停用全部插件，随后重启应用
 ~~~
 
-当前为 **Trusted WebView**：插件与宿主共享 WebView，只运行可信代码；权限检查不等于进程级沙箱。回滚使用 CLI。公共 SDK/test 版本 0.2.0、插件协议 plugin.protocol/v2 与应用版本 0.1.0 分别管理。
+当前为 **Trusted WebView**：插件与宿主共享 WebView，只运行可信代码；权限检查不等于进程级沙箱。回滚使用 CLI。应用、公共 SDK/test 与示例插件的版本号统一为 0.0.3；插件协议 plugin.protocol/v2 单独编号。
 
 番茄钟示例尚未完成，不预装，也不作为本次发行的可用功能。「求职台·试用」示例是演示 UI，重载会恢复样本，不能用于保存真实求职进度。
 
@@ -129,7 +125,7 @@ JSON CLI ────────────────────┘       �
 - [ ] Calendar / GitHub / Email 等集成
 - [ ] 按实际需求探索跨设备同步
 
-以上为方向，尚未作为 v0.1.0 功能交付。欢迎通过 [Issues](https://github.com/SuperWheel/AIODashboard/issues) 提交问题与使用场景。
+以上为方向，尚未作为 0.0.3 功能交付。欢迎通过 [Issues](https://github.com/SuperWheel/AIODashboard/issues) 提交问题与使用场景。
 
 ## 许可证
 

@@ -412,9 +412,9 @@ enum PluginCmd {
 const SCAFFOLD_MANIFEST: &str = r#"{
   "id": "{ID}",
   "name": "{ID}",
-  "version": "0.1.0",
+  "version": "0.0.3",
   "api_version": "plugin.protocol/v2",
-  "min_host_version": "0.1.0",
+  "min_host_version": "0.0.3",
   "entry": "main.js",
   "description": "TODO: 一句话描述这个插件",
   "permissions": {
