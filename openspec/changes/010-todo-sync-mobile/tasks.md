@@ -16,15 +16,15 @@
 - [x] 迁移：V8 → V9 建出五张表与索引，`user_version = 9`，既有数据原样保留
 - [x] 版本上限：`user_version` 高于程序上限时拒绝打开并报明确错误
 - [x] `with_tx`：闭包返回错误时整体回滚，不留下行与变更记录
-- [ ] 创建：缺省计划日 = 今天；标题空白或超长拒绝；非法日期拒绝
-- [ ] 逾期纯函数：当天、昨天、跨月、已完成、未来日
-- [ ] 按日视图：今天（三组）、过去日（含「未完成，已顺延」标记）、未来日；「昨天计划今天完成」两天各出现一次
-- [ ] 月汇总：空月、跨月边界、软删除不计数、今天的顺延数
-- [ ] 操作：改标题与备注、完成、取消完成（均幂等）、改期、调整顺序、删除、恢复
-- [ ] 每个操作写 activity log，并产生一条 patch 正确的变更记录
-- [ ] HLC：同毫秒递增、时钟回拨仍单调、见到更大的远端值后本地继续递增
-- [ ] 合并纯函数：不同字段都保留；同字段后写生效；重复应用不变；全排列乱序收敛；完成与改期并发；删除后旧修改不复活；未知实体按缺省建行
-- [ ] 附件：链接仅 http/https；图片类型与 10 MB 上限；同一文件只存一份；软删除
+- [x] 创建：缺省计划日 = 今天；标题空白或超长拒绝；非法日期拒绝
+- [x] 逾期纯函数：当天、昨天、跨月、已完成、未来日
+- [x] 按日视图：今天（三组）、过去日（含「未完成，已顺延」标记）、未来日；「昨天计划今天完成」两天各出现一次
+- [x] 月汇总：空月、跨月边界、软删除不计数、今天的顺延数
+- [x] 操作：改标题与备注、完成、取消完成（均幂等）、改期、调整顺序、删除、恢复
+- [x] 每个操作写 activity log，并产生一条 patch 正确的变更记录
+- [x] HLC：同毫秒递增、时钟回拨仍单调、见到更大的远端值后本地继续递增
+- [x] 合并纯函数：不同字段都保留；同字段后写生效；重复应用不变；全排列乱序收敛；完成与改期并发；删除后旧修改不复活；未知实体按缺省建行
+- [x] 附件：链接仅 http/https；图片类型与 10 MB 上限；同一文件只存一份；软删除
 - [ ] CLI 链路（`integration.rs`）：`todo add` → core 读取；core 创建 → `todo list --json`；完成 / 改期 / 逾期；`--stdin` 批量；后缀 ID 匹配；不存在 → 退出码 3；`schema_version = "7"`
 - [ ] `context today` 含 `today_todos` 与 `overdue_todo_count`
 - [ ] `todo import-once-tasks`：dry-run 无副作用；导入并归档；二次执行为空
@@ -34,7 +34,7 @@
 - [x] domain：`Todo`、`TodoAttachment`、`Hlc`、`SyncOp` 与 id 前缀
 - [x] storage：`SCHEMA_V9`、`with_tx`、版本上限保护、`todo_repo`、`attachment_repo`、`sync_repo`、`settings_repo`
 - [x] storage：数据目录显式入口（MODIFIED-2），macOS 缺省路径不变
-- [ ] core：`todo_view`（纯函数）、`todo_service`、`sync_merge`（纯函数）、`blob_store`、`CoreError::Unavailable`
+- [x] core：`todo_view`（纯函数）、`todo_service`、`sync_merge`（纯函数）、`blob_store`、`CoreError::Unavailable`
 - [ ] protocol：`SCHEMA_VERSION = "7"`
 - [ ] cli：`todo` 命令组（新文件 `todo_cmd.rs`）、`context today` 扩展
 - [ ] `bash scripts/check.sh rust` 通过；dev-log 记录

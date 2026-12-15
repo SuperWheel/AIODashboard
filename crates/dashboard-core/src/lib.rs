@@ -3,6 +3,7 @@
 //! Application 层：所有业务用例的唯一实现。
 //! GUI（Tauri Command）、CLI、AI 都只能通过本 crate 操作数据。
 
+pub mod blob_store;
 pub mod checkin_service;
 pub mod context_service;
 pub mod day_state;
@@ -19,7 +20,10 @@ pub mod plugin_service;
 pub mod project_service;
 pub mod search_service;
 pub mod snapshot;
+pub mod sync_merge;
 pub mod task_service;
+pub mod todo_service;
+pub mod todo_view;
 
 use chrono::{DateTime, Utc};
 use dashboard_domain::{ActivityEntry, Actor};
@@ -37,6 +41,8 @@ pub enum CoreError {
     Conflict(String),
     #[error("permission denied: {0}")]
     PermissionDenied(String),
+    #[error("unavailable: {0}")]
+    Unavailable(String),
     #[error("storage error: {0}")]
     Storage(#[from] rusqlite::Error),
 }
@@ -114,3 +120,6 @@ mod tests {
         assert_eq!(back, p);
     }
 }
+
+#[cfg(test)]
+mod todo_tests;

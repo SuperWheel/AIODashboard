@@ -585,6 +585,7 @@ fn code_str(e: &CoreError) -> &'static str {
         CoreError::NotFound(_) => "not_found",
         CoreError::Validation(_) => "validation",
         CoreError::Conflict(_) => "conflict",
+        CoreError::Unavailable(_) => "unavailable",
         CoreError::Storage(_) => "internal",
         CoreError::PermissionDenied(_) => "permission_denied",
     }
@@ -595,7 +596,7 @@ fn exit_code_of(e: &CoreError) -> i32 {
         CoreError::NotFound(_) => ExitCode::NotFound,
         CoreError::Validation(_) => ExitCode::UsageError,
         CoreError::Conflict(_) => ExitCode::Conflict,
-        CoreError::Storage(_) => ExitCode::GeneralError,
+        CoreError::Storage(_) | CoreError::Unavailable(_) => ExitCode::GeneralError,
         CoreError::PermissionDenied(_) => ExitCode::PermissionDenied,
     };
     i32::from(c)
