@@ -5,6 +5,16 @@
 
 ---
 
+## [2026-12-15] Spec 010 切片 1 · 待办核心与 CLI
+
+- 新增独立待办、链接与本地图片附件。数据库从 V8 增量升级至 V9，保留既有任务与打卡数据，拒绝打开高于 V9 的数据库。新增显式数据目录入口，保留 macOS 缺省路径和 `DASHBOARD_DB_PATH`。
+- 核心按本地逻辑日计算逾期、三组日程和月汇总。待办、附件、字段时钟与变更日志同事务写入，记录活动，提交后刷新快照。支持离线回放远端变更，按字段 HLC 合并。本片不接网络。图片用 `imagesize 0.14` 读取格式与尺寸，用已有 `sha2` 按内容去重。
+- CLI 新增 `todo` 的 13 个子命令。例子为 `dashboard todo add --title "核对账单" --day 2026-12-15 --json`。批量创建用 `todo add --stdin` 读取 JSON 数组，每项必填 `title`，可选 `planned_day`、`notes`、`links`。可先用 `todo import-once-tasks --dry-run` 预览，执行后原任务归档。
+- **协议 6 → 7**。所有 JSON 信封的 `meta.schema_version` 改为字符串 `"7"`。严格比对版本的消费者需接受 7。原命令和字段保留，旧消费者可以忽略 `context today` 新增的 `data.today_todos`（`day`、`planned`、`carried`、`completed_earlier`）与 `data.overdue_todo_count`。新增 `unavailable` 使用既有退出码 1。Widget 仍为 `widget.snapshot/v1`。同步传输和 `sync` 命令留在切片 3。
+- **验证**。先写测试再实现。沙箱首次阻止既有插件网络测试绑定回环端口，在沙箱外原样执行 `bash scripts/check.sh rust` 通过，fmt、Clippy（-D warnings）、工作区测试及构建均通过，含 Tauri 后端。共 122 通过、0 失败、0 忽略，其中新增 storage 3、core 11、CLI 集成 4。合并测试遍历 6 条操作的 720 种顺序，逐步验证重复应用不变。临时库实跑创建、按日查询、逾期、错误信封与今日上下文。
+
+---
+
 ## [2026-12-15] 版本号统一重编号为 0.0.3
 
 **需求简述**：把应用、公共 SDK/test、示例插件的 x.y.z 版本号统一改为 0.0.3，并同步 GitHub。

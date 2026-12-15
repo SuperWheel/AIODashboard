@@ -37,7 +37,7 @@
 - [x] core：`todo_view`（纯函数）、`todo_service`、`sync_merge`（纯函数）、`blob_store`、`CoreError::Unavailable`
 - [x] protocol：`SCHEMA_VERSION = "7"`
 - [x] cli：`todo` 命令组（新文件 `todo_cmd.rs`）、`context today` 扩展
-- [ ] `bash scripts/check.sh rust` 通过；dev-log 记录
+- [x] `bash scripts/check.sh rust` 通过；dev-log 记录
 
 ## 切片 2：新界面（桌面）
 
@@ -94,4 +94,10 @@
 
 ## 实施记录
 
-（实施中的偏离与原因记在这里。）
+### 2026-12-15 · 切片 1
+
+- 范围按切片清单拆分。MODIFIED-1 同列 `todo` 与 `sync`，本片只交付协议 v7、`todo` 与今日上下文，`sync` 和网络传输留到切片 3。MODIFIED-2 增加 `open_in_dir` 与数据目录解析，现有桌面入口保持兼容，安卓传目录留到切片 4。
+- ADDED-6 与切片 6 都提到图片入库和宽高。为使本片的 `attach-image` 能输出完整元数据，现已实现本机文件存取、格式及宽高读取。单张上限按 10 × 1024 × 1024 字节，按文件头识别四种格式，不做完整像素解码。只新增 `imagesize 0.14`，避免手写四套解析器。传输队列、服务端与界面仍留在后续切片。
+- 设计未指定的口径。非逾期项的 `overdue_days` 为 0，月历按计划日统计完成和未完成，顺延单列。范围查询按计划日闭区间，可只给一端。批量创建使用 JSON 数组，整批原子写入。无实际状态变化时不追加日志。批量写入逐项审计，事务成功后统一刷新快照，避免回滚时文件包含未提交数据。为此抽出 Task 归档内部步骤，原公开归档调用顺序不变。
+- `deleted` 为布尔值，删除时间取该操作的 UTC 时间。未知实体先按缺省值建行，待办尚无计划日时暂用最早已见操作的 UTC 日期，收到计划日字段后以其为准。创建和更新时间按已见操作的最早和最晚 UTC 时间计算，避免乱序回放产生不同时间戳。HLC 五位计数用尽时进位一毫秒。另建 `sync_ops(hlc)` 索引，避免每次生成本机 HLC 都扫描全部历史。
+- `bash scripts/check.sh rust` 通过，122 项测试通过，0 失败、0 忽略。
