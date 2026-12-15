@@ -59,7 +59,7 @@ pub fn inspect(bytes: &[u8]) -> CoreResult<ImageInfo> {
     })
 }
 
-pub(crate) fn valid_hash(hash: &str) -> bool {
+pub fn valid_hash(hash: &str) -> bool {
     hash.len() == 64
         && hash
             .bytes()
@@ -90,14 +90,25 @@ pub fn read(dir: &Path, hash: &str) -> CoreResult<Vec<u8>> {
 }
 
 pub fn put(dir: &Path, file: &Path) -> CoreResult<ImageInfo> {
-    let bytes = load(file)?;
-    let info = inspect(&bytes)?;
+    store(dir, &load(file)?, None)
+}
+
+/// 校验通过后再原子落盘，远端文件不能写到请求哈希以外的位置。
+pub fn put_verified(dir: &Path, hash: &str, bytes: &[u8]) -> CoreResult<ImageInfo> {
+    store(dir, bytes, Some(hash))
+}
+
+fn store(dir: &Path, bytes: &[u8], expected: Option<&str>) -> CoreResult<ImageInfo> {
+    let info = inspect(bytes)?;
+    if expected.is_some_and(|hash| hash != info.sha256) {
+        return Err(CoreError::Validation("图片哈希不符".into()));
+    }
     let dest = path(dir, &info.sha256)?;
     if !dest.exists() || read(dir, &info.sha256).is_err() {
         let parent = dest.parent().ok_or_else(invalid)?;
         fs::create_dir_all(parent).map_err(unavailable)?;
         let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(unavailable)?;
-        tmp.write_all(&bytes).map_err(unavailable)?;
+        tmp.write_all(bytes).map_err(unavailable)?;
         tmp.persist(dest).map_err(|e| unavailable(e.error))?;
     }
     Ok(info)

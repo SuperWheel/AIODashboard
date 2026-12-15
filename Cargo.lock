@@ -689,6 +689,7 @@ dependencies = [
 name = "dashboard-protocol"
 version = "0.0.3"
 dependencies = [
+ "dashboard-domain",
  "serde",
  "serde_json",
 ]
@@ -702,6 +703,24 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "dashboard-sync-server"
+version = "0.0.3"
+dependencies = [
+ "dashboard-core",
+ "dashboard-protocol",
+ "dashboard-storage",
+ "getrandom 0.4.3",
+ "httparse",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "toml 1.1.4+spec-1.1.0",
+ "ureq",
 ]
 
 [[package]]

@@ -18,6 +18,8 @@ pub mod plugin_repo;
 pub mod project_repo;
 pub mod settings_repo;
 pub mod sync_repo;
+#[cfg(feature = "sync-server")]
+pub mod sync_server;
 pub mod task_repo;
 mod timeutil;
 pub mod todo_repo;

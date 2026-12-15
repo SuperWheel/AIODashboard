@@ -14,22 +14,24 @@ pub fn append(c: &Connection, op: &SyncOp, origin: &str) -> Result<bool> {
 
 pub fn list(c: &Connection) -> Result<Vec<SyncOp>> {
     let mut stmt=c.prepare("SELECT op_id,device_id,hlc,entity_type,entity_id,patch,server_seq,created_at FROM sync_ops ORDER BY rowid")?;
-    let rows = stmt.query_map([], |r| {
-        let patch = serde_json::from_str(&r.get::<_, String>(5)?).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
-        })?;
-        Ok(SyncOp {
-            op_id: r.get(0)?,
-            device_id: r.get(1)?,
-            hlc: Hlc(r.get(2)?),
-            entity_type: r.get(3)?,
-            entity_id: r.get(4)?,
-            patch,
-            server_seq: r.get(6)?,
-            created_at: read_time(r, 7)?,
-        })
-    })?;
+    let rows = stmt.query_map([], read_op)?;
     rows.collect()
+}
+
+pub(crate) fn read_op(r: &rusqlite::Row<'_>) -> Result<SyncOp> {
+    let patch = serde_json::from_str(&r.get::<_, String>(5)?).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(5, rusqlite::types::Type::Text, Box::new(e))
+    })?;
+    Ok(SyncOp {
+        op_id: r.get(0)?,
+        device_id: r.get(1)?,
+        hlc: Hlc(r.get(2)?),
+        entity_type: r.get(3)?,
+        entity_id: r.get(4)?,
+        patch,
+        server_seq: r.get(6)?,
+        created_at: read_time(r, 7)?,
+    })
 }
 
 pub fn max_hlc(c: &Connection) -> Result<Option<Hlc>> {
