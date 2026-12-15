@@ -9,6 +9,9 @@ use uuid::Uuid;
 
 /// ID 前缀，形如 `tsk_01h...`，便于人类与 AI 快速识别对象类型。
 pub mod id_prefix {
+    pub const TODO: &str = "tdo";
+    pub const ATTACHMENT: &str = "att";
+    pub const DEVICE: &str = "dev";
     pub const TASK: &str = "tsk";
     pub const PROJECT: &str = "prj";
     pub const NOTE: &str = "not";
@@ -25,6 +28,9 @@ pub mod id_prefix {
 pub fn new_id(prefix: &str) -> String {
     format!("{}_{}", prefix, Uuid::now_v7())
 }
+
+mod todo;
+pub use todo::*;
 
 /// 操作来源。写入 Activity Log，用于区分 USER / CLI / AI / AUTOMATION / SYSTEM 与插件。
 /// 序列化为字符串：固定来源用小写单词，插件来源形如 `plugin:<id>`。

@@ -13,9 +13,9 @@
 
 测试清单（先写测试，再实现）：
 
-- [ ] 迁移：V8 → V9 建出五张表与索引，`user_version = 9`，既有数据原样保留
-- [ ] 版本上限：`user_version` 高于程序上限时拒绝打开并报明确错误
-- [ ] `with_tx`：闭包返回错误时整体回滚，不留下行与变更记录
+- [x] 迁移：V8 → V9 建出五张表与索引，`user_version = 9`，既有数据原样保留
+- [x] 版本上限：`user_version` 高于程序上限时拒绝打开并报明确错误
+- [x] `with_tx`：闭包返回错误时整体回滚，不留下行与变更记录
 - [ ] 创建：缺省计划日 = 今天；标题空白或超长拒绝；非法日期拒绝
 - [ ] 逾期纯函数：当天、昨天、跨月、已完成、未来日
 - [ ] 按日视图：今天（三组）、过去日（含「未完成，已顺延」标记）、未来日；「昨天计划今天完成」两天各出现一次
@@ -31,9 +31,9 @@
 
 实现：
 
-- [ ] domain：`Todo`、`TodoAttachment`、`Hlc`、`SyncOp` 与 id 前缀
-- [ ] storage：`SCHEMA_V9`、`with_tx`、版本上限保护、`todo_repo`、`attachment_repo`、`sync_repo`、`settings_repo`
-- [ ] storage：数据目录显式入口（MODIFIED-2），macOS 缺省路径不变
+- [x] domain：`Todo`、`TodoAttachment`、`Hlc`、`SyncOp` 与 id 前缀
+- [x] storage：`SCHEMA_V9`、`with_tx`、版本上限保护、`todo_repo`、`attachment_repo`、`sync_repo`、`settings_repo`
+- [x] storage：数据目录显式入口（MODIFIED-2），macOS 缺省路径不变
 - [ ] core：`todo_view`（纯函数）、`todo_service`、`sync_merge`（纯函数）、`blob_store`、`CoreError::Unavailable`
 - [ ] protocol：`SCHEMA_VERSION = "7"`
 - [ ] cli：`todo` 命令组（新文件 `todo_cmd.rs`）、`context today` 扩展
