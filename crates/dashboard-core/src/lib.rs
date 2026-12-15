@@ -21,6 +21,7 @@ pub mod project_service;
 pub mod search_service;
 pub mod snapshot;
 pub mod sync_merge;
+pub mod sync_service;
 pub mod task_service;
 pub mod todo_service;
 pub mod todo_view;

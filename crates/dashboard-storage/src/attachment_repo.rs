@@ -64,3 +64,12 @@ pub fn list(c: &Connection, todo_id: &str) -> Result<Vec<TodoAttachment>> {
     let rows = stmt.query_map([todo_id], map)?;
     rows.collect()
 }
+
+pub fn image_hashes(c: &Connection) -> Result<Vec<String>> {
+    let mut stmt = c.prepare(
+        "SELECT DISTINCT blob_sha256 FROM todo_attachments
+        WHERE kind='image' AND blob_sha256 IS NOT NULL AND deleted_at IS NULL ORDER BY blob_sha256",
+    )?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    rows.collect()
+}

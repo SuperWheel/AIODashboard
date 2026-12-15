@@ -8,6 +8,7 @@
 //! - 环境变量 `DASHBOARD_ACTOR=ai|cli|automation|user`：标记操作来源，写入审计日志
 
 mod output;
+mod sync_cmd;
 mod todo_cmd;
 mod util;
 
@@ -43,6 +44,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 配置、查看或执行同步
+    Sync {
+        #[command(subcommand)]
+        cmd: sync_cmd::SyncCmd,
+    },
     /// 按日待办（支持完整 ID 或唯一后缀）
     Todo {
         #[command(subcommand)]
@@ -609,7 +615,23 @@ fn exit_code_of(e: &CoreError) -> i32 {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    let cli = Cli::try_parse().unwrap_or_else(|err| {
+        // clap 的参数错误可能回显误传到命令行的令牌。
+        let mut args = std::env::args_os().skip(1).filter(|a| a != "--json");
+        if err.use_stderr()
+            && args.next().is_some_and(|a| a == "sync")
+            && args.next().is_some_and(|a| a == "config")
+        {
+            let msg = "用法 dashboard sync config [--url URL --token-stdin]";
+            if std::env::args_os().any(|a| a == "--json") {
+                println!("{}", Envelope::err("validation", msg).to_json());
+            } else {
+                eprintln!("{msg}");
+            }
+            std::process::exit(2);
+        }
+        err.exit()
+    });
     let json_mode = cli.json;
     match dispatch(cli.command) {
         Ok(out) => {
@@ -632,6 +654,7 @@ fn main() {
 
 fn dispatch(cmd: Commands) -> CoreResult<Out> {
     match cmd {
+        Commands::Sync { cmd } => sync_cmd::run(cmd),
         Commands::Todo { cmd } => todo_cmd::run(cmd),
         Commands::Task { cmd } => task_cmd(cmd),
         Commands::Library { cmd } => library_cmd(cmd),

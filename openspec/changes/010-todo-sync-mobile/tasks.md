@@ -51,12 +51,12 @@
 
 ## 切片 3：同步服务与桌面同步
 
-- [ ] 测试清单：鉴权失败、幂等上传、分页拉取、空间隔离、哈希不符、超限；两库一服端到端（互见、并发改不同字段、离线后续传）
+- [x] 测试清单：鉴权失败、幂等上传、分页拉取、空间隔离、哈希不符、超限；两库一服端到端（互见、并发改不同字段、离线后续传）
 - [x] protocol：`sync` 线上类型与 `sync.protocol/v1`
 - [x] storage：`sync-server` 特性下的服务端存储
 - [x] `apps/sync-server`：`dashboard-sync` 可执行文件、配置文件、Dockerfile、自建说明
-- [ ] core：`sync_service::run_once`、游标、失败续传、不兼容时停止
-- [ ] cli：`sync run | status | config`
+- [x] core：`sync_service::run_once`、游标、失败续传、不兼容时停止
+- [x] cli：`sync run | status | config`
 - [ ] 桌面：设置页填地址与令牌、同步状态、触发时机
 - [ ] 部署到用户的华为云服务器并用真实数据验证（需要服务器信息）
 - [x] AGENTS.md 红线 1 补充「服务端存储位于 storage 的 `sync-server` 特性下」

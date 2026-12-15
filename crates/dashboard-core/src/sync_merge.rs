@@ -332,7 +332,17 @@ pub(crate) fn local_change(
 }
 
 pub fn apply_remote_ops(conn: &Connection, ops: &[SyncOp]) -> CoreResult<usize> {
+    apply_remote_page(conn, ops, |_| Ok(()))
+}
+
+/// 传输层在同一事务内校验配置并提交本页游标，任何错误都会回滚整页。
+pub(crate) fn apply_remote_page(
+    conn: &Connection,
+    ops: &[SyncOp],
+    checkpoint: impl FnOnce(&Connection) -> CoreResult<()>,
+) -> CoreResult<usize> {
     let (count, skipped_ops) = with_tx(conn, |tx| -> CoreResult<_> {
+        checkpoint(tx)?;
         let now = Utc::now();
         let mut count = 0;
         let mut ahead = 0;

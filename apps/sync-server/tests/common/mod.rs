@@ -13,9 +13,15 @@ pub struct Server {
 impl Server {
     pub fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        Self::start(dir, "127.0.0.1:0")
+        let (base, child) = Self::start(&dir, "127.0.0.1:0");
+        Self { base, child, dir }
     }
-    fn start(dir: TempDir, listen: &str) -> Self {
+    pub fn restart(&mut self) {
+        let (_, child) = Self::start(&self.dir, self.base.strip_prefix("http://").unwrap());
+        self.child = child;
+    }
+
+    fn start(dir: &TempDir, listen: &str) -> (String, Child) {
         let config = dir.path().join("sync.toml");
         std::fs::write(&config, "tokens = ['fixture-a', 'fixture-b']\n").unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_dashboard-sync"))
@@ -32,11 +38,7 @@ impl Server {
             .read_line(&mut line)
             .unwrap();
         let addr = line.trim().strip_prefix("Listening on ").unwrap();
-        Self {
-            base: format!("http://{addr}"),
-            dir,
-            child,
-        }
+        (format!("http://{addr}"), child)
     }
     pub fn stop(&mut self) {
         let _ = self.child.kill();

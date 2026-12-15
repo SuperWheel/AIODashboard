@@ -44,7 +44,7 @@ fn anonymous_health_and_auth_for_every_data_route() {
 }
 #[test]
 fn idempotent_opaque_ops_paginate_within_space() {
-    let s = Server::new();
+    let mut s = Server::new();
     let send = |token: &str, ops: Value| {
         body(
             request(&s, "POST", "ops", token)
@@ -72,6 +72,15 @@ fn idempotent_opaque_ops_paginate_within_space() {
         1
     );
     assert!(s.dir.path().join("sync.db").exists());
+    s.stop();
+    s.restart();
+    assert_eq!(
+        body(request(&s, "GET", "ops", "fixture-a").call().unwrap())["ops"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }
 #[test]
 fn rejects_oversized_and_malformed_ops_atomically() {

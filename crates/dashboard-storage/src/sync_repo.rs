@@ -54,3 +54,33 @@ pub fn set_clock(c: &Connection, id: &str, field: &str, hlc: &Hlc) -> Result<()>
     )?;
     Ok(())
 }
+
+pub fn pending_count(c: &Connection) -> Result<i64> {
+    c.query_row(
+        "SELECT COUNT(*) FROM sync_ops WHERE origin='local' AND server_seq IS NULL",
+        [],
+        |r| r.get(0),
+    )
+}
+
+pub fn pending(c: &Connection, limit: usize) -> Result<Vec<SyncOp>> {
+    let mut stmt = c.prepare(
+        "SELECT op_id,device_id,hlc,entity_type,entity_id,patch,server_seq,created_at
+        FROM sync_ops WHERE origin='local' AND server_seq IS NULL ORDER BY rowid LIMIT ?1",
+    )?;
+    let rows = stmt.query_map([limit], read_op)?;
+    rows.collect()
+}
+
+pub fn confirm(c: &Connection, op_id: &str, seq: i64) -> Result<()> {
+    c.execute("UPDATE sync_ops SET server_seq=?1 WHERE op_id=?2 AND origin='local' AND server_seq IS NULL",params![seq,op_id])?;
+    Ok(())
+}
+
+pub fn reset_sequences(c: &Connection) -> Result<()> {
+    c.execute(
+        "UPDATE sync_ops SET server_seq=NULL WHERE server_seq IS NOT NULL",
+        [],
+    )?;
+    Ok(())
+}

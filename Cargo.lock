@@ -640,6 +640,7 @@ dependencies = [
  "chrono",
  "croner",
  "dashboard-domain",
+ "dashboard-protocol",
  "dashboard-storage",
  "imagesize",
  "rusqlite",
@@ -710,6 +711,7 @@ name = "dashboard-sync-server"
 version = "0.0.3"
 dependencies = [
  "dashboard-core",
+ "dashboard-domain",
  "dashboard-protocol",
  "dashboard-storage",
  "getrandom 0.4.3",

@@ -986,3 +986,65 @@ fn todo_add_positional_or_flag() {
     assert_eq!(env.cli(&["todo", "add", "x", "--title", "y"]).0, 2);
     assert_eq!(env.cli(&["todo", "add", "x", "--stdin"]).0, 2);
 }
+
+#[test]
+fn sync_cli_uses_stdin_and_never_echoes_secrets() {
+    use std::{io::Write, process::Stdio};
+    let env = Env::new();
+    let cfg = ["sync", "config", "--url", "http://127.0.0.1:0", "--json"];
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dashboard"))
+        .args(cfg)
+        .arg("--token-stdin")
+        .env("DASHBOARD_DB_PATH", &env.db_path)
+        .env("DASHBOARD_WIDGET_SNAPSHOT_PATH", &env.snap_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"fixture-secret\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert!(out.stderr.is_empty());
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("fixture-secret"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["data"]["token_set"],
+        true
+    );
+    assert_eq!(env.cli(&cfg).0, 2);
+    assert_eq!(
+        env.cli(&[
+            "sync",
+            "config",
+            "--url",
+            "http://localhost",
+            "--token",
+            "fixture-secret"
+        ])
+        .0,
+        2
+    );
+    let invalid = Command::new(env!("CARGO_BIN_EXE_dashboard"))
+        .args(["sync", "config", "--token=fixture-secret", "--json"])
+        .env("DASHBOARD_DB_PATH", &env.db_path)
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&invalid.stdout).contains("fixture-secret"));
+    assert!(invalid.stderr.is_empty());
+    for (cmd, code) in [("config", 0), ("run", 1), ("status", 0)] {
+        let (actual, text) = env.cli(&["sync", cmd, "--json"]);
+        assert_eq!(actual, code);
+        assert!(!text.contains("fixture-secret"));
+        let result: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(result["meta"]["schema_version"], "7");
+        if cmd == "run" {
+            assert_eq!(result["error"]["code"], "unavailable");
+        }
+    }
+}
