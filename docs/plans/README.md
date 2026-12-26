@@ -14,7 +14,7 @@ Plan 级任务（新增 CLI 子命令 / 新增视图 / 单个 command / 跨步�
 
 | 文档 | 状态 | 提出日期 | 摘要 |
 |---|---|---|---|
-| [2026-12-26-mobile-home-shell.md](2026-12-26-mobile-home-shell.md) | 进行中 | 2026-12-26 | 手机端新外壳与「总览」页：液态玻璃令牌、底栏、热力图、今天大卡片、父子任务、长按详情 |
+| [2026-12-26-mobile-home-shell.md](2026-12-26-mobile-home-shell.md) | 已完成 | 2026-12-26 | 手机端新外壳与「总览」页：液态玻璃令牌、底栏、热力图、今天大卡片、父子任务、长按详情 |
 | [2026-09-17-v0.1-release.md](2026-09-17-v0.1-release.md) | 已完成 | 2026-09-17 | 首次公开发行、macOS 包与 CLI、README 和 GitHub Pages 展示 |
 | [2026-09-08-job-tracker-ui-trial.md](2026-09-08-job-tracker-ui-trial.md) | 已完成 | 2026-09-08 | 独立求职台界面试用插件，已导入新版桌面程序；演示数据、真实 View/Today 卡片，不写入真实任务 |
 | [2026-09-08-plugin-import-entry.md](2026-09-08-plugin-import-entry.md) | 已完成 | 2026-09-08 | 插件页统一导入 ZIP / 文件夹，预检信息、确认替换、默认停用与审阅启用，复用 Core 安装能力 |
