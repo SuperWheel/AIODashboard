@@ -17,7 +17,7 @@ function Phone({ controller, now, onAdd }: { controller: AssistantController; no
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#F5F6F8]" data-phone>
       <div
-        className="absolute inset-0 [&_.d]:font-['Manrope','PingFang_SC'] [&_.d]:tabular-nums"
+        className="absolute inset-0 [&_.d]:font-['Manrope','PingFang_SC'] [&_.d]:tabular-nums [&_.sc]:overflow-hidden!"
         style={{ fontFamily: '"PingFang SC", "Noto Sans SC", system-ui, sans-serif', color: "#141821" }}
         dangerouslySetInnerHTML={{ __html: backdrop }}
       />

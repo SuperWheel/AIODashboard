@@ -21,6 +21,8 @@ export interface ControllerOptions {
   speech: SpeechRecognizer;
   /** 用户确认了一次跳转 */
   onNavigate(page: AssistantPage): void;
+  /** 确认或撤销改动了待办、日程，外壳据此重读数据 */
+  onDataChanged?(): void;
 }
 
 export type AssistantController = ReturnType<typeof createAssistantController>;
@@ -34,7 +36,12 @@ const SPEECH_NOTICE = {
 const UNDONE = "撤销了，要加的话再确认一次。";
 
 /** 助手的全部状态与副作用，不依赖 React，便于直接测试。外壳创建一次并一直保留。 */
-export function createAssistantController({ client, speech, onNavigate }: ControllerOptions) {
+export function createAssistantController({
+  client,
+  speech,
+  onNavigate,
+  onDataChanged,
+}: ControllerOptions) {
   let state: AssistantState = INITIAL_STATE;
   const listeners = new Set<() => void>();
   /** 正在进行的回复 */
@@ -268,6 +275,8 @@ export function createAssistantController({ client, speech, onNavigate }: Contro
         if (draft.kind === "navigate") {
           set({ surface: "closed" });
           onNavigate(draft.page);
+        } else {
+          onDataChanged?.();
         }
       } catch {
         patchDraft(id, { phase: "pending", failed: true });
@@ -279,6 +288,7 @@ export function createAssistantController({ client, speech, onNavigate }: Contro
       patchDraft(id, { phase: "undoing", failed: false });
       try {
         await client.undo(found.draft.commit.commit_id);
+        onDataChanged?.();
         const index = state.messages.findIndex((m) => m.id === id);
         const newer = state.messages
           .slice(index + 1)

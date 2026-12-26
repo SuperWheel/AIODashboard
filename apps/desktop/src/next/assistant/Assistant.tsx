@@ -46,8 +46,9 @@ function OrbButton({
       }}
       aria-label="打开助手，长按可以语音输入"
       tabIndex={hidden ? -1 : 0}
-      className="absolute right-[14px] bottom-[98px] flex size-[64px] touch-none items-center justify-center rounded-full select-none"
+      className="absolute right-[14px] flex size-[64px] touch-none items-center justify-center rounded-full select-none"
       style={{
+        bottom: "calc(98px + var(--as-lift))",
         WebkitTouchCallout: "none",
         opacity: hidden ? 0 : 1,
         visibility: hidden ? "hidden" : "visible",

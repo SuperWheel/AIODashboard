@@ -55,13 +55,14 @@ function setup() {
     }),
   };
   const onNavigate = vi.fn();
-  const c = createAssistantController({ client, speech, onNavigate });
+  const onDataChanged = vi.fn();
+  const c = createAssistantController({ client, speech, onNavigate, onDataChanged });
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
   const lastReply = () => {
     const { messages } = c.getState();
     return messages[messages.length - 1] as AssistantMessage;
   };
-  return { c, client, requests, replies, speech, session, onNavigate, tick, lastReply, handlers: () => handlers };
+  return { c, client, requests, replies, speech, session, onNavigate, onDataChanged, tick, lastReply, handlers: () => handlers };
 }
 
 /** 走到「等你确认」 */
@@ -147,7 +148,9 @@ describe("确认卡片", () => {
     await t.c.confirm(t.id);
     expect(t.client.confirm).toHaveBeenCalledWith(DRAFT, ["a"]);
     expect(t.lastReply()).toMatchObject({ text: "加好了。", draft: { phase: "committed" } });
+    expect(t.onDataChanged).toHaveBeenCalledTimes(1);
     await t.c.undo(t.id);
+    expect(t.onDataChanged).toHaveBeenCalledTimes(2);
     expect(t.client.undo).toHaveBeenCalledWith("c1");
     expect(t.lastReply()).toMatchObject({ text: "帮你梳理好了。", draft: { phase: "pending" } });
   });

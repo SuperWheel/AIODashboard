@@ -6,6 +6,8 @@
 .as-root {
   --as-ac: var(--ac, #059669);
   --as-aci: var(--aci, #04704e);
+  /* 底栏比画板（86px）高出多少，比如带安全区时。小球和它的语音画面一起上移 */
+  --as-lift: calc(var(--nx-nav-h, 86px) - 86px);
   color: #141821;
   font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -23,7 +25,7 @@
   outline: none;
 }
 .as-num {
-  font-family: "Manrope", "PingFang SC", sans-serif;
+  font-family: "Manrope Variable", "Manrope", "PingFang SC", sans-serif;
   font-variant-numeric: tabular-nums;
 }
 

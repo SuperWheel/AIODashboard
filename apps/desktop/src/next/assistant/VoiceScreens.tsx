@@ -118,7 +118,7 @@ const RINGS = [
 export function OrbVoiceScreen({ voice }: { voice: VoiceState }) {
   const cancel = voice.release === "cancel";
   return (
-    <div className="as-fade pointer-events-none absolute inset-0 overflow-hidden">
+    <div className="as-fade pointer-events-none absolute inset-x-0 top-0 bottom-[var(--as-lift)]">
       {RINGS.map(({ size, border, fill, delay }) => (
         <span
           key={size}
