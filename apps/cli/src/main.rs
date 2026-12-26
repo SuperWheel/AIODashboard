@@ -633,7 +633,7 @@ fn main() {
         err.exit()
     });
     let json_mode = cli.json;
-    match dispatch(cli.command) {
+    match dispatch(cli.command, json_mode) {
         Ok(out) => {
             if json_mode {
                 println!("{}", Envelope::ok(out.data).to_json());
@@ -652,10 +652,10 @@ fn main() {
     }
 }
 
-fn dispatch(cmd: Commands) -> CoreResult<Out> {
+fn dispatch(cmd: Commands, json_mode: bool) -> CoreResult<Out> {
     match cmd {
         Commands::Sync { cmd } => sync_cmd::run(cmd),
-        Commands::Todo { cmd } => todo_cmd::run(cmd),
+        Commands::Todo { cmd } => todo_cmd::run(cmd, json_mode),
         Commands::Task { cmd } => task_cmd(cmd),
         Commands::Library { cmd } => library_cmd(cmd),
         Commands::Project { cmd } => project_cmd(cmd),
