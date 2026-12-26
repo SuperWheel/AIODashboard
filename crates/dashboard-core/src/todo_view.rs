@@ -216,7 +216,7 @@ pub fn project(node: &TodoNode, today: &str) -> CoreResult<TodoView> {
         .filter(|c| c.todo.deleted_at.is_none())
         .map(|c| project_child(c, &node.todo, today))
         .collect::<CoreResult<_>>()?;
-    v.children.sort_by(|a, b| order(a, b));
+    v.children.sort_by(order);
     v.child_total_count = v.children.len();
     v.child_done_count = v.children.iter().filter(|c| is_done(c)).count();
     (v.todo.time, v.time_inherited) = parent_time(&node.todo, &v.children);
