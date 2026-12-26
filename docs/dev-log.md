@@ -5,6 +5,15 @@
 
 ---
 
+## [2026-12-26] Spec 011 提案 · 助手运行环境（手机本机运行 DeepSeek Harness）
+
+- 只读调研 `ccch1mneyyy/dsh-Go`（AGPL-3.0）与 `deepseek-ai/deepseek-harness`（MIT）。前者在 APK 里带完整 Ubuntu，`targetSdk` 停在 28，安卓侧 119 个补丁，APK 293 MB。只借鉴思路，不搬代码。
+- 做了一次性验证：安卓原生 Node 24.24.0 加未改源码的 DSH 0.3.0-rc.5，补三处小兼容，在 `targetSdk 36` 的普通应用沙箱里跑通对话、逐字输出、草稿工具和会话落盘。APK 约 36 MB，引擎内存约 84–127 MB，启动不到 1 秒。环境是 API 36 模拟器和假模型，**真机、16 KB 页、真实模型、语音都没有测**。源码与数据见 [spikes/011-dsh-android](../spikes/011-dsh-android/README.md)。
+- 建变更包 [011-assistant-harness](../openspec/changes/011-assistant-harness/proposal.md)：推荐手机本机跑 DSH、不带 Ubuntu；引擎只能提草稿，用户确认后由 core 写入；语音在本机识别。取代 010 切片 5 的 `agy` 方案，010 的文件未改。
+- 状态：等用户确认，未实现任何产品代码，因此未跑门禁。
+
+---
+
 ## [2026-12-16] Spec 010 切片 3 本地同步后端、切片 2 Tauri 命令与切片 1 遗留
 
 - 修复远端回放。未知键和非法值跳过且不推进字段时钟，异常实体整条跳过，批量审计仅记录计数。保留本地严格校验。支持 `dashboard todo add "买牛奶" --day 2026-12-16`，原 `--title` 仍可单独使用。
