@@ -341,6 +341,8 @@ fn attachments_validate_deduplicate_and_replay_out_of_order() {
     let first = attach_image(&c, &t.id, dir.path(), &file, None, Actor::Cli).unwrap();
     let second = attach_image(&c, &t.id, dir.path(), &file, None, Actor::Cli).unwrap();
     assert_eq!(first.meta.blob_sha256, second.meta.blob_sha256);
+    let view = show(&c, &t.id).unwrap().view;
+    assert_eq!((view.link_count, view.image_count), (2, 2));
     assert_eq!(first.meta.mime.as_deref(), Some("image/gif"));
     assert_eq!((first.meta.width, first.meta.height), (Some(1), Some(1)));
     let hash = first.meta.blob_sha256.as_ref().unwrap();
