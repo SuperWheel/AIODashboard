@@ -98,7 +98,7 @@ fn missing_image_retries_after_ack_without_replaying_ops() {
         b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
     let path = left.path().join("fixture.gif");
     std::fs::write(&path, gif).unwrap();
-    let attachment = attach_image(&a, &todo.id, left.path(), &path, Actor::User).unwrap();
+    let attachment = attach_image(&a, &todo.id, left.path(), &path, None, Actor::User).unwrap();
     let hash = attachment.meta.blob_sha256.as_ref().unwrap();
     let local = left.path().join("blobs").join(&hash[..2]).join(hash);
     std::fs::rename(&local, left.path().join("hold")).unwrap();

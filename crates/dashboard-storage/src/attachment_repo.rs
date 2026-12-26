@@ -73,3 +73,13 @@ pub fn image_hashes(c: &Connection) -> Result<Vec<String>> {
     let rows = stmt.query_map([], |r| r.get(0))?;
     rows.collect()
 }
+
+/// 未移除的链接数与图片数。
+pub fn counts(c: &Connection, todo_id: &str) -> Result<(usize, usize)> {
+    c.query_row(
+        "SELECT COALESCE(SUM(kind='link'),0), COALESCE(SUM(kind='image'),0)
+        FROM todo_attachments WHERE todo_id=?1 AND deleted_at IS NULL",
+        [todo_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+}
