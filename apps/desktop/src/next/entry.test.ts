@@ -5,12 +5,12 @@ describe("resolveShell", () => {
   it("手机永远进新外壳", () => {
     expect(resolveShell({ mobile: true, query: "classic", stored: "classic" })).toBe("next");
   });
-  it("桌面缺省进经典界面", () => {
-    expect(resolveShell({ mobile: false, query: null, stored: null })).toBe("classic");
-    expect(resolveShell({ mobile: false, query: "x", stored: "y" })).toBe("classic");
+  it("桌面缺省进新外壳", () => {
+    expect(resolveShell({ mobile: false, query: null, stored: null })).toBe("next");
+    expect(resolveShell({ mobile: false, query: "x", stored: "y" })).toBe("next");
   });
   it("桌面按本机设置，地址栏参数优先", () => {
-    expect(resolveShell({ mobile: false, query: null, stored: "next" })).toBe("next");
+    expect(resolveShell({ mobile: false, query: null, stored: "classic" })).toBe("classic");
     expect(resolveShell({ mobile: false, query: "classic", stored: "next" })).toBe("classic");
   });
 });

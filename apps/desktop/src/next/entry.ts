@@ -17,7 +17,7 @@ export function resolveShell(input: {
   if (input.mobile) return "next";
   if (input.query === "next" || input.query === "classic") return input.query;
   if (input.stored === "next" || input.stored === "classic") return input.stored;
-  return "classic";
+  return "next";
 }
 
 export function currentShell(): ShellKind {
