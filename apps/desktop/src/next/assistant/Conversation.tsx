@@ -90,17 +90,22 @@ function Thinking() {
 
 function Reply({
   message,
-  locked,
+  last,
+  replying,
+  undoable,
   now,
   controller,
 }: {
   message: AssistantMessage;
-  /** 正在按用户的话重新整理，这张卡片可能马上被替换 */
-  locked: boolean;
+  last: boolean;
+  /** 助手正在回复。等确认的卡片可能马上被替换，这时不能操作 */
+  replying: boolean;
+  undoable: boolean;
   now: Date;
   controller: AssistantController;
 }) {
   const { id, status, text, draft } = message;
+  const locked = replying && draft?.phase === "pending";
   return (
     <>
       <div className="flex items-start gap-[8px] px-[6px] pt-[2px]">
@@ -110,13 +115,15 @@ function Reply({
         ) : status === "error" ? (
           <p className="m-0 text-[16px] leading-[1.45]">
             没连上助手。
-            <button
-              type="button"
-              onClick={() => controller.retry(id)}
-              className="-my-[10px] px-[8px] py-[10px] font-semibold text-[var(--as-aci)]"
-            >
-              重试
-            </button>
+            {last && (
+              <button
+                type="button"
+                onClick={() => controller.retry(id)}
+                className="-my-[10px] px-[8px] py-[10px] font-semibold text-[var(--as-aci)]"
+              >
+                重试
+              </button>
+            )}
           </p>
         ) : (
           <p className="m-0 min-w-0 text-[16px] leading-[1.45] break-words whitespace-pre-wrap select-text">
@@ -127,10 +134,11 @@ function Reply({
       {draft && (
         <Rise order={0} className="flex-none">
           {/* React 18 的类型里还没有 inert */}
-          <div {...(locked ? { inert: "" } : {})} style={{ opacity: locked ? 0.55 : 1, transition: "opacity 160ms ease" }}>
+          <div {...(locked ? { inert: "" } : {})} style={{ opacity: locked && !last ? 0.55 : 1, transition: "opacity 160ms ease" }}>
             <DraftCard
               state={draft}
               now={now}
+              undoable={undoable}
               onToggle={(item) => controller.toggleItem(id, item)}
               onRevise={controller.revise}
               onConfirm={() => void controller.confirm(id)}
@@ -162,6 +170,11 @@ export function Conversation({
   const last = messages[messages.length - 1];
   const replying =
     last?.role === "assistant" && (last.status === "thinking" || last.status === "streaming");
+
+  const latestItems = messages.reduce(
+    (found, m, i) => (m.role === "assistant" && m.draft?.draft.kind === "items" ? i : found),
+    -1
+  );
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -207,7 +220,9 @@ export function Conversation({
             ) : (
               <Reply
                 message={m}
-                locked={replying && m.draft?.phase === "pending" && m.id !== last.id}
+                last={m.id === last.id}
+                replying={replying}
+                undoable={i >= latestItems}
                 now={now}
                 controller={controller}
               />

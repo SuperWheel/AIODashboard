@@ -58,8 +58,8 @@ export interface AssistantState {
   sessions: SessionSummary[] | null;
   /** 输入框上方的一行提示，如没有麦克风权限 */
   notice: string | null;
-  /** 每加 1，输入框获得一次焦点（再改改、语音转编辑） */
-  focus: number;
+  /** 请输入框获得一次焦点（再改改、语音转编辑），聚焦后由输入框清掉 */
+  focus: boolean;
 }
 
 export const INITIAL_STATE: AssistantState = {
@@ -70,5 +70,5 @@ export const INITIAL_STATE: AssistantState = {
   voice: null,
   sessions: null,
   notice: null,
-  focus: 0,
+  focus: false,
 };

@@ -260,7 +260,7 @@ export function createFakeClient(options: {
       }
       if (draft) {
         for (const old of session.messages) {
-          if (!old.commit) delete old.draft;
+          if (!old.commit && old.draft?.kind === draft.kind) delete old.draft;
         }
         if (title) session.title = title;
         message.draft = structuredClone(draft);
@@ -301,7 +301,7 @@ export function createFakeClient(options: {
       commits.delete(commit_id);
       delete message.commit;
       const later = session.messages.slice(session.messages.indexOf(message) + 1);
-      if (later.some(m => m.draft)) delete message.draft;
+      if (later.some(m => m.draft?.kind === "items")) delete message.draft;
       refresh(session, now());
     },
 

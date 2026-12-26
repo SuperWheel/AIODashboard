@@ -143,6 +143,7 @@ export function Assistant({
               sessions={state.sessions}
               current={state.session_id}
               now={now}
+              grow={grow}
               onPick={(id) => void controller.pickSession(id)}
               onNew={controller.newSession}
             />
@@ -160,6 +161,7 @@ export function Assistant({
           <Composer
             value={state.composer}
             focus={state.focus}
+            onFocused={controller.focused}
             historyOpen={surface === "history"}
             hidden={voice !== null}
             onGrow={setGrow}
@@ -180,6 +182,8 @@ export function Assistant({
           )}
         </div>
       )}
+      {/* 听写时盖住下面的一切，看不见的按钮不能被点到 */}
+      {voice && <div aria-hidden="true" className="pointer-events-auto absolute inset-0" />}
       {voice?.origin === "composer" && <ComposerVoiceScreen voice={voice} width={width} />}
       {voice?.origin === "orb" && <OrbVoiceScreen voice={voice} />}
       {orb && (

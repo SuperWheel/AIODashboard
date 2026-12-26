@@ -5,8 +5,9 @@ import type { PressOutput } from "./gesture";
 
 interface Props {
   value: string;
-  /** 变化时聚焦并把光标放到末尾 */
-  focus: number;
+  /** 为真时聚焦一次，并把光标放到末尾 */
+  focus: boolean;
+  onFocused(): void;
   historyOpen: boolean;
   /** 听写时整行隐藏但保留，避免丢掉手指下的元素 */
   hidden: boolean;
@@ -23,7 +24,7 @@ const LINE = 21;
 const MAX_HEIGHT = LINE * 5;
 
 export function Composer(props: Props) {
-  const { value, focus, historyOpen, hidden, onGrow } = props;
+  const { value, focus, historyOpen, hidden, onFocused, onGrow } = props;
   const input = useRef<HTMLTextAreaElement>(null);
   const press = usePress((output) => {
     if (output.type === "tap") {
@@ -49,7 +50,8 @@ export function Composer(props: Props) {
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
     el.scrollTop = el.scrollHeight;
-  }, [focus]);
+    onFocused();
+  }, [focus, onFocused]);
 
   const ready = value.trim() !== "";
   return (
@@ -88,8 +90,9 @@ export function Composer(props: Props) {
           enterKeyHint="send"
           onChange={(e) => props.onChange(e.target.value)}
           onKeyDown={(e) => {
-            // 输入法选词时的回车不是发送
-            if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+            // 输入法选词时的回车不是发送。WebKit 先结束组字再派发回车，只能靠 229 认出来
+            if (e.key !== "Enter" || e.shiftKey) return;
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             e.preventDefault();
             props.onSubmit();
           }}

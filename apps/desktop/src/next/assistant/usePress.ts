@@ -14,6 +14,8 @@ function swallowClick() {
     window.removeEventListener("pointerdown", stop, true);
   };
   const onClick = (e: globalThis.MouseEvent) => {
+    // detail 为 0 是键盘或读屏触发的，不是这次按压补发的
+    if (e.detail === 0) return;
     e.preventDefault();
     e.stopPropagation();
     stop();
@@ -31,7 +33,9 @@ export function usePress(onOutput: (output: PressOutput) => void) {
   const handler = useRef(onOutput);
   handler.current = onOutput;
   const stop = useRef<(() => void) | null>(null);
-  useEffect(() => () => stop.current?.(), []);
+  const abort = useRef<(() => void) | null>(null);
+  // 按着的时候被卸载，按系统打断处理，不能让录音一直开着
+  useEffect(() => () => abort.current?.(), []);
 
   return {
     onPointerDown(e: PointerEvent) {
@@ -51,11 +55,14 @@ export function usePress(onOutput: (output: PressOutput) => void) {
       const onMove = (p: globalThis.PointerEvent) => feed(point("move", p));
       const onUp = (p: globalThis.PointerEvent) => {
         if (p.pointerId === id) swallowClick();
+        // 快速滑动时最后一次移动可能只体现在松手的坐标里
+        feed(point("move", p));
         feed({ type: "up", pointer_id: p.pointerId });
       };
       const onCancel = (p: globalThis.PointerEvent) =>
         feed({ type: "cancel", pointer_id: p.pointerId });
       const onBlur = () => feed({ type: "cancel", pointer_id: id });
+      abort.current = onBlur;
 
       feed(point("down", e));
       const timer = setTimeout(() => feed({ type: "elapsed" }), HOLD_MS);
@@ -70,6 +77,7 @@ export function usePress(onOutput: (output: PressOutput) => void) {
         window.removeEventListener("pointercancel", onCancel);
         window.removeEventListener("blur", onBlur);
         stop.current = null;
+        abort.current = null;
       };
     },
     onMouseDown: (e: MouseEvent) => e.preventDefault(),

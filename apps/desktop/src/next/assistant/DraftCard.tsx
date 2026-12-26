@@ -14,6 +14,8 @@ import type { DraftState } from "./state";
 interface DraftCardProps {
   state: DraftState;
   now: Date;
+  /** 已写入的结果还能不能撤销 */
+  undoable?: boolean;
   onToggle(item_id: string): void;
   onRevise(): void;
   onConfirm(): void;
@@ -133,7 +135,7 @@ function SummaryCard({
   );
 }
 
-export function DraftCard({ state, now, onToggle, onRevise, onConfirm, onUndo }: DraftCardProps) {
+export function DraftCard({ state, now, undoable = true, onToggle, onRevise, onConfirm, onUndo }: DraftCardProps) {
   const { draft, phase, failed } = state;
   const committing = phase === "committing";
   const committed = phase === "committed" || phase === "undoing";
@@ -160,7 +162,7 @@ export function DraftCard({ state, now, onToggle, onRevise, onConfirm, onUndo }:
         icon="check"
         title={committedTitle(selected)}
         subtitle={failed ? "没撤销成功，再试一次" : selected.map((item) => item.title).join(" · ")}
-        action="撤销"
+        action={undoable ? "撤销" : undefined}
         disabled={phase === "undoing"}
         onClick={onUndo}
       />

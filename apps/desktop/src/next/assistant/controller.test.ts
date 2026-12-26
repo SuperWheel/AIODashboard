@@ -98,6 +98,24 @@ describe("对话", () => {
     expect(t.client.confirm).not.toHaveBeenCalled();
   });
 
+  it("点建议不会清掉没发出的文字", () => {
+    const t = setup();
+    t.c.setComposer("写了一半");
+    t.c.suggest("建一个日程");
+    expect(t.c.getState().composer).toBe("写了一半");
+  });
+
+  it("先到草稿后被打断，草稿留着", async () => {
+    const t = setup();
+    t.c.suggest("整理");
+    await t.tick();
+    t.replies[0].push({ type: "draft", draft: DRAFT });
+    await t.tick();
+    t.c.suggest("再改");
+    await t.tick();
+    expect(t.requests[1].revises).toMatchObject({ draft_id: "d1" });
+  });
+
   it("空白内容不发送", () => {
     const t = setup();
     t.c.setComposer("  ");
@@ -177,7 +195,7 @@ describe("确认卡片", () => {
     const t = await withDraft();
     t.c.toggleItem(t.id, "a");
     t.c.revise();
-    expect(t.c.getState().focus).toBe(1);
+    expect(t.c.getState().focus).toBe(true);
     t.c.suggest("体检改到周六");
     await t.tick();
     expect(t.requests[1].session_id).toBe("s1");
@@ -191,19 +209,54 @@ describe("确认卡片", () => {
     expect(drafts).toEqual(["d2"]);
   });
 
-  it("后面已经有新草稿时，撤销旧的不会再多出一张等确认的卡片", async () => {
+  it("后面又梳理过新结果时，旧的不能再单独撤销", async () => {
     const t = await withDraft();
     await t.c.confirm(t.id);
     t.c.suggest("体检改到周六");
     await t.tick();
+    await t.c.undo(t.id);
+    expect(t.c.getState().notice).toBe("等这次整理完再撤销");
     t.replies[1].push({ type: "draft", draft: { ...DRAFT, draft_id: "d2" } });
     t.replies[1].end();
     await t.tick();
     await t.c.undo(t.id);
-    const phases = t.c
-      .getState()
-      .messages.flatMap((m) => (m.role === "assistant" && m.draft ? [m.draft.phase] : []));
-    expect(phases).toEqual(["pending"]);
+    expect(t.client.undo).not.toHaveBeenCalled();
+  });
+
+  it("等确认时去别的页面，卡片还在", async () => {
+    const t = await withDraft();
+    t.c.suggest("打开统计页");
+    await t.tick();
+    t.replies[1].push({ type: "draft", draft: { draft_id: "n", kind: "navigate", page: "stats" } });
+    t.replies[1].end();
+    await t.tick();
+    const drafts = t.c.getState().messages.flatMap((m) => (m.role === "assistant" && m.draft ? [m.draft.draft.draft_id] : []));
+    expect(drafts).toEqual(["d1", "n"]);
+  });
+
+  it("写入途中又发消息：等写入落定再发，不带已经写入的草稿", async () => {
+    const t = await withDraft();
+    let finish!: () => void;
+    vi.mocked(t.client.confirm).mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ commit_id: "c1", message: "加好了。" })))
+    );
+    const confirming = t.c.confirm(t.id);
+    t.c.suggest("再加一条");
+    await t.tick();
+    expect(t.requests).toHaveLength(1);
+    finish();
+    await confirming;
+    await t.tick();
+    expect(t.requests[1].revises).toBeNull();
+  });
+
+  it("外壳刷新出错不影响写入结果，不会让人再点一次", async () => {
+    const t = await withDraft();
+    t.onDataChanged.mockImplementationOnce(() => {
+      throw new Error("shell");
+    });
+    await expect(t.c.confirm(t.id)).rejects.toThrow("shell");
+    expect(t.lastReply().draft).toMatchObject({ phase: "committed" });
   });
 
   it("跳转也要点了才走，走之后收起", async () => {
@@ -259,7 +312,7 @@ describe("语音", () => {
     t.c.dragVoice(60, -90);
     t.c.releaseVoice();
     await t.tick();
-    expect(t.c.getState()).toMatchObject({ voice: null, composer: "把体检改到周六", focus: 1 });
+    expect(t.c.getState()).toMatchObject({ voice: null, composer: "把体检改到周六", focus: true });
     expect(t.requests).toHaveLength(1);
   });
 
@@ -285,6 +338,51 @@ describe("语音", () => {
     await t.tick();
     expect(t.c.getState()).toMatchObject({ voice: null, notice: "没有麦克风权限，先打字吧" });
     expect(t.requests).toHaveLength(1);
+  });
+
+  it("听写时看不见的卡片不能被确认或改动", async () => {
+    const t = await withDraft();
+    t.c.startVoice("composer");
+    t.c.toggleItem(t.id, "a");
+    await t.c.confirm(t.id);
+    expect(t.client.confirm).not.toHaveBeenCalled();
+    expect(t.lastReply().draft).toMatchObject({ phase: "pending", excluded: [] });
+  });
+
+  it("识别器在 start 里同步报错也能退出", () => {
+    const t = setup();
+    t.speech.start.mockImplementationOnce((h) => {
+      h.onError(new SpeechError("unavailable"));
+      return t.session;
+    });
+    t.c.startVoice("orb");
+    expect(t.c.getState()).toMatchObject({ voice: null, notice: "现在用不了语音，先打字吧" });
+    t.c.startVoice("composer");
+    expect(t.c.getState().voice).not.toBeNull();
+  });
+
+  it("上一次录音迟到的结果不会混进下一次，即使识别器复用同一个对象", async () => {
+    const t = await withDraft();
+    let finish!: (text: string) => void;
+    t.session.stop.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    t.c.startVoice("composer");
+    t.c.releaseVoice();
+    t.c.close();
+    t.c.startVoice("composer");
+    finish("第一次的话");
+    await t.tick();
+    expect(t.requests).toHaveLength(1);
+    expect(t.c.getState().voice).not.toBeNull();
+  });
+
+  it("录音后新开会话，录到的话不会发过去", async () => {
+    const t = await withDraft();
+    t.c.startVoice("composer");
+    t.c.releaseVoice();
+    t.c.newSession();
+    await t.tick();
+    expect(t.requests).toHaveLength(1);
+    expect(t.c.getState().messages).toEqual([]);
   });
 
   it("等最终文字时关掉，迟到的结果不再发送", async () => {
@@ -341,5 +439,66 @@ describe("会话与返回", () => {
     slow();
     await first;
     expect(t.c.getState().session_id).toBe("new");
+  });
+
+  it("会话还没读完就回去聊了，读完也不会把人拽走", async () => {
+    for (const leave of ["back", "close", "send"] as const) {
+      const t = await withDraft();
+      await t.c.toggleHistory();
+      let finish!: () => void;
+      vi.mocked(t.client.loadSession).mockImplementationOnce(
+        (session_id) => new Promise((resolve) => (finish = () => resolve({ session_id, messages: [] })))
+      );
+      const picking = t.c.pickSession("slow");
+      await t.tick();
+      if (leave === "send") t.c.suggest("继续");
+      else t.c[leave]();
+      finish();
+      await picking;
+      expect(t.c.getState().session_id).toBe("s1");
+    }
+  });
+
+  it("切走再回来，去掉的条目还是去掉的", async () => {
+    const t = await withDraft();
+    t.c.toggleItem(t.id, "b");
+    await t.c.pickSession("other");
+    vi.mocked(t.client.loadSession).mockResolvedValueOnce({
+      session_id: "s1",
+      messages: [{ message_id: "1", role: "assistant", text: "好", draft: DRAFT }],
+    });
+    await t.c.pickSession("s1");
+    await t.c.confirm(t.lastReply().id);
+    expect(t.client.confirm).toHaveBeenCalledWith(DRAFT, ["a"]);
+  });
+
+  it("写入途中切会话，等写入落定才去读", async () => {
+    const t = await withDraft();
+    let finish!: () => void;
+    vi.mocked(t.client.confirm).mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ commit_id: "c1", message: "加好了。" })))
+    );
+    const confirming = t.c.confirm(t.id);
+    const picking = t.c.pickSession("other");
+    await t.tick();
+    expect(t.client.loadSession).not.toHaveBeenCalled();
+    finish();
+    await Promise.all([confirming, picking]);
+    expect(t.c.getState().session_id).toBe("other");
+  });
+
+  it("先后读两次列表，以后一次为准", async () => {
+    const t = setup();
+    let finish!: () => void;
+    const session = (session_id: string) => ({ session_id, title: "", updated_at: "", tags: [] });
+    vi.mocked(t.client.listSessions)
+      .mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve([session("旧")]))))
+      .mockResolvedValueOnce([session("新")]);
+    const first = t.c.toggleHistory();
+    await t.c.toggleHistory();
+    await t.c.toggleHistory();
+    finish();
+    await first;
+    expect(t.c.getState().sessions?.[0].session_id).toBe("新");
   });
 });

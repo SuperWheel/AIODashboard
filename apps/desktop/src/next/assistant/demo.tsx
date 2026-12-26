@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import "../../styles.css";
 import { Assistant } from "./Assistant";
@@ -28,24 +28,28 @@ function Phone({ controller, now, onAdd }: { controller: AssistantController; no
 
 function Live({ framed }: { framed: boolean }) {
   const [run, setRun] = useState(0);
+  const latestRun = useRef(run);
+  latestRun.current = run;
   const [failure, setFailure] = useState<SpeechErrorCode | null>(null);
   const [log, setLog] = useState<string[]>([]);
   const [written, setWritten] = useState<DraftItem[]>([]);
   const { controller } = useMemo(() => {
     const client = createFakeClient();
     const speech = createFakeSpeech({ fail: () => failureRef.current });
-    const note = (line: string) => setLog((lines) => [line, ...lines].slice(0, 6));
+    // 点过「从头再来」之后，上一轮迟到的结果不再显示
+    const current = () => latestRun.current === run;
+    const note = (line: string) => current() && setLog((lines) => [line, ...lines].slice(0, 6));
     const controller = createAssistantController({
       client: {
         ...client,
         async confirm(draft, ids) {
           const result = await client.confirm(draft, ids);
-          setWritten(client.written());
+          if (current()) setWritten(client.written());
           return result;
         },
         async undo(id) {
           await client.undo(id);
-          setWritten(client.written());
+          if (current()) setWritten(client.written());
         },
       },
       speech,

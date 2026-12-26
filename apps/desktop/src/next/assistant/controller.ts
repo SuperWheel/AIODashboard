@@ -47,7 +47,14 @@ export function createAssistantController({
   /** 正在进行的回复 */
   let reply: AbortController | null = null;
   let recording: SpeechSession | null = null;
+  /** 第几次录音、第几次打开会话、第几次读列表。对不上号的异步结果都是迟到的 */
+  let take = 0;
   let loading = 0;
+  let listing = 0;
+  /** 正在进行的确认与撤销。发新消息、读会话都要等它落定，否则会拿到写了一半的状态 */
+  let writing: Promise<unknown> = Promise.resolve();
+  /** 按草稿记住去掉了哪些条目，切走再回来不会又被勾上 */
+  const excluded_by = new Map<string, string[]>();
   let next_id = 0;
 
   const uid = () => `m${++next_id}`;
@@ -76,9 +83,11 @@ export function createAssistantController({
       const m = state.messages[i];
       if (m.role !== "assistant" || m.draft?.phase !== "pending") continue;
       const { draft, excluded } = m.draft;
-      return draft.kind === "items"
-        ? { ...draft, items: draft.items.filter((item) => !excluded.includes(item.item_id)) }
-        : null;
+      if (draft.kind !== "items") continue;
+      return {
+        ...draft,
+        items: draft.items.filter((item) => !excluded.includes(item.item_id)),
+      };
     }
     return null;
   }
@@ -89,9 +98,9 @@ export function createAssistantController({
     reply = null;
     set({
       messages: state.messages
-        .filter((m) => !(m.role === "assistant" && m.status === "thinking"))
+        .filter((m) => !(m.role === "assistant" && m.status === "thinking" && !m.draft))
         .map((m) =>
-          m.role === "assistant" && m.status === "streaming" ? { ...m, status: "done" } : m
+          m.role === "assistant" && m.status !== "error" ? { ...m, status: "done" } : m
         ),
     });
   }
@@ -99,6 +108,10 @@ export function createAssistantController({
   async function run(text: string, source: "typed" | "voice", history: Message[]) {
     const id = uid();
     const abort = new AbortController();
+    reply = abort;
+    set({ messages: [...state.messages, { id, role: "assistant", text: "", status: "thinking" }] });
+    await writing;
+    if (abort.signal.aborted) return;
     const request = {
       session_id: state.session_id,
       text,
@@ -108,8 +121,6 @@ export function createAssistantController({
         .map((m) => ({ role: m.role, text: m.text })),
       revises: pendingDraft(),
     };
-    reply = abort;
-    set({ messages: [...state.messages, { id, role: "assistant", text: "", status: "thinking" }] });
     try {
       for await (const event of client.send(request, abort.signal)) {
         if (abort.signal.aborted) return;
@@ -118,14 +129,16 @@ export function createAssistantController({
         } else if (event.type === "text") {
           patchMessage(id, (m) => ({ ...m, text: m.text + event.delta, status: "streaming" }));
         } else {
-          // 同一时间只留一张等确认的卡片，新草稿替换旧草稿
+          // 同一时间只留一张等确认的结果，新的替换旧的；中途去别的页面不影响它
           set({
             messages: state.messages.map((m) => {
               if (m.role !== "assistant") return m;
               if (m.id === id) {
                 return { ...m, draft: { draft: event.draft, excluded: [], phase: "pending" } };
               }
-              return m.draft?.phase === "pending" ? { ...m, draft: undefined } : m;
+              return m.draft?.phase === "pending" && m.draft.draft.kind === event.draft.kind
+                ? { ...m, draft: undefined }
+                : m;
             }),
           });
         }
@@ -139,21 +152,23 @@ export function createAssistantController({
     reply = null;
   }
 
-  function send(text: string, source: "typed" | "voice") {
+  function send(text: string, source: "typed" | "voice", composer = state.composer) {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed || state.voice) return;
+    loading++;
     stopReply();
     const history = state.messages;
     set({
       surface: "chat",
       notice: null,
-      composer: source === "typed" ? "" : state.composer,
+      composer,
       messages: [...history, { id: uid(), role: "user", text: trimmed }],
     });
     void run(trimmed, source, history);
   }
 
   function dropVoice() {
+    take++;
     recording?.cancel();
     recording = null;
     if (state.voice) set({ voice: null });
@@ -164,13 +179,14 @@ export function createAssistantController({
       voice: null,
       surface: "chat",
       composer: state.composer + text,
-      focus: state.focus + 1,
+      focus: true,
     });
   }
 
   async function finishVoice(then: "send" | "edit") {
     const voice = state.voice;
     const session = recording;
+    const mine = take;
     if (!voice || !session || voice.finishing) return;
     set({ voice: { ...voice, finishing: true } });
     let text = "";
@@ -181,7 +197,7 @@ export function createAssistantController({
       failed = true;
     }
     // 等待期间用户可能已经关掉，或又开始了新的一次
-    if (recording !== session) return;
+    if (mine !== take) return;
     recording = null;
     if (!text) {
       // 从小球开始又没说话，当作没发生；在对话里给一句提示
@@ -200,6 +216,7 @@ export function createAssistantController({
     const heard = state.voice
       ? state.voice.transcript.stable + state.voice.transcript.partial
       : "";
+    take++;
     recording = null;
     if (error.code === "interrupted") {
       if (heard) toComposer(heard);
@@ -207,6 +224,23 @@ export function createAssistantController({
       return;
     }
     set({ voice: null, surface: "chat", notice: SPEECH_NOTICE[error.code] });
+  }
+
+  /** 后面又梳理过新结果时，旧的那次不能再单独撤销：新结果可能就是在改它 */
+  function hasNewerItems(id: string): boolean {
+    return state.messages
+      .slice(state.messages.findIndex((m) => m.id === id) + 1)
+      .some((m) => m.role === "assistant" && m.draft?.draft.kind === "items");
+  }
+
+  /** 返回是否成功。只有后端自己的失败才算失败，外壳回调出错不能让已写入的看起来没写入 */
+  async function write(operation: Promise<void>): Promise<boolean> {
+    const settled = operation.then(
+      () => true,
+      () => false
+    );
+    writing = Promise.all([writing, settled]);
+    return settled;
   }
 
   return {
@@ -219,11 +253,13 @@ export function createAssistantController({
     open: () => set({ surface: "chat" }),
     /** 收起。对话和正在进行的回复都保留 */
     close() {
+      loading++;
       dropVoice();
-      set({ surface: "closed", notice: null });
+      set({ surface: "closed", notice: null, focus: false });
     },
     /** 返回上一层；已经收起时返回 false，外壳可以接着处理系统返回键 */
     back(): boolean {
+      loading++;
       if (state.voice) dropVoice();
       else if (state.surface === "history") set({ surface: "chat" });
       else if (state.surface === "chat") set({ surface: "closed", notice: null });
@@ -232,12 +268,14 @@ export function createAssistantController({
     },
 
     setComposer: (composer: string) => set({ composer, notice: null }),
-    submit: () => send(state.composer, "typed"),
+    submit: () => send(state.composer, "typed", ""),
+    focused: () => set({ focus: false }),
     suggest: (text: string) => send(text, "typed"),
     dismissNotice: () => set({ notice: null }),
-    /** 重发失败的那条，不重复显示用户的消息 */
+    /** 重发失败的那条，不重复显示用户的消息。只有最后一条可以重试，否则回复会接错位置 */
     retry(id: string) {
-      const index = state.messages.findIndex((m) => m.id === id);
+      const index = state.messages.length - 1;
+      if (state.messages[index]?.id !== id || state.voice) return;
       const asked = state.messages[index - 1];
       if (asked?.role !== "user") return;
       stopReply();
@@ -248,19 +286,19 @@ export function createAssistantController({
 
     toggleItem(id: string, item_id: string) {
       const found = findDraft(id);
-      if (found?.draft.phase !== "pending") return;
-      const { excluded } = found.draft;
-      patchDraft(id, {
-        excluded: excluded.includes(item_id)
-          ? excluded.filter((other) => other !== item_id)
-          : [...excluded, item_id],
-      });
+      if (found?.draft.phase !== "pending" || state.voice) return;
+      const { draft, excluded } = found.draft;
+      const next = excluded.includes(item_id)
+        ? excluded.filter((other) => other !== item_id)
+        : [...excluded, item_id];
+      excluded_by.set(draft.draft_id, next);
+      patchDraft(id, { excluded: next });
     },
-    revise: () => set({ focus: state.focus + 1 }),
+    revise: () => set({ focus: true }),
     async confirm(id: string) {
       const found = findDraft(id);
       // 回复进行中卡片可能正要被替换，这时不接受确认
-      if (found?.draft.phase !== "pending" || reply) return;
+      if (found?.draft.phase !== "pending" || reply || state.voice) return;
       const { draft, excluded } = found.draft;
       const picked =
         draft.kind === "items"
@@ -268,66 +306,70 @@ export function createAssistantController({
           : [];
       if (draft.kind === "items" && picked.length === 0) return;
       patchDraft(id, { phase: "committing", failed: false });
-      try {
-        const commit = await client.confirm(draft, picked);
-        patchDraft(id, { phase: "committed", commit, proposal_text: found.message.text });
-        patchMessage(id, (m) => ({ ...m, text: commit.message }));
-        if (draft.kind === "navigate") {
-          set({ surface: "closed" });
-          onNavigate(draft.page);
-        } else {
-          onDataChanged?.();
-        }
-      } catch {
+      const written = await write(
+        client.confirm(draft, picked).then((commit) => {
+          patchDraft(id, { phase: "committed", commit, proposal_text: found.message.text });
+          patchMessage(id, (m) => ({ ...m, text: commit.message }));
+        })
+      );
+      if (!written) {
         patchDraft(id, { phase: "pending", failed: true });
+      } else if (draft.kind === "navigate") {
+        set({ surface: "closed" });
+        onNavigate(draft.page);
+      } else {
+        onDataChanged?.();
       }
     },
     async undo(id: string) {
       const found = findDraft(id);
       if (found?.draft.phase !== "committed" || !found.draft.commit) return;
-      patchDraft(id, { phase: "undoing", failed: false });
-      try {
-        await client.undo(found.draft.commit.commit_id);
-        onDataChanged?.();
-        const index = state.messages.findIndex((m) => m.id === id);
-        const newer = state.messages
-          .slice(index + 1)
-          .some((m) => m.role === "assistant" && m.draft?.phase === "pending");
-        if (newer) {
-          patchMessage(id, (m) => ({ ...m, text: "撤销了。", draft: undefined }));
-          return;
-        }
-        patchDraft(id, { phase: "pending", commit: undefined });
-        patchMessage(id, (m) => ({ ...m, text: found.draft.proposal_text ?? UNDONE }));
-      } catch {
-        patchDraft(id, { phase: "committed", failed: true });
+      if (state.voice || hasNewerItems(id)) return;
+      if (reply) {
+        set({ notice: "等这次整理完再撤销" });
+        return;
       }
+      patchDraft(id, { phase: "undoing", failed: false });
+      const undone = await write(client.undo(found.draft.commit.commit_id));
+      if (!undone) {
+        patchDraft(id, { phase: "committed", failed: true });
+        return;
+      }
+      patchDraft(id, { phase: "pending", commit: undefined });
+      patchMessage(id, (m) => ({ ...m, text: found.draft.proposal_text ?? UNDONE }));
+      onDataChanged?.();
     },
 
     async toggleHistory() {
+      loading++;
+      const ticket = ++listing;
       if (state.surface === "history") {
         set({ surface: "chat" });
         return;
       }
       set({ surface: "history", notice: null });
       try {
-        set({ sessions: await client.listSessions() });
+        const sessions = await client.listSessions();
+        if (ticket === listing) set({ sessions });
       } catch {
+        if (ticket !== listing) return;
         set({ sessions: state.sessions ?? [], notice: "没读到以前的会话" });
       }
     },
     newSession() {
       loading++;
+      dropVoice();
       stopReply();
       set({ surface: "chat", session_id: null, messages: [], notice: null });
     },
     async pickSession(session_id: string) {
+      const ticket = ++loading;
       if (session_id === state.session_id) {
         set({ surface: "chat" });
         return;
       }
-      const ticket = ++loading;
       try {
+        await writing;
         const stored = await client.loadSession(session_id);
         if (ticket !== loading) return;
         stopReply();
@@ -349,7 +391,7 @@ export function createAssistantController({
                     ? draft.items
                         .map((item) => item.item_id)
                         .filter((item) => !commit.item_ids.includes(item))
-                    : [],
+                    : (excluded_by.get(draft.draft_id) ?? []),
                 phase: commit ? "committed" : "pending",
                 commit,
               },
@@ -363,6 +405,8 @@ export function createAssistantController({
 
     startVoice(from: VoiceOrigin) {
       if (state.voice) return;
+      loading++;
+      const mine = ++take;
       // 已经有对话时，长按小球也走对话里的听写，整屏的小球语音只出现在第一次
       const origin = from === "orb" && state.messages.length === 0 ? "orb" : "composer";
       set({
@@ -379,13 +423,15 @@ export function createAssistantController({
       });
       const session: SpeechSession = speech.start({
         onTranscript(transcript) {
-          if (recording === session && state.voice) set({ voice: { ...state.voice, transcript } });
+          if (mine === take && state.voice) set({ voice: { ...state.voice, transcript } });
         },
         onError(error) {
-          if (recording === session) onSpeechError(error);
+          if (mine === take) onSpeechError(error);
         },
       });
-      recording = session;
+      // start 里可能已经同步报错
+      if (mine === take) recording = session;
+      else session.cancel();
     },
     dragVoice(dx: number, dy: number) {
       const voice = state.voice;

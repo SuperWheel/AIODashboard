@@ -7,6 +7,8 @@ interface HistoryProps {
   sessions: SessionSummary[] | null;
   current: string | null;
   now: Date;
+  /** 输入框比一行高出多少，底部让出这么多 */
+  grow?: number;
   onPick(session_id: string): void;
   onNew(): void;
 }
@@ -67,10 +69,10 @@ function SessionRow({
   );
 }
 
-export function History({ sessions, current, now, onPick, onNew }: HistoryProps) {
+export function History({ sessions, current, now, grow = 0, onPick, onNew }: HistoryProps) {
   let order = (sessions?.length ?? 0) - 1;
   return (
-    <div className="absolute inset-x-[16px] top-[120px] bottom-[100px] flex flex-col gap-[8px]">
+    <div className="absolute inset-x-[16px] top-[120px] flex flex-col gap-[8px]" style={{ bottom: 100 + grow }}>
       {sessions && sessions.length > 0 && (
         <div
           ref={scrollToLatest}
