@@ -51,7 +51,8 @@ pub struct DayAgenda {
     pub planned: Vec<TodoView>,
     pub carried: Vec<TodoView>,
     pub completed_earlier: Vec<TodoView>,
-    /// 父任务还没到日子，但有子任务落在当天。不计入下面两个数量。
+    /// 父任务还没到日子，但有子任务落在当天。算当天的一件事，
+    /// 当天到期的子任务都做完即算完成。
     pub child_due: Vec<TodoView>,
     pub done_count: usize,
     pub total_count: usize,
@@ -260,11 +261,19 @@ pub(crate) fn by_day(rows: &mut [TodoView]) {
     });
 }
 
-/// 子任务有自己的日期并落在当天；今天还包括更早且未完成的。
-fn has_child_due(v: &TodoView, day: &str, today: &str) -> bool {
-    v.children.iter().any(|c| {
-        !c.todo.day_inherited && (c.todo.planned_day == day || (day == today && c.is_overdue))
-    })
+/// 父任务还没到日子时，有自己日期的子任务是否让它出现在当天：定在当天，或更早到期
+/// 而在当天补完；今天还包括更早且仍未完成的。`Some(true)` 表示这些子任务都已完成。
+fn child_due_done(v: &TodoView, day: &str, today: &str) -> Option<bool> {
+    let due: Vec<_> = v
+        .children
+        .iter()
+        .filter(|c| {
+            let planned = c.todo.planned_day.as_str();
+            let caught_up = planned < day && c.todo.completed_day.as_deref() == Some(day);
+            !c.todo.day_inherited && (planned == day || caught_up || (day == today && c.is_overdue))
+        })
+        .collect();
+    (!due.is_empty()).then(|| due.into_iter().all(is_done))
 }
 
 pub fn day_agenda(rows: &[TodoNode], day: &str, today: &str) -> CoreResult<DayAgenda> {
@@ -281,11 +290,10 @@ pub fn day_agenda(rows: &[TodoNode], day: &str, today: &str) -> CoreResult<DayAg
             v.carried_forward = day < today && v.is_overdue;
             result.planned.push(v);
         } else if planned > day {
-            if t.status == TodoStatus::Open {
-                let v = project(node, today)?;
-                if has_child_due(&v, day, today) {
-                    result.child_due.push(v);
-                }
+            let v = project(node, today)?;
+            if let Some(done) = child_due_done(&v, day, today) {
+                result.done_count += usize::from(done);
+                result.child_due.push(v);
             }
         } else if day == today && t.status == TodoStatus::Open {
             result.carried.push(project(node, today)?);
@@ -297,10 +305,12 @@ pub fn day_agenda(rows: &[TodoNode], day: &str, today: &str) -> CoreResult<DayAg
     result.completed_earlier.sort_by(order);
     by_day(&mut result.carried);
     by_day(&mut result.child_due);
-    result.done_count =
+    result.done_count +=
         result.planned.iter().filter(|v| is_done(v)).count() + result.completed_earlier.len();
-    result.total_count =
-        result.planned.len() + result.carried.len() + result.completed_earlier.len();
+    result.total_count = result.planned.len()
+        + result.carried.len()
+        + result.completed_earlier.len()
+        + result.child_due.len();
     Ok(result)
 }
 

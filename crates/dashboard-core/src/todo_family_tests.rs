@@ -422,32 +422,48 @@ fn agenda_counts_match_design_example() {
 }
 
 #[test]
-fn child_due_lists_future_parent_without_counting() {
+fn child_due_counts_parent_as_one_item() {
     let c = db();
     let p = top(&c, "p", 5, None);
     let due = child(&c, &p, "due", Some(0), None);
+    let also = child(&c, &p, "also", Some(0), None);
     let agenda = |offset| day_agenda(&c, &day(offset)).unwrap();
+    let counts = |offset| {
+        let a = agenda(offset);
+        (a.child_due.len(), a.done_count, a.total_count)
+    };
     assert_eq!(titles(&agenda(0).child_due), ["p"]);
-    assert_eq!((agenda(0).done_count, agenda(0).total_count), (0, 0));
-    assert!(agenda(1).child_due.is_empty());
+    assert_eq!(counts(0), (1, 0, 1), "两个子任务也只算一件");
+    assert_eq!(counts(1), (0, 0, 0));
+    set_done(&c, &also.id, true, CLI).unwrap();
+    assert_eq!(counts(0), (1, 0, 1));
     set_done(&c, &due.id, true, CLI).unwrap();
-    assert_eq!(titles(&agenda(0).child_due), ["p"], "当天完成后仍可见");
+    assert_eq!(counts(0), (1, 1, 1), "当天到期的都做完即算完成");
+    assert!(!done(&c, &p));
+
+    // 早就到期的：未完成时算在今天，补完后仍留在今天
     set_done(&c, &due.id, false, CLI).unwrap();
+    set_deleted(&c, &also.id, true, CLI).unwrap();
     move_todo(&c, &due.id, &day(-3), CLI).unwrap();
     let late = &agenda(0).child_due[0].children[0];
     assert!(late.is_overdue && late.overdue_days == 3);
+    assert_eq!((counts(0), counts(-3)), ((1, 0, 1), (1, 0, 1)));
     set_done(&c, &due.id, true, CLI).unwrap();
-    assert!(agenda(0).child_due.is_empty());
+    assert_eq!(counts(0), (1, 1, 1));
+
+    // 跟随父任务的、以后的子任务都不影响今天
+    child(&c, &p, "follow", None, None);
     child(&c, &p, "tomorrow", Some(1), None);
-    assert_eq!(titles(&agenda(1).child_due), ["p"]);
-    // 范围列表按父任务日期筛选，不因子任务命中
+    assert_eq!((counts(0), counts(1)), ((1, 1, 1), (1, 0, 1)));
+    // 直接勾选父任务，已经算进当天的不会消失
+    set_done(&c, &p.id, true, CLI).unwrap();
+    assert_eq!((counts(0), counts(1)), ((1, 1, 1), (1, 1, 1)));
+    set_done(&c, &p.id, false, CLI).unwrap();
+    // 范围列表按父任务日期筛选；父任务当天只算一次
     assert!(list_range(&c, Some(&day(0)), Some(&day(2)))
         .unwrap()
         .is_empty());
-    set_done(&c, &p.id, true, CLI).unwrap();
-    assert!(agenda(1).child_due.is_empty());
-    set_done(&c, &p.id, false, CLI).unwrap();
-    assert!(agenda(5).child_due.is_empty());
+    assert_eq!(counts(5), (0, 0, 1));
     assert_eq!(titles(&agenda(5).planned), ["p"]);
 }
 

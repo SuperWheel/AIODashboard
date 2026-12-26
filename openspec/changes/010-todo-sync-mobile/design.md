@@ -148,7 +148,7 @@ interface TodoView extends Todo {        // time 为生效时间
 interface DayAgenda {
   day: string;
   planned: TodoView[]; carried: TodoView[]; completed_earlier: TodoView[];  // 只含顶层
-  child_due: TodoView[];                // 新增：父任务还没到日子、但有子任务落在当天；不计入徽标
+  child_due: TodoView[];                // 新增：父任务还没到日子、但有子任务落在当天；要显示，已计入徽标
   done_count: number;                   // 新增：徽标分子
   total_count: number;                  // 新增：徽标分母
 }
@@ -183,7 +183,8 @@ interface TodoHeatmap {
 
 写操作只返回被操作的那一行（`Todo`，`time` 是它自己写的时间）；界面应在成功后重新取 `todo_day_agenda`。
 
-总览「今天」卡片的顺序：`carried`、`planned`、`completed_earlier` 依次拼接，再把已完成的稳定地移到后面。
+总览「今天」卡片的顺序：`carried`、`planned`、`child_due`、`completed_earlier` 依次拼接，再把已完成的稳定地移到后面。
+`child_due` 里的父任务可能自己没勾选、却已算完成（今天到期的子任务都做完了），卡片仍按父任务自己的状态画。
 
 ### CLI
 

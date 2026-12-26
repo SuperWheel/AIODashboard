@@ -943,7 +943,7 @@ fn todo_child_schedule_and_atomic_edit() {
     assert_eq!(rows[0]["child_total_count"], 1);
     assert_eq!(rows[0]["children"][0]["id"], cid);
     let agenda = todo_json(&env, &["list", "--day", "2099-01-01"]);
-    assert_eq!(agenda["total_count"], 0);
+    assert_eq!(agenda["total_count"], 1);
     assert_eq!(agenda["child_due"][0]["id"], id);
     for args in [
         &["todo", "list", "--day", "2099-01-01"][..],
@@ -956,7 +956,7 @@ fn todo_child_schedule_and_atomic_edit() {
             "{text}"
         );
         if args[1] == "list" {
-            assert!(text.lines().next().unwrap().contains("0/0"));
+            assert!(text.lines().next().unwrap().contains("0/1"));
             assert!(text.contains("子任务到期"));
         }
     }

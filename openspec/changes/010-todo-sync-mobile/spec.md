@@ -186,8 +186,9 @@
 ### ADDED-20：列表卡片所需的数量
 
 - **要求**：`TodoView` 增 `children`（子任务视图数组）、`child_done_count`、`child_total_count`、`link_count`、`image_count`。
-- **要求**：`DayAgenda` 增 `done_count`、`total_count`：三组条目合计，只数顶层。
-- **要求**：`DayAgenda` 增 `child_due`：父任务晚于当天且未完成，但有自己日期的子任务落在当天的（当天是今天时，还包括更早且未完成的）。按父任务列出，不计入 `done_count` 与 `total_count`。
+- **要求**：`DayAgenda` 增 `done_count`、`total_count`：三组条目与 `child_due` 合计，只数顶层。
+- **要求**：`DayAgenda` 增 `child_due`：父任务晚于当天，但有自己日期的子任务属于当天的，按父任务列出。属于当天指：定在当天；更早到期而在当天完成；当天是今天时，更早到期且未完成。
+- **要求**：`child_due` 的每个父任务计入 `total_count` 一件；其中属于当天的子任务全部完成时，计入 `done_count`。父任务自己是否完成不影响。
 - **要求**：图片附件可带可选说明文字（沿用 `title` 字段）。
 - **验收**：core 测试用设计稿的例子（1 条顺延带 4 个子任务，6 条当日计划，其中 4 条完成）得到 `4 / 7`。
 
