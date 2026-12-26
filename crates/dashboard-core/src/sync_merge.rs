@@ -4,13 +4,18 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use dashboard_domain::{
     new_id, Actor, AttachmentKind, AttachmentMeta, Hlc, SyncOp, Todo, TodoAttachment, TodoStatus,
+    TodoTime,
 };
 use dashboard_storage::{attachment_repo, settings_repo, sync_repo, todo_repo, with_tx};
 use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
-use crate::{blob_store, log_activity, snapshot, todo_view::validate_day, CoreError, CoreResult};
+use crate::{
+    blob_store, log_activity, snapshot,
+    todo_view::{validate_day, validate_time},
+    CoreError, CoreResult,
+};
 
 pub(crate) const TODO: &str = "todo";
 pub(crate) const ATTACHMENT: &str = "todo_attachment";
@@ -114,6 +119,11 @@ fn validate_meta(m: &AttachmentMeta) -> CoreResult<()> {
     Ok(())
 }
 
+/// 没有自己的日期时的占位。只取决于操作时间，不依赖回放机器的时区和到达顺序。
+fn placeholder_day(t: &Todo) -> String {
+    t.created_at.date_naive().to_string()
+}
+
 fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResult<()> {
     match key {
         "title" => {
@@ -124,10 +134,33 @@ fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResu
             t.title = title;
         }
         "notes" => t.notes = decode(v)?,
-        "planned_day" => {
-            let day: String = decode(v)?;
-            validate_day(&day)?;
-            t.planned_day = day;
+        "planned_day" => match decode::<Option<String>>(v)? {
+            Some(day) => {
+                validate_day(&day)?;
+                t.planned_day = day;
+                t.day_inherited = false;
+            }
+            None => {
+                t.day_inherited = true;
+                t.planned_day = placeholder_day(t);
+            }
+        },
+        "time" => {
+            let time: Option<TodoTime> = decode(v)?;
+            if let Some(time) = &time {
+                validate_time(time)?;
+            }
+            t.time = time;
+        }
+        "parent_id" => {
+            let parent: Option<String> = decode(v)?;
+            if parent
+                .as_ref()
+                .is_some_and(|p| !p.starts_with("tdo_") || *p == t.id)
+            {
+                return Err(invalid_field(key));
+            }
+            t.parent_id = parent;
         }
         "completion" => {
             let c: Completion = decode(v)?;
@@ -196,6 +229,9 @@ fn merge_fields(
                 title: String::new(),
                 notes: String::new(),
                 planned_day: String::new(),
+                day_inherited: false,
+                time: None,
+                parent_id: None,
                 status: TodoStatus::Open,
                 completed_at: None,
                 completed_day: None,
@@ -209,8 +245,8 @@ fn merge_fields(
             }
             t.created_at = t.created_at.min(ts);
             t.updated_at = t.updated_at.max(ts);
-            if !next.clocks.contains_key("planned_day") {
-                t.planned_day = t.created_at.date_naive().to_string();
+            if t.day_inherited || !next.clocks.contains_key("planned_day") {
+                t.planned_day = placeholder_day(t);
             }
         }
         ATTACHMENT if id.starts_with("att_") && next.todo.is_none() => {

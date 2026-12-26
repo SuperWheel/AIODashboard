@@ -64,7 +64,21 @@ pub fn with_tx<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
-const MAX_VERSION: i64 = 9;
+/// 让多条查询看到同一时刻的数据。已在事务中时直接复用。
+pub fn with_snapshot<T, E: From<rusqlite::Error>>(
+    conn: &Connection,
+    f: impl FnOnce(&Connection) -> Result<T, E>,
+) -> Result<T, E> {
+    if !conn.is_autocommit() {
+        return f(conn);
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Deferred)?;
+    let result = f(&tx)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+const MAX_VERSION: i64 = 10;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -155,8 +169,27 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             Ok(())
         })?;
     }
+    if version < 10 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 10 {
+                tx.execute_batch(SCHEMA_V10)?;
+                tx.pragma_update(None, "user_version", 10)?;
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+/// V10 只加列：待办的时间、父任务，以及「日期跟随父任务」标记。
+/// 父任务可以晚到，不设外键。
+const SCHEMA_V10: &str = r#"
+ALTER TABLE todos ADD COLUMN time_kind TEXT CHECK(time_kind IN ('at','before','period'));
+ALTER TABLE todos ADD COLUMN time_value TEXT;
+ALTER TABLE todos ADD COLUMN parent_id TEXT;
+ALTER TABLE todos ADD COLUMN day_inherited INTEGER NOT NULL DEFAULT 0 CHECK(day_inherited IN (0,1));
+CREATE INDEX idx_todos_parent ON todos(parent_id);
+"#;
 
 const SCHEMA_V9: &str = r#"
 CREATE TABLE todos (
@@ -476,7 +509,7 @@ mod tests {
         let v: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 9);
+        assert_eq!(v, 10);
         // 回填后：同档内按 created_at 递增、1024 步进、互不相同
         let mut stmt = conn
             .prepare("SELECT id, sort_order FROM tasks ORDER BY sort_order ASC")

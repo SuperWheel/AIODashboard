@@ -19,12 +19,15 @@
 //!   permission_denied 错误和默认停用安装；插件协议 v2，数据库 V8。
 //! - "7"：按日待办（变更包 010）——新增 todo、sync 命令组，context today 增加
 //!   today_todos、overdue_todo_count；已有字段不变。
+//! - "8"：待办的时间与一级子任务（变更包 010 切片 1B）——Todo 增 time、parent_id、
+//!   day_inherited，列表项增 children 与各项数量，按日视图增 child_due、done_count、
+//!   total_count，新增 todo heatmap；列表与月汇总改为只含顶层待办，数据库 V10。
 
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "7";
+pub const SCHEMA_VERSION: &str = "8";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

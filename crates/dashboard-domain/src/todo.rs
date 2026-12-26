@@ -8,12 +8,33 @@ pub enum TodoStatus {
     Done,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DayPeriod {
+    Morning,
+    Afternoon,
+    Evening,
+}
+
+/// 计划日当天的本地钟面时间，不含时区。时刻文本为 `HH:MM`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+pub enum TodoTime {
+    At(String),
+    Before(String),
+    Period(DayPeriod),
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Todo {
     pub id: String,
     pub title: String,
     pub notes: String,
     pub planned_day: String,
+    /// 没有自己的日期，跟随父任务。此时存储的 `planned_day` 只是占位。
+    pub day_inherited: bool,
+    pub time: Option<TodoTime>,
+    pub parent_id: Option<String>,
     pub status: TodoStatus,
     pub completed_at: Option<DateTime<Utc>>,
     pub completed_day: Option<String>,

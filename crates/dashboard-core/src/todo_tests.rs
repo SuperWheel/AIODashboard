@@ -52,6 +52,11 @@ fn creation_defaults_validation_and_atomic_batch() {
     );
 }
 
+/// 纯函数测试用：每条都是没有子任务的顶层待办。
+fn nodes(rows: &[Todo]) -> Vec<todo_view::TodoNode> {
+    rows.iter().cloned().map(Into::into).collect()
+}
+
 fn item(id: &str, planned: &str, done: Option<&str>, order: f64) -> Todo {
     let time = DateTime::UNIX_EPOCH;
     Todo {
@@ -59,6 +64,9 @@ fn item(id: &str, planned: &str, done: Option<&str>, order: f64) -> Todo {
         title: id.into(),
         notes: String::new(),
         planned_day: planned.into(),
+        day_inherited: false,
+        time: None,
+        parent_id: None,
         status: if done.is_some() {
             TodoStatus::Done
         } else {
@@ -93,7 +101,7 @@ fn agenda_and_overdue_use_logical_days() {
     for (t, days) in rows.iter().zip([1, 30, 0, 0, 0, 0, 0, 0]) {
         assert_eq!(todo_view::overdue_days(t, today).unwrap(), days);
     }
-    let now = todo_view::day_agenda(&rows, today, today).unwrap();
+    let now = todo_view::day_agenda(&nodes(&rows), today, today).unwrap();
     assert_eq!(
         now.planned
             .iter()
@@ -106,13 +114,13 @@ fn agenda_and_overdue_use_logical_days() {
     assert!(now.carried[1].is_overdue);
     assert_eq!(now.completed_earlier.len(), 1);
     assert_eq!(now.completed_earlier[0].todo.id, "d");
-    let past = todo_view::day_agenda(&rows, yesterday, today).unwrap();
+    let past = todo_view::day_agenda(&nodes(&rows), yesterday, today).unwrap();
     assert!(past.carried.is_empty() && past.completed_earlier.is_empty());
     assert_eq!(past.planned.len(), 2);
     assert!(past.planned[0].carried_forward);
     assert_eq!(past.planned[1].todo, now.completed_earlier[0].todo);
     assert!(!past.planned[1].carried_forward);
-    let future = todo_view::day_agenda(&rows, tomorrow, today).unwrap();
+    let future = todo_view::day_agenda(&nodes(&rows), tomorrow, today).unwrap();
     assert_eq!(future.planned.len(), 1);
     assert!(future.carried.is_empty() && future.completed_earlier.is_empty());
 }
@@ -131,17 +139,17 @@ fn month_counts_by_plan_day_and_excludes_deleted() {
         item("c", today, None, 0.),
         deleted,
     ];
-    let month = todo_view::month_summary(&rows, "2024-03", today).unwrap();
+    let month = todo_view::month_summary(&nodes(&rows), "2024-03", today).unwrap();
     let d = &month[0];
     assert_eq!(
         (d.planned_count, d.open_count, d.done_count, d.carried_count),
         (2, 1, 1, 1)
     );
     assert!(month[1..].iter().all(|d| d.carried_count == 0));
-    let feb = todo_view::month_summary(&rows, "2024-02", today).unwrap();
+    let feb = todo_view::month_summary(&nodes(&rows), "2024-02", today).unwrap();
     assert_eq!(feb[27].planned_count, 0);
     assert_eq!(feb[28].open_count, 1);
-    assert!(todo_view::month_summary(&rows, "2024-13", today).is_err());
+    assert!(todo_view::month_summary(&nodes(&rows), "2024-13", today).is_err());
 }
 
 #[test]
@@ -330,9 +338,11 @@ fn attachments_validate_deduplicate_and_replay_out_of_order() {
     assert!(blob_store::inspect(b"not an image").is_err());
     let file = dir.path().join("test.gif");
     std::fs::write(&file, gif).unwrap();
-    let first = attach_image(&c, &t.id, dir.path(), &file, Actor::Cli).unwrap();
-    let second = attach_image(&c, &t.id, dir.path(), &file, Actor::Cli).unwrap();
+    let first = attach_image(&c, &t.id, dir.path(), &file, None, Actor::Cli).unwrap();
+    let second = attach_image(&c, &t.id, dir.path(), &file, None, Actor::Cli).unwrap();
     assert_eq!(first.meta.blob_sha256, second.meta.blob_sha256);
+    let view = show(&c, &t.id).unwrap().view;
+    assert_eq!((view.link_count, view.image_count), (2, 2));
     assert_eq!(first.meta.mime.as_deref(), Some("image/gif"));
     assert_eq!((first.meta.width, first.meta.height), (Some(1), Some(1)));
     let hash = first.meta.blob_sha256.as_ref().unwrap();
