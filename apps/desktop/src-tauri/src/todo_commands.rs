@@ -4,9 +4,9 @@ use dashboard_core::{
     blob_store,
     sync_service::{self as sync, SyncConfig, SyncStatus},
     todo_service::{self as todo, CreateTodoInput, TodoDetail},
-    todo_view::{DayAgenda, DayCounts},
+    todo_view::{DayAgenda, DayCounts, TodoHeatmap},
 };
-use dashboard_domain::{Todo, TodoAttachment};
+use dashboard_domain::{Todo, TodoAttachment, TodoTime};
 use std::path::PathBuf;
 
 #[derive(serde::Deserialize)]
@@ -19,6 +19,9 @@ pub(crate) struct CreateParams {
     planned_day: Option<String>,
     #[serde(default)]
     links: Vec<String>,
+    time: Option<TodoTime>,
+    #[serde(alias = "parent_id")]
+    parent_id: Option<String>,
 }
 
 impl From<CreateParams> for CreateTodoInput {
@@ -28,6 +31,8 @@ impl From<CreateParams> for CreateTodoInput {
             notes: p.notes,
             planned_day: p.planned_day,
             links: p.links,
+            time: p.time,
+            parent_id: p.parent_id,
         }
     }
 }
@@ -40,6 +45,12 @@ pub(crate) fn todo_day_agenda(day: String) -> R<DayAgenda> {
 #[tauri::command]
 pub(crate) fn todo_month_summary(month: String) -> R<Vec<DayCounts>> {
     todo::month_summary(&conn()?, &month).map_err(|e| e.to_string())
+}
+
+/// 完成热力图，`weeks` 缺省 20。
+#[tauri::command]
+pub(crate) fn todo_heatmap(weeks: Option<u32>) -> R<TodoHeatmap> {
+    todo::heatmap(&conn()?, weeks.unwrap_or(20)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -76,14 +87,32 @@ pub(crate) fn todo_edit(
     .map_err(|e| e.to_string())
 }
 
+/// `time` 传 null 清除。
+#[tauri::command]
+pub(crate) fn todo_set_time(id: String, time: Option<TodoTime>) -> R<Todo> {
+    todo::set_time(&conn()?, &id, time, actor()).map_err(|e| e.to_string())
+}
+
+/// `parent_id` 传 null 提成顶层。
+#[tauri::command]
+pub(crate) fn todo_set_parent(id: String, parent_id: Option<String>) -> R<Todo> {
+    todo::set_parent(&conn()?, &id, parent_id.as_deref(), actor()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub(crate) fn todo_set_done(id: String, done: bool) -> R<Todo> {
     todo::set_done(&conn()?, &id, done, actor()).map_err(|e| e.to_string())
 }
 
+/// `day` 传 null 时，子任务恢复为跟随父任务的日期。
 #[tauri::command]
-pub(crate) fn todo_move(id: String, day: String) -> R<Todo> {
-    todo::move_todo(&conn()?, &id, &day, actor()).map_err(|e| e.to_string())
+pub(crate) fn todo_move(id: String, day: Option<String>) -> R<Todo> {
+    let conn = conn()?;
+    match day {
+        Some(day) => todo::move_todo(&conn, &id, &day, actor()),
+        None => todo::follow_parent_day(&conn, &id, actor()),
+    }
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -101,10 +130,21 @@ pub(crate) fn todo_attach_link(
 }
 
 #[tauri::command]
-pub(crate) async fn todo_attach_image(id: String, file: PathBuf) -> R<TodoAttachment> {
+pub(crate) async fn todo_attach_image(
+    id: String,
+    file: PathBuf,
+    title: Option<String>,
+) -> R<TodoAttachment> {
     tauri::async_runtime::spawn_blocking(move || {
-        todo::attach_image(&conn()?, &id, &storage::default_data_dir(), &file, actor())
-            .map_err(|e| e.to_string())
+        todo::attach_image(
+            &conn()?,
+            &id,
+            &storage::default_data_dir(),
+            &file,
+            title.as_deref(),
+            actor(),
+        )
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -167,6 +207,29 @@ mod tests {
         assert_eq!(input.planned_day.as_deref(), Some("2026-12-16"));
         assert!(input.notes.is_empty());
         assert_eq!(input.links.len(), 1);
+        assert!(input.time.is_none() && input.parent_id.is_none());
+    }
+
+    #[test]
+    fn nested_create_input_accepts_time_and_parent() {
+        let params: CreateParams = serde_json::from_value(serde_json::json!({
+            "title":"x","parentId":"tdo_p","time":{"kind":"period","value":"morning"}
+        }))
+        .unwrap();
+        let input: CreateTodoInput = params.into();
+        assert_eq!(input.parent_id.as_deref(), Some("tdo_p"));
+        assert_eq!(
+            input.time,
+            Some(TodoTime::Period(dashboard_domain::DayPeriod::Morning))
+        );
+        for bad in [
+            serde_json::json!({"kind":"period","value":"noon"}),
+            serde_json::json!({"kind":"range","value":"15:00"}),
+            serde_json::json!({"kind":"at"}),
+        ] {
+            let value = serde_json::json!({"title":"x","time":bad});
+            assert!(serde_json::from_value::<CreateParams>(value).is_err());
+        }
     }
 
     #[test]
