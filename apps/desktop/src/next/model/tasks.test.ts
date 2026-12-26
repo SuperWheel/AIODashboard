@@ -28,7 +28,8 @@ function view(id: string, fields: Partial<TodoView> = {}): TodoView {
 }
 
 function agenda(fields: Partial<DayAgenda>): DayAgenda {
-  return { day: today, carried: [], planned: [], completed_earlier: [], ...fields };
+  return { day: today, carried: [], planned: [], completed_earlier: [], child_due: [],
+    done_count: 0, total_count: 0, ...fields };
 }
 
 function task(fields: Partial<TaskItem> = {}): TaskItem {
@@ -146,6 +147,38 @@ describe("今日任务", () => {
     }));
     expect(ids(tasks)).toEqual(["p"]);
     expect(ids(tasks[0].children)).toEqual(["a"]);
+  });
+});
+
+describe("子任务今天到期的父任务", () => {
+  const child = (id: string, fields: Partial<TodoView> = {}) =>
+    view(id, { parent_id: "p", day_inherited: false, ...fields });
+  const parent = (children: TodoView[]) => view("p", {
+    planned_day: "2026-12-30", time: { kind: "at", value: "20:00" }, children,
+  });
+
+  it("排在今天之后、早先完成的之前，写明父任务的日期", () => {
+    const tasks = buildTodayTasks(agenda({
+      planned: [view("a")], child_due: [parent([child("c")])],
+      completed_earlier: [view("z", { status: "done" })],
+    }));
+    expect(ids(tasks)).toEqual(["a", "p", "z"]);
+    expect(subtitleParts(tasks[1])[0].text).toMatch(/30.*20:00$/);
+  });
+
+  it("只看今天到期的子任务，都做完就计入完成，勾选后立即变化", () => {
+    const tasks = buildTodayTasks(agenda({ child_due: [parent([
+      child("today"),
+      child("late", { planned_day: "2026-12-24", is_overdue: true }),
+      child("caught", { planned_day: "2026-12-24", status: "done", completed_day: today }),
+      child("future", { planned_day: "2026-12-29" }),
+      child("follows", { planned_day: "2026-12-30", day_inherited: true }),
+    ])] }));
+    expect(tasks[0].dueToday).toEqual(["today", "late", "caught"]);
+    expect(summarize(tasks)).toEqual({ total: 1, done: 0, remaining: 1 });
+    const after = applyDone(applyDone(tasks, "today", true), "late", true);
+    expect(after[0].done).toBe(false);
+    expect(summarize(after)).toEqual({ total: 1, done: 1, remaining: 0 });
   });
 });
 

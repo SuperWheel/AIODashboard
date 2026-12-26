@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TodoSource } from "../api/source";
-import type { DayAgenda, DayCounts } from "../api/types";
-import { monthsBetween } from "../model/day";
-import { buildHeatmap, heatmapRange } from "../model/heatmap";
+import type { DayAgenda, TodoHeatmap } from "../api/types";
+import { buildHeatmap, HEATMAP_WEEKS } from "../model/heatmap";
 import {
   applyDone,
   buildTodayTasks,
@@ -15,15 +14,17 @@ import { singleFlight } from "./singleFlight";
 import { usePoll } from "./usePoll";
 
 const AGENDA_POLL_MS = 4000;
-/** 热力图要读五六个月的汇总，变化又慢，不跟着日程一起轮询 */
+/** 热力图变化慢，不跟着日程一起轮询 */
 const HEAT_POLL_MS = 60_000;
 
-/** 按日视图不带附件数量，只能逐条查详情；后端给出数量后这里自动不再多查。 */
+/** 后端已带附件数量，只有缺的时候（示例数据）才逐条查详情。 */
 async function loadAttachmentCounts(
   source: TodoSource,
   agenda: DayAgenda,
 ): Promise<Map<string, AttachmentCounts>> {
-  const missing = [...agenda.carried, ...agenda.planned, ...agenda.completed_earlier].filter(
+  const missing = [
+    ...agenda.carried, ...agenda.planned, ...agenda.child_due, ...agenda.completed_earlier,
+  ].filter(
     (v) => v.link_count === undefined || v.image_count === undefined,
   );
   const entries = await Promise.all(
@@ -63,7 +64,7 @@ export function useHomeData(
   // 服务端数据和本地勾选分两层放：写入失败时撤掉勾选即可，延期天数这类信息不会丢
   const [loaded, setLoaded] = useState<{ day: string; tasks: TaskItem[] } | null>(null);
   const [pending, setPending] = useState<ReadonlyMap<string, PendingDone>>(new Map());
-  const [counts, setCounts] = useState<DayCounts[]>([]);
+  const [counts, setCounts] = useState<TodoHeatmap["days"]>([]);
   const [failed, setFailed] = useState(false);
 
   // 读取可能在换日或卸载之后才轮到，必须用当时的日期，而不是发起时的
@@ -96,13 +97,9 @@ export function useHomeData(
   const [loadHeat] = useState(() =>
     singleFlight(async () => {
       if (!alive.current) return;
-      const { source: from, today: day } = current.current;
-      const range = heatmapRange(day);
       try {
-        const months = await Promise.all(
-          monthsBetween(range.from, range.to).map((m) => from.monthSummary(m)),
-        );
-        if (alive.current) setCounts(months.flat());
+        const { days } = await current.current.source.heatmap(HEATMAP_WEEKS);
+        if (alive.current) setCounts(days);
       } catch (e) {
         console.error("[next] 读取热力图失败", e);
       }

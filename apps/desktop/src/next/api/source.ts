@@ -6,11 +6,13 @@ import type {
   Todo,
   TodoAttachment,
   TodoDetail,
+  TodoHeatmap,
 } from "./types";
 
 export interface TodoSource {
   dayAgenda(day: string): Promise<DayAgenda>;
   monthSummary(month: string): Promise<DayCounts[]>;
+  heatmap(weeks: number): Promise<TodoHeatmap>;
   show(id: string): Promise<TodoDetail>;
   create(params: CreateTodoParams): Promise<Todo>;
   createBatch(items: CreateTodoParams[]): Promise<Todo[]>;
@@ -31,6 +33,7 @@ export interface TodoSource {
 export const tauriTodoSource: TodoSource = {
   dayAgenda: (day) => invoke("todo_day_agenda", { day }),
   monthSummary: (month) => invoke("todo_month_summary", { month }),
+  heatmap: (weeks) => invoke("todo_heatmap", { weeks }),
   show: (id) => invoke("todo_show", { id }),
   create: (params) => invoke("todo_create", { params }),
   createBatch: (items) => invoke("todo_create_batch", { items }),

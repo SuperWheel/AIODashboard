@@ -32,17 +32,6 @@ export function monthOf(day: string): string {
   return day.slice(0, 7);
 }
 
-export function monthsBetween(from: string, to: string): string[] {
-  const months: string[] = [];
-  const cursor = calendarDate(`${monthOf(from)}-01`);
-  const end = calendarDate(`${monthOf(to)}-01`);
-  while (cursor <= end) {
-    months.push(monthOf(cursor.toISOString()));
-    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
-  }
-  return months;
-}
-
 export function formatDateLine(now: Date): string {
   const day = localDay(now);
   return `${formatShortDay(day)} · 星期${weekdays[weekdayIndex(day)]}`;

@@ -14,6 +14,8 @@ export interface TaskItem {
   imageCount: number;
   /** RFC3339 */
   createdAt: string;
+  /** 父任务还没到日子、因子任务今天到期才出现时给出：今天到期的子任务 */
+  dueToday?: string[];
   /** 一级子任务，未完成在前、已完成在后；没有子任务为空数组 */
   children: TaskItem[];
 }

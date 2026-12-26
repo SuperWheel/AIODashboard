@@ -158,7 +158,9 @@ export function createDemoSource(today: string): TodoSource {
 
   return {
     async dayAgenda(day) {
-      const agenda: DayAgenda = { day, planned: [], carried: [], completed_earlier: [] };
+      const agenda: DayAgenda = {
+        day, planned: [], carried: [], completed_earlier: [], child_due: [], done_count: 0, total_count: 0,
+      };
       const roots = todos.filter((item) => !item.parent_id && !item.deleted_at);
       roots.sort((a, b) =>
         Number(a.status === "done") - Number(b.status === "done") || a.sort_order - b.sort_order,
@@ -175,6 +177,9 @@ export function createDemoSource(today: string): TodoSource {
         }
       }
       agenda.carried.sort((a, b) => a.planned_day.localeCompare(b.planned_day));
+      const all = [...agenda.planned, ...agenda.carried, ...agenda.completed_earlier];
+      agenda.total_count = all.length;
+      agenda.done_count = all.filter((item) => item.status === "done").length;
       return agenda;
     },
     async monthSummary(month) {
@@ -184,6 +189,16 @@ export function createDemoSource(today: string): TodoSource {
         result.push({ day, planned_count: count, done_count: count, open_count: 0, carried_count: 0 });
       }
       return result;
+    },
+    async heatmap() {
+      const days = [...counts].map(([day, done_count]) => ({ day, done_count }));
+      return {
+        from: days[0].day,
+        to: today,
+        days,
+        total_done: days.reduce((sum, d) => sum + d.done_count, 0),
+        streak_days: 0,
+      };
     },
     async show(id) {
       return {

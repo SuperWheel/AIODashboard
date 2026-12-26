@@ -1,15 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { monthsBetween } from "./day";
 import { buildHeatmap, HEATMAP_WEEKS, heatLevel, heatmapRange } from "./heatmap";
 
 describe("完成热力图", () => {
-  it("二十周可以跨六个自然月", () => {
+  it("二十周从周一开始，到今天为止", () => {
     expect(HEATMAP_WEEKS).toBe(20);
     const range = heatmapRange("2022-06-19");
     expect(range).toEqual({ from: "2022-01-31", to: "2022-06-19" });
-    expect(monthsBetween(range.from, range.to)).toEqual([
-      "2022-01", "2022-02", "2022-03", "2022-04", "2022-05", "2022-06",
-    ]);
     const { cells } = buildHeatmap([], range.to);
     expect(cells).toHaveLength(140);
     expect(cells[0].day).toBe(range.from);

@@ -7,7 +7,6 @@ import {
   localDay,
   localTime,
   monthOf,
-  monthsBetween,
   msToNextMinute,
   weekdayIndex,
 } from "./day";
@@ -64,11 +63,7 @@ describe("逻辑日", () => {
     expect(formatShortDay("2024-02-09")).toBe("2月9日");
   });
 
-  it("月份闭区间包含跨年两端", () => {
+  it("取出所在月份", () => {
     expect(monthOf("2027-01-09")).toBe("2027-01");
-    expect(monthsBetween("2026-11-30", "2027-02-01")).toEqual([
-      "2026-11", "2026-12", "2027-01", "2027-02",
-    ]);
-    expect(monthsBetween("2024-02-01", "2024-02-29")).toEqual(["2024-02"]);
   });
 });

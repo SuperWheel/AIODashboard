@@ -26,12 +26,14 @@ export type TodoTime =
   | { kind: "period"; value: "morning" | "afternoon" | "evening" };
 
 /**
- * 后端还没有的字段，按 010 变更包「接口清单」草案写（分支 claude/todo-subtask-time-ca6b1b）。
- * 接口落地后去掉可选标记即可。
+ * 时间、子任务与附件数量，见 010 变更包「接口清单」。
+ * 后端总会给出；示例数据和测试可以只写用到的，所以保留可选。
  */
 export interface TodoPendingFields {
   time?: TodoTime | null;
   parent_id?: string | null;
+  /** true = 子任务没有自己的日期，跟随父任务 */
+  day_inherited?: boolean;
   /** 父任务的全部子任务，含以前完成的 */
   children?: TodoView[];
   link_count?: number;
@@ -49,6 +51,19 @@ export interface DayAgenda {
   planned: TodoView[];
   carried: TodoView[];
   completed_earlier: TodoView[];
+  /** 父任务还没到日子，但有子任务落在当天。算当天的一件事 */
+  child_due: TodoView[];
+  done_count: number;
+  total_count: number;
+}
+
+/** 每天完成的数量，按完成日统计，含子任务；周一起，到今天为止 */
+export interface TodoHeatmap {
+  from: string;
+  to: string;
+  days: { day: string; done_count: number }[];
+  total_done: number;
+  streak_days: number;
 }
 
 export interface DayCounts {

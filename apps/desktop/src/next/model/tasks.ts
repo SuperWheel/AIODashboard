@@ -65,12 +65,24 @@ export function toTaskItem(view: TodoView, counts?: AttachmentCounts): TaskItem 
   return mapCard(view, counts);
 }
 
+/** 今天到期的子任务，规则与 todo_view.rs 的 child_due_done 一致。 */
+function dueToday(view: TodoView, today: string): string[] {
+  return (view.children ?? [])
+    .filter((c) => !c.day_inherited
+      && (c.planned_day === today
+        || (c.planned_day < today && (c.completed_day === today || c.is_overdue))))
+    .map((c) => c.id);
+}
+
 export function buildTodayTasks(
   agenda: DayAgenda,
   counts?: ReadonlyMap<string, AttachmentCounts>,
 ): TaskItem[] {
   const byId = new Map<string, TodoView>();
-  for (const view of [...agenda.carried, ...agenda.planned, ...agenda.completed_earlier]) {
+  const due = new Set(agenda.child_due.map((view) => view.id));
+  for (const view of [
+    ...agenda.carried, ...agenda.planned, ...agenda.child_due, ...agenda.completed_earlier,
+  ]) {
     if (view.deleted_at == null && !byId.has(view.id)) byId.set(view.id, view);
   }
 
@@ -95,12 +107,20 @@ export function buildTodayTasks(
   return openFirst(cards.map((card) => {
     const children = childrenByParent.get(card.id);
     const view = children ? { ...card, children: [...children.values()] } : card;
-    return mapCard(view, counts?.get(card.id), counts);
+    const task = mapCard(view, counts?.get(card.id), counts);
+    if (due.has(card.id)) task.dueToday = dueToday(card, agenda.day);
+    return task;
   }));
 }
 
+/** 因子任务今天到期才出现的父任务：到期的子任务都做完，今天这件就算完成。 */
+function doneToday(task: TaskItem): boolean {
+  if (task.done || !task.dueToday?.length) return task.done;
+  return task.children.every((c) => c.done || !task.dueToday!.includes(c.id));
+}
+
 export function summarize(tasks: TaskItem[]): { total: number; done: number; remaining: number } {
-  const done = tasks.filter((task) => task.done).length;
+  const done = tasks.filter(doneToday).length;
   return { total: tasks.length, done, remaining: tasks.length - done };
 }
 
@@ -130,7 +150,11 @@ export function applyDone(tasks: TaskItem[], id: string, done: boolean): TaskIte
 
 export function subtitleParts(task: TaskItem): SubtitlePart[] {
   const parts: SubtitlePart[] = [];
-  if (task.time && !task.overdueDays) parts.push({ kind: "time", text: task.time });
+  if (task.time && !task.overdueDays) {
+    // 父任务不在今天，只写时刻会被看成今天
+    const text = task.dueToday ? `${formatShortDay(task.day)} ${task.time}` : task.time;
+    parts.push({ kind: "time", text });
+  }
   if (task.linkCount > 0) parts.push({ kind: "meta", text: `链接 ${task.linkCount}` });
   if (task.imageCount > 0) parts.push({ kind: "meta", text: `图片 ${task.imageCount}` });
   if (task.overdueDays > 0) parts.push({ kind: "overdue", text: `延期 ${task.overdueDays} 天` });
