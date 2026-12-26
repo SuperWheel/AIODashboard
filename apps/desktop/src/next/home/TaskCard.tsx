@@ -102,7 +102,6 @@ function TaskRow({ task, sub, stacked, onToggleDone, onOpenDetail, children }: R
         <div
           role="button"
           tabIndex={0}
-          aria-haspopup="dialog"
           className="flex min-w-0 flex-1 flex-col gap-[3px]"
           onKeyDown={(event) => {
             if (event.key === "Enter" || event.key === " ") {

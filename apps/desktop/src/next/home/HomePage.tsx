@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { TodoSource } from "../api/source";
 import { localDay } from "../model/day";
 import { summarize } from "../model/tasks";
@@ -43,6 +43,11 @@ export default function HomePage({
   // 只记 id：弹窗里勾选之后，标题旁的状态要跟着列表一起变
   const [detailId, setDetailId] = useState<string | null>(null);
   const detail = findTask(tasks, detailId);
+  // 任务被移走后要忘掉它，否则移回来时弹窗会自己再打开
+  const lost = detailId !== null && !detail;
+  useEffect(() => {
+    if (lost) setDetailId(null);
+  }, [lost]);
   const openDetail = useCallback((task: TaskItem) => setDetailId(task.id), []);
   const closeDetail = useCallback(() => setDetailId(null), []);
   const loadDetail = useCallback((id: string) => source.show(id), [source]);
