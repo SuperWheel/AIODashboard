@@ -81,31 +81,37 @@
 - **理由**：安卓没有 `HOME/Library`；这也是其他桌面平台的前置条件。
 - **后果**：macOS 上的缺省路径不变，现有数据无需迁移。
 
-### 决策 13：时间是一个带类型的可选值（待确认）
+### 决策 13：时间是一个带类型的可选值
 
 - **选择**：`time = {kind: at | before | period, value}`，存两列 `time_kind`、`time_value`，同步时作为一个字段。
-- **理由**：设计里三种写法都有。时间与日期分开存，改期不用动时间，也不涉及时区。
+- **理由**：设计里三种写法都有。时间与日期分开存，改期不用动时间，也不涉及时区。子任务与父任务比较先后时，先比日期，再比钟点；时段按结束时刻（12:00、18:00、24:00）比较。
 - **否决**：存 UTC 时间点——「上午」无法表达，换时区后会跑到别的日期。
 - **否决**：自由文本——无法排序，也无法校验 AI 的输出。
 
-### 决策 14：子任务复用 Todo，父子约束在读取时判定（待确认）
+### 决策 14：子任务复用 Todo，父子约束在读取时判定
 
 - **选择**：`todos` 加 `parent_id`。本地写入时严格校验；合并时不校验，读取时用一条规则判定是否生效。
 - **理由**：字段级后写生效无法保证跨行约束。甲把 X 放到 Y 下，乙同时把 Y 放到 Z 下，两边各自合法，合并后就是两级。只查一层的判定规则对任何到达顺序给出同样的结果，也不需要回写修复。
 - **否决**：单独的子任务实体——备注、附件、完成、同步都要再写一遍。
 - **否决**：合并时自动修正 `parent_id`——两台设备会各写一次修正，产生新的冲突。
 
-### 决策 15：删除派生、完成写入（待确认）
+### 决策 14b：子任务的日期可以为空，表示跟随
+
+- **选择**：`todos` 加 `day_inherited` 标记；同步时 `planned_day = null` 表示跟随父任务。
+- **理由**：跟随要在读取时推出，否则父任务改期要给每个子任务写一条变更，两台设备并发时会错位。V9 的 `planned_day` 列不可为空，重建表的风险大于加一个标记列。
+- **后果**：父任务改期仍要给「有自己日期」的子任务各写一条，用户要求它们一起移动。
+
+### 决策 15：删除派生、完成写入
 
 - **选择**：删父任务只写一条变更，子任务的可见性由父任务推出。完成父任务则给每个未完成的子任务各写一条变更。
 - **理由**：删除要能整组还原，派生最简单，别的设备同时加的子任务也不会漏在外面。完成要保留每条子任务自己的完成时间，所以落到各行；用相同的 `completed_at` 认出一起完成的那些，不加新字段。
 
-### 决策 16：热力图按完成日实时统计（待确认）
+### 决策 16：热力图按完成日实时统计
 
 - **选择**：读取时按 `completed_day` 统计，不建汇总表。
 - **理由**：个人规模下数据量小；汇总表要处理同步乱序、取消完成与删除，出错面更大。
 
-## 接口清单（供前端接线，待确认）
+## 接口清单（供前端接线）
 
 约定：命令参数用 camelCase，返回字段用 snake_case；出错时 reject 一个中文字符串。日期为本地 `YYYY-MM-DD`，时间戳为 UTC RFC3339。
 
@@ -119,7 +125,8 @@ type TodoTime =
 
 interface Todo {
   id: string; title: string; notes: string;
-  planned_day: string;                  // 子任务返回父任务的日期（写操作的返回值除外，见下）
+  planned_day: string;                  // 生效日期；跟随父任务的子任务返回父任务的日期
+  day_inherited: boolean;               // 新增；true = 子任务没有自己的日期
   time: TodoTime | null;                // 新增
   parent_id: string | null;             // 新增
   status: "open" | "done";
@@ -128,7 +135,8 @@ interface Todo {
   created_at: string; updated_at: string; deleted_at: string | null;
 }
 
-interface TodoView extends Todo {
+interface TodoView extends Todo {        // time 为生效时间
+  time_inherited: boolean;              // 新增；true = 时间来自父任务，或（父任务自己没写时）来自最晚的子任务
   is_overdue: boolean; overdue_days: number; carried_forward: boolean;
   children: TodoView[];                 // 新增；已排好序；子任务自己的 children 恒为 []
   child_done_count: number;             // 新增
@@ -140,6 +148,7 @@ interface TodoView extends Todo {
 interface DayAgenda {
   day: string;
   planned: TodoView[]; carried: TodoView[]; completed_earlier: TodoView[];  // 只含顶层
+  child_due: TodoView[];                // 新增：父任务还没到日子、但有子任务落在当天；不计入徽标
   done_count: number;                   // 新增：徽标分子
   total_count: number;                  // 新增：徽标分母
 }
@@ -162,17 +171,17 @@ interface TodoHeatmap {
 | `todo_heatmap` | `{ weeks?: number }` | `TodoHeatmap` | **新增**，缺省 20 |
 | `todo_month_summary` | `{ month }` | `DayCounts[]` | 只数顶层 |
 | `todo_show` | `{ id }` | `TodoDetail` | 返回增加字段 |
-| `todo_create` | `{ params: { title, notes?, plannedDay?, links?, time?, parentId? } }` | `Todo` | 增 `time`、`parentId`；`parentId` 与 `plannedDay` 互斥 |
+| `todo_create` | `{ params: { title, notes?, plannedDay?, links?, time?, parentId? } }` | `Todo` | 增 `time`、`parentId`；子任务不给 `plannedDay` 即跟随父任务 |
 | `todo_create_batch` | `{ items: 同上[] }` | `Todo[]` | 同上 |
 | `todo_set_time` | `{ id, time: TodoTime \| null }` | `Todo` | **新增**，`null` 清除 |
 | `todo_set_parent` | `{ id, parentId: string \| null }` | `Todo` | **新增**，`null` 提成顶层 |
 | `todo_set_done` | `{ id, done }` | `Todo` | 会连带改子任务或父任务，之后请重新取当日视图 |
-| `todo_move` | `{ id, day }` | `Todo` | 子任务报错 |
+| `todo_move` | `{ id, day: string \| null }` | `Todo` | 父任务改期会连带子任务；`null` 只对子任务有效，表示恢复跟随；子任务晚于父任务时报错 |
 | `todo_set_deleted` | `{ id, deleted }` | `Todo` | 父任务已删除时恢复子任务报错 |
 | `todo_attach_image` | `{ id, file, title? }` | `TodoAttachment` | 增 `title` |
 | `todo_edit`、`todo_attach_link`、`todo_detach`、`todo_reorder_attachment`、`todo_read_image`、`sync_*` | 不变 | 不变 | — |
 
-写操作只返回被操作的那一行，不含派生字段；界面应在成功后重新取 `todo_day_agenda`。
+写操作只返回被操作的那一行（`Todo`，`time` 是它自己写的时间）；界面应在成功后重新取 `todo_day_agenda`。
 
 总览「今天」卡片的顺序：`carried`、`planned`、`completed_earlier` 依次拼接，再把已完成的稳定地移到后面。
 
@@ -182,6 +191,7 @@ interface TodoHeatmap {
 |---|---|
 | `todo add` | 增 `--at HH:MM` \| `--before HH:MM` \| `--period morning\|afternoon\|evening`（互斥）、`--parent <ID>`；`--stdin` 每项增 `time`、`parent_id` |
 | `todo edit` | 增同样三个时间参数与 `--no-time`；`--parent <ID>` \| `--no-parent` |
+| `todo move` | `--day <日期>` \| `--follow-parent` |
 | `todo list` / `show` | 文本输出带时间、缩进的子任务；`--json` 按上面的类型 |
 | `todo heatmap [--weeks 20]` | **新增** |
 | `todo attach-image` | 增 `--title` |
@@ -216,17 +226,18 @@ app_settings(key PK, value, updated_at)   仅本机：device_id、同步地址�
   - Todo：`title`、`notes`、`planned_day`、`completion`（`{status, completed_at, completed_day}`）、`sort_order`、`deleted`。
   - Attachment：`meta`（`{todo_id, kind, url, title, blob_sha256, mime, size_bytes, width, height}`）、`sort_order`、`deleted`。
 
-SCHEMA_V10（只加列与索引，V9 不动，待确认）：
+SCHEMA_V10（只加列与索引，V9 不动）：
 
 ```text
 ALTER TABLE todos ADD COLUMN time_kind  TEXT CHECK(time_kind IN ('at','before','period'))
 ALTER TABLE todos ADD COLUMN time_value TEXT
 ALTER TABLE todos ADD COLUMN parent_id  TEXT
+ALTER TABLE todos ADD COLUMN day_inherited INTEGER NOT NULL DEFAULT 0 CHECK(day_inherited IN (0,1))
 CREATE INDEX idx_todos_parent ON todos(parent_id)
 ```
 
-存量行三列均为空，即「无时间的顶层待办」。加列与 `user_version = 10` 在同一事务内。
-patch 新键：`time`（`{kind, value}` 或 null）、`parent_id`（字符串或 null）。创建时只在有值时写入。
+存量行前三列均为空、`day_inherited = 0`，即「无时间的顶层待办」。加列与 `user_version = 10` 在同一事务内。
+patch 新键：`time`（`{kind, value}` 或 null）、`parent_id`（字符串或 null）。创建时只在有值时写入。`planned_day` 允许 null（跟随父任务）。
 
 服务端存储（独立数据库）：
 
