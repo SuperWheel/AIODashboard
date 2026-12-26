@@ -5,6 +5,15 @@
 
 ---
 
+## [2026-12-26] 合并待办核心、手机首页与助手界面，并接到一起
+
+- 在 `claude/assistant-harness-spec-096316` 上合并 `todo-subtask-time-ca6b1b`、`mobile-home-ui-a5b226`、`assistant-ui-4a63a1`。只有本文件冲突，两边都保留。没有推送，`main` 未动。
+- **子任务今天到期**：首页列出 `child_due` 的父任务，并写明父任务自己的日期。徽标规则与 core 的 `child_due_done` 一致：今天到期的子任务都做完，这件就算完成。
+- **热力图**改用 `todo_heatmap`，不再按月拼 `month_summary`；因此删掉没人用的 `monthsBetween`。
+- **助手**由 `shell/previewAssistant.tsx` 挂进外壳，用的还是假后端，确认后不会写入，所以只在开发模式出现并标明「示例回复，不会写入」。正式构建不含它，真后端见 011 切片 1–3。
+- **验证**：`check.sh rust`（168 项）与 `check.sh frontend`（Vitest 243 项）都通过，内容等同 full。预览页走通了助手的草稿、确认、撤销、跳转和对话保留；首页用 CLI 在临时库里造的数据核对，徽标与 core 都是 1/3。桌面程序用临时库能启动并显示新外壳。
+- **没测**：安卓真机上的新界面、真实录音、真实模型接入应用。
+
 ## [2026-12-26] Spec 011 提案 · 助手运行环境（手机本机运行 DeepSeek Harness）
 
 - 只读调研 `ccch1mneyyy/dsh-Go`（AGPL-3.0）与 `deepseek-ai/deepseek-harness`（MIT）。前者在 APK 里带完整 Ubuntu，`targetSdk` 停在 28，安卓侧 119 个补丁，APK 293 MB。只借鉴思路，不搬代码。
