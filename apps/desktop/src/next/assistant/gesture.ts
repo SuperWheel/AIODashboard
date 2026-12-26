@@ -59,19 +59,18 @@ export function pressStep(
 /** 松手会发生什么 */
 export type Release = "send" | "cancel" | "edit";
 
-/** 上滑多少开始鼓起、多少完全鼓起 */
-const BULGE_FROM = 12;
-const BULGE_FULL = 60;
 /** 上滑多少才算选了取消或编辑；退回时要低于 LIFT_OFF 才还原，避免在边界上闪 */
 const LIFT_ON = 40;
 const LIFT_OFF = 28;
+/** 从这里开始鼓起，到判定线正好完全鼓起：两段按钮先完整出现，再亮起其中一段 */
+const BULGE_FROM = 8;
 /** 偏左超过这个角度（与正上方的夹角）才是取消；已经在取消时放宽到 CANCEL_LEAVE */
 const CANCEL_ENTER = 10;
 const CANCEL_LEAVE = 4;
 
 /** 录音条鼓起的程度，0 到 1，跟着手指走 */
 export function bulgeOf(dy: number): number {
-  const t = (-dy - BULGE_FROM) / (BULGE_FULL - BULGE_FROM);
+  const t = (-dy - BULGE_FROM) / (LIFT_ON - BULGE_FROM);
   return Math.min(1, Math.max(0, t));
 }
 

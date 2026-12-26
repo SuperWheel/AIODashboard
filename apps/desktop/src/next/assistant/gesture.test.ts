@@ -93,8 +93,8 @@ describe("classifySwipe", () => {
 describe("上滑的其他量", () => {
   it("鼓起程度跟手指走并封顶", () => {
     expect(bulgeOf(30)).toBe(0);
-    expect(bulgeOf(-12)).toBe(0);
-    expect(bulgeOf(-36)).toBeCloseTo(0.5);
+    expect(bulgeOf(-8)).toBe(0);
+    expect(bulgeOf(-24)).toBeCloseTo(0.5);
     expect(bulgeOf(-400)).toBe(1);
   });
 

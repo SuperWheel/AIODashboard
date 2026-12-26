@@ -14,20 +14,24 @@ export interface DraftState {
   excluded: string[];
   phase: DraftPhase;
   commit?: CommitResult;
+  /** 确认后消息文字会换成「加好了。」，撤销时用它还原 */
+  proposal_text?: string;
   /** 上一次确认或撤销没成功 */
   failed?: boolean;
 }
 
 export type Message =
   | { id: string; role: "user"; text: string }
-  | {
-      id: string;
-      role: "assistant";
-      text: string;
-      /** thinking 还没有任何内容；streaming 正在出字 */
-      status: "thinking" | "streaming" | "done" | "error";
-      draft?: DraftState;
-    };
+  | AssistantMessage;
+
+export interface AssistantMessage {
+  id: string;
+  role: "assistant";
+  text: string;
+  /** thinking 还没有任何内容；streaming 正在出字 */
+  status: "thinking" | "streaming" | "done" | "error";
+  draft?: DraftState;
+}
 
 /** orb 是在总览长按小球；composer 是在对话里长按输入框 */
 export type VoiceOrigin = "orb" | "composer";
@@ -54,4 +58,17 @@ export interface AssistantState {
   sessions: SessionSummary[] | null;
   /** 输入框上方的一行提示，如没有麦克风权限 */
   notice: string | null;
+  /** 每加 1，输入框获得一次焦点（再改改、语音转编辑） */
+  focus: number;
 }
+
+export const INITIAL_STATE: AssistantState = {
+  surface: "closed",
+  composer: "",
+  session_id: null,
+  messages: [],
+  voice: null,
+  sessions: null,
+  notice: null,
+  focus: 0,
+};
