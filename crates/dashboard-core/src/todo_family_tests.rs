@@ -200,11 +200,19 @@ fn parent_without_time_uses_latest_child_of_its_day() {
     child(&c, &p, "a", None, at("10:00"));
     child(&c, &p, "b", Some(5), before("18:30"));
     assert!(is_validation(try_child(&c, &p, "late", Some(6), None)));
+    let follow = child(&c, &p, "follow", None, None);
     let view = show(&c, &p.id).unwrap().view;
     assert_eq!(
         (view.todo.time, view.time_inherited),
         (before("18:30"), true)
     );
+    // 没有自己时间的同日子任务，用推出来的父任务时间
+    let listed = view.children.iter().find(|v| v.todo.id == follow.id);
+    let single = show(&c, &follow.id).unwrap().view;
+    for v in [listed.unwrap(), &single] {
+        assert_eq!((&v.todo.time, v.time_inherited), (&before("18:30"), true));
+    }
+    assert_eq!(titles(&view.children)[0], "earlier-day");
     assert_eq!(view.todo.planned_day, day(5));
     assert!(raw(&c, &p).time.is_none());
 }
@@ -331,6 +339,7 @@ fn deleting_parent_hides_children_until_restored() {
     let single = child(&c, &p, "single", None, None);
     set_done(&c, &k.id, true, CLI).unwrap();
     set_deleted(&c, &single.id, true, CLI).unwrap();
+    let link = attach_link(&c, &k.id, "https://example.com", None, CLI).unwrap();
     let count = ops(&c);
     set_deleted(&c, &p.id, true, CLI).unwrap();
     assert_eq!(ops(&c), count + 1);
@@ -340,6 +349,10 @@ fn deleting_parent_hides_children_until_restored() {
     assert!(list_range(&c, None, None).unwrap().is_empty());
     assert!(is_missing(show(&c, &k.id)));
     assert!(is_missing(set_done(&c, &k.id, false, CLI)));
+    assert!(is_missing(set_deleted(&c, &k.id, true, CLI)));
+    assert!(is_missing(detach(&c, &link.id, CLI)));
+    assert!(is_missing(reorder_attachment(&c, &link.id, 1., CLI)));
+    assert_eq!(ops(&c), count + 1);
     for id in [&k.id, &single.id] {
         let r = set_deleted(&c, id, false, CLI);
         assert!(matches!(r, Err(CoreError::Conflict(_))));
@@ -568,6 +581,7 @@ fn child_may_arrive_first_and_is_clamped_when_later() {
     assert_eq!(k["planned_day"], "2026-01-02");
     assert_eq!(k["time"], json!({"kind":"at","value":"10:00"}));
     assert_eq!(k["time_inherited"], true);
+    assert_eq!(k["is_overdue"], false, "自己的日期没过，不算逾期");
 }
 
 #[test]
@@ -622,4 +636,26 @@ fn invalid_remote_fields_are_skipped_individually() {
     assert!(t.time.is_none() && t.parent_id.is_none());
     let clocks = sync_repo::clocks(&c, "tdo_a").unwrap();
     assert!(!clocks.contains_key("time") && !clocks.contains_key("parent_id"));
+}
+
+#[test]
+fn clamped_child_is_not_overdue_and_earlier_group_sorts_by_time() {
+    let c = db();
+    let p = top(&c, "p", -1, None);
+    let k = child(&c, &p, "k", None, None);
+    // 模拟并发改期后，子任务自己的日期晚于父任务
+    let mut late = raw(&c, &k);
+    late.day_inherited = false;
+    late.planned_day = day(1);
+    todo_repo::save(&c, &late).unwrap();
+    let agenda = day_agenda(&c, &local_today()).unwrap();
+    let v = &agenda.carried[0].children[0];
+    assert_eq!((v.todo.planned_day.clone(), v.is_overdue), (day(-1), false));
+
+    for (title, on, time) in [("old-20", -3, at("20:00")), ("new-09", -2, at("09:00"))] {
+        let t = top(&c, title, on, time);
+        set_done(&c, &t.id, true, CLI).unwrap();
+    }
+    let agenda = day_agenda(&c, &local_today()).unwrap();
+    assert_eq!(titles(&agenda.completed_earlier), ["new-09", "old-20"]);
 }

@@ -4,7 +4,7 @@ use dashboard_domain::{
     id_prefix, new_id, Actor, AttachmentKind, AttachmentMeta, Recurrence, Todo, TodoAttachment,
     TodoStatus, TodoTime,
 };
-use dashboard_storage::{attachment_repo, task_repo::TaskQuery, todo_repo, with_tx};
+use dashboard_storage::{attachment_repo, task_repo::TaskQuery, todo_repo, with_snapshot, with_tx};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -155,33 +155,48 @@ fn top_level(conn: &Connection, rows: Vec<Todo>) -> CoreResult<Vec<TodoNode>> {
 }
 
 pub fn show(conn: &Connection, id: &str) -> CoreResult<TodoDetail> {
-    let t = get_todo(conn, id)?;
-    let today = local_today();
-    let attachments = attachment_repo::list(conn, &t.id)?;
-    let view = match parent_of(conn, &t)? {
-        Some(p) => todo_view::project_child(&leaf(conn, t)?, &p, &today)?,
-        None => todo_view::project(&node(conn, t)?, &today)?,
-    };
-    Ok(TodoDetail { view, attachments })
+    with_snapshot(conn, |conn| {
+        let t = get_todo(conn, id)?;
+        let attachments = attachment_repo::list(conn, &t.id)?;
+        let id = t.id.clone();
+        // 子任务的生效时间可能取决于同级，所以从父任务整组投影。
+        let root = parent_of(conn, &t)?.unwrap_or(t);
+        let mut view = todo_view::project(&node(conn, root)?, &local_today())?;
+        if view.todo.id != id {
+            view = view
+                .children
+                .into_iter()
+                .find(|c| c.todo.id == id)
+                .ok_or(CoreError::NotFound(id))?;
+        }
+        Ok(TodoDetail { view, attachments })
+    })
 }
 
 pub(crate) fn agenda_on(conn: &Connection, day: &str, today: &str) -> CoreResult<DayAgenda> {
-    let rows = todo_repo::candidates(conn, day, day, Some(day), (day == today).then_some(today))?;
-    todo_view::day_agenda(&top_level(conn, rows)?, day, today)
+    let nodes = with_snapshot(conn, |conn| {
+        let rows =
+            todo_repo::candidates(conn, day, day, Some(day), (day == today).then_some(today))?;
+        top_level(conn, rows)
+    })?;
+    todo_view::day_agenda(&nodes, day, today)
 }
 
 /// 完成热力图。顶层待办与子任务都计数，父任务已删除的不计。
 pub fn heatmap(conn: &Connection, weeks: u32) -> CoreResult<TodoHeatmap> {
     let today = local_today();
     let mut done = BTreeMap::new();
-    for t in todo_repo::completed_through(conn, &today)? {
-        if parent_of(conn, &t)?.is_some_and(|p| p.deleted_at.is_some()) {
-            continue;
+    with_snapshot(conn, |conn| -> CoreResult<()> {
+        for t in todo_repo::completed_through(conn, &today)? {
+            if parent_of(conn, &t)?.is_some_and(|p| p.deleted_at.is_some()) {
+                continue;
+            }
+            if let Some(day) = t.completed_day {
+                *done.entry(day).or_insert(0) += 1;
+            }
         }
-        if let Some(day) = t.completed_day {
-            *done.entry(day).or_insert(0) += 1;
-        }
-    }
+        Ok(())
+    })?;
     todo_view::heatmap(&done, weeks, &today)
 }
 
@@ -192,14 +207,12 @@ pub fn day_agenda(conn: &Connection, day: &str) -> CoreResult<DayAgenda> {
 pub fn month_summary(conn: &Connection, month: &str) -> CoreResult<Vec<DayCounts>> {
     let today = local_today();
     let (start, end) = todo_view::month_bounds(month)?;
-    let rows = todo_repo::candidates(
-        conn,
-        &start,
-        &end,
-        None,
-        today.starts_with(month).then_some(&today),
-    )?;
-    todo_view::month_summary(&top_level(conn, rows)?, month, &today)
+    let nodes = with_snapshot(conn, |conn| {
+        let open_before = today.starts_with(month).then_some(today.as_str());
+        let rows = todo_repo::candidates(conn, &start, &end, None, open_before)?;
+        top_level(conn, rows)
+    })?;
+    todo_view::month_summary(&nodes, month, &today)
 }
 
 pub fn list_range(
@@ -214,8 +227,10 @@ pub fn list_range(
         return Err(CoreError::Validation("起始日不能晚于截止日".into()));
     }
     let today = local_today();
-    let rows = todo_repo::candidates(conn, from, to, None, None)?;
-    let mut rows = top_level(conn, rows)?
+    let nodes = with_snapshot(conn, |conn| {
+        top_level(conn, todo_repo::candidates(conn, from, to, None, None)?)
+    })?;
+    let mut rows = nodes
         .iter()
         .filter(|n| (from..=to).contains(&n.todo.planned_day.as_str()))
         .map(|n| todo_view::project(n, &today))
@@ -534,8 +549,12 @@ pub fn follow_parent_day(conn: &Connection, id: &str, actor: Actor) -> CoreResul
 pub fn set_deleted(conn: &Connection, id: &str, deleted: bool, actor: Actor) -> CoreResult<Todo> {
     write(conn, |tx| {
         let t = lookup(tx, id)?;
-        if !deleted && parent_of(tx, &t)?.is_some_and(|p| p.deleted_at.is_some()) {
-            return Err(CoreError::Conflict("父任务已删除，请先恢复父任务".into()));
+        if parent_of(tx, &t)?.is_some_and(|p| p.deleted_at.is_some()) {
+            return Err(if deleted {
+                CoreError::NotFound(format!("todo {id}"))
+            } else {
+                CoreError::Conflict("父任务已删除，请先恢复父任务".into())
+            });
         }
         if t.deleted_at.is_some() == deleted {
             return with_effective_day(tx, t);
@@ -637,6 +656,7 @@ pub fn reorder_attachment(
         if a.deleted_at.is_some() {
             return Err(CoreError::NotFound(a.id));
         }
+        get_todo(tx, &a.meta.todo_id)?;
         if a.sort_order == order {
             return Ok(a);
         }
@@ -659,6 +679,7 @@ pub fn detach(conn: &Connection, id: &str, actor: Actor) -> CoreResult<TodoAttac
         if a.deleted_at.is_some() {
             return Ok(a);
         }
+        get_todo(tx, &a.meta.todo_id)?;
         local_change(
             tx,
             ATTACHMENT,

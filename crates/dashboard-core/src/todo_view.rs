@@ -29,7 +29,7 @@ impl From<Todo> for TodoNode {
     }
 }
 
-/// `todo.planned_day` 与 `todo.time` 是生效值，见 [`child_schedule`] 与 [`parent_time`]。
+/// `todo.planned_day` 与 `todo.time` 是生效值，见 [`child_schedule`] 与 [`project`]。
 #[derive(Debug, Clone, Serialize)]
 pub struct TodoView {
     #[serde(flatten)]
@@ -157,16 +157,20 @@ pub(crate) fn check_not_later(child: &Todo, parent: &Todo) -> CoreResult<()> {
 }
 
 /// 父任务自己没写时间时，取当天子任务里最晚的一个。
-fn parent_time(parent: &Todo, children: &[TodoView]) -> (Option<TodoTime>, bool) {
+fn with_latest_child_time(parent: &Todo, children: &[TodoNode]) -> (Todo, bool) {
+    let mut parent = parent.clone();
     if parent.time.is_some() {
-        return (parent.time.clone(), false);
+        return (parent, false);
     }
-    let latest = children
+    parent.time = children
         .iter()
-        .filter(|c| c.todo.planned_day == parent.planned_day)
-        .filter_map(|c| c.todo.time.as_ref())
-        .max_by_key(|t| end_minute(t));
-    (latest.cloned(), latest.is_some())
+        .filter(|c| c.todo.deleted_at.is_none())
+        .map(|c| child_schedule(&c.todo, &parent))
+        .filter(|(day, _, _)| *day == parent.planned_day)
+        .filter_map(|(_, time, _)| time)
+        .max_by_key(end_minute);
+    let inherited = parent.time.is_some();
+    (parent, inherited)
 }
 
 pub fn overdue_days(t: &Todo, today: &str) -> CoreResult<i64> {
@@ -193,15 +197,15 @@ fn view(node: &TodoNode, today: &str) -> CoreResult<TodoView> {
     })
 }
 
-/// 跟随父任务的子任务不单独算逾期，由父任务体现。
-pub(crate) fn project_child(node: &TodoNode, parent: &Todo, today: &str) -> CoreResult<TodoView> {
-    let mut child = node.clone();
-    let (day, time, inherited) = child_schedule(&child.todo, parent);
-    child.todo.planned_day = day;
-    child.todo.time = time;
-    let mut v = view(&child, today)?;
+/// 只有自己的日期已过才算逾期；跟随或被截到父任务日期的，由父任务体现。
+fn project_child(node: &TodoNode, parent: &Todo, today: &str) -> CoreResult<TodoView> {
+    let (day, time, inherited) = child_schedule(&node.todo, parent);
+    let own_day = !node.todo.day_inherited && node.todo.planned_day == day;
+    let mut v = view(node, today)?;
+    v.todo.planned_day = day;
+    v.todo.time = time;
     v.time_inherited = inherited;
-    if v.todo.day_inherited {
+    if !own_day {
         v.is_overdue = false;
         v.overdue_days = 0;
     }
@@ -210,16 +214,16 @@ pub(crate) fn project_child(node: &TodoNode, parent: &Todo, today: &str) -> Core
 
 pub fn project(node: &TodoNode, today: &str) -> CoreResult<TodoView> {
     let mut v = view(node, today)?;
+    (v.todo, v.time_inherited) = with_latest_child_time(&node.todo, &node.children);
     v.children = node
         .children
         .iter()
         .filter(|c| c.todo.deleted_at.is_none())
-        .map(|c| project_child(c, &node.todo, today))
+        .map(|c| project_child(c, &v.todo, today))
         .collect::<CoreResult<_>>()?;
-    v.children.sort_by(order);
+    v.children.sort_by(child_order);
     v.child_total_count = v.children.len();
     v.child_done_count = v.children.iter().filter(|c| is_done(c)).count();
-    (v.todo.time, v.time_inherited) = parent_time(&node.todo, &v.children);
     Ok(v)
 }
 
@@ -227,16 +231,24 @@ fn is_done(v: &TodoView) -> bool {
     v.todo.status == TodoStatus::Done
 }
 
-/// 未完成在前 → 手动排序 → 日期与时间先后（没有时间的在当天最后）→ 创建先后。
+/// 未完成在前 → 手动排序 → 时间先后（没有时间的在最后）→ 创建先后。
 fn order(a: &TodoView, b: &TodoView) -> Ordering {
     let end = |v: &TodoView| v.todo.time.as_ref().map_or(u32::MAX, end_minute);
     is_done(a)
         .cmp(&is_done(b))
         .then_with(|| a.todo.sort_order.total_cmp(&b.todo.sort_order))
-        .then_with(|| a.todo.planned_day.cmp(&b.todo.planned_day))
         .then_with(|| end(a).cmp(&end(b)))
         .then(a.todo.created_at.cmp(&b.todo.created_at))
         .then_with(|| a.todo.id.cmp(&b.todo.id))
+}
+
+/// 同一父任务下的子任务可以在不同日期，时间先后要先比日期。
+fn child_order(a: &TodoView, b: &TodoView) -> Ordering {
+    is_done(a)
+        .cmp(&is_done(b))
+        .then_with(|| a.todo.sort_order.total_cmp(&b.todo.sort_order))
+        .then_with(|| a.todo.planned_day.cmp(&b.todo.planned_day))
+        .then_with(|| order(a, b))
 }
 
 pub(crate) fn by_day(rows: &mut [TodoView]) {

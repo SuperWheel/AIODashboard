@@ -64,6 +64,20 @@ pub fn with_tx<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
+/// 让多条查询看到同一时刻的数据。已在事务中时直接复用。
+pub fn with_snapshot<T, E: From<rusqlite::Error>>(
+    conn: &Connection,
+    f: impl FnOnce(&Connection) -> Result<T, E>,
+) -> Result<T, E> {
+    if !conn.is_autocommit() {
+        return f(conn);
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Deferred)?;
+    let result = f(&tx)?;
+    tx.commit()?;
+    Ok(result)
+}
+
 const MAX_VERSION: i64 = 10;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
