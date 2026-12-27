@@ -5,7 +5,7 @@ import { useClock } from "../home/useClock";
 import { showNotice } from "../shell/Notice";
 import {
   APP_NAME,
-  ASSISTANT_HOSTS,
+  ASSISTANT_RUNS_ON,
   THEMES,
   WEEK_STARTS,
   buildCatalog,
@@ -25,7 +25,7 @@ import { describeSync, serverHost } from "./sync";
 import { SyncDialog } from "./SyncDialog";
 import type { Preferences, SettingsSource, SyncConfig, SyncStatus } from "./types";
 
-type OpenDialog = "server" | "token" | "assistant_host" | "week_start";
+type OpenDialog = "server" | "token" | "week_start";
 
 const TONE = { ok: "var(--ac)", bad: "var(--nx-late-box)", idle: "var(--nx-idle)" };
 
@@ -313,13 +313,12 @@ export default function SettingsPage({
                   <RowValue>始终开启</RowValue>
                 </span>
               </Row>
-              <LinkRow
-                row="assistant_host"
-                name="助手在哪里运行"
-                value={nameOf(ASSISTANT_HOSTS, preferences.assistant_host)}
-                flash={flash}
-                onOpen={() => setDialog("assistant_host")}
-              />
+              {/* 在同步服务器上运行还没有做，先不给选 */}
+              <Row row="assistant_host" name="助手在哪里运行" flash={flash}>
+                <span className="mr-[6px] flex-none">
+                  <RowValue>{ASSISTANT_RUNS_ON}</RowValue>
+                </span>
+              </Row>
             </Group>
 
             <Group group="todo">
@@ -376,14 +375,6 @@ export default function SettingsPage({
         config={config}
         focus={dialog === "server" || dialog === "token" ? dialog : null}
         onSave={saveSync}
-        onClose={closeDialog}
-      />
-      <ChoiceDialog
-        open={dialog === "assistant_host"}
-        title="助手在哪里运行"
-        options={ASSISTANT_HOSTS}
-        value={preferences.assistant_host}
-        onChoose={(assistant_host) => change({ assistant_host })}
         onClose={closeDialog}
       />
       <ChoiceDialog
