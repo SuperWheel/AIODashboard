@@ -219,3 +219,87 @@ pub fn completed_through(c: &Connection, to: &str) -> Result<Vec<Todo>> {
     let rows = stmt.query_map([to], map)?;
     rows.collect()
 }
+
+/// 只按完成日拉取，计划日期不限制完成记录。
+pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Vec<Todo>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND status='done'
+         AND completed_day BETWEEN ?1 AND ?2"
+    ))?;
+    let rows = stmt.query_map([from, to], map)?;
+    rows.collect()
+}
+
+pub fn open_through(c: &Connection, to: &str) -> Result<Vec<Todo>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND status='open'
+         AND COALESCE(start_day,end_day)<=?1"
+    ))?;
+    let rows = stmt.query_map([to], map)?;
+    rows.collect()
+}
+
+/// 窗口以前只需知道哪些天有可见完成，避免读出全部历史正文。
+pub fn active_before(c: &Connection, from: &str) -> Result<Vec<String>> {
+    let mut stmt = c.prepare(
+        "SELECT DISTINCT t.completed_day FROM todos t WHERE t.deleted_at IS NULL
+         AND t.status='done' AND t.completed_day<?1 AND NOT EXISTS (
+         SELECT 1 FROM todos p WHERE p.id=t.parent_id AND p.parent_id IS NULL AND p.deleted_at IS NOT NULL)"
+    )?;
+    let rows = stmt.query_map([from], |r| r.get(0))?;
+    rows.collect()
+}
+
+pub fn search(c: &Connection, query: &str) -> Result<Vec<Todo>> {
+    // SQLite 的 LIKE 只折叠 ASCII 大小写，其余有大小写的字母由调用方复核。
+    let mut escaped = String::new();
+    for ch in query.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                escaped.push('\\');
+                escaped.push(ch);
+            }
+            ch if !ch.is_ascii() && (ch.is_lowercase() || ch.is_uppercase()) => escaped.push('_'),
+            _ => escaped.push(ch),
+        }
+    }
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND
+        (title LIKE ?1 ESCAPE '\\' OR notes LIKE ?1 ESCAPE '\\' OR location LIKE ?1 ESCAPE '\\')"
+    ))?;
+    let rows = stmt.query_map([format!("%{escaped}%")], map)?;
+    rows.collect()
+}
+
+// 用一个绑定参数传整批编号，避免触及 SQLite 的变量个数上限。
+fn id_list(ids: &[&str]) -> Result<String> {
+    serde_json::to_string(ids).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+}
+
+pub fn by_ids(c: &Connection, ids: &[&str]) -> Result<Vec<Todo>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM todos WHERE id IN (SELECT value FROM json_each(?1))"
+    ))?;
+    let rows = stmt.query_map([id_list(ids)?], map)?;
+    rows.collect()
+}
+
+pub fn children_many(c: &Connection, ids: &[&str]) -> Result<Vec<Todo>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND parent_id IN (SELECT value FROM json_each(?1))"
+    ))?;
+    let rows = stmt.query_map([id_list(ids)?], map)?;
+    rows.collect()
+}
+
+pub fn attachment_counts(
+    c: &Connection,
+    ids: &[&str],
+) -> Result<std::collections::HashMap<String, (usize, usize)>> {
+    let mut stmt = c.prepare(
+        "SELECT todo_id,SUM(kind='link'),SUM(kind='image') FROM todo_attachments
+         WHERE deleted_at IS NULL AND todo_id IN (SELECT value FROM json_each(?1)) GROUP BY todo_id"
+    )?;
+    let rows = stmt.query_map([id_list(ids)?], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+    rows.collect()
+}

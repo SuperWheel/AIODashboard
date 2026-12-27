@@ -23,6 +23,8 @@ pub mod search_service;
 pub mod snapshot;
 pub mod special_day;
 pub mod special_day_service;
+pub mod stats;
+pub mod stats_service;
 pub mod sync_merge;
 pub mod sync_service;
 pub mod tag_service;
@@ -141,3 +143,6 @@ mod schedule_tests;
 
 #[cfg(test)]
 mod special_day_tests;
+
+#[cfg(test)]
+mod stats_tests;

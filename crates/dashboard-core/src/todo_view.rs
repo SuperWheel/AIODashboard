@@ -72,6 +72,10 @@ pub struct DayCounts {
     pub open_count: usize,
     pub done_count: usize,
     pub carried_count: usize,
+    pub total_count: usize,
+    pub level: u8,
+    pub has_open: bool,
+    pub special_days: Vec<crate::special_day::SpecialDayView>,
 }
 
 #[derive(Debug, Serialize)]
@@ -263,39 +267,35 @@ pub(crate) fn month_bounds(month: &str) -> CoreResult<(String, String)> {
 
 pub fn month_summary(rows: &[TodoNode], month: &str, today: &str) -> CoreResult<Vec<DayCounts>> {
     let (from, to) = month_bounds(month)?;
-    let mut days: Vec<_> = logical_day::days_inclusive(&from, &to)?
+    range_summary(rows, &from, &to, today)
+}
+
+pub(crate) fn range_summary(
+    rows: &[TodoNode],
+    from: &str,
+    to: &str,
+    today: &str,
+) -> CoreResult<Vec<DayCounts>> {
+    logical_day::days_inclusive(from, to)?
         .into_iter()
-        .map(|day| DayCounts {
-            day,
-            ..Default::default()
+        .map(|day| {
+            let agenda = day_agenda(rows, &day, today)?;
+            // 原有完成数仅含计划内，格子深浅还要算补做和提前到期的子任务。
+            let planned_count = agenda.planned.len();
+            let done_count = agenda.planned.iter().filter(|v| is_done(v)).count();
+            Ok(DayCounts {
+                day,
+                planned_count,
+                done_count,
+                open_count: planned_count - done_count,
+                carried_count: agenda.carried.len(),
+                total_count: agenda.total_count,
+                level: crate::stats::level(agenda.total_count),
+                has_open: agenda.total_count > agenda.done_count,
+                special_days: vec![],
+            })
         })
-        .collect();
-    let today_index = days.iter().position(|d| d.day == today);
-    for t in rows
-        .iter()
-        .map(|n| &n.todo)
-        .filter(|t| t.deleted_at.is_none())
-    {
-        let Some((first, last)) = placement(t) else {
-            continue;
-        };
-        for d in days
-            .iter_mut()
-            .filter(|d| first <= d.day.as_str() && d.day.as_str() <= last)
-        {
-            d.planned_count += 1;
-            match t.status {
-                TodoStatus::Done => d.done_count += 1,
-                TodoStatus::Open => d.open_count += 1,
-            }
-        }
-        if let Some(i) = today_index {
-            if overdue_days(t, today)? > 0 {
-                days[i].carried_count += 1;
-            }
-        }
-    }
-    Ok(days)
+        .collect()
 }
 
 /// 窗口从 `weeks - 1` 周前的周一到今天。`done` 是按完成日汇总的数量，可以早于窗口，
