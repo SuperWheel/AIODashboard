@@ -2,10 +2,14 @@
 set -euo pipefail
 
 profile=release
-case "${1:-}" in
-  --debug) profile=debug; shift ;;
-esac
-if (( $# )); then echo "用法：bash scripts/build-android.sh [--debug]" >&2; exit 2; fi
+engine=1
+for arg in "$@"; do
+  case "$arg" in
+    --debug) profile=debug ;;
+    --no-engine) engine=0 ;;
+    *) echo "用法：bash scripts/build-android.sh [--debug] [--no-engine]" >&2; exit 2 ;;
+  esac
+done
 
 export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}"
 export ANDROID_HOME="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
@@ -24,6 +28,13 @@ if [[ "$profile" == release && ! -f "${AIOLIST_ANDROID_SIGNING:-$HOME/.config/ai
 fi
 
 cd "$(dirname "$0")/../apps/desktop"
+# 助手引擎的原料只在本机，见 scripts/assistant-runtime/。--no-engine 打不带引擎的包。
+runtime="$PWD/src-tauri/gen/android/app/build/assistant-runtime"
+if (( engine )); then
+  bash ../../scripts/build-assistant-runtime.sh "$runtime"
+else
+  rm -rf "$runtime"
+fi
 if [[ ! -d node_modules ]]; then
   lockf -k /tmp/aiolist-frontend-gate.lock npm ci
 fi
@@ -41,6 +52,7 @@ abis="$(unzip -Z1 "$apk" | awk -F/ '/^lib\/.*\.so$/ {print $2}' | sort -u)"
 "$signer" verify --print-certs "$apk"
 version="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
 name="AIOlist-$version-arm64"
+if (( ! engine )); then name="$name-no-engine"; fi
 if [[ "$profile" == debug ]]; then name="$name-debug"; fi
 mkdir -p "$android/out"
 out="$android/out/$name.apk"

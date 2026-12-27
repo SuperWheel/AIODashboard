@@ -38,7 +38,18 @@ tasks.configureEach {
 }
 
 android {
-    packaging { jniLibs.useLegacyPackaging = true }
+    packaging {
+        // Node 以独立进程运行，要由系统解到可执行目录，也不能再剥符号
+        jniLibs.useLegacyPackaging = true
+        jniLibs.keepDebugSymbols.add("**/libnode_exec.so")
+    }
+    // 由 scripts/build-assistant-runtime.sh 生成，没有时打出的包不带助手引擎
+    val assistantRuntime = layout.buildDirectory.dir("assistant-runtime")
+    sourceSets.getByName("main") {
+        assets.srcDir(assistantRuntime.map { it.dir("assets") })
+        jniLibs.srcDir(assistantRuntime.map { it.dir("jniLibs") })
+    }
+    androidResources { noCompress += "zip" }
     signingConfigs {
         create("release") {
             storeFile = signing.getProperty("storeFile")?.let { signingFile.parentFile.resolve(it) }
