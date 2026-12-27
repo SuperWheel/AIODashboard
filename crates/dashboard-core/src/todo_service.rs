@@ -452,7 +452,7 @@ fn valid_parent(tx: &Connection, id: &str) -> CoreResult<Todo> {
     Ok(p)
 }
 
-fn completion(at: Option<(DateTime<Utc>, &str)>) -> Value {
+pub(crate) fn completion(at: Option<(DateTime<Utc>, &str)>) -> Value {
     let status = if at.is_some() { "done" } else { "open" };
     json!({"completion":{"status":status,"completed_at":at.map(|v| v.0),"completed_day":at.map(|v| v.1)}})
 }
@@ -992,12 +992,19 @@ pub(crate) fn search_on(
     if !(1..=200).contains(&limit) {
         return Err(CoreError::Validation("搜索条数须为 1–200".into()));
     }
+    Ok(search_all(conn, &query, today)?
+        .into_iter()
+        .take(limit)
+        .collect())
+}
+
+pub(crate) fn search_all(conn: &Connection, query: &str, today: &str) -> CoreResult<Vec<TodoView>> {
     let (nodes, hits) = with_snapshot(conn, |conn| -> CoreResult<_> {
-        let mut rows = todo_repo::search(conn, &query)?;
+        let mut rows = todo_repo::search(conn, query)?;
         rows.retain(|t| {
             [&t.title, &t.notes, &t.location]
                 .iter()
-                .any(|field| field.to_lowercase().contains(&query))
+                .any(|field| field.to_lowercase().contains(query))
         });
         let hits: HashSet<_> = rows.iter().map(|t| t.id.clone()).collect();
         Ok((top_level(conn, rows)?, hits))
@@ -1014,12 +1021,12 @@ pub(crate) fn search_on(
                 None => i64::MAX,
             };
             results.push((
-                !v.todo.title.to_lowercase().contains(&query),
+                !v.todo.title.to_lowercase().contains(query),
                 distance,
                 v.clone(),
             ));
         }
     }
     results.sort_by(|a, b| (a.0, a.1, &a.2.todo.id).cmp(&(b.0, b.1, &b.2.todo.id)));
-    Ok(results.into_iter().take(limit).map(|(_, _, v)| v).collect())
+    Ok(results.into_iter().map(|(_, _, v)| v).collect())
 }

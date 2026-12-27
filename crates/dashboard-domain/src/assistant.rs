@@ -1,62 +1,94 @@
-use crate::{Hlc, Schedule};
+use crate::Hlc;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AssistantPage {
-    Overview,
-    Todo,
-    Calendar,
-    Stats,
-    Settings,
-}
+use serde_json::Value;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DraftBefore {
-    pub title: String,
-    pub schedule: Schedule,
-    pub effective: Schedule,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CardField {
+    pub key: String,
+    pub label: String,
+    #[serde(rename = "type")]
+    pub field_type: String,
+    pub value: Value,
+    pub text: String,
+    pub before: Value,
+    pub before_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum DraftOp {
-    Create,
-    Update {
-        target_id: String,
-        before: Box<DraftBefore>,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DraftItem {
+pub struct CardItem {
     pub item_id: String,
-    #[serde(flatten)]
-    pub op: DraftOp,
+    pub action: String,
+    pub object: String,
+    pub verb: String,
     pub title: String,
-    pub schedule: Schedule,
+    pub target_id: Option<String>,
+    pub tag: Option<String>,
+    pub url: Option<String>,
+    pub fields: Vec<CardField>,
+    #[serde(skip_serializing, default)]
+    pub args: Value,
+    #[serde(skip_serializing, default)]
+    pub before: Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResultRow {
+    pub title: String,
+    pub text: Option<String>,
+    pub url: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResultHeadline {
+    pub value: String,
+    pub unit: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResultCard {
+    pub result_id: String,
+    pub action: String,
+    pub title: String,
+    pub headline: Option<ResultHeadline>,
+    pub rows: Vec<ResultRow>,
+    pub more: usize,
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DraftPayload {
-    Items { items: Vec<DraftItem> },
-    Navigate { page: AssistantPage },
+    Items {
+        template: String,
+        items: Vec<CardItem>,
+    },
+    Link {
+        template: String,
+        url: String,
+        label: String,
+        detail: Option<String>,
+    },
+    Blocked {
+        template: String,
+        title: Option<String>,
+        reason: String,
+        url: String,
+        label: String,
+    },
 }
-
 impl DraftPayload {
-    pub fn items(&self) -> &[DraftItem] {
+    pub fn items(&self) -> &[CardItem] {
         match self {
-            Self::Items { items } => items,
-            Self::Navigate { .. } => &[],
+            Self::Items { items, .. } => items,
+            _ => &[],
         }
     }
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Items { .. } => "items",
-            Self::Navigate { .. } => "navigate",
+            Self::Link { .. } => "link",
+            Self::Blocked { .. } => "blocked",
         }
     }
 }
@@ -96,8 +128,8 @@ pub struct UndoResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UndoItem {
     pub item_id: String,
-    pub todo_id: String,
-    pub before: Option<DraftBefore>,
+    pub entity_id: String,
+    pub written_at: BTreeMap<String, DateTime<Utc>>,
     pub clocks: BTreeMap<String, Hlc>,
 }
 
@@ -140,6 +172,7 @@ pub struct AssistantMessage {
     pub role: MessageRole,
     pub source: Option<AssistantSource>,
     pub text: String,
+    pub results: Vec<ResultCard>,
     pub created_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draft: Option<AssistantDraft>,

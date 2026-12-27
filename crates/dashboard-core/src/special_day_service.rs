@@ -2,7 +2,7 @@ use crate::{
     context_service::local_today,
     schedule::validate_day,
     special_day::{self, SpecialDayView},
-    sync_merge::{local_change, SPECIAL_DAY},
+    sync_merge::{local_change, Author, SPECIAL_DAY},
     todo_service::write,
     CoreError, CoreResult,
 };
@@ -120,11 +120,11 @@ pub fn occurring_on(c: &Connection, day: &str) -> CoreResult<Vec<SpecialDayView>
     special_day::occurring_on(&list_on(c, &today)?, day, &today)
 }
 
-fn change(
+pub(crate) fn change<'a>(
     c: &Connection,
     id: &str,
     patch: Value,
-    actor: Actor,
+    actor: impl Into<Author<'a>>,
     action: &str,
 ) -> CoreResult<SpecialDay> {
     local_change(c, SPECIAL_DAY, id, patch, actor, action)?
@@ -137,25 +137,35 @@ pub fn create(
     input: &CreateSpecialDayInput,
     actor: Actor,
 ) -> CoreResult<SpecialDay> {
-    write(c, |tx| {
-        let repeat = input.repeat.unwrap_or(match input.kind {
-            SpecialDayKind::Countdown => SpecialDayRepeat::None,
-            _ => SpecialDayRepeat::Yearly,
-        });
-        let patch = json!({
-            "kind":input.kind,"name":special_day::name(&input.name)?,"notes":input.notes,"day":input.day,
-            "color":special_day::color(input.color.as_deref().unwrap_or(special_day::DEFAULT_COLOR))?,
-            "repeat":repeat,"reminders":special_day::reminders(input.reminders.clone())?,
-            "sort_order":0,"home_rank":null,"deleted":false,
-        });
-        change(
-            tx,
-            &new_id(id_prefix::SPECIAL_DAY),
-            patch,
-            actor,
-            "special_day.create",
-        )
-    })
+    write(c, |tx| insert(tx, input, actor.into()))
+}
+
+pub(crate) fn default_repeat(kind: SpecialDayKind) -> SpecialDayRepeat {
+    match kind {
+        SpecialDayKind::Countdown => SpecialDayRepeat::None,
+        _ => SpecialDayRepeat::Yearly,
+    }
+}
+
+pub(crate) fn insert(
+    tx: &Connection,
+    input: &CreateSpecialDayInput,
+    actor: Author<'_>,
+) -> CoreResult<SpecialDay> {
+    let repeat = input.repeat.unwrap_or_else(|| default_repeat(input.kind));
+    let patch = json!({
+        "kind":input.kind,"name":special_day::name(&input.name)?,"notes":input.notes,"day":input.day,
+        "color":special_day::color(input.color.as_deref().unwrap_or(special_day::DEFAULT_COLOR))?,
+        "repeat":repeat,"reminders":special_day::reminders(input.reminders.clone())?,
+        "sort_order":0,"home_rank":null,"deleted":false,
+    });
+    change(
+        tx,
+        &new_id(id_prefix::SPECIAL_DAY),
+        patch,
+        actor,
+        "special_day.create",
+    )
 }
 
 pub fn edit(

@@ -1,7 +1,7 @@
-use crate::{todo_cmd::schedule_text, util, Out};
+use crate::{util, Out};
 use clap::Subcommand;
-use dashboard_core::{assistant_draft::page_name, assistant_service, CoreResult};
-use dashboard_domain::{DraftOp, DraftPayload, MessageRole};
+use dashboard_core::{assistant_service, CoreResult};
+use dashboard_domain::{DraftPayload, MessageRole};
 use serde_json::json;
 
 #[derive(Subcommand)]
@@ -53,18 +53,47 @@ pub(super) fn run(cmd: AssistantCmd) -> CoreResult<Out> {
                     MessageRole::Assistant => "助手",
                 };
                 lines.push(format!("{role}  {}", m.text));
+                for result in &m.results {
+                    lines.push(format!("  {}", result.title));
+                    if let Some(h) = &result.headline {
+                        lines.push(format!("  {} {}", h.value, h.unit));
+                    }
+                    for row in &result.rows {
+                        lines.push(format!(
+                            "  {}  {}",
+                            row.title,
+                            row.text.as_deref().unwrap_or("")
+                        ));
+                    }
+                    if result.more > 0 {
+                        lines.push(format!("  另有 {} 条", result.more));
+                    }
+                }
                 let Some(d) = &m.draft else { continue };
                 let status = if m.commit.is_some() {
                     "已确认"
                 } else {
                     "等你确认"
                 };
-                lines.push(format!("  {status}  {}", d.draft_id));
                 match &d.payload {
-                    DraftPayload::Navigate { page } => {
-                        lines.push(format!("  打开{}", page_name(*page)))
-                    }
-                    DraftPayload::Items { items } => {
+                    DraftPayload::Link {
+                        label, url, detail, ..
+                    } => lines.push(format!(
+                        "  {label} {}  {url}",
+                        detail.as_deref().unwrap_or("")
+                    )),
+                    DraftPayload::Blocked {
+                        title,
+                        reason,
+                        url,
+                        label,
+                        ..
+                    } => lines.push(format!(
+                        "  {} {reason}  {label}  {url}",
+                        title.as_deref().unwrap_or("")
+                    )),
+                    DraftPayload::Items { items, .. } => {
+                        lines.push(format!("  {status}  {}", d.draft_id));
                         for item in items {
                             let label = if d.settled_item_ids.contains(&item.item_id) {
                                 "已保留"
@@ -77,19 +106,18 @@ pub(super) fn run(cmd: AssistantCmd) -> CoreResult<Out> {
                             } else {
                                 status
                             };
-                            let op = match &item.op {
-                                DraftOp::Create => "新增".into(),
-                                DraftOp::Update { before, .. } => format!(
-                                    "修改 {}（{}）→",
-                                    before.title,
-                                    schedule_text(&before.schedule, false)
-                                ),
-                            };
                             lines.push(format!(
-                                "  [{label}] {op} {}（{}）",
-                                item.title,
-                                schedule_text(&item.schedule, false)
+                                "  [{label}] {}{} {}",
+                                item.verb, item.object, item.title
                             ));
+                            for f in &item.fields {
+                                let before = f
+                                    .before_text
+                                    .as_ref()
+                                    .map(|t| format!("{t} → "))
+                                    .unwrap_or_default();
+                                lines.push(format!("    {}  {before}{}", f.label, f.text));
+                            }
                         }
                     }
                 }

@@ -1,0 +1,194 @@
+use super::{invalid, Refs};
+use crate::{
+    schedule, special_day, special_day_service,
+    sync_merge::{decode_schedule, todo_title},
+    todo_service, CoreError, CoreResult,
+};
+use dashboard_domain::{DraftPayload, Schedule};
+use rusqlite::Connection;
+use serde_json::Value;
+use url::form_urlencoded::Serializer;
+
+pub(super) fn section(key: &str) -> &'static str {
+    match key {
+        "model" => "模型服务",
+        "sync" => "同步",
+        "appearance" => "外观",
+        "data" => "数据",
+        _ => "设置",
+    }
+}
+pub(super) fn scope(key: &str) -> &'static str {
+    match key {
+        "year" => "本年",
+        "month" => "本月",
+        _ => "本周",
+    }
+}
+pub(super) fn url(path: &str, pairs: &[(&str, Option<&str>)]) -> String {
+    let mut s = Serializer::new(String::new());
+    for (k, v) in pairs {
+        if let Some(v) = v {
+            s.append_pair(k, v);
+        }
+    }
+    let query = s.finish();
+    if query.is_empty() {
+        format!("aiolist://{path}")
+    } else {
+        format!("aiolist://{path}?{query}")
+    }
+}
+pub(super) fn detail(path: &str, id: &str) -> String {
+    let id: String = url::form_urlencoded::byte_serialize(id.as_bytes()).collect();
+    format!("aiolist://{path}/{id}")
+}
+fn link(url: String, label: &str, detail: Option<String>) -> DraftPayload {
+    DraftPayload::Link {
+        template: "link".into(),
+        url,
+        label: label.into(),
+        detail,
+    }
+}
+fn only(args: &Value, keys: &[&str]) -> CoreResult<()> {
+    if let Some(key) = args
+        .as_object()
+        .and_then(|m| m.keys().find(|k| !keys.contains(&k.as_str())))
+    {
+        return Err(invalid(format!(
+            "此页面不接受 {key}，可用参数为 {}",
+            keys.join("、")
+        )));
+    }
+    Ok(())
+}
+pub(super) fn page(c: &Connection, refs: Option<&Refs>, a: &Value) -> CoreResult<DraftPayload> {
+    let page = a["page"].as_str().unwrap_or_default();
+    if let Some(t) = a["target"].as_str() {
+        only(a, &["page", "target"])?;
+        let id = match refs {
+            Some(r) => r.resolve(c, t)?,
+            None => t,
+        };
+        // 本机查找错误带有真实 ID，不能回传给模型。
+        let lookup_error = |e| match e {
+            CoreError::NotFound(_) | CoreError::Validation(_) if refs.is_some() => {
+                invalid("代号已失效或与页面不匹配，请重新查询")
+            }
+            other => other,
+        };
+        return match page {
+            "todo" => {
+                let v = todo_service::show(c, id).map_err(lookup_error)?.view;
+                if refs.is_some() && v.todo.id != id {
+                    return Err(invalid("待办代号已失效"));
+                }
+                Ok(link(
+                    detail(page, &v.todo.id),
+                    &v.todo.title,
+                    Some(schedule::schedule_text(&v.effective, false)),
+                ))
+            }
+            "days" => {
+                let v = special_day_service::show(c, id)
+                    .map_err(lookup_error)?
+                    .special_day;
+                if refs.is_some() && v.id != id {
+                    return Err(invalid("特殊日代号已失效"));
+                }
+                Ok(link(detail(page, &v.id), &v.name, Some(v.day)))
+            }
+            _ => Err(invalid("只有 todo 和 days 支持 target")),
+        };
+    }
+    let (label, key) = match page {
+        "overview" => ("总览", ""),
+        "todo" => ("待办", "q"),
+        "days" => ("特殊日", ""),
+        "calendar" => ("日历", "day"),
+        "stats" => ("统计", "scope"),
+        "settings" => ("设置", "section"),
+        _ => return Err(invalid("页面不存在")),
+    };
+    only(a, &["page", key])?;
+    let Some(value) = a[key].as_str() else {
+        return Ok(link(url(page, &[]), label, None));
+    };
+    if key == "section" {
+        return Ok(link(detail(page, value), section(value), None));
+    }
+    if key == "day" {
+        schedule::validate_day(value)?;
+    }
+    let subtitle = if key == "scope" { scope(value) } else { value };
+    Ok(link(
+        url(page, &[(key, Some(value))]),
+        &format!("{label} · {subtitle}"),
+        None,
+    ))
+}
+pub(super) fn new_todo(title: Option<&str>, s: &Schedule) -> String {
+    let point = |day: &Option<String>, time: &Option<String>| {
+        day.as_ref().map(|d| match time {
+            Some(t) => format!("{d}T{t}"),
+            None => d.clone(),
+        })
+    };
+    let start = s.start.as_ref().and_then(|p| point(&p.day, &p.time));
+    let end = s.end.as_ref().and_then(|p| point(&p.day, &p.time));
+    let period = s.start.as_ref().and_then(|p| p.period).map(|p| match p {
+        dashboard_domain::DayPeriod::Morning => "morning",
+        dashboard_domain::DayPeriod::Afternoon => "afternoon",
+        dashboard_domain::DayPeriod::Evening => "evening",
+    });
+    url(
+        "new/todo",
+        &[
+            ("title", title),
+            ("start", start.as_deref()),
+            ("end", end.as_deref()),
+            ("period", period),
+            ("all_day", s.all_day.then_some("1")),
+        ],
+    )
+}
+pub(super) fn new_special(a: &Value) -> String {
+    url(
+        "new/special-day",
+        &[
+            ("kind", a["kind"].as_str()),
+            ("name", a["name"].as_str().map(str::trim)),
+            ("day", a["day"].as_str()),
+            ("repeat", a["repeat"].as_str()),
+        ],
+    )
+}
+pub(super) fn new_panel(_: &Connection, _: Option<&Refs>, a: &Value) -> CoreResult<DraftPayload> {
+    if a["type"] == "todo" {
+        only(a, &["type", "title", "schedule"])?;
+        let title = a["title"].as_str().map(todo_title).transpose()?;
+        let s = if a["schedule"].is_null() {
+            Schedule::default()
+        } else {
+            decode_schedule(&a["schedule"])?
+        };
+        schedule::validate(&s, false)?;
+        Ok(link(
+            new_todo(title.as_deref(), &s),
+            title.as_deref().unwrap_or("新建待办"),
+            (s != Schedule::default()).then(|| schedule::schedule_text(&s, false)),
+        ))
+    } else {
+        only(a, &["type", "kind", "name", "day", "repeat"])?;
+        let title = a["name"].as_str().map(special_day::name).transpose()?;
+        if let Some(d) = a["day"].as_str() {
+            schedule::validate_day(d)?;
+        }
+        Ok(link(
+            new_special(a),
+            title.as_deref().unwrap_or("新建特殊日"),
+            a["day"].as_str().map(str::to_owned),
+        ))
+    }
+}

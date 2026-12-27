@@ -1,15 +1,17 @@
 use crate::{
+    actions,
     assistant_draft::dates_from,
+    assistant_service,
     assistant_service::*,
     context_service::local_today,
     fixtures, list_activity,
     logical_day::add_days,
-    sync_merge,
+    preferences, special_day_service as days, sync_merge,
     todo_service::{self as todo, CreateTodoInput, EditTodo},
     CoreError,
 };
 use dashboard_domain::{Actor, AssistantDraft, AssistantSource, Schedule, Todo};
-use dashboard_storage::{sync_repo, todo_repo};
+use dashboard_storage::{settings_repo, sync_repo, todo_repo};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
@@ -28,11 +30,38 @@ fn new(title: &str) -> Value {
 }
 
 fn items(rows: Vec<Value>) -> Value {
-    json!({"kind":"items","items":rows})
+    let actions: Vec<_> = rows
+        .into_iter()
+        .map(|mut args| {
+            let op = args.as_object_mut().unwrap().remove("op").unwrap();
+            action(&format!("todo.{}", op.as_str().unwrap()), args)
+        })
+        .collect();
+    json!({"actions":actions})
 }
 
 fn change(target: &str) -> Value {
     json!({"op":"update","target":target,"title":"新标题"})
+}
+
+fn action(name: &str, args: Value) -> Value {
+    json!({"action":name,"args":args})
+}
+fn one(name: &str, args: Value) -> Value {
+    json!({"actions":[action(name,args)]})
+}
+fn refs(c: &Connection) -> actions::Refs {
+    actions::new_refs(&todo_brief(c).unwrap())
+}
+fn validate_draft(
+    c: &Connection,
+    brief: &crate::assistant_draft::TodoBrief,
+    data: Value,
+) -> crate::CoreResult<ValidatedDraft> {
+    match assistant_service::propose(c, &actions::new_refs(brief), data)?.proposal {
+        Proposal::Card(d) => Ok(d),
+        _ => panic!("应返回卡片"),
+    }
 }
 
 fn valid(c: &Connection, data: Value) -> bool {
@@ -42,7 +71,7 @@ fn valid(c: &Connection, data: Value) -> bool {
 fn propose(c: &Connection, session: Option<&str>, data: Value) -> AssistantDraft {
     let turn = start_turn(c, session, "梳理一下", AssistantSource::Typed).unwrap();
     let draft = validate_draft(c, &todo_brief(c).unwrap(), data).unwrap();
-    save_reply(c, &turn.message_id, "请确认", Some(draft))
+    save_reply(c, &turn.message_id, "请确认", Some(draft), vec![])
         .unwrap()
         .draft
         .unwrap()
@@ -170,7 +199,10 @@ fn a3_schedule_roundtrip() {
         json!({"op":"create","title":"买牛奶","schedule":null}),
     ] {
         let d = validate_draft(&c, &todo_brief(&c).unwrap(), items(vec![row])).unwrap();
-        assert_eq!(d.payload().items()[0].schedule, Schedule::default());
+        assert_eq!(
+            d.payload().items()[0].args["schedule"],
+            json!(Schedule::default())
+        );
     }
     let tags = list_sessions(&c, 10).unwrap().remove(0).tags;
     assert_eq!(
@@ -210,13 +242,13 @@ fn a6_only_five_pages() {
     let c = db();
     for page in ["overview", "todo", "calendar", "stats", "settings", "other"] {
         assert_eq!(
-            valid(&c, json!({"kind":"navigate","page":page})),
+            valid(&c, one("open.page", json!({"page":page}))),
             page != "other"
         );
     }
     assert!(!valid(
         &c,
-        json!({"kind":"navigate","page":"todo","items":[]})
+        one("open.page", json!({"page":"todo","items":[]}))
     ));
 }
 
@@ -353,11 +385,19 @@ fn b6_only_same_kind_superseded() {
     let nav = propose(
         &c,
         Some(&old.session_id),
-        json!({"kind":"navigate","page":"stats"}),
+        one("open.page", json!({"page":"stats"})),
     );
     let newest = propose(&c, Some(&old.session_id), items(vec![new("乙")]));
     assert!(confirm(&c, &old.draft_id, &ids(&old)).is_err());
-    commit(&c, &nav);
+    assert_eq!(
+        load_session(&c, &old.session_id).unwrap().messages[3]
+            .draft
+            .as_ref()
+            .unwrap()
+            .draft_id,
+        nav.draft_id
+    );
+    assert!(confirm(&c, &nav.draft_id, &[]).is_err());
     commit(&c, &newest);
 }
 
@@ -428,11 +468,13 @@ fn b9_audit_sync_and_single_snapshot() {
 #[test]
 fn b10_navigation_commit_only() {
     let c = db();
-    let d = propose(&c, None, json!({"kind":"navigate","page":"stats"}));
+    let d = propose(&c, None, one("open.page", json!({"page":"stats"})));
     assert!(confirm(&c, &d.draft_id, &["多余".into()]).is_err());
-    commit(&c, &d);
+    assert!(confirm(&c, &d.draft_id, &[]).is_err());
+    assert_eq!(fixtures::assistant_counts(&c), [1, 2, 1, 0]);
     assert_eq!(counts(&c), (0, 0, 0));
-    assert_eq!(list_sessions(&c, 1).unwrap()[0].tags[0].label, "打开了统计");
+    assert_eq!(json!(d)["label"], "统计");
+    assert!(list_sessions(&c, 1).unwrap()[0].tags.is_empty());
 }
 
 #[test]
@@ -706,18 +748,23 @@ fn d5_revision_filters_and_remaps() {
     let t = add(&c, "旧", 1, None);
     let d = draft(&c, vec![new("取消"), change("t1"), new("新建")]);
     add(&c, "更早", 0, None);
-    let revise =
-        || prepare_revision(&c, &d.draft_id, &ids(&d)[1..], &todo_brief(&c).unwrap()).unwrap();
+    let revise = || prepare_revision(&c, &d.draft_id, &ids(&d)[1..], &refs(&c)).unwrap();
     let r = revise();
-    assert_eq!(r.draft["items"][0], change("t2"));
+    assert_eq!(
+        r.draft["actions"][0],
+        items(vec![change("t2")])["actions"][0]
+    );
     for secret in ["取消", "tdo_", "adi_", "adr_"] {
         assert!(!json!(r).to_string().contains(secret));
     }
     todo::set_done(&c, &t.id, true, Actor::User).unwrap();
     let r = revise();
     assert_eq!(
-        r.draft["items"],
-        json!([{"op":"create","title":"新建","schedule":Schedule::default()}])
+        r.draft["actions"],
+        json!([action(
+            "todo.create",
+            json!({"title":"新建","schedule":Schedule::default()})
+        )])
     );
     assert_eq!(r.omitted.len(), 1);
     assert!(!r.omitted[0].is_empty());
@@ -734,8 +781,8 @@ fn e1_session_history_tags_order() {
         AssistantSource::Voice,
     )
     .unwrap();
-    save_reply(&c, &turn.message_id, "好", None).unwrap();
-    assert!(save_reply(&c, &turn.message_id, "重复", None).is_err());
+    save_reply(&c, &turn.message_id, "好", None, vec![]).unwrap();
+    assert!(save_reply(&c, &turn.message_id, "重复", None, vec![]).is_err());
     drop(c);
     let c = dashboard_storage::open_in_dir(dir.path()).unwrap();
     let other = draft(&c, vec![new("另一份")]);
@@ -789,7 +836,7 @@ fn e3_local_only() {
     propose(
         &c,
         Some(&d.session_id),
-        json!({"kind":"navigate","page":"overview"}),
+        one("open.page", json!({"page":"overview"})),
     );
     delete_session(&c, &d.session_id).unwrap();
     assert!(sync_repo::list(&c).unwrap().is_empty());
@@ -843,4 +890,544 @@ fn b7_check_effective_time_and_preserve_unrelated_fields() {
     assert_eq!(list_sessions(&c, 1).unwrap()[0].tags[0].label, "已改期");
     assert!(undo(&c, &id).unwrap().kept.is_empty());
     assert_eq!(todo::get_todo(&c, &child.id).unwrap().title, "手动改名");
+}
+
+#[test]
+fn g1_catalog_and_tools() {
+    let list = actions::catalog();
+    assert_eq!(list.len(), 14);
+    let tools = actions::tool_specs();
+    assert_eq!(
+        tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+        ["query", "propose"]
+    );
+    let alt = actions::action_tool_specs();
+    assert_eq!(alt.len(), 15);
+    assert!(alt.iter().any(|t| t.name == "say"));
+    let mut seen = std::collections::HashSet::new();
+    for a in list {
+        assert!(seen.insert(a.name.clone()));
+        assert!(tools.iter().any(|t| t.description.contains(&a.name)));
+        assert_eq!(a.parameters["type"], "object");
+        assert!(a.parameters["properties"].is_object());
+        assert_eq!(
+            alt.iter()
+                .find(|t| t.name == a.name.replace('.', "_"))
+                .unwrap()
+                .parameters,
+            a.parameters
+        );
+    }
+}
+
+#[test]
+fn g2_same_execution_and_fresh_before() {
+    let c = db();
+    let t = actions::run(
+        &c,
+        "todo.create",
+        json!({"title":" 原 ","schedule":Schedule::on(&day(0))}),
+        Actor::Cli,
+    )
+    .unwrap();
+    let id = t["id"].as_str().unwrap();
+    let r = refs(&c);
+    actions::run(
+        &c,
+        "todo.update",
+        json!({"target":&id[4..],"title":"当前"}),
+        Actor::Cli,
+    )
+    .unwrap();
+    let p = assistant_service::propose(&c, &r, items(vec![change("t1")])).unwrap();
+    let Proposal::Card(d) = p.proposal else {
+        panic!()
+    };
+    assert_eq!(d.payload().items()[0].fields[0].before, "当前");
+    assert!(actions::run(&c, "todo.update", json!({"target":id}), Actor::Cli).is_err());
+}
+
+#[test]
+fn g3_complete_and_clock() {
+    for later in [false, true] {
+        let c = db();
+        let t = add(&c, "父", 0, None);
+        let input = one("todo.complete", json!({"target":"t1"}));
+        let r = refs(&c);
+        let d = propose(&c, None, input.clone());
+        let a = commit(&c, &d);
+        assert_eq!(json!(created(&c)[0].status), "done");
+        assert_eq!(list_sessions(&c, 1).unwrap()[0].tags[0].label, "已完成 1");
+        assert!(assistant_service::propose(&c, &r, input.clone()).is_err());
+        if later {
+            for done in [false, true] {
+                todo::set_done(&c, &t.id, done, Actor::User).unwrap();
+            }
+        }
+        assert_eq!(undo(&c, &a).unwrap().kept.len(), usize::from(later));
+        assert_eq!(
+            json!(created(&c)[0].status),
+            if later { "done" } else { "open" }
+        );
+        if !later {
+            add(&c, "子", 0, Some(&t.id));
+            assert!(assistant_service::propose(&c, &r, input).is_err());
+            assert!(confirm(&c, &d.draft_id, &ids(&d)).is_err());
+        }
+    }
+}
+
+fn special(kind: &str) -> Value {
+    action(
+        "special_day.create",
+        json!({"kind":kind,"name":"纪念","day":day(1)}),
+    )
+}
+#[test]
+fn g4_special_defaults_and_undo() {
+    let c = db();
+    assert!(!valid(
+        &c,
+        one(
+            "special_day.create",
+            json!({"kind":"birthday","name":"错","day":"2026-02-29"})
+        )
+    ));
+    let d = propose(
+        &c,
+        None,
+        json!({"actions":[special("birthday"),special("anniversary"),special("countdown")]}),
+    );
+    let a = commit(&c, &d);
+    let rows = days::list(&c).unwrap();
+    assert_eq!(rows.len(), 3);
+    for v in &rows {
+        let t = &v.special_day;
+        assert_eq!(
+            json!(t.repeat),
+            if json!(t.kind) == "countdown" {
+                "none"
+            } else {
+                "yearly"
+            }
+        );
+    }
+    days::edit(
+        &c,
+        &rows[0].special_day.id,
+        &days::EditSpecialDay {
+            name: Some("修改".into()),
+            ..Default::default()
+        },
+        Actor::User,
+    )
+    .unwrap();
+    assert_eq!(undo(&c, &a).unwrap().kept.len(), 1);
+    assert_eq!(days::list(&c).unwrap()[0].special_day.name, "修改");
+}
+
+#[test]
+fn g5_settings_undo_per_key() {
+    let c = db();
+    for bad in [
+        json!({"assistant_host":"device"}),
+        json!({"hold_to_talk":false}),
+        json!({"theme":"bad"}),
+        json!({}),
+    ] {
+        assert!(!valid(&c, one("settings.update", bad)));
+    }
+    let patch = json!({"theme":"dark","accent":"amber","week_start":6,"late_reminder":false});
+    let d = propose(&c, None, one("settings.update", patch.clone()));
+    let a = commit(&c, &d);
+    assert_eq!(preferences::get(&c).unwrap(), patch);
+    for v in ["light", "dark"] {
+        preferences::set(&c, json!({"theme":v}), Actor::User).unwrap();
+    }
+    assert_eq!(undo(&c, &a).unwrap().kept.len(), 1);
+    assert_eq!(
+        preferences::get(&c).unwrap(),
+        json!({"theme":"dark","accent":"green","week_start":0,"late_reminder":true})
+    );
+    // 没有变化的不出卡片，只留真正要改的
+    assert!(!valid(&c, one("settings.update", json!({"theme":"dark"}))));
+    let d = propose(
+        &c,
+        None,
+        one("settings.update", json!({"theme":"dark","accent":"blue"})),
+    );
+    assert_eq!(d.payload.items()[0].fields.len(), 1);
+}
+
+#[test]
+fn g6_mixed_atomic_and_partial() {
+    let c = db();
+    let d = propose(
+        &c,
+        None,
+        json!({"actions":[action("todo.create",json!({"title":"甲"})),special("birthday"),action("settings.update",json!({"theme":"dark"}))]}),
+    );
+    preferences::set(&c, json!({"theme":"system"}), Actor::User).unwrap();
+    fixtures::observe_snapshots(&c);
+    assert!(confirm(&c, &d.draft_id, &ids(&d)).is_err());
+    assert_eq!(counts(&c), (0, 1, 0));
+    assert!(days::list(&c).unwrap().is_empty());
+    assert_eq!(fixtures::refreshes(&c), 0);
+    let a = confirm(&c, &d.draft_id, &ids(&d)[..2]).unwrap();
+    assert_eq!(fixtures::refreshes(&c), 1);
+    assert_eq!(preferences::get(&c).unwrap()["theme"], "system");
+    assert!(undo(&c, &a.commit_id).unwrap().kept.is_empty());
+    preferences::set(&c, json!({"theme":"light"}), Actor::User).unwrap();
+    let before = fixtures::refreshes(&c);
+    let a = commit(&c, &d);
+    assert_eq!(fixtures::refreshes(&c), before + 1);
+    assert_eq!(
+        json!(list_sessions(&c, 1).unwrap()[0].tags),
+        json!([{"tone":"result","label":"待办 1"},{"tone":"result","label":"特殊日 1"},{"tone":"status","label":"改了设置"}])
+    );
+    assert!(undo(&c, &a).unwrap().kept.is_empty());
+    let logs = list_activity(&c, 20, Some(Actor::Ai)).unwrap();
+    assert_eq!(logs.len(), 10);
+    assert!(logs.iter().all(|l| l.detail["draft_id"] == d.draft_id));
+    assert!(!json!(sync_repo::list(&c).unwrap())
+        .to_string()
+        .contains(&d.draft_id));
+}
+
+#[test]
+fn g7_queries_and_results() {
+    let c = db();
+    let t = add(&c, "近", 0, None);
+    for _ in 0..22 {
+        add(&c, "很远", 25, None);
+    }
+    actions::run(
+        &c,
+        "special_day.create",
+        special("birthday")["args"].clone(),
+        Actor::Cli,
+    )
+    .unwrap();
+    let mut r = refs(&c);
+    let before = c.total_changes();
+    for (name, bad) in [
+        ("todo.search", json!({"q":""})),
+        ("special_day.upcoming", json!({"bad":true})),
+        ("stats.summary", json!({"scope":"bad"})),
+        ("day.agenda", json!({"day":"错"})),
+    ] {
+        assert!(actions::query(&c, &mut r, name, bad).is_err());
+    }
+    let s = actions::query(&c, &mut r, "todo.search", json!({"q":"远"})).unwrap();
+    assert_eq!((s.card.rows.len(), s.card.more), (20, 2));
+    let model: Value = serde_json::from_str(&s.for_model).unwrap();
+    assert_eq!(model["more"], 2);
+    assert_eq!(model["rows"].as_array().unwrap().len(), 20);
+    assert!(
+        s.for_model.contains("s1") && s.for_model.contains('2') && !s.for_model.contains("tdo_")
+    );
+    for name in ["todo.update", "todo.complete"] {
+        let mut args = json!({"target":"s1"});
+        if name == "todo.update" {
+            args["title"] = json!("改");
+        }
+        assert!(assistant_service::propose(&c, &r, one(name, args)).is_ok());
+    }
+    let a = actions::query(&c, &mut r, "day.agenda", json!({"day":day(0)})).unwrap();
+    assert!(a.for_model.contains("t1") && !a.for_model.contains(&t.id));
+    assert_eq!(a.card.rows[0].title, "近");
+    let u = actions::query(&c, &mut r, "special_day.upcoming", json!({})).unwrap();
+    assert_eq!(u.card.rows[0].title, "纪念");
+    assert!(!u.for_model.contains("spd_"));
+    let stats = actions::query(&c, &mut r, "stats.summary", json!({})).unwrap();
+    assert_eq!(
+        json!(stats.card.headline),
+        json!({"value":"0","unit":"件已完成"})
+    );
+    assert!(stats.card.rows[..3].iter().all(|r| r.url.is_none()));
+    assert_eq!(stats.card.rows[0].title, "按时");
+    assert_eq!(stats.card.rows[0].text.as_deref(), Some("0 件"));
+    assert_eq!(c.total_changes(), before);
+    let m = start_turn(&c, None, "查", AssistantSource::Typed).unwrap();
+    let reply = save_reply(&c, &m.message_id, "", None, vec![stats.card, s.card]).unwrap();
+    assert_eq!(
+        json!(load_session(&c, &m.session_id).unwrap().messages[1].results),
+        json!(reply.results)
+    );
+}
+
+#[test]
+fn g8_private_results() {
+    let c = db();
+    add(&c, "秘密", 0, None);
+    actions::run(
+        &c,
+        "special_day.create",
+        special("birthday")["args"].clone(),
+        Actor::Cli,
+    )
+    .unwrap();
+    let mut r = refs(&c);
+    set_include_todos(&c, false).unwrap();
+    for (name, args, title) in [
+        ("todo.search", json!({"q":"秘密"}), "秘密"),
+        ("day.agenda", json!({"day":day(0)}), "秘密"),
+        ("special_day.upcoming", json!({}), "纪念"),
+    ] {
+        let q = actions::query(&c, &mut r, name, args).unwrap();
+        assert!(!q.for_model.contains(title));
+        assert_eq!(q.card.rows[0].title, title);
+    }
+}
+
+#[test]
+fn g9_routes() {
+    let c = db();
+    let t = add(&c, "体检", 0, None);
+    let link = |name, args| {
+        json!(
+            validate_draft(&c, &todo_brief(&c).unwrap(), one(name, args))
+                .unwrap()
+                .payload()
+        )
+    };
+    let l = link("open.page", json!({"page":"todo","target":"t1"}));
+    assert_eq!(l["label"], "体检");
+    assert_eq!(l["url"], format!("aiolist://todo/{}", t.id));
+    for (a, url) in [
+        (json!({"page":"settings","section":"sync"}), "settings/sync"),
+        (
+            json!({"page":"calendar","day":"2026-12-31"}),
+            "calendar?day=2026-12-31",
+        ),
+        (
+            json!({"page":"todo","q":"体检&"}),
+            "todo?q=%E4%BD%93%E6%A3%80%26",
+        ),
+    ] {
+        assert_eq!(link("open.page", a)["url"], format!("aiolist://{url}"));
+    }
+    assert_eq!(
+        link(
+            "open.new",
+            json!({"type":"todo","title":"甲","schedule":{"start":{"day":"2026-12-31","period":"morning"}}})
+        )["url"],
+        "aiolist://new/todo?title=%E7%94%B2&start=2026-12-31&period=morning"
+    );
+    assert_eq!(
+        link(
+            "open.new",
+            json!({"type":"special_day","kind":"birthday","repeat":"yearly"})
+        )["url"],
+        "aiolist://new/special-day?kind=birthday&repeat=yearly"
+    );
+    for bad in [
+        json!({"page":"stats","url":"x"}),
+        json!({"page":"settings","section":"../"}),
+        json!({"page":"calendar","scope":"week"}),
+        json!({"page":"todo","target":t.id}),
+    ] {
+        assert!(!valid(&c, one("open.page", bad)));
+    }
+    assert!(!valid(
+        &c,
+        one("open.new", json!({"type":"todo","day":"bad"}))
+    ));
+}
+
+#[test]
+fn g10_blocked() {
+    let c = db();
+    for (name, path) in [
+        ("model_key.manage", "settings/model"),
+        ("sync_account.manage", "settings/sync"),
+        ("data.clear", "todo"),
+    ] {
+        let before = c.total_changes();
+        assert!(actions::run(&c, name, json!({}), Actor::Cli).is_err());
+        assert_eq!(before, c.total_changes());
+        assert!(!valid(&c, one(name, json!({"url":"x"}))));
+        let d = propose(
+            &c,
+            None,
+            json!({"actions":[action(name,json!({}))],"direct":true}),
+        );
+        let j = json!(d);
+        assert_eq!(j["kind"], "blocked");
+        assert_eq!(j["template"], "blocked");
+        assert!(j["title"].is_string() && j["reason"].is_string());
+        assert_eq!(j["url"], format!("aiolist://{path}"));
+        assert!(confirm(&c, &d.draft_id, &[]).is_err());
+        assert!(list_sessions(&c, 1).unwrap()[0].tags.is_empty());
+    }
+    assert_eq!(counts(&c), (0, 0, 0));
+}
+
+#[test]
+fn g11_navigation() {
+    let c = db();
+    let go = action("open.page", json!({"page":"stats","scope":"month"}));
+    assert!(!valid(&c, json!({"actions":[go,special("birthday")]})));
+    let d = propose(&c, None, json!({"actions":[go]}));
+    let j = json!(d);
+    assert_eq!(j["label"], "统计 · 本月");
+    assert!(j.get("detail").is_some());
+    let p = assistant_service::propose(
+        &c,
+        &refs(&c),
+        json!({"actions":[go],"say":"好","direct":true}),
+    )
+    .unwrap();
+    assert_eq!(p.say.as_deref(), Some("好"));
+    assert!(matches!(p.proposal,Proposal::Navigate{url,..} if url=="aiolist://stats?scope=month"));
+}
+
+#[test]
+fn g12_fields() {
+    let c = db();
+    let t = add(&c, "原", 0, None);
+    let d = propose(
+        &c,
+        None,
+        json!({"actions":[
+            action("todo.create",json!({"title":"甲","schedule":{"start":{"day":"2026-12-31"},"all_day":true}})),
+            action("todo.update",json!({"target":"t1","title":"改","schedule":null})),
+            special("birthday"),
+            action("settings.update",json!({"accent":"blue"}))
+        ]}),
+    );
+    let j = json!(d);
+    assert_eq!(j["template"], "list");
+    let i = &j["items"];
+    assert_eq!(
+        i[0]["url"],
+        "aiolist://new/todo?title=%E7%94%B2&start=2026-12-31&all_day=1"
+    );
+    assert_eq!(i[0]["fields"][0]["before"], Value::Null);
+    assert_eq!(i[1]["url"], format!("aiolist://todo/{}", t.id));
+    assert_eq!(i[1]["fields"][0]["before"], "原");
+    assert_eq!(i[1]["fields"][1]["before"], json!(t.schedule));
+    assert_eq!(i[1]["fields"][1]["value"], json!(Schedule::default()));
+    assert_eq!(i[2]["tag"], "生日");
+    assert!(i[2]["url"].as_str().unwrap().contains("repeat=yearly"));
+    assert!(i[2]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["type"] == "color" && f["value"] == "#C08424" && f["text"] == "暖金"));
+    let f = &i[3]["fields"][0];
+    assert_eq!(f["type"], "color");
+    assert_eq!(f["value"], "#2F7FD8");
+    assert_eq!(f["before"], "#059669");
+    assert_eq!(f["text"], "湖蓝");
+    assert_eq!(i[3]["url"], "aiolist://settings/appearance");
+    for item in i.as_array().unwrap() {
+        assert_eq!(item.as_object().unwrap().len(), 9);
+        assert!(item.get("args").is_none() && item.get("before").is_none());
+    }
+}
+
+#[test]
+fn g15_prefs() {
+    let c = db();
+    assert_eq!(preferences::get(&c).unwrap(), json!({}));
+    for bad in [
+        json!({"week_start":1}),
+        json!({"theme":"dark","x":0}),
+        json!({"hold_to_talk":"true"}),
+        json!({"assistant_host":"bad"}),
+        json!({"late_reminder":0}),
+    ] {
+        assert!(preferences::set(&c, bad, Actor::User).is_err());
+    }
+    let p = json!({"hold_to_talk":false,"assistant_host":"device"});
+    assert_eq!(preferences::set(&c, p.clone(), Actor::User).unwrap(), p);
+    assert_eq!(preferences::get(&c).unwrap(), p);
+    settings_repo::set(&c, "pref.theme", "\"sepia\"").unwrap();
+    assert_eq!(preferences::get(&c).unwrap(), p);
+    assert!(sync_repo::list(&c).unwrap().is_empty());
+}
+
+#[test]
+fn g6_audit_failure_rolls_back_special_and_settings() {
+    for a in [
+        special("birthday"),
+        action("settings.update", json!({"theme":"dark"})),
+    ] {
+        let c = db();
+        let d = propose(&c, None, json!({"actions":[a]}));
+        fixtures::observe_snapshots(&c);
+        fixtures::block_assistant_write(&c, true);
+        assert!(matches!(
+            confirm(&c, &d.draft_id, &ids(&d)),
+            Err(CoreError::Storage(_))
+        ));
+        assert!(preferences::get(&c)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .is_empty());
+        assert!(days::list(&c).unwrap().is_empty());
+        assert_eq!(counts(&c), (0, 0, 0));
+        assert_eq!(fixtures::refreshes(&c), 0);
+        fixtures::unblock_assistant_write(&c);
+        let id = commit(&c, &d);
+        fixtures::block_assistant_write(&c, true);
+        assert!(matches!(undo(&c, &id), Err(CoreError::Storage(_))));
+        assert_eq!(fixtures::refreshes(&c), 1);
+        fixtures::unblock_assistant_write(&c);
+        assert!(undo(&c, &id).unwrap().kept.is_empty());
+        assert_eq!(fixtures::refreshes(&c), 2);
+    }
+}
+
+#[test]
+fn g9_invalid_reference_errors_hide_ids() {
+    let c = db();
+    let t = add(&c, "体检", 0, None);
+    let r = refs(&c);
+    todo::set_deleted(&c, &t.id, true, Actor::User).unwrap();
+    for page in ["todo", "days"] {
+        let err = assistant_service::propose(
+            &c,
+            &r,
+            one("open.page", json!({"page":page,"target":"t1"})),
+        )
+        .unwrap_err();
+        assert!(!err.to_string().contains(&t.id));
+    }
+}
+
+#[test]
+fn g12_revision_roundtrip_with_query_code() {
+    let c = db();
+    let t = add(&c, "出发", 30, None);
+    let mut r = refs(&c);
+    let q = actions::query(&c, &mut r, "todo.search", json!({"q":"出发"})).unwrap();
+    assert!(q.for_model.contains("s1"));
+    let p = assistant_service::propose(
+        &c,
+        &r,
+        json!({"actions":[
+            action("todo.complete",json!({"target":"s1"})),
+            special("countdown"),action("settings.update",json!({"accent":"graphite"}))
+        ]}),
+    )
+    .unwrap();
+    let Proposal::Card(card) = p.proposal else {
+        panic!()
+    };
+    let turn = start_turn(&c, None, "完成", AssistantSource::Typed).unwrap();
+    let d = save_reply(&c, &turn.message_id, "", Some(card), vec![])
+        .unwrap()
+        .draft
+        .unwrap();
+    let i = &d.payload.items()[0];
+    assert_eq!(i.url, Some(format!("aiolist://todo/{}", t.id)));
+    assert!(i.tag.is_none());
+    let rev = prepare_revision(&c, &d.draft_id, &ids(&d), &r).unwrap();
+    assert_eq!(rev.draft["actions"][0]["args"]["target"], "s1");
+    assert_eq!(rev.draft["actions"][2]["args"]["accent"], "graphite");
+    assert!(!rev.draft.to_string().contains(&t.id));
+    assert!(assistant_service::propose(&c, &r, rev.draft).is_ok());
 }

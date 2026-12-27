@@ -13,6 +13,7 @@ pub mod id_prefix {
     pub const ASSISTANT_MESSAGE: &str = "asm";
     pub const ASSISTANT_DRAFT: &str = "adr";
     pub const ASSISTANT_COMMIT: &str = "acm";
+    pub const ASSISTANT_RESULT: &str = "ars";
     pub const ASSISTANT_ITEM: &str = "adi";
     pub const SPECIAL_DAY: &str = "spd";
     pub const TAG: &str = "tag";
