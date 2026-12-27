@@ -85,7 +85,7 @@ Kotlin 插件（aio-mobile）：原生库目录、密钥、录音与本机语音
 ### 决策 5：助手只能「提议」
 
 - 引擎里只有两个工具，参数用 JSON Schema 约束：
-  - `propose_draft`：整份草稿（待办、日程；新建或修改）。
+  - `propose_draft`：整份草稿（待办，新建或修改；日程就是有起止时间的待办，见 012）。
   - `propose_navigation`：五个页面之一。
 - 工具执行时不写任何东西，只返回「已展示，等用户确认」。用不到 DSH 自带的逐次审批，确认只发生一次，在卡片上。
 - **为什么不走 `dashboard` CLI**：手机上没有 CLI；而且让引擎能执行命令，就等于给了它不经确认写库的能力。CLI 仍是外部 AI（Mac 上的 Claude Code、Codex 等）操作本应用的正式入口，不变。
@@ -101,14 +101,15 @@ Kotlin 插件（aio-mobile）：原生库目录、密钥、录音与本机语音
 - **确认**：一个事务里完成选中条目的新建和修改、同步日志、activity log、草稿状态和提交记录，全部成功或全部不写，提交后刷新一次快照。现有 `todo_service` 的公开方法各自开事务，要先拆出能在已有事务里调用的写入函数，规则仍只有一份。现有 `log_activity` 写失败只打印不报错，这里改用会返回错误的写法，留痕失败就整体回滚。同一草稿重复确认返回同一结果，不写第二遍。只有仍在等确认的草稿能写入；修改类条目随草稿存下「改前的值」，确认时对不上就不写，请用户让助手重新提。
 - **撤销**：提交记录里存下助手写入后每个字段的 HLC。撤销时版本没变才还原，只比较值不够（用户改走又改回来也算改过）。新建的条目软删除；如果之后被改过、加了附件或子任务，就保留并告诉用户。撤销后草稿回到「等你确认」，可以调整勾选再次确认，与界面现有行为一致。
 - **相对日期**：由 Rust 用 `local_today` 算好今天和未来 14 天的「日期 + 星期」放进提示，模型从表里选，不自己推算。
-- **时间映射**：界面的 `time + relation`、`period` 对应待办模型的 `at`、`before`、`period`，一一对应，不丢信息。
+- **时间**：草稿直接用 012 的 `schedule`（开始、结束、全天）。「15:00 前」是只填结束，「上午」是开始带时段，有起止时间的就是原来说的日程。界面草稿里的 `when`、`kind: "event"` 在切片 3 换掉。
+- 具体规则和接口见「切片 1 的实现约定」。
 
 ### 决策 7：会话存在本机，不同步
 
 - 新增四张表：会话、消息、草稿、提交记录。界面显示以它们为准。
 - DSH 自己的会话文件只作模型上下文。文件丢失或 DSH 升级后读不了，就新开一个引擎会话，把最近 20 条消息作为文字带入。
 - 用户可以删除单个会话或全部清空，两边一起删。会话不进同步日志。
-- 迁移版本号取合并时的下一个（待办模型会话已用到 V10）。
+- 迁移用 V13，CLI 协议升到 12（012–014 已用到 V12 和 11）。
 
 ### 决策 8：模型服务与密钥
 
@@ -515,11 +516,11 @@ ICU 数据库占 34 MB（解包后）。若体积超预算，自己编译精简 
 ## 数据模型（只增）
 
 ```text
-assistant_sessions(id PK, title, engine_session_id, created_at, updated_at, deleted_at)
+assistant_sessions(id PK, title, engine_session_id, created_at, updated_at)   -- 删除即真删，不留行
 assistant_messages(id PK, session_id, role('user'|'assistant'), source('typed'|'voice'|NULL), text, created_at)
 assistant_drafts(id PK, session_id, message_id, kind('items'|'navigate'), payload JSON,
-                 status('pending'|'superseded'|'committed'), created_at)
-assistant_commits(id PK, draft_id, item_ids JSON, undo JSON, message, created_at, undone_at)
+                 status('pending'|'superseded'|'committed'), settled_item_ids JSON, created_at)
+assistant_commits(id PK, draft_id, item_ids JSON, undo JSON, message, created_at, undone_at, undo_result JSON)
   -- 同一草稿至多一条未撤销的提交（部分唯一索引）；undo 含改前值与写入后的 HLC
 ```
 
@@ -528,6 +529,46 @@ assistant_commits(id PK, draft_id, item_ids JSON, undo JSON, message, created_at
 ```text
 system_calendar_links(entity_type, entity_id, system_event_id, content_hash, state, updated_at, PK(entity_type, entity_id))
 ```
+
+## 切片 1 的实现约定
+
+以 012–014 完成后的代码为底。代码在 `dashboard-core::assistant_service`（用例）和 `assistant_draft`（纯规则），表的读写在 `dashboard-storage::assistant_repo`，类型在 `dashboard-domain`。ID 前缀：会话 `ase`、消息 `asm`、草稿 `adr`、提交 `acm`、草稿条目 `adi`。
+
+**草稿**
+
+- 模型给的：`{kind:"items", items:[…]}` 或 `{kind:"navigate", page}`。条目是 `{op:"create", title, schedule}` 或 `{op:"update", target:"t1", title?, schedule?}`；修改时缺哪项就是不改哪项，`schedule: null` 是清除时间。多余的字段一律拒绝。
+- 本机存的：条目带 `item_id`；修改类带真实 `target_id`、改后的 `title` 与 `schedule`，以及改前的 `before {title, schedule, effective}`。给界面的也是这一份。
+- 校验只有一份，出草稿时和确认时都走它：标题 1–500 字；时间用 `schedule` 模块的规则；1–30 条；代号必须在这次给出的清单里；同一条待办不能改两次；修改必须真的有变化；会带动子任务的父任务改期拒绝；子任务不得晚于父任务。
+- 校验不写库。一轮回复结束时，助手的话和最后一份合格的草稿在同一事务里存下。
+- 新草稿只替换同一会话里**同一类型**的待确认草稿，和界面现有行为一致：「打开统计」不会顶掉还没确认的待办草稿。
+
+**给模型的清单**
+
+- 顶层待办和子任务都可以在清单里。条件：未完成、没删除、生效日期与「今天前 7 天到后 14 天」有重叠；没有日期的不带。按日期、再按列表顺序排，取前 50 条。
+- 每条只有代号、标题、生效时间。真实 ID 只在 Rust 里留着，序列化时不输出。
+- 清单可以直接比较是否相等，今天、开关和内容任一不同就算变了。
+- 开关存本机设置，缺省打开，改动写 activity log。
+
+**确认**
+
+- 只认本机的草稿和传进来的 `item_id`。为空、重复、不存在的都拒绝；跳转类必须传空。
+- 修改类先核对：目标还在、没完成，要改的那几项与 `before` 相同（时间同时比自己填的和生效的）。有一条对不上就整次不写。
+- 已确认的草稿再确认：选中的条目相同就返回原来的结果，不同就报冲突。
+- 每条变更的 activity log 带 `draft_id`，操作者是 `Actor::Ai`；`draft_id` 不进同步。带 `draft_id` 的写入，留痕失败就返回错误，整个事务回滚；其他入口的行为不变。
+- 跳转类只记提交，不写待办、activity log 和同步日志。
+
+**撤销**
+
+- 提交记录里存每条写入之后的字段时钟。新建的条目，任何字段的时钟变了、有附件或有子任务，就保留；没变就删除。修改的条目按字段判断，时钟没变才还原。
+- 还原时间如果会带动子任务或让子任务晚于父任务，就不还原，说明原因。目标已被删除的不还原，也说明。新建的条目已被用户自己删掉，不算没还原。
+- 返回 `kept`：每条有 `item_id`、标题、原因。重复撤销返回第一次的结果。
+- 撤销后，草稿仍是同类型里最新的才回到等确认，否则算已被替换。`kept` 里的条目记进 `settled_item_ids`，**不能再次确认**，否则会多出一条一样的待办；全部条目都这样时草稿不再等确认。
+
+**会话**
+
+- 标题取第一句话，压成一行，最多 30 字。按最近更新排序。
+- 标签由仍然有效的提交和待确认的草稿算出，顺序固定：`待办 N`、`日程 N`（开始和结束都有的）、`已改期`（只改了时间）或 `已修改`、`打开了统计`、`等你确认`。前两个是 `result`，其余是 `status`。
+- 删除是真删，不留行，连同消息、草稿、提交；已写入的待办不动。activity log 只记会话编号。
 
 ## 红线核对
 
