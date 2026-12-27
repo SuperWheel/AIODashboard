@@ -28,10 +28,12 @@ Platform       macOS（SQLite WAL 支持多进程并发）
 
 ## AI CLI 协议
 
-- 统一信封：`{ "success": bool, "data": T|null, "error": {code,message}|null, "meta": {"schema_version":"10"} }`
+- 统一信封：`{ "success": bool, "data": T|null, "error": {code,message}|null, "meta": {"schema_version":"11"} }`
 - Exit Code：0/1/2/3/4/5（见 README）
 - `--json` 全局开关；`--stdin` 复杂输入；`--dry-run` 危险操作预览
 - `DASHBOARD_ACTOR` 环境变量标记来源，写入 `activity_log`
+
+CLI 和 Tauri 通过 `stats_service` 按完成日查询统计和明细，桌面端在后台线程生成报告。日历汇总、搜索和批量删除与恢复由 `todo_service` 处理，批量写入在同一事务中完成。
 
 `special-day` 和 Tauri 特殊日命令共用 `special_day_service`，由 core 计算下一次日期、提醒和首页次序。按日视图的 `special_days` 列出当天的特殊日，不计入待办总数和完成数。
 

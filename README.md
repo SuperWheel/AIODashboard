@@ -58,6 +58,10 @@ dashboard todo add "研讨会" --start 2026-12-30 --end 2026-12-31 --all-day
 dashboard special-day add "小林生日" --kind birthday --day 2000-12-30 --remind 1@09:00 --json
 dashboard special-day home --json
 
+dashboard stats report --scope week --rolling --json
+dashboard todo summary --from 2026-12-28 --to 2027-01-03 --json
+dashboard todo search "报告" --limit 10 --json
+
 # 新建一个每日目标
 dashboard task create --title "喝水" --target 8 --unit 杯 --icon "💧" --json
 
@@ -69,7 +73,7 @@ DASHBOARD_ACTOR=ai dashboard task create --title "整理本周笔记" --json
 dashboard activity list --actor ai --json
 ~~~
 
-业务命令支持 <code>--json</code>；信封为 <code>{ success, data, error, meta }</code>，当前 <code>meta.schema_version</code> 为 <code>"10"</code>。退出码：0 成功、1 一般错误、2 参数错误、3 不存在、4 权限拒绝、5 冲突。GUI 会轮询共享数据，展示 CLI 的变更。
+业务命令支持 <code>--json</code>；信封为 <code>{ success, data, error, meta }</code>，当前 <code>meta.schema_version</code> 为 <code>"11"</code>。退出码：0 成功、1 一般错误、2 参数错误、3 不存在、4 权限拒绝、5 冲突。GUI 会轮询共享数据，展示 CLI 的变更。
 
 AI-Friendly 指可供外部 AI 工具调用的接口；应用没有内置大模型聊天、模型订阅或自动代理执行。
 

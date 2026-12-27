@@ -126,6 +126,21 @@ pub enum TodoCmd {
         #[arg(long)]
         to: Option<String>,
     },
+    /// 按日汇总待办，含起止日，最多 124 天
+    Summary {
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        from: String,
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        to: String,
+    },
+    /// 搜索标题、备注或地点
+    Search {
+        #[arg(value_name = "文字")]
+        query: String,
+        /// 缺省 50，最多 200
+        #[arg(long)]
+        limit: Option<usize>,
+    },
     /// 查看详情及附件
     Show { id: String },
     /// 按完成日统计待办和子任务
@@ -179,6 +194,16 @@ pub enum TodoCmd {
     Delete { id: String },
     /// 恢复已删除待办
     Restore { id: String },
+    /// 批量软删除
+    DeleteMany {
+        #[arg(required = true, value_name = "ID")]
+        ids: Vec<String>,
+    },
+    /// 批量恢复
+    RestoreMany {
+        #[arg(required = true, value_name = "ID")]
+        ids: Vec<String>,
+    },
     /// 添加链接附件
     AttachLink {
         id: String,
@@ -261,12 +286,16 @@ fn line(t: &Todo, schedule: &Schedule, overdue: Option<i64>) -> String {
     format!("{text}  {}  {}", t.id, t.title)
 }
 
-fn view_text(v: &TodoView) -> String {
-    let mut text = line(
+pub(super) fn view_line(v: &TodoView) -> String {
+    line(
         &v.todo,
         &v.effective,
         v.is_overdue.then_some(v.overdue_days),
-    );
+    )
+}
+
+fn view_text(v: &TodoView) -> String {
+    let mut text = view_line(v);
     if v.carried_forward {
         text.push_str("（未完成，已顺延）");
     }
@@ -353,6 +382,18 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
         text: written_text(&t),
         data: json!(t),
     };
+    let set_deleted_many = |ids: &[String], deleted| -> CoreResult<Out> {
+        let items = service::set_deleted_many(&conn, ids, deleted, actor.clone())?;
+        let state = if deleted { "已删除" } else { "已恢复" };
+        Ok(Out {
+            text: items
+                .iter()
+                .map(|t| format!("{state}  {}  {}", t.id, t.title))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            data: json!(items),
+        })
+    };
     Ok(match cmd {
         TodoCmd::Add { stdin: true, .. } => {
             let batch: Vec<CreateTodoInput> = serde_json::from_value(read_stdin_json()?)
@@ -416,6 +457,34 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                     text: agenda_text(&agenda),
                     data: json!(agenda),
                 }
+            }
+        }
+        TodoCmd::Summary { from, to } => {
+            let days = service::range_summary(&conn, &from, &to)?;
+            Out {
+                text: days
+                    .iter()
+                    .map(|d| {
+                        format!(
+                            "{}  共 {} 件  计划内完成 {}/{}  顺延 {}  特殊日 {}",
+                            d.day,
+                            d.total_count,
+                            d.done_count,
+                            d.planned_count,
+                            d.carried_count,
+                            d.special_days.len()
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                data: json!(days),
+            }
+        }
+        TodoCmd::Search { query, limit } => {
+            let items = service::search(&conn, &query, limit)?;
+            Out {
+                text: items.iter().map(view_line).collect::<Vec<_>>().join("\n"),
+                data: json!(items),
             }
         }
         TodoCmd::Show { id } => {
@@ -496,6 +565,8 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
         }
         TodoCmd::Delete { id } => todo(service::set_deleted(&conn, &id, true, actor)?),
         TodoCmd::Restore { id } => todo(service::set_deleted(&conn, &id, false, actor)?),
+        TodoCmd::DeleteMany { ids } => set_deleted_many(&ids, true)?,
+        TodoCmd::RestoreMany { ids } => set_deleted_many(&ids, false)?,
         TodoCmd::AttachLink { id, url, title } => attachment(service::attach_link(
             &conn,
             &id,

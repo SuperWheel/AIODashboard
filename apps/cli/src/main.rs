@@ -9,6 +9,7 @@
 
 mod output;
 mod special_day_cmd;
+mod stats_cmd;
 mod sync_cmd;
 mod tag_cmd;
 mod todo_cmd;
@@ -50,6 +51,11 @@ enum Commands {
     SpecialDay {
         #[command(subcommand)]
         cmd: special_day_cmd::SpecialDayCmd,
+    },
+    /// 待办统计与完成明细
+    Stats {
+        #[command(subcommand)]
+        cmd: stats_cmd::StatsCmd,
     },
     /// 配置、查看或执行同步
     Sync {
@@ -667,6 +673,7 @@ fn main() {
 fn dispatch(cmd: Commands, json_mode: bool) -> CoreResult<Out> {
     match cmd {
         Commands::SpecialDay { cmd } => special_day_cmd::run(cmd, json_mode),
+        Commands::Stats { cmd } => stats_cmd::run(cmd),
         Commands::Sync { cmd } => sync_cmd::run(cmd),
         Commands::Tag { cmd } => tag_cmd::run(cmd),
         Commands::Todo { cmd } => todo_cmd::run(cmd, json_mode),

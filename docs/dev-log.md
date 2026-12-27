@@ -5,6 +5,16 @@
 
 ---
 
+## [2026-12-27] Spec 014 后端 · 统计、日历汇总、搜索、批量删除
+
+- 新增周 / 月 / 年统计（含最近一周、一月、一年）、完成明细、日历区间汇总、待办搜索、批量删除与恢复。规则与前端契约见 [spec](../openspec/changes/014-stats-calendar/spec.md)，设计稿没写清的 11 条取法列在 [proposal](../openspec/changes/014-stats-calendar/proposal.md)，待用户事后确认。
+- **协议 10 → 11**，只增：`stats report / completed`，`todo summary / delete-many / restore-many / search`；日汇总增 `total_count`、`level`、`has_open`、`special_days`。数据库不变（V12）。
+- 对照前端分支后改了两处：日历区间上限 62 → 124 天（月历一次读三个月）；特殊日没手动排过时按离今天远近排。
+- 1 万条完成记录生成年统计约 52 毫秒（release，电脑上单次测量）。
+- **验证**：`check.sh full` 的结果见本条末尾。没有经过桌面界面操作验证。
+
+---
+
 ## [2026-12-27] Spec 013 后端 · 特殊日
 
 - 新增生日、纪念日、倒数日：每年重复、颜色、多个提醒、手动排序、首页卡片选择、批量删除与恢复，随待办一起同步。规则与前端契约见 [spec](../openspec/changes/013-special-days/spec.md)，设计稿没写清的 8 条取法列在 [proposal](../openspec/changes/013-special-days/proposal.md)，待用户事后确认。

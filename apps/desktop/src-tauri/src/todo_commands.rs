@@ -66,6 +66,16 @@ pub(crate) fn todo_month_summary(month: String) -> R<Vec<DayCounts>> {
     todo::month_summary(&conn()?, &month).map_err(message)
 }
 
+#[tauri::command]
+pub(crate) fn todo_range_summary(from: String, to: String) -> R<Vec<DayCounts>> {
+    todo::range_summary(&conn()?, &from, &to).map_err(message)
+}
+
+#[tauri::command]
+pub(crate) fn todo_search(query: String, limit: Option<usize>) -> R<Vec<TodoView>> {
+    todo::search(&conn()?, &query, limit).map_err(message)
+}
+
 /// 完成热力图，`weeks` 缺省 20。
 #[tauri::command]
 pub(crate) fn todo_heatmap(weeks: Option<u32>) -> R<TodoHeatmap> {
@@ -112,6 +122,11 @@ pub(crate) fn todo_move(id: String, day: Option<String>) -> R<Todo> {
 #[tauri::command]
 pub(crate) fn todo_set_deleted(id: String, deleted: bool) -> R<Todo> {
     todo::set_deleted(&conn()?, &id, deleted, actor()).map_err(message)
+}
+
+#[tauri::command]
+pub(crate) fn todo_set_deleted_many(ids: Vec<String>, deleted: bool) -> R<Vec<Todo>> {
+    todo::set_deleted_many(&conn()?, &ids, deleted, actor()).map_err(message)
 }
 
 #[tauri::command]
@@ -255,6 +270,28 @@ mod tests {
         let tag: EditTag = from_value(json!({"sortOrder":3})).unwrap();
         assert_eq!(tag.sort_order, Some(3.0));
         assert!(from_value::<EditTodo>(json!({"time":null})).is_err());
+    }
+
+    #[test]
+    fn day_counts_response_matches_typescript() {
+        let counts = DayCounts {
+            day: "2026-12-24".into(),
+            planned_count: 3,
+            open_count: 1,
+            done_count: 2,
+            carried_count: 4,
+            total_count: 7,
+            level: 4,
+            has_open: true,
+            special_days: vec![],
+        };
+        assert_eq!(
+            json!(counts),
+            json!({
+                "day":"2026-12-24", "planned_count":3, "open_count":1, "done_count":2,
+                "carried_count":4, "total_count":7, "level":4, "has_open":true, "special_days":[]
+            })
+        );
     }
 
     #[test]
