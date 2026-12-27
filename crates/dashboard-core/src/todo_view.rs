@@ -54,6 +54,7 @@ pub struct TodoView {
 #[derive(Debug, Serialize, Default)]
 pub struct DayAgenda {
     pub day: String,
+    pub special_days: Vec<crate::special_day::SpecialDayView>,
     pub planned: Vec<TodoView>,
     pub carried: Vec<TodoView>,
     pub completed_earlier: Vec<TodoView>,
