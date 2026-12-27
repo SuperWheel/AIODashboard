@@ -1,22 +1,20 @@
-//! 助手本机会话。只有确认与撤销可以写入待办。
+//! 助手本机会话、卡片确认与撤销。
 use crate::{
+    actions::{self, Refs},
     assistant_draft::{self as rules, DateRow, Revision, TodoBrief},
     context_service::local_today,
     logical_day,
     sync_merge::Author,
-    todo_service::{self as todo, CreateTodoInput},
-    todo_view::{self, TodoView},
-    CoreError, CoreResult,
+    todo_service as todo, todo_view, CoreError, CoreResult,
 };
 use chrono::Utc;
 use dashboard_domain::{
     id_prefix, new_id, Actor, AssistantCommit, AssistantDraft, AssistantMessage, AssistantSession,
-    AssistantSource, CommitResult, DraftBefore, DraftItem, DraftOp, DraftPayload, DraftStatus,
-    KeptItem, MessageRole, SessionSummary, StoredSession, TodoStatus, UndoItem, UndoResult,
+    AssistantSource, CommitResult, DraftPayload, DraftStatus, KeptItem, MessageRole, ResultCard,
+    SessionSummary, StoredSession, UndoResult,
 };
 use dashboard_storage::{
-    activity_repo, assistant_repo as repo, settings_repo, sync_repo, todo_repo, with_snapshot,
-    with_tx,
+    activity_repo, assistant_repo as repo, settings_repo, todo_repo, with_snapshot, with_tx,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -125,6 +123,7 @@ pub fn start_turn(
             session_id,
             role: MessageRole::User,
             source: Some(source),
+            results: vec![],
             text: text.into(),
             created_at: now,
             draft: None,
@@ -149,81 +148,25 @@ fn stale(reason: &str) -> CoreError {
     CoreError::Conflict(format!("{reason}，请让助手按现状重新提议"))
 }
 
-fn current(c: &Connection, id: &str) -> CoreResult<Option<TodoView>> {
-    match todo::show(c, id) {
-        Ok(detail) if detail.view.todo.id == id => Ok(Some(detail.view)),
-        Ok(_) | Err(CoreError::NotFound(_)) => Ok(None),
-        Err(e) => Err(e),
-    }
+#[derive(Debug)]
+pub enum Proposal {
+    Card(ValidatedDraft),
+    Navigate { url: String, label: String },
+}
+#[derive(Debug)]
+pub struct Proposed {
+    pub proposal: Proposal,
+    pub say: Option<String>,
 }
 
-fn check_time(
-    c: &Connection,
-    view: &TodoView,
-    next: &dashboard_domain::Schedule,
-) -> CoreResult<()> {
-    let parent = todo::parent_of(c, &view.todo)?;
-    rules::check_time(view, parent.as_ref(), next)
-}
-
-// 只比较实际要写的字段，避免覆盖其他入口的无关修改。
-fn check_target(
-    c: &Connection,
-    id: &str,
-    item: &DraftItem,
-    before: &DraftBefore,
-) -> CoreResult<TodoView> {
-    let view = current(c, id)?.ok_or_else(|| stale("待办已删除"))?;
-    let t = &view.todo;
-    if t.status != TodoStatus::Open {
-        return Err(stale("待办已完成"));
-    }
-    if item.title != before.title && t.title != before.title {
-        return Err(stale("标题已变化"));
-    }
-    if item.schedule != before.schedule {
-        if t.schedule != before.schedule || view.effective != before.effective {
-            return Err(stale("时间已变化"));
-        }
-        check_time(c, &view, &item.schedule).map_err(|e| match e {
-            CoreError::Validation(reason) => stale(&reason),
-            other => other,
-        })?;
-    }
-    Ok(view)
-}
-
-pub fn validate_draft(
-    c: &Connection,
-    brief: &TodoBrief,
-    data: Value,
-) -> CoreResult<ValidatedDraft> {
+pub fn propose(c: &Connection, refs: &Refs, args: Value) -> CoreResult<Proposed> {
     with_snapshot(c, |tx| {
-        let mut checked = false;
-        let mut payload = rules::parse(data, brief, |id| {
-            if !checked {
-                if *brief != todo_brief(tx)? {
-                    return Err(stale("待办清单已变化"));
-                }
-                checked = true;
-            }
-            let view = current(tx, id)?.ok_or_else(|| stale("待办已删除"))?;
-            Ok(DraftBefore {
-                title: view.todo.title,
-                schedule: view.todo.schedule,
-                effective: view.effective,
-            })
-        })?;
-        if let DraftPayload::Items { items } = &mut payload {
-            rules::check_items(items)?;
-            for item in items {
-                item.item_id = new_id(id_prefix::ASSISTANT_ITEM);
-                if let DraftOp::Update { target_id, before } = &item.op {
-                    check_target(tx, target_id, item, before)?;
-                }
-            }
-        }
-        Ok(ValidatedDraft(payload))
+        let (payload, say, direct) = actions::prepare(tx, refs, args)?;
+        let proposal = match payload {
+            DraftPayload::Link { url, label, .. } if direct => Proposal::Navigate { url, label },
+            payload => Proposal::Card(ValidatedDraft(payload)),
+        };
+        Ok(Proposed { proposal, say })
     })
 }
 
@@ -232,6 +175,7 @@ pub fn save_reply(
     user_message_id: &str,
     text: &str,
     draft: Option<ValidatedDraft>,
+    results: Vec<ResultCard>,
 ) -> CoreResult<AssistantMessage> {
     with_tx(c, |tx| {
         let session_id = repo::latest_user_session(tx, user_message_id)?
@@ -242,6 +186,7 @@ pub fn save_reply(
             session_id,
             role: MessageRole::Assistant,
             source: None,
+            results,
             text: text.into(),
             created_at: now,
             draft: None,
@@ -271,17 +216,14 @@ pub fn prepare_revision(
     c: &Connection,
     draft_id: &str,
     item_ids: &[String],
-    brief: &TodoBrief,
+    refs: &Refs,
 ) -> CoreResult<Revision> {
     with_snapshot(c, |tx| {
         let d = draft(tx, draft_id)?;
         if d.status != DraftStatus::Pending {
             return Err(CoreError::Conflict("草稿已不再等待确认".into()));
         }
-        if *brief != todo_brief(tx)? {
-            return Err(stale("待办清单已变化"));
-        }
-        rules::revision(&d, item_ids, brief)
+        rules::revision(&d, item_ids, refs, refs.enabled_now(tx)?)
     })
 }
 
@@ -290,31 +232,6 @@ fn author(draft_id: &str) -> Author<'_> {
         actor: Actor::Ai,
         draft_id: Some(draft_id),
     }
-}
-
-fn apply_item(tx: &Connection, draft_id: &str, item: &DraftItem) -> CoreResult<UndoItem> {
-    let (t, before) = match &item.op {
-        DraftOp::Create => {
-            let input = CreateTodoInput {
-                title: item.title.clone(),
-                schedule: item.schedule.clone(),
-                ..Default::default()
-            };
-            (todo::insert(tx, &input, author(draft_id))?, None)
-        }
-        DraftOp::Update { target_id, before } => {
-            let view = check_target(tx, target_id, item, before)?;
-            let patch = rules::changes(item, before);
-            let t = todo::save_edit(tx, view.todo, patch, author(draft_id), "todo.edit")?;
-            (t, Some(before.as_ref().clone()))
-        }
-    };
-    Ok(UndoItem {
-        item_id: item.item_id.clone(),
-        clocks: sync_repo::clocks(tx, &t.id)?,
-        todo_id: t.id,
-        before,
-    })
 }
 
 pub fn confirm(c: &Connection, draft_id: &str, item_ids: &[String]) -> CoreResult<CommitResult> {
@@ -330,23 +247,14 @@ pub fn confirm(c: &Connection, draft_id: &str, item_ids: &[String]) -> CoreResul
         if d.status != DraftStatus::Pending {
             return Err(CoreError::Conflict("草稿已被替换".into()));
         }
-        let message = match d.payload {
-            DraftPayload::Items { ref items } => {
-                rules::check_items(items)?;
-                if selected
-                    .iter()
-                    .any(|i| matches!(i.op, DraftOp::Update { .. }))
-                    && !include_todos(tx)?
-                {
-                    return Err(stale("已关闭附带近期待办"));
-                }
-                "已写入待办。".into()
-            }
-            DraftPayload::Navigate { page } => format!("打开了{}", rules::page_name(page)),
-        };
+        rules::check_items(d.payload.items())?;
+        if selected.iter().any(|i| i.target_id.is_some()) && !include_todos(tx)? {
+            return Err(stale("已关闭附带近期待办"));
+        }
+        let message = format!("已确认 {} 项。", selected.len());
         let undo = selected
             .into_iter()
-            .map(|item| apply_item(tx, draft_id, item))
+            .map(|item| Ok(actions::apply(tx, item, author(draft_id))?.1))
             .collect::<CoreResult<_>>()?;
         let now = Utc::now();
         let commit = AssistantCommit {
@@ -369,63 +277,6 @@ pub fn confirm(c: &Connection, draft_id: &str, item_ids: &[String]) -> CoreResul
     })
 }
 
-fn restore(
-    tx: &Connection,
-    draft_id: &str,
-    item: &DraftItem,
-    record: &UndoItem,
-) -> CoreResult<Option<String>> {
-    let Some(view) = current(tx, &record.todo_id)? else {
-        // 父任务被删只会隐藏子任务，恢复后它仍在，不能再新建一份。
-        if todo_repo::get(tx, &record.todo_id)?.is_some_and(|t| t.deleted_at.is_none()) {
-            return Ok(Some("父任务已删除，子任务仍保留".into()));
-        }
-        return Ok(record.before.as_ref().map(|_| "待办已删除".into()));
-    };
-    let clocks = sync_repo::clocks(tx, &record.todo_id)?;
-    let Some(before) = &record.before else {
-        if clocks != record.clocks {
-            return Ok(Some("待办已被修改".into()));
-        }
-        if view.link_count + view.image_count > 0 {
-            return Ok(Some("待办已有附件".into()));
-        }
-        if !view.children.is_empty() {
-            return Ok(Some("待办已有子任务".into()));
-        }
-        todo::delete_one(tx, view.todo, true, author(draft_id))?;
-        return Ok(None);
-    };
-    let unchanged = |key: &str| {
-        record
-            .clocks
-            .get(key)
-            .is_some_and(|hlc| clocks.get(key) == Some(hlc))
-    };
-    let mut reasons = Vec::new();
-    let mut patch = json!({});
-    if before.title != item.title {
-        if unchanged("title") {
-            patch["title"] = json!(before.title);
-        } else {
-            reasons.push("标题已被修改".to_string());
-        }
-    }
-    if before.schedule != item.schedule {
-        if !unchanged("schedule") {
-            reasons.push("时间已被修改".into());
-        } else {
-            match check_time(tx, &view, &before.schedule) {
-                Ok(()) => patch["schedule"] = json!(before.schedule),
-                Err(CoreError::Validation(reason)) => reasons.push(reason),
-                Err(e) => return Err(e),
-            }
-        }
-    }
-    todo::save_edit(tx, view.todo, patch, author(draft_id), "todo.edit")?;
-    Ok((!reasons.is_empty()).then(|| reasons.join("，")))
-}
-
 pub fn undo(c: &Connection, commit_id: &str) -> CoreResult<UndoResult> {
     todo::write(c, |tx| {
         let commit = repo::commit(tx, commit_id)?
@@ -442,7 +293,7 @@ pub fn undo(c: &Connection, commit_id: &str) -> CoreResult<UndoResult> {
                 .iter()
                 .find(|i| i.item_id == record.item_id)
                 .ok_or_else(|| CoreError::Conflict("提交与草稿不一致".into()))?;
-            if let Some(reason) = restore(tx, &d.draft_id, item, record)? {
+            if let Some(reason) = actions::undo(tx, item, record, author(&d.draft_id))? {
                 d.settled_item_ids.push(item.item_id.clone());
                 result.kept.push(KeptItem {
                     item_id: item.item_id.clone(),
@@ -451,7 +302,7 @@ pub fn undo(c: &Connection, commit_id: &str) -> CoreResult<UndoResult> {
                 });
             }
         }
-        let settled = matches!(&d.payload, DraftPayload::Items { items }
+        let settled = matches!(&d.payload, DraftPayload::Items { items,.. }
             if items.len() == d.settled_item_ids.len());
         d.status = if settled || !repo::is_latest(tx, &d)? {
             DraftStatus::Superseded

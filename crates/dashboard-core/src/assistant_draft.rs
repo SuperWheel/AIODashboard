@@ -1,15 +1,15 @@
-//! 草稿与提示的纯规则。模型输入和本机草稿使用不同的类型。
+//! 草稿与提示的纯规则。
 use crate::{
+    actions::Refs,
     logical_day, schedule,
-    sync_merge::{decode_schedule, todo_title},
     todo_view::{self, TodoView},
     CoreError, CoreResult,
 };
 use dashboard_domain::{
-    AssistantDraft, AssistantPage, CommitResult, DraftBefore, DraftItem, DraftOp, DraftPayload,
-    DraftStatus, Schedule, SessionTag, TagTone, Todo, TodoStatus,
+    AssistantDraft, CardItem, CommitResult, DraftPayload, DraftStatus, Schedule, SessionTag,
+    TagTone, Todo, TodoStatus,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -78,122 +78,22 @@ pub(crate) fn brief_items(mut rows: Vec<TodoView>, from: &str, to: &str) -> Vec<
         .collect()
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum Proposal {
-    Items { items: Vec<ProposalItem> },
-    Navigate { page: AssistantPage },
-}
-
-// 缺字段表示沿用，显式 null 只允许用来清空时间。
-fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
-    d: D,
-) -> Result<Option<T>, D::Error> {
-    T::deserialize(d).map(Some)
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum ProposalItem {
-    Create {
-        title: String,
-        #[serde(default)]
-        schedule: Option<Value>,
-    },
-    Update {
-        target: String,
-        #[serde(default, deserialize_with = "present")]
-        title: Option<String>,
-        #[serde(default, deserialize_with = "present")]
-        schedule: Option<Value>,
-    },
-}
-
-pub(crate) fn parse(
-    data: Value,
-    brief: &TodoBrief,
-    mut resolve: impl FnMut(&str) -> CoreResult<DraftBefore>,
-) -> CoreResult<DraftPayload> {
-    let proposal: Proposal = serde_json::from_value(data)
-        .map_err(|e| CoreError::Validation(format!("草稿格式不正确：{e}")))?;
-    match proposal {
-        Proposal::Navigate { page } => Ok(DraftPayload::Navigate { page }),
-        Proposal::Items { items } => {
-            check_count(items.len())?;
-            let mut rows = Vec::new();
-            for input in items {
-                let (op, title, schedule) = match input {
-                    ProposalItem::Create { title, schedule } => {
-                        let schedule = schedule
-                            .as_ref()
-                            .map(decode_schedule)
-                            .transpose()?
-                            .unwrap_or_default();
-                        (DraftOp::Create, title, schedule)
-                    }
-                    ProposalItem::Update {
-                        target,
-                        title,
-                        schedule,
-                    } => {
-                        let entry = brief
-                            .items
-                            .iter()
-                            .find(|t| t.code == target && brief.enabled)
-                            .ok_or_else(|| {
-                                CoreError::Validation("只能修改本次清单中的待办".into())
-                            })?;
-                        let before = resolve(&entry.id)?;
-                        let title = title.unwrap_or_else(|| before.title.clone());
-                        let schedule = match schedule {
-                            None => before.schedule.clone(),
-                            Some(Value::Null) => Schedule::default(),
-                            Some(s) => decode_schedule(&s)?,
-                        };
-                        (
-                            DraftOp::Update {
-                                target_id: entry.id.clone(),
-                                before: Box::new(before),
-                            },
-                            title,
-                            schedule,
-                        )
-                    }
-                };
-                rows.push(DraftItem {
-                    item_id: String::new(),
-                    op,
-                    title: todo_title(&title)?,
-                    schedule,
-                });
-            }
-            Ok(DraftPayload::Items { items: rows })
+pub(crate) fn check_items(items: &[CardItem]) -> CoreResult<()> {
+    if !(1..=30).contains(&items.len()) {
+        return Err(CoreError::Validation("草稿需包含 1–30 个动作".into()));
+    }
+    let mut targets = HashSet::new();
+    let mut prefs = HashSet::new();
+    for i in items {
+        if i.target_id.as_ref().is_some_and(|id| !targets.insert(id)) {
+            return Err(CoreError::Validation("不能重复修改同一待办".into()));
         }
-    }
-}
-
-fn check_count(n: usize) -> CoreResult<()> {
-    if !(1..=30).contains(&n) {
-        return Err(CoreError::Validation("草稿需包含 1–30 条待办".into()));
-    }
-    Ok(())
-}
-
-pub(crate) fn check_items(items: &[DraftItem]) -> CoreResult<()> {
-    check_count(items.len())?;
-    let mut seen = HashSet::new();
-    for item in items {
-        todo_title(&item.title)?;
-        match &item.op {
-            DraftOp::Create => schedule::validate(&item.schedule, false)?,
-            DraftOp::Update { target_id, before } => {
-                if !seen.insert(target_id) {
-                    return Err(CoreError::Validation("不能重复修改同一待办".into()));
-                }
-                if before.title == item.title && before.schedule == item.schedule {
-                    return Err(CoreError::Validation("修改前后没有变化".into()));
-                }
-            }
+        if i.action == "settings.update"
+            && i.args
+                .as_object()
+                .is_some_and(|map| map.keys().any(|k| !prefs.insert(k)))
+        {
+            return Err(CoreError::Validation("同一项设置只能修改一次".into()));
         }
     }
     Ok(())
@@ -224,9 +124,12 @@ pub(crate) fn selected<'a>(
     d: &'a AssistantDraft,
     ids: &[String],
     allow_empty: bool,
-) -> CoreResult<Vec<&'a DraftItem>> {
-    if !allow_empty && matches!(d.payload, DraftPayload::Items { .. }) && ids.is_empty() {
-        return Err(CoreError::Validation("请至少勾选一条待办".into()));
+) -> CoreResult<Vec<&'a CardItem>> {
+    if !matches!(d.payload, DraftPayload::Items { .. }) {
+        return Err(CoreError::Validation("只有写入卡片可以勾选和确认".into()));
+    }
+    if !allow_empty && ids.is_empty() {
+        return Err(CoreError::Validation("请至少勾选一项".into()));
     }
     let items: Vec<_> = d
         .payload
@@ -244,17 +147,6 @@ pub(crate) fn selected<'a>(
     Ok(items)
 }
 
-pub(crate) fn changes(item: &DraftItem, before: &DraftBefore) -> Value {
-    let mut patch = json!({});
-    if item.title != before.title {
-        patch["title"] = json!(item.title);
-    }
-    if item.schedule != before.schedule {
-        patch["schedule"] = json!(item.schedule);
-    }
-    patch
-}
-
 #[derive(Debug, Serialize)]
 pub struct Revision {
     pub draft: Value,
@@ -264,83 +156,63 @@ pub struct Revision {
 pub(crate) fn revision(
     d: &AssistantDraft,
     ids: &[String],
-    brief: &TodoBrief,
+    refs: &Refs,
+    enabled: bool,
 ) -> CoreResult<Revision> {
-    let selected = selected(d, ids, true)?;
-    let mut omitted = Vec::new();
-    let draft = match d.payload {
-        DraftPayload::Navigate { page } => json!({"kind":"navigate","page":page}),
-        DraftPayload::Items { .. } => {
-            let mut items = Vec::new();
-            for item in selected {
-                match &item.op {
-                    DraftOp::Create => items
-                        .push(json!({"op":"create","title":item.title,"schedule":item.schedule})),
-                    DraftOp::Update { target_id, before } => {
-                        let Some(target) = brief.items.iter().find(|t| &t.id == target_id) else {
-                            omitted.push(format!(
-                                "第 {} 项的目标已不在本次清单中，已移除",
-                                items.len() + omitted.len() + 1
-                            ));
-                            continue;
-                        };
-                        let mut update = changes(item, before);
-                        update["op"] = json!("update");
-                        update["target"] = json!(target.code);
-                        if item.schedule != before.schedule && item.schedule == Schedule::default()
-                        {
-                            update["schedule"] = Value::Null;
-                        }
-                        items.push(update);
-                    }
-                }
+    let mut actions = vec![];
+    let mut omitted = vec![];
+    for (index, item) in selected(d, ids, true)?.into_iter().enumerate() {
+        let mut args = item.args.clone();
+        if let Some(id) = &item.target_id {
+            let Some(code) = refs.code(id).filter(|_| enabled) else {
+                omitted.push(format!("第 {} 项的目标已不在本次清单中，已移除", index + 1));
+                continue;
+            };
+            args["target"] = json!(code);
+            if args["schedule"] == json!(Schedule::default()) {
+                args["schedule"] = Value::Null;
             }
-            json!({"kind":"items","items":items})
         }
-    };
-    Ok(Revision { draft, omitted })
-}
-
-pub fn page_name(page: AssistantPage) -> &'static str {
-    match page {
-        AssistantPage::Overview => "总览",
-        AssistantPage::Todo => "待办",
-        AssistantPage::Calendar => "日历",
-        AssistantPage::Stats => "统计",
-        AssistantPage::Settings => "设置",
+        actions.push(json!({"action":item.action,"args":args}));
     }
+    Ok(Revision {
+        draft: json!({"actions":actions}),
+        omitted,
+    })
 }
 
 pub(crate) fn tags(cards: &[(AssistantDraft, Option<CommitResult>)]) -> Vec<SessionTag> {
     let (mut todos, mut events) = (0, 0);
     let (mut edited, mut moved, mut pending) = (false, false, false);
-    let mut pages = Vec::new();
+    let (mut days, mut done, mut settings) = (0, 0, false);
     for (d, commit) in cards {
-        pending |= d.status == DraftStatus::Pending;
+        pending |= d.status == DraftStatus::Pending && !d.payload.items().is_empty();
         let Some(commit) = commit else { continue };
-        if let DraftPayload::Navigate { page } = d.payload {
-            if !pages.contains(&page) {
-                pages.push(page);
-            }
-        }
         for item in d
             .payload
             .items()
             .iter()
             .filter(|i| commit.item_ids.contains(&i.item_id))
         {
-            match &item.op {
-                DraftOp::Create if item.schedule.start.is_some() && item.schedule.end.is_some() => {
+            match item.action.as_str() {
+                "todo.create"
+                    if item.args["schedule"]["start"].is_object()
+                        && item.args["schedule"]["end"].is_object() =>
+                {
                     events += 1
                 }
-                DraftOp::Create => todos += 1,
-                DraftOp::Update { before, .. } if item.title == before.title => moved = true,
-                DraftOp::Update { .. } => edited = true,
+                "todo.create" => todos += 1,
+                "todo.update" if item.args.get("title").is_some() => edited = true,
+                "todo.update" => moved = true,
+                "todo.complete" => done += 1,
+                "special_day.create" => days += 1,
+                "settings.update" => settings = true,
+                _ => {}
             }
         }
     }
     let mut tags = Vec::new();
-    for (label, n) in [("待办", todos), ("日程", events)] {
+    for (label, n) in [("待办", todos), ("日程", events), ("特殊日", days)] {
         if n > 0 {
             tags.push(SessionTag {
                 tone: TagTone::Result,
@@ -359,8 +231,11 @@ pub(crate) fn tags(cards: &[(AssistantDraft, Option<CommitResult>)]) -> Vec<Sess
     } else if moved {
         status("已改期".into());
     }
-    for page in pages {
-        status(format!("打开了{}", page_name(page)));
+    if done > 0 {
+        status(format!("已完成 {done}"));
+    }
+    if settings {
+        status("改了设置".into());
     }
     if pending {
         status("等你确认".into());

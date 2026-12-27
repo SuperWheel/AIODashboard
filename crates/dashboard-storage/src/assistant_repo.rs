@@ -86,7 +86,7 @@ pub fn delete_session(c: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-const MESSAGE: &str = "id,session_id,role,source,text,created_at";
+const MESSAGE: &str = "id,session_id,role,source,text,created_at,results";
 
 pub fn insert_message(c: &Connection, m: &AssistantMessage) -> Result<()> {
     let role = match m.role {
@@ -98,14 +98,15 @@ pub fn insert_message(c: &Connection, m: &AssistantMessage) -> Result<()> {
         AssistantSource::Voice => "voice",
     });
     c.execute(
-        &format!("INSERT INTO assistant_messages ({MESSAGE}) VALUES (?1,?2,?3,?4,?5,?6)"),
+        &format!("INSERT INTO assistant_messages ({MESSAGE}) VALUES (?1,?2,?3,?4,?5,?6,?7)"),
         params![
             m.message_id,
             m.session_id,
             role,
             source,
             m.text,
-            write_time(m.created_at)
+            write_time(m.created_at),
+            encode(&m.results)?
         ],
     )?;
     Ok(())
@@ -146,6 +147,7 @@ pub fn messages(c: &Connection, id: &str, limit: Option<usize>) -> Result<Vec<As
             source,
             text: r.get(4)?,
             created_at: read_time(r, 5)?,
+            results: decode(r, 6)?,
             draft: None,
             commit: None,
         })
@@ -215,6 +217,14 @@ pub fn supersede_pending(c: &Connection, id: &str, kind: &str) -> Result<()> {
 }
 
 pub fn insert_draft(c: &Connection, d: &AssistantDraft) -> Result<()> {
+    // 只有本机存储包含执行参数和改前值。
+    let mut payload = serde_json::json!(d.payload);
+    if let Some(rows) = payload["items"].as_array_mut() {
+        for (row, item) in rows.iter_mut().zip(d.payload.items()) {
+            row["args"] = item.args.clone();
+            row["before"] = item.before.clone();
+        }
+    }
     c.execute(
         "INSERT INTO assistant_drafts
          (id,session_id,message_id,kind,payload,status,settled_item_ids,created_at)
@@ -224,7 +234,7 @@ pub fn insert_draft(c: &Connection, d: &AssistantDraft) -> Result<()> {
             d.session_id,
             d.message_id,
             d.payload.kind(),
-            encode(&d.payload)?,
+            encode(&payload)?,
             write_time(d.created_at)
         ],
     )?;
