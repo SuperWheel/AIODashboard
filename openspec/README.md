@@ -40,3 +40,4 @@ openspec/
 | [007-plugin-platform](changes/007-plugin-platform/proposal.md) | 插件平台演进（plugin-platform/v1.1） | 历史记录，008 接续 | — |
 | [008-plugin-security-hardening](changes/008-plugin-security-hardening/proposal.md) | 插件安全与生命周期加固 | 已完成 | 2026-09-08 |
 | [009-job-tracker-plugin](changes/009-job-tracker-plugin/proposal.md) | 求职台插件：表格、面试与进度管理 | 提案（设计及独立 UI 试用完成，正式领域待实施） | — |
+| [012-todo-schedule-unified](changes/012-todo-schedule-unified/proposal.md) | 待办与日程统一：开始 / 结束时间、地点、提醒设置、标签（取代 010 的部分决定） | 提案（等用户确认） | — |
