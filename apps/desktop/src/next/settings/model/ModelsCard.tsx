@@ -70,6 +70,7 @@ function LevelPicker({
 function ModelRow({
   model,
   gone,
+  probing,
   open,
   onOpen,
   onChange,
@@ -78,6 +79,8 @@ function ModelRow({
   model: ModelOption;
   /** 最近一次获取里没有它 */
   gone: boolean;
+  /** 正在试探它的强度 */
+  probing: boolean;
   open: boolean;
   onOpen: () => void;
   onChange: (model: ModelOption) => void;
@@ -85,14 +88,20 @@ function ModelRow({
 }) {
   const row = useReveal<HTMLDivElement>(open);
   // 从服务读到的强度照着显示，不给改；不知道的和自己设过的才能点开设
-  const editable = model.thinking_levels === null || model.levels_by_user || model.manual;
+  const unknown = model.thinking_levels === null;
+  const checking = probing && unknown;
+  const editable = !checking && (unknown || model.levels_by_user || model.manual);
+  const useless = model.tools_ok === false;
   const text = (
     <>
       <span className="nx-num w-full truncate text-[15px] leading-[1.2] font-semibold">
         {model.name}
       </span>
       <span className="flex items-center gap-[4px] text-[12px] leading-[1.2] text-[var(--nx-ink-3)]">
-        {levelsText(model.thinking_levels)}
+        {checking ? "正在检测" : !(useless && unknown) && levelsText(model.thinking_levels)}
+        {useless && (
+          <span className="text-[var(--nx-late)]">{!unknown && "· "}助手可能用不了</span>
+        )}
         {editable && (
           <span className="flex origin-left scale-[0.68]">
             <Edit />
@@ -151,6 +160,7 @@ function ModelRow({
 export default function ModelsCard({
   models,
   missing,
+  probing,
   empty,
   startOpen,
   manual,
@@ -162,6 +172,8 @@ export default function ModelsCard({
   models: ModelOption[];
   /** 最近一次获取里没有的那些 id */
   missing: Set<string>;
+  /** 正在试探强度的那些 id */
+  probing: string[];
   /** 清单为空时写什么 */
   empty: ReactNode;
   /** 打开面板时直接展开哪个模型的档位 */
@@ -217,6 +229,7 @@ export default function ModelsCard({
               <ModelRow
                 model={m}
                 gone={missing.has(m.id)}
+                probing={probing.includes(m.id)}
                 open={open === m.id}
                 onOpen={() => setOpen(open === m.id ? null : m.id)}
                 onChange={(next) => onChange(models.map((x) => (x.id === m.id ? next : x)))}

@@ -33,7 +33,7 @@ export function useConnection(source: ModelServiceSource) {
     setConnection({ state: "testing" });
     const result = await source
       .test(probe)
-      .catch(() => ({ ok: false, failure: "unknown" }) as const);
+      .catch(() => ({ ok: false, failure: "unknown", http_status: null }) as const);
     if (mine !== turn.current) return;
     setConnection(
       result.ok

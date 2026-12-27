@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { showNotice } from "../../shell/Notice";
 import { Dialog } from "../Dialog";
 import { RadioRow, Section, SegmentBar } from "./choices";
@@ -51,6 +51,26 @@ export default function ModelPage({
   const service = settings && currentService(settings);
   const edited = settings?.services.find((s) => s.id === editing) ?? null;
   const asked = settings?.services.find((s) => s.id === consenting);
+
+  // 第三方的模型第一次成为当前模型时，检查一次能不能调用工具。没检查成就算了，下次打开再试
+  const checked = useRef(new Set<string>());
+  const unchecked =
+    service && !service.official && service.key_saved && service.model?.tools_ok === null
+      ? service.model.id
+      : null;
+  const serviceId = service?.id;
+  useEffect(() => {
+    if (editing !== null) return checked.current.clear();
+    if (!serviceId || !unchecked) return;
+    const key = JSON.stringify([serviceId, unchecked]);
+    if (checked.current.has(key)) return;
+    checked.current.add(key);
+    // 检查要好一会儿，期间可能又改了别的，所以做完再读一次最新的
+    source
+      .checkModel(serviceId, unchecked)
+      .then(() => apply(source.load()))
+      .catch(() => {});
+  }, [apply, editing, serviceId, source, unchecked]);
 
   const choose = (s: ModelService) => {
     if (s.notice_accepted) change(source.chooseService(s.id, false));
@@ -233,6 +253,11 @@ function ModelSection({
           />
         ))}
       </div>
+      {service.model?.tools_ok === false && (
+        <p className={`${NOTE} mx-[10px] mt-[2px] mb-[8px] [overflow-wrap:anywhere]`}>
+          {service.model.name} 能连上，但可能出不了待办卡片。
+        </p>
+      )}
       {shown.length < total && (
         <button type="button" onClick={() => setAll(true)} className={TEXT_BUTTON}>
           显示全部 {total} 个

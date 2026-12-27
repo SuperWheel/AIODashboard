@@ -129,8 +129,16 @@ export function manualModel(
 ): ModelOption {
   const known = levels === null && fetched.find((m) => m.id === id);
   if (known) return known;
-  const blank = { id, name: id, supports_thinking: false, thinking_levels: null };
-  return { ...withLevels(blank, levels), manual: true };
+  const blank: ModelOption = {
+    id,
+    name: id,
+    supports_thinking: false,
+    thinking_levels: null,
+    manual: true,
+    levels_by_user: false,
+    tools_ok: null,
+  };
+  return withLevels(blank, levels);
 }
 
 /** 用户给强度未知的模型设档位；设回 null 等于没设。 */
@@ -143,11 +151,25 @@ export function withLevels(model: ModelOption, levels: ThinkingLevel[] | null): 
   };
 }
 
-/** 服务以后读得出强度时以读到的为准；还是读不出，才保留用户自己设的。 */
-const refresh = (mine: ModelOption | undefined, fetched: ModelOption): ModelOption =>
-  mine?.levels_by_user && fetched.thinking_levels === null
-    ? withLevels(fetched, mine.thinking_levels)
-    : fetched;
+/**
+ * 读得出强度时以读到的为准。读不出时保留用户自己设的；
+ * 地址没变的话，上次试探出来的也保留，换了地址就不算数了。
+ */
+function refresh(
+  mine: ModelOption | undefined,
+  fetched: ModelOption,
+  sameAddress: boolean,
+): ModelOption {
+  if (!mine) return fetched;
+  const tools_ok = fetched.tools_ok ?? (sameAddress ? mine.tools_ok : null);
+  const keep =
+    fetched.thinking_levels === null &&
+    mine.thinking_levels !== null &&
+    (mine.levels_by_user || sameAddress);
+  if (!keep) return { ...fetched, tools_ok };
+  const { thinking_levels, supports_thinking, levels_by_user } = mine;
+  return { ...fetched, tools_ok, thinking_levels, supports_thinking, levels_by_user };
+}
 
 /**
  * 把获取到的模型并进清单。
@@ -161,11 +183,37 @@ export function mergeFetched(
   replace: boolean,
 ): ModelOption[] {
   const mine = new Map(current.map((m) => [m.id, m]));
-  const read = new Map(fetched.map((m) => [m.id, refresh(mine.get(m.id), m)]));
+  const read = new Map(fetched.map((m) => [m.id, refresh(mine.get(m.id), m, !replace)]));
   if (replace || current.every((m) => m.manual)) {
     return [...read.values(), ...current.filter((m) => m.manual && !read.has(m.id))];
   }
   return current.map((m) => read.get(m.id) ?? m);
+}
+
+/** 试探的结果只用来更新已有的，不增不减。 */
+export function applyProbed(models: ModelOption[], probed: ModelOption[]): ModelOption[] {
+  const results = new Map(probed.map((m) => [m.id, m]));
+  return models.map((m) => {
+    const result = results.get(m.id);
+    return result ? refresh(m, result, true) : m;
+  });
+}
+
+const PROBE_LIMIT = 12;
+
+/**
+ * 试探哪几个：服务没写明强度、又在清单里的，完全不知道的排前面。
+ * 一个都没有时也试第一个，因为有的服务不带密钥也能读列表，要靠它确认密钥有效。
+ */
+export function modelsToProbe(models: ModelOption[], fetched: ModelOption[]): string[] {
+  const silent = new Set(fetched.filter((m) => m.thinking_levels === null).map((m) => m.id));
+  const waiting = models.filter((m) => silent.has(m.id));
+  const ordered = [
+    ...waiting.filter((m) => m.thinking_levels === null),
+    ...waiting.filter((m) => m.thinking_levels !== null),
+  ];
+  const chosen = ordered.length > 0 ? ordered.slice(0, PROBE_LIMIT) : fetched.slice(0, 1);
+  return chosen.map((m) => m.id);
 }
 
 /** 读到了、但不在清单里的。 */

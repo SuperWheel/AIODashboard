@@ -21,13 +21,16 @@ const model = (id: string, levels: ThinkingLevel[] | null, name = id): ModelOpti
   name,
   supports_thinking: !!levels?.length,
   thinking_levels: levels,
+  manual: false,
+  levels_by_user: false,
+  tools_ok: null,
 });
 const ALL: ThinkingLevel[] = ["low", "high", "max"];
 
 const OFFICIAL = [
   model("deepseek-flash", ALL, "DeepSeek-V4.1-Flash"),
   model("deepseek-v4-pro", ALL, "DeepSeek-V4-Pro"),
-];
+].map((m) => ({ ...m, tools_ok: true }));
 const GATEWAY = [
   model("deepseek-v4-pro", ALL),
   model("deepseek-flash", ALL),
@@ -68,9 +71,9 @@ const initial = (): ModelSettings => ({
 
 /** 主机名以这些词开头时，分别演示一种失败。 */
 const FAILING_HOSTS: Record<string, Omit<Failed, "ok">> = {
-  offline: { failure: "unreachable" },
-  slow: { failure: "timeout" },
-  cert: { failure: "certificate" },
+  offline: { failure: "unreachable", http_status: null },
+  slow: { failure: "timeout", http_status: null },
+  cert: { failure: "certificate", http_status: null },
   redirect: { failure: "redirected", http_status: 302 },
   busy: { failure: "rate_limited", http_status: 429 },
   broken: { failure: "server_error", http_status: 502 },
@@ -80,7 +83,9 @@ const FAILING_HOSTS: Record<string, Omit<Failed, "ok">> = {
 /**
  * 看界面用的示例，不发任何请求。传进来的密钥只用来算遮挡写法，算完就丢，不留在任何地方。
  * 主机名以 FAILING_HOSTS 里的词开头会失败，以 many 开头有 40 个模型，以 empty 开头一个也没有；
- * 密钥以 bad 开头不被接受，以 notool 开头能连上但不会调用工具。
+ * 密钥以 bad 开头不被接受，以 open 开头能读列表、但试探时才发现无效，以 notool 开头不会调用工具。
+ * 试探的结果：名字带 vision 的服务不检查强度参数，仍然未知；编号能被 5 整除的不能对话；其余三档或两档。
+ * 选中 gateway-fast 时检查出不会调用工具。
  */
 export function createSampleModelSource(delay = 700): ModelServiceSource {
   let settings = initial();
@@ -119,6 +124,12 @@ export function createSampleModelSource(delay = 700): ModelServiceSource {
     const host = new URL(probe.base_url).hostname;
     const word = Object.keys(FAILING_HOSTS).find((w) => host.startsWith(w));
     return word ? { ok: false, ...FAILING_HOSTS[word] } : null;
+  };
+  const tested = (m: ModelOption): ModelOption => {
+    if (m.thinking_levels !== null || m.id.includes("vision")) return m;
+    const n = Number(m.id.split("-").pop()) || 1;
+    if (n % 5 === 0) return { ...m, tools_ok: false };
+    return { ...m, thinking_levels: n % 2 ? ALL : ["low", "high"], supports_thinking: true };
   };
   const wait = () => new Promise((resolve) => setTimeout(resolve, delay));
 
@@ -195,9 +206,30 @@ export function createSampleModelSource(delay = 700): ModelServiceSource {
       const host = new URL(probe.base_url).hostname;
       if (host.startsWith("empty")) return { ok: true, models: [] };
       const models = host.startsWith("many")
-        ? Array.from({ length: 40 }, (_, i) => model(`example-${i + 1}`, i % 3 ? ALL : null))
+        ? Array.from({ length: 40 }, (_, i) => model(`example-${i + 1}`, i % 3 ? null : ALL))
         : GATEWAY;
       return { ok: true, models };
+    },
+    probeModels: async (probe, modelIds) => {
+      await wait();
+      await wait();
+      const failed = probeFailure(probe);
+      if (failed) return failed;
+      if (probe.key?.startsWith("open")) {
+        return { ok: false, failure: "key_rejected", http_status: 401 };
+      }
+      const known = new Map(GATEWAY.map((m) => [m.id, m]));
+      return { ok: true, models: modelIds.map((id) => tested(known.get(id) ?? model(id, null))) };
+    },
+    checkModel: async (id, modelId) => {
+      await wait();
+      const check = (m: ModelOption) =>
+        m.id === modelId ? { ...tested(m), tools_ok: m.id !== "gateway-fast" } : m;
+      const service = find(id);
+      return patch(id, {
+        models: service.models.map(check),
+        model: service.model && check(service.model),
+      });
     },
   };
 }

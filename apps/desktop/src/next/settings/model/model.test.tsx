@@ -5,6 +5,7 @@ import { searchSettings } from "../match";
 import { DEFAULTS } from "../preferences";
 import KeySheet from "./KeySheet";
 import {
+  applyProbed,
   checkAddress,
   checkKey,
   checkModelName,
@@ -14,6 +15,7 @@ import {
   levelsText,
   manualModel,
   mergeFetched,
+  modelsToProbe,
   outsideModels,
   shortAddress,
   visibleModels,
@@ -35,6 +37,9 @@ const model = (id: string, levels: ThinkingLevel[] | null = ["low", "high", "max
   name: id,
   supports_thinking: !!levels?.length,
   thinking_levels: levels,
+  manual: false,
+  levels_by_user: false,
+  tools_ok: null,
 });
 const ids = (models: ModelOption[]) => models.map((m) => m.id);
 const draft: ServiceDraft = {
@@ -174,6 +179,35 @@ describe("面板里的模型清单", () => {
     expect(mergeFetched([mine], [model("a", [])], false)[0].thinking_levels).toEqual([]);
   });
 
+  it("上次试探出来的强度，重新获取时先留着；换了地址就不算数，用户设的除外", () => {
+    const tested = { ...model("a", ["low"]), tools_ok: true };
+    const mine = withLevels(model("b", null), ["high"]);
+    const fetched = [model("a", null), model("b", null)];
+    const levels = (replace: boolean) =>
+      mergeFetched([tested, mine], fetched, replace).map((m) => [m.thinking_levels, m.tools_ok]);
+    expect(levels(false)).toEqual([[["low"], true], [["high"], null]]);
+    expect(levels(true)).toEqual([[null, null], [["high"], null]]);
+  });
+
+  it("试探没写明强度的前 12 个，不知道的优先，移除过的不试；都写明时试第一个", () => {
+    const fetched = [model("known"), ...Array.from({ length: 20 }, (_, i) => model(`m${i}`, null))];
+    const models = [withLevels(fetched[1], ["low"]), ...fetched.slice(3)];
+    const picked = modelsToProbe(models, fetched);
+    expect(picked).toHaveLength(12);
+    expect(picked[0]).toBe("m2");
+    expect(picked).not.toContain("m1");
+    expect(modelsToProbe([model("a"), model("b")], [model("a"), model("b")])).toEqual(["a"]);
+  });
+
+  it("试探的结果只更新已有的，试不出来的不动", () => {
+    const next = applyProbed(
+      [model("a", null), model("b", ["low"]), model("c", null)],
+      [model("a", ["high"]), model("b", null), { ...model("c", null), tools_ok: false }, model("x")],
+    );
+    expect(next.map((m) => m.thinking_levels)).toEqual([["high"], ["low"], null]);
+    expect(next[2].tools_ok).toBe(false);
+  });
+
   it("换了地址：整份换成新读到的，手动加的留着", () => {
     const next = mergeFetched([model("old"), manualModel("own", null)], [model("new")], true);
     expect(ids(next)).toEqual(["new", "own"]);
@@ -209,6 +243,7 @@ describe("示例实现", () => {
     await source.saveService(draft);
     await source.test(probe);
     await source.listModels(probe);
+    await source.probeModels(probe, ["a"]);
     const text = JSON.stringify(await source.load());
     expect(text).not.toContain(FAKE_KEY);
     expect(text).toContain(maskKey(FAKE_KEY));
@@ -280,13 +315,40 @@ describe("示例实现", () => {
   it("几种失败，文案带状态码", async () => {
     const source = make();
     const at = (host: string) => source.listModels({ ...probe, base_url: `https://${host}.example.com` });
-    expect(await at("offline")).toEqual({ ok: false, failure: "unreachable" });
+    expect(await at("offline")).toEqual({
+      ok: false, failure: "unreachable", http_status: null,
+    });
     expect(await at("redirect")).toMatchObject({ failure: "redirected" });
     expect(await at("cert")).toMatchObject({ failure: "certificate" });
     const busy = await at("busy");
     expect(busy.ok ? "" : failureText(busy)).toBe("请求太频繁，等一会儿再试（429）");
     expect(await source.test({ ...probe, key: "bad-key" })).toMatchObject({ failure: "key_rejected" });
     expect(await source.test({ ...probe, key: "notool-key" })).toMatchObject({ ok: true, tools_ok: false });
+  });
+});
+
+describe("两步获取和检查", () => {
+  it("能读列表但密钥无效的，第 2 步才报出来", async () => {
+    const source = make();
+    const open = { ...probe, key: "open-example" };
+    expect((await source.listModels(open)).ok).toBe(true);
+    expect(await source.probeModels(open, ["deepseek-flash"])).toMatchObject({ failure: "key_rejected" });
+  });
+
+  it("只返回传入的模型", async () => {
+    const list = await make().probeModels(probe, ["gateway-vision", "example-2"]);
+    expect(list.ok && list.models.map((m) => [m.id, m.thinking_levels])).toEqual([
+      ["gateway-vision", null], ["example-2", ["low", "high"]],
+    ]);
+  });
+
+  it("检查的结果记在清单和当前模型上", async () => {
+    const source = make();
+    await source.chooseModel("custom-1", "gateway-fast");
+    const { services } = await source.checkModel("custom-1", "gateway-fast");
+    expect(services[1].model?.tools_ok).toBe(false);
+    expect(services[1].models[3].tools_ok).toBe(false);
+    expect(services[1].models[0].tools_ok).toBeNull();
   });
 });
 

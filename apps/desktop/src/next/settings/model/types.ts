@@ -1,5 +1,5 @@
 /**
- * 「模型服务」的数据接口，字段对着 011 design 决策 8。标「011 待定」的是那边还没有的。
+ * 「模型服务」的数据接口，字段对着 011 design 决策 8（77d512e）。
  *
  * 密钥只进不出：界面能设置、清除、看是否已保存，这里没有、也不要加读出密钥的方法。
  */
@@ -12,10 +12,12 @@ export interface ModelOption {
   supports_thinking: boolean;
   /** 支持哪几档：[] 不支持，null 还不知道 */
   thinking_levels: ThinkingLevel[] | null;
-  /** 011 待定：用户手动加的，不是从服务读到的。不给就当作读到的 */
-  manual?: boolean;
-  /** 011 待定：档位是用户自己设的。重新获取仍然读不出强度时要保留 */
-  levels_by_user?: boolean;
+  /** 用户手动加的，不是从服务读到的 */
+  manual: boolean;
+  /** 档位是用户自己设的。重新获取仍然读不出强度时要保留 */
+  levels_by_user: boolean;
+  /** 能不能调用工具：null 还没检查，false 可能出不了待办卡片 */
+  tools_ok: boolean | null;
 }
 
 export interface ModelService {
@@ -29,7 +31,7 @@ export interface ModelService {
   key_hint: string | null;
   /** 这个服务当前用的模型，每个服务各记各的；还没选时为 null */
   model: ModelOption | null;
-  /** 官方给固定的几个；第三方给保存下来的清单（011 待定，那边现在给空数组） */
+  /** 官方给固定的几个；第三方给保存下来的清单 */
   models: ModelOption[];
   /** 是否已同意把对话发给它；官方恒为 true，第三方换了域名或端口后变回 false */
   notice_accepted: boolean;
@@ -63,7 +65,7 @@ export interface ServiceDraft {
   base_url: string;
   /** null 表示不换密钥 */
   key: string | null;
-  /** 011 待定：保存后只留这些模型，至少一个 */
+  /** 保存后只留这些模型，至少一个 */
   models: ModelOption[];
   /** 保存后用哪个模型，一定在 models 里 */
   model: string;
@@ -86,7 +88,7 @@ export type Failure =
 export interface Failed {
   ok: false;
   failure: Failure;
-  http_status?: number | null;
+  http_status: number | null;
 }
 export type TestResult =
   | {
@@ -113,9 +115,14 @@ export interface ModelServiceSource {
   saveService(draft: ServiceDraft): Promise<ModelSettings>;
   /** 连同密钥一起删；删的是正在用的那个时，改回官方 */
   removeService(id: string): Promise<ModelSettings>;
+  /** 只用于官方 */
   test(probe: ServiceProbe): Promise<TestResult>;
-  /** 「获取模型配置」：这把密钥能用的全部模型和各自的强度。011 待定由哪个命令承担 */
+  /** 「获取模型配置」第 1 步：这把密钥能用的全部模型，服务没写明强度的先给 null */
   listModels(probe: ServiceProbe): Promise<ModelList>;
+  /** 第 2 步：逐个试探强度，一次最多 12 个，结果只含传入的模型。要十几秒，会花极少的额度 */
+  probeModels(probe: ServiceProbe, modelIds: string[]): Promise<ModelList>;
+  /** 检查第三方的当前模型能不能调用工具，记住结果。没检查成会抛错，不改设置 */
+  checkModel(serviceId: string, modelId: string): Promise<ModelSettings>;
   /** 用系统浏览器打开拿密钥的网页；不提供时界面只写去哪里拿 */
   openKeyPage?(): Promise<void>;
 }

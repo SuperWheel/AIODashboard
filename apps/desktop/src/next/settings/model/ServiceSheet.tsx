@@ -4,6 +4,7 @@ import { showNotice } from "../../shell/Notice";
 import { Refresh } from "./icons";
 import KeyField from "./KeyField";
 import {
+  applyProbed,
   checkAddress,
   checkKey,
   checkModelName,
@@ -11,17 +12,25 @@ import {
   keyStaysValid,
   manualModel,
   mergeFetched,
+  modelsToProbe,
   outsideModels,
 } from "./logic";
 import ModelsCard, { type ManualDraft } from "./ModelsCard";
 import { DangerZone, Field, FieldCard, FieldLine, Hint, INPUT, Sheet } from "./Sheet";
-import type { ModelOption, ModelService, ModelServiceSource } from "./types";
+import type {
+  Failed,
+  ModelOption,
+  ModelService,
+  ModelServiceSource,
+  ServiceProbe,
+} from "./types";
 import type { ModelSettingsState } from "./useModelSettings";
 
 type Fetching =
   | { state: "idle" | "busy" }
   | { state: "failed"; text: string }
-  | { state: "done"; models: ModelOption[] };
+  /** probing 是还在试探强度的那几个，空的就是全部做完 */
+  | { state: "done"; models: ModelOption[]; probing: string[] };
 
 /** 添加或编辑第三方服务，service 为 null 是添加。 */
 export default function ServiceSheet({
@@ -49,6 +58,8 @@ export default function ServiceSheet({
   const [fetching, setFetching] = useState<Fetching>({ state: "idle" });
   const [busy, setBusy] = useState(false);
   const turn = useRef(0);
+  const latest = useRef(models);
+  latest.current = models;
   useEffect(
     () => () => {
       turn.current++;
@@ -90,21 +101,40 @@ export default function ServiceSheet({
   const fetchModels = async () => {
     if (!connected || !address.ok) return;
     const mine = ++turn.current;
+    const probe: ServiceProbe = {
+      service_id: service?.id ?? null,
+      base_url: address.value,
+      key: key.ok ? key.value : null,
+      model: null,
+    };
+    const broken = (): Failed => ({ ok: false, failure: "unknown", http_status: null });
+
+    // 第 1 步：读列表，马上显示
     setFetching({ state: "busy" });
-    const list = await source
-      .listModels({
-        service_id: service?.id ?? null,
-        base_url: address.value,
-        key: key.ok ? key.value : null,
-        model: null,
-      })
-      .catch(() => ({ ok: false, failure: "unknown" }) as const);
+    const list = await source.listModels(probe).catch(broken);
     if (mine !== turn.current) return;
     if (!list.ok) return setFetching({ state: "failed", text: failureText(list) });
-    setFetching({ state: "done", models: list.models });
-    if (list.models.length === 0) return;
-    setModels((current) => mergeFetched(current, list.models, readFrom !== address.value));
+    const read = list.models;
+    if (read.length === 0) return setFetching({ state: "done", models: [], probing: [] });
+    const before = latest.current;
+    const merged = mergeFetched(before, read, readFrom !== address.value);
+    const probing = modelsToProbe(merged, read);
+    setModels(merged);
     setReadFrom(address.value);
+    setFetching({ state: "done", models: read, probing });
+
+    // 第 2 步：试探服务没写明的强度，试出来再补上
+    const probed = await source.probeModels(probe, probing).catch(broken);
+    if (mine !== turn.current) return;
+    if (!probed.ok && probed.failure === "key_rejected") {
+      // 不带密钥也能读列表的服务，到这一步才知道密钥无效：整次获取不算数
+      setModels(before);
+      setReadFrom(readFrom);
+      return setFetching({ state: "failed", text: failureText(probed) });
+    }
+    const results = probed.ok ? probed.models : [];
+    setModels((current) => applyProbed(current, results));
+    setFetching({ state: "done", models: applyProbed(read, results), probing: [] });
   };
 
   const commit = async (request: Promise<unknown>, failure: string) => {
@@ -119,7 +149,10 @@ export default function ServiceSheet({
   };
   const save = () => {
     if (!canSave || !address.ok) return;
-    const current = kept.find((m) => m.id === service?.model?.id) ?? kept[0];
+    const current =
+      kept.find((m) => m.id === service?.model?.id) ??
+      kept.find((m) => m.tools_ok !== false) ??
+      kept[0];
     void commit(
       apply(
         source.saveService({
@@ -135,6 +168,8 @@ export default function ServiceSheet({
     );
   };
 
+  const probing = fetching.state === "done" ? fetching.probing : [];
+  const working = fetching.state === "busy" || probing.length > 0;
   const outside = outsideModels(models, read);
   const missing = new Set(
     read.length > 0
@@ -209,7 +244,7 @@ export default function ServiceSheet({
       <div className="flex flex-none items-center gap-[12px]">
         <button
           type="button"
-          disabled={!connected || fetching.state === "busy"}
+          disabled={!connected || working}
           onClick={() => void fetchModels()}
           className={`flex h-[46px] flex-none items-center gap-[7px] rounded-[23px] px-[20px] text-[15px] font-bold disabled:cursor-default ${
             again || !connected
@@ -217,8 +252,14 @@ export default function ServiceSheet({
               : "bg-[color-mix(in_srgb,var(--ac)_62%,#4a5a66)] text-white shadow-[0_6px_14px_rgb(24_39_75/0.14)] disabled:opacity-70"
           }`}
         >
-          <Refresh spinning={fetching.state === "busy"} />
-          {fetching.state === "busy" ? "正在获取" : again ? "重新获取" : "获取模型配置"}
+          <Refresh spinning={working} />
+          {fetching.state === "busy"
+            ? "正在获取"
+            : working
+              ? "正在检测强度"
+              : again
+                ? "重新获取"
+                : "获取模型配置"}
         </button>
         <span
           role="status"
@@ -242,6 +283,7 @@ export default function ServiceSheet({
       <ModelsCard
         models={models}
         missing={missing}
+        probing={probing}
         empty={
           read.length > 0
             ? "都移除了。至少留一个才能保存。"
