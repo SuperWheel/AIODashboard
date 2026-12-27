@@ -42,4 +42,6 @@ openspec/
 | [009-job-tracker-plugin](changes/009-job-tracker-plugin/proposal.md) | 求职台插件：表格、面试与进度管理 | 提案（设计及独立 UI 试用完成，正式领域待实施） | — |
 | [010-todo-sync-mobile](changes/010-todo-sync-mobile/proposal.md) | 按日待办 + 多端同步 + 安卓 + AI 梳理 + 新界面（0.0.4） | 进行中 | — |
 | [011-assistant-harness](changes/011-assistant-harness/proposal.md) | 助手运行环境：手机本机运行 DeepSeek Harness（取代 010 切片 5） | 进行中（切片 1 待确认测试清单） | — |
-| [012-todo-schedule-unified](changes/012-todo-schedule-unified/proposal.md) | 待办与日程统一：开始 / 结束时间、地点、提醒设置、标签（取代 010 的部分决定） | 进行中（方案已确认，未实现） | — |
+| [012-todo-schedule-unified](changes/012-todo-schedule-unified/proposal.md) | 待办与日程统一：开始 / 结束时间、地点、提醒设置、标签（取代 010 的部分决定） | 进行中 | — |
+| [013-special-days](changes/013-special-days/proposal.md) | 特殊日：生日、纪念日、倒数日 | 进行中 | — |
+| [014-stats-calendar](changes/014-stats-calendar/proposal.md) | 统计与日历查询、搜索、批量删除 | 进行中 | — |

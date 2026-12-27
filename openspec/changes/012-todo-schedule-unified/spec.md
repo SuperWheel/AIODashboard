@@ -5,6 +5,75 @@
 > 同步影响：`sync.protocol/v1` 不变；待办新增合并字段，新增实体 `tag`。
 > 规则已由用户确认（2026-12-27，全部按 proposal 的推荐）。
 
+## 给前端的契约
+
+命令参数 camelCase，返回字段 snake_case；`schedule` 内部的键在输入、输出、同步里都用 snake_case，缺的键视为空。出错时 reject 一个中文字符串。
+
+### 类型
+
+```ts
+type DayPeriod = "morning" | "afternoon" | "evening";
+
+interface Schedule {
+  start: { day: string | null; time: string | null; period: DayPeriod | null } | null;
+  end: { day: string | null; time: string | null } | null;
+  all_day: boolean;
+}
+
+interface Todo {
+  id: string; title: string; notes: string;
+  schedule: Schedule;              // 自己填的
+  location: string;                // "" = 没有
+  remind_minutes: number | null;
+  tag_id: string | null;
+  parent_id: string | null;
+  status: "open" | "done";
+  completed_at: string | null; completed_day: string | null;
+  sort_order: number;
+  created_at: string; updated_at: string; deleted_at: string | null;
+}
+
+interface TodoView extends Todo {
+  effective: Schedule;             // 列表显示用这个
+  effective_from: "self" | "parent" | "children";
+  remind_at: string | null;        // "2026-12-28T14:45"
+  // is_overdue、overdue_days、carried_forward、children、各数量：不变
+}
+
+interface Tag {
+  id: string; name: string; color: string; sort_order: number;
+  created_at: string; updated_at: string; deleted_at: string | null;
+}
+```
+
+### Tauri 命令
+
+| 命令 | 参数 | 返回 | 变化 |
+|---|---|---|---|
+| `todo_create` | `{ params: { title, notes?, schedule?, location?, remindMinutes?, tagId?, parentId?, links?, children?: { title }[] } }` | `Todo` | 去掉 `plannedDay`、`time` |
+| `todo_create_batch` | `{ items: 同上[] }` | `Todo[]` | 同上 |
+| `todo_edit` | `{ id, patch: { title?, notes?, schedule?, location?, remindMinutes?, tagId?, sortOrder? } }` | `Todo` | 改为 `patch`；缺键 = 不改，null = 清除 |
+| `todo_set_time` | — | — | **删除** |
+| `todo_move` | `{ id, day: string \| null }` | `Todo` | 规则见 spec MODIFIED-3 |
+| `todo_day_agenda`、`todo_month_summary`、`todo_show` | 不变 | 类型按上面 | — |
+| `todo_calendar` | `{ from, to }` | `DayAgenda[]` | **新增** |
+| `todo_range` | `{ from?, to? }` | `TodoView[]` | **新增**，核心里已有，待办页「接下来」用 |
+| `todo_undated` | — | `TodoView[]` | **新增** |
+| `tag_list` / `tag_create` / `tag_edit` / `tag_set_deleted` | — / `{ name, color }` / `{ id, patch: { name?, color?, sortOrder? } }` / `{ id, deleted }` | `Tag[]` / `Tag` | **新增** |
+
+`todo_set_parent`、`todo_set_done`、`todo_set_deleted`、`todo_heatmap`、附件与同步命令不变。
+
+### 旧字段对照
+
+| 以前 | 现在 |
+|---|---|
+| `planned_day` | 显示用 `effective.start?.day ?? effective.end?.day`；写入用 `schedule` |
+| `time = { kind: "at" }` / `"period"` | `effective.start.time` / `effective.start.period` |
+| `time = { kind: "before" }` | `effective.end.time`，且 `effective.start` 为空 |
+| `day_inherited`、`time_inherited` | `effective_from` |
+| `plannedDay`、`time`（创建参数） | `schedule` |
+| `todo_set_time` | `todo_edit` 的 `patch.schedule` |
+
 ## ADDED
 
 ### ADDED-1：时间安排
