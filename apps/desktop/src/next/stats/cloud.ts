@@ -7,8 +7,8 @@ const MAX_SIZE = 34;
 const MIN_SIZE = 10;
 /** 空隙用重复的小词填满，从大到小一轮轮试 */
 const FILL_SIZES = [13, 11, 10, 9, 8, 7];
-const FILL_TRIES = 420;
-const MAX_REPEATS = 4;
+const FILL_TRIES = 900;
+const MAX_REPEATS = 5;
 const MAX_WORDS = 40;
 
 export type WordTone = "deep" | "ink" | "accent" | "slate" | "soft" | "pale";
@@ -32,6 +32,8 @@ interface Box {
   halfH: number;
   cos: number;
   sin: number;
+  /** 半对角线，离得够远时不用细算 */
+  reach: number;
 }
 
 /** 固定种子的随机数：同样的词每次排出来都一样。 */
@@ -60,13 +62,16 @@ export function wordSize(count: number, min: number, max: number): number {
 
 export function wordBox(word: Pick<PlacedWord, "text" | "x" | "y" | "size" | "rotate">): Box {
   const angle = (word.rotate * Math.PI) / 180;
+  const halfW = textWidth(word.text, word.size) / 2 + 0.5;
+  const halfH = word.size * 0.49 + 0.5;
   return {
     x: word.x,
     y: word.y,
-    halfW: textWidth(word.text, word.size) / 2 + 0.5,
-    halfH: word.size * 0.49 + 0.5,
+    halfW,
+    halfH,
     cos: Math.cos(angle),
     sin: Math.sin(angle),
+    reach: Math.hypot(halfW, halfH),
   };
 }
 
@@ -74,6 +79,7 @@ export function wordBox(word: Pick<PlacedWord, "text" | "x" | "y" | "size" | "ro
 export function overlaps(a: Box, b: Box): boolean {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
+  if (Math.hypot(dx, dy) >= a.reach + b.reach) return false;
   for (const { cos, sin } of [a, b]) {
     for (const [ax, ay] of [[cos, sin], [-sin, cos]]) {
       const reach = [a, b].reduce(

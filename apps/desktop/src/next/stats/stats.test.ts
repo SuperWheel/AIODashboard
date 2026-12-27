@@ -23,10 +23,10 @@ import {
 } from "./heat";
 import { isCurrentPeriod, monthEnd, periodsOf, shiftMonth, weekdayOrder } from "./periods";
 import { buildSlices, legendSlices, percentShares, slicePath, sortTags } from "./pie";
-import { placePopover } from "./popover";
+import { placePopover } from "./placement";
 import { SAMPLE_TODAY, sampleStatsSource } from "./sample";
 import type { StatsScope, TagStat } from "./types";
-import { CLOUD_HEIGHT, CLOUD_WIDTH, layoutWords, overlaps, wordBox, wordSize } from "./wordCloud";
+import { CLOUD_HEIGHT, CLOUD_WIDTH, layoutWords, overlaps, wordBox, wordSize } from "./cloud";
 
 const today = SAMPLE_TODAY;
 const tag = (name: string | null, done_count: number): TagStat => ({ tag: name, done_count, recent: [] });
