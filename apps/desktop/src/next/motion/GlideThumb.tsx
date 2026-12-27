@@ -1,0 +1,71 @@
+import { useLayoutEffect, useRef, type ComponentPropsWithoutRef } from "react";
+import { useReducedMotion } from "./MotionRoot";
+import { EASE } from "./tokens";
+import "./stats.css";
+
+const GLIDE_MS = 240;
+
+export type GlideThumbProps = ComponentPropsWithoutRef<"div"> & {
+  activeKey: string | number;
+  thumbClassName?: string;
+  variant?: "pill" | "underline";
+};
+
+/** 按 data-thumb-key 对齐滑块，例如 <GlideThumb activeKey="周"><button data-thumb-key="周">周</button></GlideThumb>。 */
+export function GlideThumb({
+  activeKey, thumbClassName = "", variant = "pill", className = "", children, ...props
+}: GlideThumbProps) {
+  const root = useRef<HTMLDivElement>(null);
+  const thumb = useRef<HTMLSpanElement>(null);
+  const reduced = useReducedMotion();
+
+  useLayoutEffect(() => {
+    const el = root.current!;
+    const indicator = thumb.current!;
+    let items: HTMLElement[] = [];
+    function place() {
+      const active = items.find(button => button.dataset.thumbKey === String(activeKey));
+      if (!active || !active.offsetWidth) {
+        indicator.hidden = true;
+        return;
+      }
+      // offset 不含按压缩放。平移配合真实宽高过渡，圆角不会被拉长。
+      const left = active.offsetLeft, width = active.offsetWidth;
+      const initial = indicator.hidden;
+      indicator.style.transitionDuration = (initial || reduced ? 0 : GLIDE_MS) + "ms";
+      indicator.style.translate = `${left}px ${active.offsetTop}px`;
+      indicator.style.width = width + "px";
+      indicator.style.height = active.offsetHeight + "px";
+      indicator.hidden = false;
+      if (el.scrollWidth <= el.clientWidth) return;
+      const right = left + width - el.clientWidth;
+      const padding = getComputedStyle(el);
+      const target = left < el.scrollLeft ? left - parseFloat(padding.paddingLeft)
+        : right > el.scrollLeft ? right + parseFloat(padding.paddingRight) : el.scrollLeft;
+      if (target !== el.scrollLeft) el.scrollTo({ left: target, behavior: reduced || initial ? "instant" : "smooth" });
+    }
+    const resize = new ResizeObserver(place);
+    function observe() {
+      resize.disconnect();
+      items = Array.from(el.querySelectorAll<HTMLElement>("[data-thumb-key]"));
+      resize.observe(el);
+      items.forEach(item => resize.observe(item));
+      place();
+    }
+    observe();
+    const mutation = new MutationObserver(observe);
+    mutation.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-thumb-key"] });
+    return () => {
+      resize.disconnect();
+      mutation.disconnect();
+    };
+  }, [activeKey, reduced, children, className, variant]);
+
+  return (
+    <div {...props} ref={root} data-reduced={reduced} className={"mo-glide " + className}>
+      <span ref={thumb} hidden aria-hidden="true" style={{ transitionTimingFunction: EASE.out }}
+        className={`mo-glide-thumb mo-glide-${variant} ${thumbClassName}`} />
+      {children}
+    </div>
+  );
+}
