@@ -2,7 +2,7 @@ mod common;
 
 use common::Server;
 use dashboard_core::{blob_store, sync_service::*, todo_service::*, CoreError};
-use dashboard_domain::{Actor, TodoStatus};
+use dashboard_domain::{Actor, Schedule, TodoStatus};
 use dashboard_storage::{open_in_dir, sync_repo};
 use tempfile::tempdir;
 
@@ -18,7 +18,7 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
     }
     let sync_a = || run_once(&a, left.path()).unwrap();
     let sync_b = || run_once(&b, right.path()).unwrap();
-    let todo = create_todo(
+    let todo = create(
         &a,
         &CreateTodoInput {
             title: "first".into(),
@@ -32,8 +32,26 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
     assert_eq!(sync_a().pending_count, 0);
     assert_eq!(sync_b().cursor, 1);
     assert_eq!(get_todo(&b, id).unwrap(), todo);
-    edit_todo(&a, id, Some("title"), None, None, Actor::User).unwrap();
-    edit_todo(&b, id, None, Some("note"), None, Actor::User).unwrap();
+    edit(
+        &a,
+        id,
+        &EditTodo {
+            title: Some("title".into()),
+            ..Default::default()
+        },
+        Actor::User,
+    )
+    .unwrap();
+    edit(
+        &b,
+        id,
+        &EditTodo {
+            notes: Some(Some("note".into())),
+            ..Default::default()
+        },
+        Actor::User,
+    )
+    .unwrap();
     sync_a();
     sync_b();
     sync_a();
@@ -42,17 +60,26 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
     assert_eq!(merged.title, "title");
     assert_eq!(merged.notes, "note");
     set_done(&a, id, true, Actor::User).unwrap();
-    move_todo(&b, id, "2027-01-02", Actor::User).unwrap();
+    move_todo(&b, id, Some("2027-01-02"), Actor::User).unwrap();
     sync_b();
     sync_a();
     sync_b();
     let done = get_todo(&a, id).unwrap();
     assert_eq!(done, get_todo(&b, id).unwrap());
     assert_eq!(done.status, TodoStatus::Done);
-    assert_eq!(done.planned_day, "2027-01-02");
+    assert_eq!(done.schedule, Schedule::on("2027-01-02"));
 
     server.stop();
-    let edited = edit_todo(&a, id, None, Some("offline"), None, Actor::User).unwrap();
+    let edited = edit(
+        &a,
+        id,
+        &EditTodo {
+            notes: Some(Some("offline".into())),
+            ..Default::default()
+        },
+        Actor::User,
+    )
+    .unwrap();
     let before = sync_repo::list(&a).unwrap();
     assert!(matches!(
         run_once(&a, left.path()),
@@ -85,7 +112,7 @@ fn missing_image_retries_after_ack_without_replaying_ops() {
     for db in [&a, &b] {
         config_set(db, &s.base, "fixture-a", Actor::Cli).unwrap();
     }
-    let todo = create_todo(
+    let todo = create(
         &a,
         &CreateTodoInput {
             title: "image".into(),
@@ -136,7 +163,7 @@ fn protocol_mismatch_writes_nothing_and_health_is_anonymous() {
         Actor::Cli,
     )
     .unwrap();
-    create_todo(
+    create(
         &c,
         &CreateTodoInput {
             title: "pending".into(),
@@ -196,7 +223,7 @@ fn validates_urls_masks_tokens_and_resets_space_progress() {
     }
     let s = Server::new();
     config_set(&c, &s.base, "fixture-a", Actor::Cli).unwrap();
-    create_todo(
+    create(
         &c,
         &CreateTodoInput {
             title: "local".into(),
@@ -268,7 +295,7 @@ const PLAN_DAY: &str = "2030-04-18";
 fn planned(title: &str) -> CreateTodoInput {
     CreateTodoInput {
         title: title.into(),
-        planned_day: Some(PLAN_DAY.into()),
+        schedule: Schedule::on(PLAN_DAY),
         ..Default::default()
     }
 }
@@ -311,24 +338,21 @@ macro_rules! two_clients {
 
 #[test]
 fn timed_and_inherited_children_sync_full_agenda() {
-    use dashboard_domain::TodoTime;
-
     two_clients!(a, b, sync_agenda);
     let mut input = planned("parent");
-    input.time = Some(TodoTime::Before("17:00".into()));
-    let parent = create_todo(&a, &input, Actor::User).unwrap();
+    input.schedule = schedule(None, Some("17:00"));
+    let parent = create(&a, &input, Actor::User).unwrap();
     let mut timed = child("timed", &parent.id);
-    timed.planned_day = Some(PLAN_DAY.into());
-    timed.time = Some(TodoTime::At("09:30".into()));
-    let timed = create_todo(&a, &timed, Actor::User).unwrap();
-    let follower = create_todo(&a, &child("follow", &parent.id), Actor::User).unwrap();
+    timed.schedule = schedule(Some("09:30"), None);
+    let timed = create(&a, &timed, Actor::User).unwrap();
+    let follower = create(&a, &child("follow", &parent.id), Actor::User).unwrap();
 
     let day = sync_agenda(PLAN_DAY);
     assert_eq!((day.done_count, day.total_count), (0, 1));
     assert_eq!(day.planned.len(), 1);
     let root = &day.planned[0];
     assert_eq!(root.todo.id, parent.id);
-    assert_eq!(root.todo.time, input.time);
+    assert_eq!(root.todo.schedule, input.schedule);
     assert_eq!((root.child_done_count, root.child_total_count), (0, 2));
     assert_eq!(root.children.len(), 2);
     let own = root
@@ -336,28 +360,28 @@ fn timed_and_inherited_children_sync_full_agenda() {
         .iter()
         .find(|c| c.todo.id == timed.id)
         .unwrap();
-    assert!(!own.todo.day_inherited && !own.time_inherited);
-    assert_eq!(own.todo.planned_day, PLAN_DAY);
-    assert_eq!(own.todo.time, Some(TodoTime::At("09:30".into())));
+    assert_eq!(own.todo.schedule, schedule(Some("09:30"), None));
+    assert_eq!(own.effective, own.todo.schedule);
+    assert_eq!(own.effective_from, "self");
     let follow = root
         .children
         .iter()
         .find(|c| c.todo.id == follower.id)
         .unwrap();
-    assert!(follow.todo.day_inherited && follow.time_inherited);
-    assert_eq!(follow.todo.planned_day, PLAN_DAY);
-    assert_eq!(follow.todo.time, input.time);
+    assert_eq!(follow.todo.schedule, Schedule::default());
+    assert_eq!(follow.effective_from, "parent");
+    assert_eq!(follow.effective, input.schedule);
 }
 
 #[test]
 fn concurrent_parent_completion_keeps_new_child_open() {
     two_clients!(a, b, sync_agenda);
-    let parent = create_todo(&a, &planned("parent"), Actor::User).unwrap();
-    let existing = create_todo(&a, &child("existing", &parent.id), Actor::User).unwrap();
+    let parent = create(&a, &planned("parent"), Actor::User).unwrap();
+    let existing = create(&a, &child("existing", &parent.id), Actor::User).unwrap();
     sync_agenda(PLAN_DAY);
 
     set_done(&a, &parent.id, true, Actor::User).unwrap();
-    let added = create_todo(&b, &child("new", &parent.id), Actor::User).unwrap();
+    let added = create(&b, &child("new", &parent.id), Actor::User).unwrap();
     let day = sync_agenda(PLAN_DAY);
     assert_eq!((day.done_count, day.total_count), (1, 1));
     let root = &day.planned[0];
@@ -378,33 +402,36 @@ fn concurrent_parent_completion_keeps_new_child_open() {
 #[test]
 fn concurrent_parent_and_child_moves_clamp_only_the_displayed_day() {
     two_clients!(a, b, sync_agenda);
-    let parent = create_todo(&a, &planned("parent"), Actor::User).unwrap();
+    let parent = create(&a, &planned("parent"), Actor::User).unwrap();
     // 初始跟随父任务，A 提前父任务时不会同时写子任务的日期。
-    let sub = create_todo(&a, &child("follow", &parent.id), Actor::User).unwrap();
+    let sub = create(&a, &child("follow", &parent.id), Actor::User).unwrap();
     sync_agenda(PLAN_DAY);
 
     let earlier = "2030-04-15";
-    move_todo(&a, &parent.id, earlier, Actor::User).unwrap();
-    move_todo(&b, &sub.id, PLAN_DAY, Actor::User).unwrap();
+    move_todo(&a, &parent.id, Some(earlier), Actor::User).unwrap();
+    move_todo(&b, &sub.id, Some(PLAN_DAY), Actor::User).unwrap();
     let day = sync_agenda(earlier);
     let root = &day.planned[0];
     assert_eq!(root.todo.id, parent.id);
-    assert_eq!(root.todo.planned_day, earlier);
+    assert_eq!(root.todo.schedule, Schedule::on(earlier));
     assert_eq!(root.children.len(), 1);
     let displayed = &root.children[0].todo;
     assert_eq!(displayed.id, sub.id);
-    assert!(!displayed.day_inherited);
-    assert_eq!(displayed.planned_day, earlier);
+    assert_eq!(displayed.schedule, Schedule::on(PLAN_DAY));
+    assert_eq!(root.children[0].effective, Schedule::on(earlier));
     for db in [&a, &b] {
-        assert_eq!(get_todo(db, &sub.id).unwrap().planned_day, PLAN_DAY);
+        assert_eq!(
+            get_todo(db, &sub.id).unwrap().schedule,
+            Schedule::on(PLAN_DAY)
+        );
     }
 }
 
 #[test]
 fn concurrent_mutual_parent_links_show_both_at_top_level() {
     two_clients!(a, b, sync_agenda);
-    let x = create_todo(&a, &planned("X"), Actor::User).unwrap();
-    let y = create_todo(&a, &planned("Y"), Actor::User).unwrap();
+    let x = create(&a, &planned("X"), Actor::User).unwrap();
+    let y = create(&a, &planned("Y"), Actor::User).unwrap();
     sync_agenda(PLAN_DAY);
 
     set_parent(&a, &x.id, Some(&y.id), Actor::User).unwrap();
@@ -422,12 +449,21 @@ fn concurrent_mutual_parent_links_show_both_at_top_level() {
 #[test]
 fn parent_restore_reveals_child_renamed_during_deletion() {
     two_clients!(a, b, sync_agenda);
-    let parent = create_todo(&a, &planned("parent"), Actor::User).unwrap();
-    let sub = create_todo(&a, &child("old", &parent.id), Actor::User).unwrap();
+    let parent = create(&a, &planned("parent"), Actor::User).unwrap();
+    let sub = create(&a, &child("old", &parent.id), Actor::User).unwrap();
     sync_agenda(PLAN_DAY);
 
     set_deleted(&a, &parent.id, true, Actor::User).unwrap();
-    edit_todo(&b, &sub.id, Some("renamed"), None, None, Actor::User).unwrap();
+    edit(
+        &b,
+        &sub.id,
+        &EditTodo {
+            title: Some("renamed".into()),
+            ..Default::default()
+        },
+        Actor::User,
+    )
+    .unwrap();
     let hidden = sync_agenda(PLAN_DAY);
     assert_eq!(hidden.total_count, 0);
     assert!(hidden.planned.is_empty() && hidden.carried.is_empty());
@@ -450,21 +486,115 @@ fn parent_restore_reveals_child_renamed_during_deletion() {
 
 #[test]
 fn concurrent_title_and_time_edits_preserve_both_fields() {
-    use dashboard_domain::TodoTime;
-
     two_clients!(a, b, sync_agenda);
     let mut input = planned("original");
-    input.time = Some(TodoTime::At("08:00".into()));
-    let todo = create_todo(&a, &input, Actor::User).unwrap();
+    input.schedule = schedule(Some("08:00"), None);
+    let todo = create(&a, &input, Actor::User).unwrap();
     sync_agenda(PLAN_DAY);
 
-    edit_todo(&a, &todo.id, Some("renamed"), None, None, Actor::User).unwrap();
-    let time = Some(TodoTime::Before("11:30".into()));
-    set_time(&b, &todo.id, time.clone(), Actor::User).unwrap();
+    edit(
+        &a,
+        &todo.id,
+        &EditTodo {
+            title: Some("renamed".into()),
+            ..Default::default()
+        },
+        Actor::User,
+    )
+    .unwrap();
+    let time = schedule(None, Some("11:30"));
+    edit(
+        &b,
+        &todo.id,
+        &EditTodo {
+            schedule: Some(Some(time.clone())),
+            ..Default::default()
+        },
+        Actor::User,
+    )
+    .unwrap();
     let day = sync_agenda(PLAN_DAY);
     assert_eq!(day.planned.len(), 1);
     let merged = &day.planned[0].todo;
     assert_eq!(merged.id, todo.id);
     assert_eq!(merged.title, "renamed");
-    assert_eq!(merged.time, time);
+    assert_eq!(merged.schedule, time);
+}
+
+fn schedule(start: Option<&str>, end: Option<&str>) -> Schedule {
+    let point = |time: &str| serde_json::json!({"day":PLAN_DAY,"time":time});
+    serde_json::from_value(serde_json::json!({"start":start.map(point),"end":end.map(point)}))
+        .unwrap()
+}
+
+#[test]
+fn h7_tagged_interval_and_concurrent_completion_converge() {
+    use dashboard_core::tag_service;
+    two_clients!(a, b, sync_agenda);
+    let tag = tag_service::create(&a, "工作", "#00AAff", Actor::Cli).unwrap();
+    let mut input = planned("meeting");
+    input.schedule = schedule(Some("11:00"), Some("12:00"));
+    input.tag_id = Some(tag.id.clone());
+    let t = create(&a, &input, Actor::Cli).unwrap();
+    sync_agenda(PLAN_DAY);
+    assert_eq!(tag_service::list(&b).unwrap(), [tag]);
+    assert_eq!(show(&b, &t.id).unwrap().view.todo, t);
+    let later = schedule(Some("14:00"), Some("15:00"));
+    edit(
+        &b,
+        &t.id,
+        &EditTodo {
+            schedule: Some(Some(later.clone())),
+            ..Default::default()
+        },
+        Actor::Cli,
+    )
+    .unwrap();
+    set_done(&a, &t.id, true, Actor::Cli).unwrap();
+    let day = sync_agenda(PLAN_DAY);
+    assert_eq!((day.done_count, day.total_count), (1, 1));
+    let result = &day.planned[0].todo;
+    assert_eq!(result.schedule, later);
+    assert_eq!(result.tag_id, t.tag_id);
+    assert_eq!(result.status, TodoStatus::Done);
+}
+
+#[test]
+fn t12_special_days_sync_across_two_clients() {
+    use dashboard_core::special_day_service as days;
+    use serde_json::{from_value, json};
+    two_clients!(a, b, sync_agenda);
+    let params = from_value(json!({"kind":"birthday","name":"生日","day":PLAN_DAY,
+        "reminders":[{"days_before":1,"time":"09:00"}]}))
+    .unwrap();
+    let d = days::create(&a, &params, Actor::User).unwrap();
+    let agenda = sync_agenda(PLAN_DAY);
+    assert_eq!(agenda.special_days[0].special_day, d);
+    assert_eq!((agenda.done_count, agenda.total_count), (0, 0));
+    let ids = [d.id];
+    days::edit(
+        &a,
+        &ids[0],
+        &from_value(json!({"name":"新名"})).unwrap(),
+        Actor::User,
+    )
+    .unwrap();
+    days::edit(
+        &b,
+        &ids[0],
+        &from_value(json!({"notes":"备注"})).unwrap(),
+        Actor::User,
+    )
+    .unwrap();
+    days::set_home(&b, &ids, Actor::User).unwrap();
+    sync_agenda(PLAN_DAY);
+    let cards = days::home(&a).unwrap();
+    assert_eq!(cards, days::home(&b).unwrap());
+    assert_eq!(cards[0].special_day.name, "新名");
+    assert_eq!(cards[0].special_day.notes, "备注");
+    assert!(cards[0].special_day.home_rank.is_some());
+    days::set_deleted(&a, &ids, true, Actor::User).unwrap();
+    assert!(sync_agenda(PLAN_DAY).special_days.is_empty());
+    days::set_deleted(&b, &ids, false, Actor::User).unwrap();
+    assert_eq!(sync_agenda(PLAN_DAY).special_days.len(), 1);
 }

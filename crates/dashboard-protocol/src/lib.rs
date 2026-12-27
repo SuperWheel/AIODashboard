@@ -22,12 +22,17 @@
 //! - "8"：待办的时间与一级子任务（变更包 010 切片 1B）——Todo 增 time、parent_id、
 //!   day_inherited，列表项增 children 与各项数量，按日视图增 child_due、done_count、
 //!   total_count，新增 todo heatmap；列表与月汇总改为只含顶层待办，数据库 V10。
+//! - "9"：待办与日程统一（变更包 012），schedule 取代 planned_day 和 time，
+//!   视图增 effective、effective_from、remind_at，支持地点、提醒、标签和没有日期的待办。
+//! - "10"：特殊日（变更包 013），新增 special-day 命令组，按日视图增 special_days。
+//! - "11"：统计与日历查询（变更包 014），新增 stats、待办区间汇总、搜索和批量删除与恢复，
+//!   日汇总增 total_count、level、has_open、special_days。
 
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "8";
+pub const SCHEMA_VERSION: &str = "11";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

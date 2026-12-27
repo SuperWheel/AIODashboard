@@ -17,9 +17,11 @@ pub mod period_repo;
 pub mod plugin_repo;
 pub mod project_repo;
 pub mod settings_repo;
+pub mod special_day_repo;
 pub mod sync_repo;
 #[cfg(feature = "sync-server")]
 pub mod sync_server;
+pub mod tag_repo;
 pub mod task_repo;
 mod timeutil;
 pub mod todo_repo;
@@ -78,7 +80,7 @@ pub fn with_snapshot<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
-const MAX_VERSION: i64 = 10;
+const MAX_VERSION: i64 = 12;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -178,8 +180,65 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             Ok(())
         })?;
     }
+    if version < 11 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 11 {
+                tx.execute_batch(SCHEMA_V11)?;
+                tx.pragma_update(None, "user_version", 11)?;
+            }
+            Ok(())
+        })?;
+    }
+    if version < 12 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 12 {
+                tx.execute_batch(SCHEMA_V12)?;
+                tx.pragma_update(None, "user_version", 12)?;
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+const SCHEMA_V12: &str = r#"
+CREATE TABLE special_days (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK(kind IN ('birthday','anniversary','countdown')),
+  name TEXT NOT NULL, notes TEXT NOT NULL, day TEXT NOT NULL, color TEXT NOT NULL,
+  repeat TEXT NOT NULL CHECK(repeat IN ('yearly','none')),
+  reminders TEXT NOT NULL,
+  sort_order REAL NOT NULL, home_rank INTEGER,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+);
+"#;
+
+const SCHEMA_V11: &str = r#"
+ALTER TABLE todos ADD COLUMN start_day TEXT;
+ALTER TABLE todos ADD COLUMN start_time TEXT;
+ALTER TABLE todos ADD COLUMN start_period TEXT CHECK(start_period IN ('morning','afternoon','evening'));
+ALTER TABLE todos ADD COLUMN end_day TEXT;
+ALTER TABLE todos ADD COLUMN end_time TEXT;
+ALTER TABLE todos ADD COLUMN all_day INTEGER NOT NULL DEFAULT 0 CHECK(all_day IN (0,1));
+ALTER TABLE todos ADD COLUMN location TEXT NOT NULL DEFAULT '';
+ALTER TABLE todos ADD COLUMN remind_minutes INTEGER;
+ALTER TABLE todos ADD COLUMN tag_id TEXT;
+
+UPDATE todos SET
+  start_day    = CASE WHEN day_inherited=0 AND time_kind IS NOT 'before' THEN planned_day END,
+  start_time   = CASE WHEN time_kind='at' THEN time_value END,
+  start_period = CASE WHEN time_kind='period' THEN time_value END,
+  end_day      = CASE WHEN day_inherited=0 AND time_kind='before' THEN planned_day END,
+  end_time     = CASE WHEN time_kind='before' THEN time_value END;
+
+CREATE INDEX idx_todos_first_day ON todos(COALESCE(start_day,end_day));
+CREATE INDEX idx_todos_last_day ON todos(COALESCE(end_day,start_day));
+
+CREATE TABLE tags (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, sort_order REAL NOT NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+);
+"#;
 
 /// V10 只加列：待办的时间、父任务，以及「日期跟随父任务」标记。
 /// 父任务可以晚到，不设外键。
@@ -509,7 +568,7 @@ mod tests {
         let v: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 10);
+        assert_eq!(v, super::MAX_VERSION);
         // 回填后：同档内按 created_at 递增、1024 步进、互不相同
         let mut stmt = conn
             .prepare("SELECT id, sort_order FROM tasks ORDER BY sort_order ASC")

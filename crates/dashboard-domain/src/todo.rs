@@ -16,13 +16,50 @@ pub enum DayPeriod {
     Evening,
 }
 
-/// 计划日当天的本地钟面时间，不含时区。时刻文本为 `HH:MM`。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
-pub enum TodoTime {
-    At(String),
-    Before(String),
-    Period(DayPeriod),
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleStart {
+    pub day: Option<String>,
+    pub time: Option<String>,
+    pub period: Option<DayPeriod>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleEnd {
+    pub day: Option<String>,
+    pub time: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Schedule {
+    pub start: Option<ScheduleStart>,
+    pub end: Option<ScheduleEnd>,
+    pub all_day: bool,
+}
+
+impl Schedule {
+    pub fn on(day: &str) -> Self {
+        Self {
+            start: Some(ScheduleStart {
+                day: Some(day.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tag {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+    pub sort_order: f64,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,10 +67,10 @@ pub struct Todo {
     pub id: String,
     pub title: String,
     pub notes: String,
-    pub planned_day: String,
-    /// 没有自己的日期，跟随父任务。此时存储的 `planned_day` 只是占位。
-    pub day_inherited: bool,
-    pub time: Option<TodoTime>,
+    pub schedule: Schedule,
+    pub location: String,
+    pub remind_minutes: Option<i64>,
+    pub tag_id: Option<String>,
     pub parent_id: Option<String>,
     pub status: TodoStatus,
     pub completed_at: Option<DateTime<Utc>>,

@@ -2,7 +2,7 @@
 use super::*;
 use crate::{context_service::local_today, logical_day::add_days, sync_merge::*, todo_service::*};
 use crate::{todo_view, CoreError};
-use dashboard_domain::{DayPeriod, Hlc, SyncOp, Todo, TodoStatus, TodoTime};
+use dashboard_domain::{DayPeriod, Hlc, Schedule, SyncOp, Todo, TodoStatus};
 use dashboard_storage::{sync_repo, todo_repo};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -15,33 +15,70 @@ fn db() -> Connection {
     c
 }
 
-fn at(s: &str) -> Option<TodoTime> {
-    Some(TodoTime::At(s.into()))
+fn at(s: &str) -> Option<Schedule> {
+    Some(serde_json::from_value(json!({"start":{"time":s}})).unwrap())
 }
 
-fn before(s: &str) -> Option<TodoTime> {
-    Some(TodoTime::Before(s.into()))
+fn before(s: &str) -> Option<Schedule> {
+    Some(serde_json::from_value(json!({"end":{"time":s}})).unwrap())
 }
 
-fn period(p: DayPeriod) -> Option<TodoTime> {
-    Some(TodoTime::Period(p))
+fn period(p: DayPeriod) -> Option<Schedule> {
+    Some(serde_json::from_value(json!({"start":{"period":p}})).unwrap())
 }
 
 fn day(offset: i64) -> String {
     add_days(&local_today(), offset).unwrap()
 }
 
-fn draft(title: &str, on: Option<i64>, time: Option<TodoTime>) -> CreateTodoInput {
+fn on_day(on: Option<i64>, time: Option<Schedule>) -> Schedule {
+    let mut s = time.unwrap_or_default();
+    if let Some(n) = on {
+        if let Some(end) = &mut s.end {
+            end.day = Some(day(n));
+        } else {
+            s.start.get_or_insert_default().day = Some(day(n));
+        }
+    }
+    s
+}
+
+fn update_clock(
+    c: &Connection,
+    id: &str,
+    time: Option<Schedule>,
+    actor: Actor,
+) -> CoreResult<Todo> {
+    let mut schedule = time.unwrap_or_default();
+    let old = get_todo(c, id)?;
+    if let Some((d, _)) = schedule::dates(&old.schedule) {
+        if let Some(end) = &mut schedule.end {
+            end.day = Some(d.into());
+        } else {
+            schedule.start.get_or_insert_default().day = Some(d.into());
+        }
+    }
+    edit(
+        c,
+        id,
+        &EditTodo {
+            schedule: Some(Some(schedule)),
+            ..Default::default()
+        },
+        actor,
+    )
+}
+
+fn draft(title: &str, on: Option<i64>, time: Option<Schedule>) -> CreateTodoInput {
     CreateTodoInput {
         title: title.into(),
-        planned_day: on.map(day),
-        time,
+        schedule: on_day(on, time),
         ..Default::default()
     }
 }
 
-fn top(c: &Connection, title: &str, on: i64, time: Option<TodoTime>) -> Todo {
-    create_todo(c, &draft(title, Some(on), time), CLI).unwrap()
+fn top(c: &Connection, title: &str, on: i64, time: Option<Schedule>) -> Todo {
+    super::todo_service::create(c, &draft(title, Some(on), time), CLI).unwrap()
 }
 
 fn try_child(
@@ -49,16 +86,16 @@ fn try_child(
     parent: &Todo,
     title: &str,
     on: Option<i64>,
-    time: Option<TodoTime>,
+    time: Option<Schedule>,
 ) -> CoreResult<Todo> {
     let input = CreateTodoInput {
         parent_id: Some(parent.id.clone()),
         ..draft(title, on, time)
     };
-    create_todo(c, &input, CLI)
+    super::todo_service::create(c, &input, CLI)
 }
 
-fn child(c: &Connection, p: &Todo, title: &str, on: Option<i64>, time: Option<TodoTime>) -> Todo {
+fn child(c: &Connection, p: &Todo, title: &str, on: Option<i64>, time: Option<Schedule>) -> Todo {
     try_child(c, p, title, on, time).unwrap()
 }
 
@@ -97,22 +134,28 @@ fn time_accepts_three_forms_and_rejects_bad_values() {
         period(DayPeriod::Morning),
         None,
     ] {
-        assert_eq!(set_time(&c, &t.id, time.clone(), CLI).unwrap().time, time);
-        assert_eq!(raw(&c, &t).time, time);
+        assert_eq!(
+            update_clock(&c, &t.id, time.clone(), CLI).unwrap().schedule,
+            on_day(Some(0), time.clone())
+        );
+        assert_eq!(raw(&c, &t).schedule, on_day(Some(0), time));
     }
     let count = ops(&c);
-    set_time(&c, &t.id, None, CLI).unwrap();
+    update_clock(&c, &t.id, None, CLI).unwrap();
     assert_eq!(ops(&c), count, "写同样的值不产生变更");
     for bad in ["24:00", "9:5", "12:60", "+1:00", "12:00:00", "", "十二"] {
-        assert!(is_validation(set_time(&c, &t.id, at(bad), CLI)), "{bad}");
-        assert!(create_todo(&c, &draft("x", None, before(bad)), CLI).is_err());
+        assert!(
+            is_validation(update_clock(&c, &t.id, at(bad), CLI)),
+            "{bad}"
+        );
+        assert!(super::todo_service::create(&c, &draft("x", None, before(bad)), CLI).is_err());
     }
     assert_eq!(ops(&c), count);
-    set_time(&c, &t.id, at("20:00"), CLI).unwrap();
-    let moved = move_todo(&c, &t.id, &day(-2), CLI).unwrap();
-    assert_eq!(moved.time, at("20:00"));
+    update_clock(&c, &t.id, at("20:00"), CLI).unwrap();
+    let moved = move_todo(&c, &t.id, Some(&day(-2)), CLI).unwrap();
+    assert_eq!(moved.schedule, on_day(Some(-2), at("20:00")));
     let view = &day_agenda(&c, &local_today()).unwrap().carried[0];
-    assert!(view.is_overdue && view.todo.time == at("20:00"));
+    assert!(view.is_overdue && view.todo.schedule == on_day(Some(-2), at("20:00")));
 }
 
 #[test]
@@ -133,7 +176,16 @@ fn time_orders_only_until_manual_sort() {
         titles(&agenda.planned),
         ["0700", "morning", "before15", "1630", "evening", "none"]
     );
-    edit_todo(&c, &none.id, None, None, Some(-1.), CLI).unwrap();
+    edit(
+        &c,
+        &none.id,
+        &EditTodo {
+            sort_order: Some(-1.),
+            ..Default::default()
+        },
+        CLI,
+    )
+    .unwrap();
     let agenda = day_agenda(&c, &local_today()).unwrap();
     assert_eq!(titles(&agenda.planned)[..2], ["none", "0700"]);
 }
@@ -143,7 +195,10 @@ fn children_follow_or_precede_parent_but_never_later() {
     let c = db();
     let p = top(&c, "p", 5, at("15:00"));
     let follow = child(&c, &p, "follow", None, None);
-    assert!(follow.day_inherited && follow.planned_day == day(5));
+    assert!(
+        follow.schedule == Schedule::default()
+            && show(&c, &follow.id).unwrap().view.effective == p.schedule
+    );
     assert_eq!(raw(&c, &follow).parent_id.as_deref(), Some(p.id.as_str()));
     child(&c, &p, "early", Some(3), at("20:00"));
     child(&c, &p, "early-no-time", Some(4), None);
@@ -158,36 +213,32 @@ fn children_follow_or_precede_parent_but_never_later() {
         assert!(is_validation(try_child(&c, &p, "late", on, time)));
     }
     assert_eq!(ops(&c), count, "被拒绝的写入整体回滚");
-    assert!(is_validation(move_todo(&c, &follow.id, &day(6), CLI)));
-    assert!(is_validation(set_time(&c, &follow.id, at("16:00"), CLI)));
-    assert!(raw(&c, &follow).day_inherited);
+    assert!(is_validation(move_todo(&c, &follow.id, Some(&day(6)), CLI)));
+    assert!(is_validation(update_clock(
+        &c,
+        &follow.id,
+        at("16:00"),
+        CLI
+    )));
+    assert!(raw(&c, &follow).schedule == Schedule::default());
 
     let view = show(&c, &p.id).unwrap().view;
     assert_eq!(
         titles(&view.children),
         ["early", "early-no-time", "follow", "same-day", "limit"]
     );
-    let got: Vec<_> = view
-        .children
-        .iter()
-        .map(|v| {
-            (
-                v.todo.planned_day.clone(),
-                v.todo.time.clone(),
-                v.time_inherited,
-            )
-        })
-        .collect();
-    assert_eq!(got[0], (day(3), at("20:00"), false));
-    assert_eq!(got[1], (day(4), None, false));
-    assert_eq!(got[2], (day(5), at("15:00"), true));
-    assert_eq!(got[3], (day(5), at("15:00"), true));
-    assert_eq!(got[4], (day(5), before("15:00"), false));
+    for (v, (offset, time, source)) in view.children.iter().zip([
+        (3, at("20:00"), "self"),
+        (4, None, "self"),
+        (5, at("15:00"), "parent"),
+        (5, at("15:00"), "parent"),
+        (5, before("15:00"), "parent"),
+    ]) {
+        assert_eq!(v.effective, on_day(Some(offset), time));
+        assert_eq!(v.effective_from, source);
+    }
     let single = show(&c, &follow.id).unwrap().view;
-    assert_eq!(
-        (single.todo.planned_day, single.todo.time),
-        (day(5), at("15:00"))
-    );
+    assert_eq!(single.effective, on_day(Some(5), at("15:00")));
 }
 
 #[test]
@@ -196,25 +247,31 @@ fn parent_without_time_uses_latest_child_of_its_day() {
     let p = top(&c, "p", 5, None);
     child(&c, &p, "earlier-day", Some(4), at("23:00"));
     let view = show(&c, &p.id).unwrap().view;
-    assert_eq!((view.todo.time, view.time_inherited), (None, false));
+    assert_eq!(
+        (view.effective, view.effective_from),
+        (p.schedule.clone(), "self")
+    );
     child(&c, &p, "a", None, at("10:00"));
     child(&c, &p, "b", Some(5), before("18:30"));
     assert!(is_validation(try_child(&c, &p, "late", Some(6), None)));
     let follow = child(&c, &p, "follow", None, None);
     let view = show(&c, &p.id).unwrap().view;
     assert_eq!(
-        (view.todo.time, view.time_inherited),
-        (before("18:30"), true)
+        (view.effective.clone(), view.effective_from),
+        (on_day(Some(5), before("18:30")), "children")
     );
     // 没有自己时间的同日子任务，用推出来的父任务时间
     let listed = view.children.iter().find(|v| v.todo.id == follow.id);
     let single = show(&c, &follow.id).unwrap().view;
     for v in [listed.unwrap(), &single] {
-        assert_eq!((&v.todo.time, v.time_inherited), (&before("18:30"), true));
+        assert_eq!(
+            (&v.effective, v.effective_from),
+            (&on_day(Some(5), before("18:30")), "parent")
+        );
     }
     assert_eq!(titles(&view.children)[0], "earlier-day");
-    assert_eq!(view.todo.planned_day, day(5));
-    assert!(raw(&c, &p).time.is_none());
+    assert_eq!(view.todo.schedule, Schedule::on(&day(5)));
+    assert!(raw(&c, &p).schedule == Schedule::on(&day(5)));
 }
 
 #[test]
@@ -249,10 +306,10 @@ fn parent_must_exist_and_be_top_level() {
     assert_eq!(ops(&c), count);
 
     // 提成顶层：跟随日期的写成当时的日期
-    move_todo(&c, &p.id, &day(3), CLI).unwrap();
+    move_todo(&c, &p.id, Some(&day(3)), CLI).unwrap();
     let promoted = set_parent(&c, &k.id, None, CLI).unwrap();
-    assert!(promoted.parent_id.is_none() && !promoted.day_inherited);
-    assert_eq!(promoted.planned_day, day(3));
+    assert!(promoted.parent_id.is_none() && promoted.schedule.start.is_some());
+    assert_eq!(promoted.schedule, Schedule::on(&day(3)));
     set_parent(&c, &other.id, None, CLI).unwrap();
     set_parent(&c, &p.id, Some(&k.id), CLI).unwrap();
 }
@@ -264,23 +321,33 @@ fn moving_parent_shifts_own_days_only() {
     let follow = child(&c, &p, "follow", None, None);
     let own = child(&c, &p, "own", Some(3), at("20:00"));
     let count = ops(&c);
-    move_todo(&c, &p.id, &day(2), CLI).unwrap();
+    move_todo(&c, &p.id, Some(&day(2)), CLI).unwrap();
     assert_eq!(ops(&c), count + 2, "跟随的子任务不产生变更");
-    assert_eq!(raw(&c, &own).planned_day, day(0));
+    assert_eq!(raw(&c, &own).schedule, on_day(Some(0), at("20:00")));
     assert_eq!(
         get_todo(&c, &follow.id).unwrap().parent_id,
         raw(&c, &follow).parent_id
     );
-    assert_eq!(show(&c, &follow.id).unwrap().view.todo.planned_day, day(2));
+    assert_eq!(
+        show(&c, &follow.id).unwrap().view.effective,
+        Schedule::on(&day(2))
+    );
 
-    let back = follow_parent_day(&c, &own.id, CLI).unwrap();
-    assert!(back.day_inherited && back.planned_day == day(2));
+    let back = move_todo(&c, &own.id, None, CLI).unwrap();
+    assert!(
+        back.schedule == at("20:00").unwrap()
+            && show(&c, &own.id).unwrap().view.effective == on_day(Some(2), at("20:00"))
+    );
     let count = ops(&c);
-    follow_parent_day(&c, &own.id, CLI).unwrap();
+    move_todo(&c, &own.id, None, CLI).unwrap();
     assert_eq!(ops(&c), count);
-    assert!(is_validation(follow_parent_day(&c, &p.id, CLI)));
-    let again = move_todo(&c, &own.id, &day(2), CLI).unwrap();
-    assert!(!again.day_inherited);
+
+    let again = move_todo(&c, &own.id, Some(&day(2)), CLI).unwrap();
+    assert_eq!(again.schedule, on_day(Some(2), at("20:00")));
+    assert_eq!(
+        move_todo(&c, &p.id, None, CLI).unwrap().schedule,
+        Schedule::default()
+    );
 }
 
 #[test]
@@ -327,7 +394,16 @@ fn open_child_reopens_done_parent() {
     set_deleted(&c, &gone.id, false, CLI).unwrap();
     assert!(!done(&c, &p));
     finish();
-    edit_todo(&c, &k.id, Some("改名"), None, None, CLI).unwrap();
+    edit(
+        &c,
+        &k.id,
+        &EditTodo {
+            title: Some("改名".into()),
+            ..Default::default()
+        },
+        CLI,
+    )
+    .unwrap();
     assert!(done(&c, &p));
 }
 
@@ -444,7 +520,7 @@ fn child_due_counts_parent_as_one_item() {
     // 早就到期的：未完成时算在今天，补完后仍留在今天
     set_done(&c, &due.id, false, CLI).unwrap();
     set_deleted(&c, &also.id, true, CLI).unwrap();
-    move_todo(&c, &due.id, &day(-3), CLI).unwrap();
+    move_todo(&c, &due.id, Some(&day(-3)), CLI).unwrap();
     let late = &agenda(0).child_due[0].children[0];
     assert!(late.is_overdue && late.overdue_days == 3);
     assert_eq!((counts(0), counts(-3)), ((1, 0, 1), (1, 0, 1)));
@@ -530,7 +606,9 @@ fn replay_all(ops: &[SyncOp]) -> Value {
             for op in ops.iter() {
                 apply_remote_ops(&c, std::slice::from_ref(op)).unwrap();
             }
-            let got = json!(list_range(&c, None, None).unwrap());
+            let mut rows = list_range(&c, None, None).unwrap();
+            rows.extend(undated(&c).unwrap());
+            let got = json!(rows);
             assert_eq!(want.get_or_insert_with(|| got.clone()), &got);
             return;
         }
@@ -572,7 +650,10 @@ fn fields_merge_independently_in_any_order() {
         ),
     ]);
     assert_eq!(v[0]["title"], "新标题");
-    assert_eq!(v[0]["time"], json!({"kind":"before","value":"15:00"}));
+    assert_eq!(
+        v[0]["schedule"]["end"],
+        json!({"day":"2026-01-01","time":"15:00"})
+    );
     assert_eq!(v[0]["status"], "done");
 }
 
@@ -594,9 +675,9 @@ fn child_may_arrive_first_and_is_clamped_when_later() {
     ]);
     assert_eq!(v.as_array().unwrap().len(), 1);
     let k = &v[0]["children"][0];
-    assert_eq!(k["planned_day"], "2026-01-02");
-    assert_eq!(k["time"], json!({"kind":"at","value":"10:00"}));
-    assert_eq!(k["time_inherited"], true);
+    assert_eq!(k["effective"]["start"]["day"], "2026-01-02");
+    assert_eq!(k["effective"]["start"]["time"], "10:00");
+    assert_eq!(k["effective_from"], "parent");
     assert_eq!(k["is_overdue"], false, "自己的日期没过，不算逾期");
 }
 
@@ -633,7 +714,11 @@ fn two_levels_and_cycles_stay_visible() {
     assert_eq!(names(&chain), [("tdo_x".into(), 0), ("tdo_z".into(), 1)]);
     let orphan = replay_all(&[create(1, "tdo_x", None, Some("tdo_lost"))]);
     assert_eq!(names(&orphan), [("tdo_x".into(), 0)]);
-    assert_eq!(orphan[0]["planned_day"], "1970-01-01", "占位日期取创建日");
+    assert_eq!(
+        orphan[0]["schedule"],
+        json!(Schedule::default()),
+        "占位日期不再对外暴露"
+    );
 }
 
 #[test]
@@ -649,7 +734,7 @@ fn invalid_remote_fields_are_skipped_individually() {
     }
     let t = todo_repo::get(&c, "tdo_a").unwrap().unwrap();
     assert_eq!(t.notes, "ok2");
-    assert!(t.time.is_none() && t.parent_id.is_none());
+    assert!(t.schedule == Schedule::on("2026-01-01") && t.parent_id.is_none());
     let clocks = sync_repo::clocks(&c, "tdo_a").unwrap();
     assert!(!clocks.contains_key("time") && !clocks.contains_key("parent_id"));
 }
@@ -661,12 +746,14 @@ fn clamped_child_is_not_overdue_and_earlier_group_sorts_by_time() {
     let k = child(&c, &p, "k", None, None);
     // 模拟并发改期后，子任务自己的日期晚于父任务
     let mut late = raw(&c, &k);
-    late.day_inherited = false;
-    late.planned_day = day(1);
+    late.schedule = Schedule::on(&day(1));
     todo_repo::save(&c, &late).unwrap();
     let agenda = day_agenda(&c, &local_today()).unwrap();
     let v = &agenda.carried[0].children[0];
-    assert_eq!((v.todo.planned_day.clone(), v.is_overdue), (day(-1), false));
+    assert_eq!(
+        (v.effective.clone(), v.is_overdue),
+        (Schedule::on(&day(-1)), false)
+    );
 
     for (title, on, time) in [("old-20", -3, at("20:00")), ("new-09", -2, at("09:00"))] {
         let t = top(&c, title, on, time);
