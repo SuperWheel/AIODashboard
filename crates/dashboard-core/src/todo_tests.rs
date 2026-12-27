@@ -1,6 +1,6 @@
 use super::*;
 use crate::{context_service::local_today, sync_merge::*, todo_service::*, todo_view};
-use dashboard_domain::{Hlc, SyncOp, Todo, TodoStatus};
+use dashboard_domain::{Hlc, Schedule, SyncOp, Todo, TodoStatus};
 use dashboard_storage::{attachment_repo, sync_repo, todo_repo};
 use serde_json::{json, Value};
 
@@ -21,7 +21,7 @@ fn input(title: &str) -> CreateTodoInput {
 fn creation_defaults_validation_and_atomic_batch() {
     let c = db();
     for title in ["   ", &"字".repeat(501)] {
-        assert!(create_todo(&c, &input(title), Actor::Cli).is_err());
+        assert!(create(&c, &input(title), Actor::Cli).is_err());
     }
     for day in [
         "2026-02-29",
@@ -31,8 +31,8 @@ fn creation_defaults_validation_and_atomic_batch() {
         "+10000-01-01",
     ] {
         let mut bad = input("bad");
-        bad.planned_day = Some(day.into());
-        assert!(create_todo(&c, &bad, Actor::Cli).is_err(), "{day}");
+        bad.schedule = Schedule::on(day);
+        assert!(create(&c, &bad, Actor::Cli).is_err(), "{day}");
     }
     let mut invalid = input("second");
     invalid.links = vec!["https://valid.example".into(), "file:///bad".into()];
@@ -40,9 +40,9 @@ fn creation_defaults_validation_and_atomic_batch() {
     assert!(sync_repo::list(&c).unwrap().is_empty());
     assert!(list_activity(&c, 10, None).unwrap().is_empty());
     assert!(day_agenda(&c, &local_today()).unwrap().planned.is_empty());
-    let t = create_todo(&c, &input(&"字".repeat(500)), Actor::User).unwrap();
+    let t = create(&c, &input(&"字".repeat(500)), Actor::User).unwrap();
     assert!(t.id.starts_with("tdo_"));
-    assert_eq!(t.planned_day, local_today());
+    assert_eq!(t.schedule, Schedule::default());
     assert_eq!(t.status, TodoStatus::Open);
     assert!(
         t.notes.is_empty()
@@ -63,9 +63,10 @@ fn item(id: &str, planned: &str, done: Option<&str>, order: f64) -> Todo {
         id: id.into(),
         title: id.into(),
         notes: String::new(),
-        planned_day: planned.into(),
-        day_inherited: false,
-        time: None,
+        schedule: Schedule::on(planned),
+        location: String::new(),
+        remind_minutes: None,
+        tag_id: None,
         parent_id: None,
         status: if done.is_some() {
             TodoStatus::Done
@@ -155,16 +156,27 @@ fn month_counts_by_plan_day_and_excludes_deleted() {
 #[test]
 fn mutations_have_minimal_patches_and_activity() {
     let c = db();
-    let t = create_todo(&c, &input("a"), Actor::Cli).unwrap();
+    let t = create(&c, &input("a"), Actor::Cli).unwrap();
     let id = &t.id;
-    edit_todo(&c, id, Some("b"), Some("notes"), Some(9.), Actor::Cli).unwrap();
+    edit(
+        &c,
+        id,
+        &EditTodo {
+            title: Some("b".into()),
+            notes: Some(Some("notes".into())),
+            sort_order: Some(9.),
+            ..Default::default()
+        },
+        Actor::Cli,
+    )
+    .unwrap();
     let d = set_done(&c, id, true, Actor::Cli).unwrap();
     assert_eq!(d.completed_day, Some(local_today()));
     assert_eq!(d, set_done(&c, id, true, Actor::Cli).unwrap());
     let r = set_done(&c, id, false, Actor::Cli).unwrap();
     assert_eq!(r, set_done(&c, id, false, Actor::Cli).unwrap());
     assert!(r.completed_at.is_none() && r.completed_day.is_none());
-    move_todo(&c, id, "2001-01-01", Actor::Cli).unwrap();
+    move_todo(&c, id, Some("2001-01-01"), Actor::Cli).unwrap();
     assert_eq!(day_agenda(&c, &local_today()).unwrap().carried.len(), 1);
     set_deleted(&c, id, true, Actor::Cli).unwrap();
     assert!(day_agenda(&c, &local_today()).unwrap().carried.is_empty());
@@ -180,11 +192,11 @@ fn mutations_have_minimal_patches_and_activity() {
     let ops = sync_repo::list(&c).unwrap();
     let open = json!({"status":"open","completed_at":null,"completed_day":null});
     let expected = [
-        json!({"title":"a","notes":"","planned_day":t.planned_day,"completion":open,"sort_order":t.sort_order,"deleted":false}),
+        json!({"title":"a","notes":"","schedule":t.schedule,"location":"","remind_minutes":null,"tag_id":null,"completion":open,"sort_order":t.sort_order,"deleted":false}),
         json!({"title":"b","notes":"notes","sort_order":9.}),
         json!({"completion":{"status":"done","completed_day":local_today(),"completed_at":d.completed_at}}),
         json!({"completion":open}),
-        json!({"planned_day":"2001-01-01"}),
+        json!({"schedule":Schedule::on("2001-01-01")}),
         json!({"deleted":true}),
         json!({"deleted":false}),
     ];
@@ -278,7 +290,7 @@ fn merge_all_permutations_are_equal_and_idempotent() {
     let t = expected.todo.as_ref().unwrap();
     assert_eq!(t.title, "new");
     assert_eq!(t.notes, "another device");
-    assert_eq!(t.planned_day, "2026-01-01");
+    assert_eq!(t.schedule, Schedule::on("2026-01-01"));
     assert_eq!(t.status, TodoStatus::Done);
     assert_eq!(t.completed_day.as_deref(), Some("2026-01-02"));
     assert_eq!(t.deleted_at, Some(ops[5].created_at));
@@ -303,7 +315,16 @@ fn remote_batch_replay_observes_clock() {
     let log = list_activity(&c, 10, Some(Actor::System)).unwrap();
     assert_eq!(log.len(), 1);
     assert_eq!(log[0].action, "sync.apply");
-    edit_todo(&c, "tdo_a", None, Some("local"), None, Actor::User).unwrap();
+    edit(
+        &c,
+        "tdo_a",
+        &EditTodo {
+            notes: Some(Some("local".into())),
+            ..Default::default()
+        },
+        Actor::User,
+    )
+    .unwrap();
     let logs = sync_repo::list(&c).unwrap();
     assert_eq!(logs.len(), 3);
     assert!(logs[2].hlc > ops[0].hlc);
@@ -315,7 +336,7 @@ fn remote_batch_replay_observes_clock() {
 fn attachments_validate_deduplicate_and_replay_out_of_order() {
     let c = db();
     let dir = tempfile::tempdir().unwrap();
-    let t = create_todo(&c, &input("a"), Actor::Cli).unwrap();
+    let t = create(&c, &input("a"), Actor::Cli).unwrap();
     for url in [
         "javascript:alert(0)",
         "file:///bad",
@@ -420,7 +441,7 @@ fn image_headers_identify_formats_and_dimensions() {
 #[test]
 fn attachment_order_is_a_separate_patch() {
     let c = db();
-    let t = create_todo(&c, &input("a"), Actor::Cli).unwrap();
+    let t = create(&c, &input("a"), Actor::Cli).unwrap();
     attach_link(&c, &t.id, "https://one.example", None, Actor::Cli).unwrap();
     let a = attach_link(&c, &t.id, "https://two.example", None, Actor::Cli).unwrap();
     reorder_attachment(&c, &a.id, -1., Actor::Cli).unwrap();
@@ -461,7 +482,7 @@ fn remote_bad_fields_do_not_advance_clocks_or_block_replay() {
         let t = get_todo(&c, "tdo_a").unwrap();
         assert_eq!(t.title, "last");
         assert_eq!(t.notes, "ok");
-        assert_eq!(t.planned_day, "2026-01-01");
+        assert_eq!(t.schedule, Schedule::on("2026-01-01"));
         let clocks = sync_repo::clocks(&c, "tdo_a").unwrap();
         assert_eq!(clocks.len(), 3);
         assert_eq!(clocks["planned_day"], op(1, json!({})).hlc);
@@ -472,7 +493,7 @@ fn remote_bad_fields_do_not_advance_clocks_or_block_replay() {
         assert_eq!(sync_repo::list(&c).unwrap().len(), 4);
         assert_eq!(logs[0].detail["skipped_ops"], 3);
         assert_eq!(logs[0].detail["skipped_fields"], 5);
-        assert!(move_todo(&c, "tdo_a", "bad", Actor::Cli).is_err());
+        assert!(move_todo(&c, "tdo_a", Some("bad"), Actor::Cli).is_err());
         results.push((t, clocks, a));
         ops.reverse();
     }

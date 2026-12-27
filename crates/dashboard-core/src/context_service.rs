@@ -39,6 +39,7 @@ pub struct TodayContext {
     pub today_tasks: Vec<TaskDayView>,
     pub today_todos: crate::todo_view::DayAgenda,
     pub overdue_todo_count: usize,
+    pub undated_todo_count: usize,
     pub active_projects: Vec<ProjectSummary>,
     pub open_inbox_count: i64,
     pub recent_notes: Vec<Note>,
@@ -228,6 +229,7 @@ pub fn context_today(conn: &Connection) -> CoreResult<TodayContext> {
     let today_todos = crate::todo_service::agenda_on(conn, &today, &today)?;
     Ok(TodayContext {
         overdue_todo_count: today_todos.carried.len(),
+        undated_todo_count: crate::todo_service::undated_count(conn)?,
         today_todos,
         generated_at: now,
         date: today,

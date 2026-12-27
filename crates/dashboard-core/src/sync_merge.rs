@@ -3,20 +3,21 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use dashboard_domain::{
-    new_id, Actor, AttachmentKind, AttachmentMeta, Hlc, SyncOp, Todo, TodoAttachment, TodoStatus,
-    TodoTime,
+    new_id, Actor, AttachmentKind, AttachmentMeta, Hlc, Schedule, SyncOp, Tag, Todo,
+    TodoAttachment, TodoStatus,
 };
-use dashboard_storage::{attachment_repo, settings_repo, sync_repo, todo_repo, with_tx};
+use dashboard_storage::{attachment_repo, settings_repo, sync_repo, tag_repo, todo_repo, with_tx};
 use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
 use crate::{
-    blob_store, log_activity, snapshot,
-    todo_view::{validate_day, validate_time},
-    CoreError, CoreResult,
+    blob_store, log_activity,
+    schedule::{self, validate_day},
+    snapshot, CoreError, CoreResult,
 };
 
+pub(crate) const TAG: &str = "tag";
 pub(crate) const TODO: &str = "todo";
 pub(crate) const ATTACHMENT: &str = "todo_attachment";
 
@@ -60,6 +61,8 @@ pub fn next_hlc(now: i64, seen: Option<&Hlc>, device: &str) -> CoreResult<Hlc> {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MergeState {
     pub todo: Option<Todo>,
+    pub tag: Option<Tag>,
+    pub legacy: todo_repo::LegacyFields,
     pub attachment: Option<TodoAttachment>,
     pub clocks: BTreeMap<String, Hlc>,
 }
@@ -119,9 +122,42 @@ fn validate_meta(m: &AttachmentMeta) -> CoreResult<()> {
     Ok(())
 }
 
-/// 没有自己的日期时的占位。只取决于操作时间，不依赖回放机器的时区和到达顺序。
-fn placeholder_day(t: &Todo) -> String {
-    t.created_at.date_naive().to_string()
+fn tag_field(t: &mut Tag, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResult<()> {
+    match key {
+        "name" => {
+            let name = decode::<String>(v)?.trim().to_owned();
+            if !(1..=20).contains(&name.chars().count()) {
+                return Err(CoreError::Validation("标签名须为 1–20 字符".into()));
+            }
+            t.name = name;
+        }
+        "color" => {
+            let color = decode::<String>(v)?;
+            if color.len() != 7
+                || !color.starts_with('#')
+                || !color.bytes().skip(1).all(|v| v.is_ascii_hexdigit())
+            {
+                return Err(CoreError::Validation("标签颜色须为 #RRGGBB".into()));
+            }
+            t.color = color;
+        }
+        "sort_order" => t.sort_order = decode(v)?,
+        "deleted" => t.deleted_at = decode::<bool>(v)?.then_some(ts),
+        _ => return Err(invalid_field(key)),
+    }
+    Ok(())
+}
+
+fn legacy_field(old: &mut todo_repo::LegacyFields, key: &str, v: &Value) -> CoreResult<()> {
+    let mut candidate = old.clone();
+    match key {
+        "planned_day" => candidate.day = decode(v)?,
+        "time" => candidate.time = decode(v)?,
+        _ => return Err(invalid_field(key)),
+    }
+    schedule::validate(&schedule::from_legacy(&candidate), true)?;
+    *old = candidate;
+    Ok(())
 }
 
 fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResult<()> {
@@ -134,23 +170,39 @@ fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResu
             t.title = title;
         }
         "notes" => t.notes = decode(v)?,
-        "planned_day" => match decode::<Option<String>>(v)? {
-            Some(day) => {
-                validate_day(&day)?;
-                t.planned_day = day;
-                t.day_inherited = false;
+        "schedule" => {
+            // serde 也能按字段顺序解数组，协议只接受对象。
+            if !v.is_object()
+                || ["start", "end"]
+                    .iter()
+                    .any(|key| v.get(key).is_some_and(|p| !p.is_null() && !p.is_object()))
+            {
+                return Err(invalid_field(key));
             }
-            None => {
-                t.day_inherited = true;
-                t.planned_day = placeholder_day(t);
+            let s: Schedule = decode(v)?;
+            schedule::validate(&s, true)?;
+            t.schedule = s;
+        }
+        "location" => {
+            let location = decode::<String>(v)?;
+            if location.contains(['\n', '\r']) || location.trim().chars().count() > 200 {
+                return Err(CoreError::Validation("地点限单行 200 字符".into()));
             }
-        },
-        "time" => {
-            let time: Option<TodoTime> = decode(v)?;
-            if let Some(time) = &time {
-                validate_time(time)?;
+            t.location = location.trim().into();
+        }
+        "remind_minutes" => {
+            let minutes: Option<i64> = decode(v)?;
+            if minutes.is_some_and(|n| !(0..=10080).contains(&n)) {
+                return Err(CoreError::Validation("提醒须提前 0–10080 分钟".into()));
             }
-            t.time = time;
+            t.remind_minutes = minutes;
+        }
+        "tag_id" => {
+            let id: Option<String> = decode(v)?;
+            if id.as_ref().is_some_and(|id| !id.starts_with("tag_")) {
+                return Err(invalid_field(key));
+            }
+            t.tag_id = id;
         }
         "parent_id" => {
             let parent: Option<String> = decode(v)?;
@@ -200,7 +252,7 @@ fn attachment_field(
 }
 
 /// 未知实体允许先收到改期或删除。时间边界取操作时间的最小/最大值，
-/// 缺少计划日时暂用最早操作的 UTC 日期，不依赖回放机器的时区和到达顺序。
+/// 不依赖回放机器的时区和到达顺序。
 pub fn merge(state: &MergeState, op: &SyncOp) -> CoreResult<MergeState> {
     merge_fields(state, op, Some(&mut 0))
 }
@@ -223,14 +275,15 @@ fn merge_fields(
     let id = &op.entity_id;
     let ts = op.created_at;
     match op.entity_type.as_str() {
-        TODO if id.starts_with("tdo_") && next.attachment.is_none() => {
+        TODO if id.starts_with("tdo_") && next.attachment.is_none() && next.tag.is_none() => {
             let t = next.todo.get_or_insert_with(|| Todo {
                 id: id.clone(),
                 title: String::new(),
                 notes: String::new(),
-                planned_day: String::new(),
-                day_inherited: false,
-                time: None,
+                schedule: Schedule::default(),
+                location: String::new(),
+                remind_minutes: None,
+                tag_id: None,
                 parent_id: None,
                 status: TodoStatus::Open,
                 completed_at: None,
@@ -245,11 +298,24 @@ fn merge_fields(
             }
             t.created_at = t.created_at.min(ts);
             t.updated_at = t.updated_at.max(ts);
-            if t.day_inherited || !next.clocks.contains_key("planned_day") {
-                t.planned_day = placeholder_day(t);
-            }
         }
-        ATTACHMENT if id.starts_with("att_") && next.todo.is_none() => {
+        TAG if id.starts_with("tag_") && next.todo.is_none() && next.attachment.is_none() => {
+            let t = next.tag.get_or_insert_with(|| Tag {
+                id: id.clone(),
+                name: String::new(),
+                color: String::new(),
+                sort_order: 0.,
+                created_at: ts,
+                updated_at: ts,
+                deleted_at: None,
+            });
+            if &t.id != id {
+                return Err(invalid_field("entity_id"));
+            }
+            t.created_at = t.created_at.min(ts);
+            t.updated_at = t.updated_at.max(ts);
+        }
+        ATTACHMENT if id.starts_with("att_") && next.todo.is_none() && next.tag.is_none() => {
             let a = next.attachment.get_or_insert_with(|| TodoAttachment {
                 id: id.clone(),
                 meta: AttachmentMeta {
@@ -277,11 +343,20 @@ fn merge_fields(
     for (field, value) in fields {
         // 即使已有更新的值，也校验旧字段以便乱序时统计口径一致。
         let stale = next.clocks.get(field).is_some_and(|old| old >= &op.hlc);
-        let result = match (&mut next.todo, &mut next.attachment) {
-            (Some(t), _) if stale => todo_field(&mut t.clone(), field, value, ts),
-            (Some(t), _) => todo_field(t, field, value, ts),
-            (_, Some(a)) if stale => attachment_field(&mut a.clone(), field, value, ts),
-            (_, Some(a)) => attachment_field(a, field, value, ts),
+        let mut scratch;
+        let target = if stale {
+            scratch = next.clone();
+            &mut scratch
+        } else {
+            &mut next
+        };
+        let result = match (&mut target.todo, &mut target.attachment, &mut target.tag) {
+            (Some(_), _, _) if matches!(field.as_str(), "planned_day" | "time") => {
+                legacy_field(&mut target.legacy, field, value)
+            }
+            (Some(t), _, _) => todo_field(t, field, value, ts),
+            (_, Some(a), _) => attachment_field(a, field, value, ts),
+            (_, _, Some(t)) => tag_field(t, field, value, ts),
             _ => return Err(invalid_field("entity_type")),
         };
         match result {
@@ -295,6 +370,13 @@ fn merge_fields(
             Ok(()) => {}
         }
     }
+    if let Some(t) = &mut next.todo {
+        if !next.clocks.contains_key("schedule")
+            && (fields.contains_key("planned_day") || fields.contains_key("time"))
+        {
+            t.schedule = schedule::from_legacy(&next.legacy);
+        }
+    }
     Ok(next)
 }
 
@@ -305,13 +387,25 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
         ..Default::default()
     };
     match op.entity_type.as_str() {
-        TODO => current.todo = todo_repo::get(tx, id)?,
+        TODO => {
+            current.todo = todo_repo::get(tx, id)?;
+            if op.patch.get("planned_day").is_some() || op.patch.get("time").is_some() {
+                current.legacy = todo_repo::legacy(tx, id)?.unwrap_or_default();
+            }
+        }
+        TAG => current.tag = tag_repo::get(tx, id)?,
         ATTACHMENT => current.attachment = attachment_repo::get(tx, id)?,
         _ => return Err(invalid_field("entity_type")),
     }
     let next = merge_fields(&current, op, skipped)?;
     if let Some(t) = &next.todo {
         todo_repo::save(tx, t)?;
+        if next.legacy != current.legacy {
+            todo_repo::save_legacy(tx, t, &next.legacy)?;
+        }
+    }
+    if let Some(tag) = &next.tag {
+        tag_repo::save(tx, tag)?;
     }
     if let Some(a) = &next.attachment {
         attachment_repo::save(tx, a)?;
@@ -388,6 +482,7 @@ pub(crate) fn apply_remote_page(
             // 坏时钟不能写入日志，否则 max_hlc 会阻断后续本机写入。
             let known = match op.entity_type.as_str() {
                 TODO => op.entity_id.starts_with("tdo_"),
+                TAG => op.entity_id.starts_with("tag_"),
                 ATTACHMENT => op.entity_id.starts_with("att_"),
                 _ => false,
             };

@@ -18,10 +18,12 @@ pub mod plugin_package;
 pub mod plugin_runtime;
 pub mod plugin_service;
 pub mod project_service;
+pub mod schedule;
 pub mod search_service;
 pub mod snapshot;
 pub mod sync_merge;
 pub mod sync_service;
+pub mod tag_service;
 pub mod task_service;
 pub mod todo_service;
 pub mod todo_view;
@@ -127,3 +129,6 @@ mod todo_tests;
 
 #[cfg(test)]
 mod todo_family_tests;
+
+#[cfg(test)]
+mod schedule_tests;

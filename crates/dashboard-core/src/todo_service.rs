@@ -1,10 +1,12 @@
 //! 待办用例。每次本地写入在同一事务内完成实体、字段时钟、变更日志和审计，提交后刷新快照。
 use chrono::{DateTime, Utc};
 use dashboard_domain::{
-    id_prefix, new_id, Actor, AttachmentKind, AttachmentMeta, Recurrence, Todo, TodoAttachment,
-    TodoStatus, TodoTime,
+    id_prefix, new_id, Actor, AttachmentKind, AttachmentMeta, Recurrence, Schedule, Todo,
+    TodoAttachment, TodoStatus,
 };
-use dashboard_storage::{attachment_repo, task_repo::TaskQuery, todo_repo, with_snapshot, with_tx};
+use dashboard_storage::{
+    attachment_repo, tag_repo, task_repo::TaskQuery, todo_repo, with_snapshot, with_tx,
+};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,12 +16,20 @@ use std::path::Path;
 use crate::{
     blob_store,
     context_service::local_today,
-    logical_day, snapshot,
+    logical_day,
+    schedule::{self, validate_day},
+    snapshot,
     sync_merge::{local_change, ATTACHMENT, TODO},
-    task_service,
-    todo_view::{self, validate_day, DayAgenda, DayCounts, TodoHeatmap, TodoNode, TodoView},
+    tag_service, task_service,
+    todo_view::{self, DayAgenda, DayCounts, TodoHeatmap, TodoNode, TodoView},
     CoreError, CoreResult,
 };
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateChildInput {
+    pub title: String,
+}
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,23 +37,45 @@ pub struct CreateTodoInput {
     pub title: String,
     #[serde(default)]
     pub notes: String,
-    #[serde(alias = "day")]
-    pub planned_day: Option<String>,
+    #[serde(default)]
+    pub schedule: Schedule,
+    #[serde(default)]
+    pub location: String,
+    #[serde(alias = "remindMinutes")]
+    pub remind_minutes: Option<i64>,
+    #[serde(alias = "tagId")]
+    pub tag_id: Option<String>,
     #[serde(default)]
     pub links: Vec<String>,
-    pub time: Option<TodoTime>,
-    /// 父任务 ID 或唯一后缀。子任务不给计划日时跟随父任务。
+    #[serde(alias = "parentId")]
     pub parent_id: Option<String>,
+    #[serde(default)]
+    pub children: Vec<CreateChildInput>,
 }
 
-/// 外层 `None` 表示不改；`time`、`parent_id` 的内层 `None` 表示清除。
-#[derive(Debug, Default)]
+// 缺键走 default，显式 null 才清除。
+fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<Option<T>>, D::Error> {
+    Option::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
 pub struct EditTodo {
     pub title: Option<String>,
-    pub notes: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub notes: Option<Option<String>>,
+    #[serde(alias = "sortOrder")]
     pub sort_order: Option<f64>,
-    pub time: Option<Option<TodoTime>>,
-    pub parent_id: Option<Option<String>>,
+    #[serde(deserialize_with = "nullable")]
+    pub schedule: Option<Option<Schedule>>,
+    #[serde(deserialize_with = "nullable")]
+    pub location: Option<Option<String>>,
+    #[serde(alias = "remindMinutes", deserialize_with = "nullable")]
+    pub remind_minutes: Option<Option<i64>>,
+    #[serde(alias = "tagId", deserialize_with = "nullable")]
+    pub tag_id: Option<Option<String>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -60,7 +92,10 @@ pub struct ImportReport {
     pub todos: Vec<Todo>,
 }
 
-fn write<T>(conn: &Connection, f: impl FnOnce(&Connection) -> CoreResult<T>) -> CoreResult<T> {
+pub(crate) fn write<T>(
+    conn: &Connection,
+    f: impl FnOnce(&Connection) -> CoreResult<T>,
+) -> CoreResult<T> {
     let before = conn.total_changes();
     let result = with_tx(conn, f)?;
     if conn.total_changes() != before {
@@ -103,7 +138,7 @@ fn children_of(conn: &Connection, parent: &Todo) -> CoreResult<Vec<Todo>> {
     Ok(todo_repo::children(conn, &parent.id)?)
 }
 
-pub fn get_todo(conn: &Connection, id: &str) -> CoreResult<Todo> {
+fn visible(conn: &Connection, id: &str) -> CoreResult<Todo> {
     let t = lookup(conn, id)?;
     let hidden =
         t.deleted_at.is_some() || parent_of(conn, &t)?.is_some_and(|p| p.deleted_at.is_some());
@@ -113,12 +148,17 @@ pub fn get_todo(conn: &Connection, id: &str) -> CoreResult<Todo> {
     Ok(t)
 }
 
-/// 写操作的返回值：跟随父任务的子任务填入父任务的日期，不暴露占位值。
-fn with_effective_day(conn: &Connection, mut t: Todo) -> CoreResult<Todo> {
-    if let Some(p) = parent_of(conn, &t)? {
-        t.planned_day = todo_view::child_schedule(&t, &p).0;
+fn display_tag(conn: &Connection, mut t: Todo) -> CoreResult<Todo> {
+    if let Some(id) = &t.tag_id {
+        if tag_repo::get(conn, id)?.is_none_or(|tag| tag.deleted_at.is_some()) {
+            t.tag_id = None;
+        }
     }
     Ok(t)
+}
+
+pub fn get_todo(conn: &Connection, id: &str) -> CoreResult<Todo> {
+    display_tag(conn, visible(conn, id)?)
 }
 
 fn leaf(conn: &Connection, todo: Todo) -> CoreResult<TodoNode> {
@@ -126,7 +166,7 @@ fn leaf(conn: &Connection, todo: Todo) -> CoreResult<TodoNode> {
     Ok(TodoNode {
         link_count,
         image_count,
-        ..todo.into()
+        ..display_tag(conn, todo)?.into()
     })
 }
 
@@ -156,7 +196,7 @@ fn top_level(conn: &Connection, rows: Vec<Todo>) -> CoreResult<Vec<TodoNode>> {
 
 pub fn show(conn: &Connection, id: &str) -> CoreResult<TodoDetail> {
     with_snapshot(conn, |conn| {
-        let t = get_todo(conn, id)?;
+        let t = visible(conn, id)?;
         let attachments = attachment_repo::list(conn, &t.id)?;
         let id = t.id.clone();
         // 子任务的生效时间可能取决于同级，所以从父任务整组投影。
@@ -173,21 +213,65 @@ pub fn show(conn: &Connection, id: &str) -> CoreResult<TodoDetail> {
     })
 }
 
+fn load_range(conn: &Connection, from: &str, to: &str, today: &str) -> CoreResult<Vec<TodoNode>> {
+    with_snapshot(conn, |conn| {
+        let before = (from <= today && today <= to).then_some(today);
+        top_level(conn, todo_repo::candidates(conn, from, to, before)?)
+    })
+}
+
 pub(crate) fn agenda_on(conn: &Connection, day: &str, today: &str) -> CoreResult<DayAgenda> {
-    let nodes = with_snapshot(conn, |conn| {
-        let rows =
-            todo_repo::candidates(conn, day, day, Some(day), (day == today).then_some(today))?;
-        top_level(conn, rows)
+    todo_view::day_agenda(&load_range(conn, day, day, today)?, day, today)
+}
+
+pub fn calendar(conn: &Connection, from: &str, to: &str) -> CoreResult<Vec<DayAgenda>> {
+    validate_day(from)?;
+    validate_day(to)?;
+    if !(0..62).contains(&logical_day::days_between(from, to)?) {
+        return Err(CoreError::Validation("日历范围须为 1–62 天".into()));
+    }
+    let today = local_today();
+    let nodes = load_range(conn, from, to, &today)?;
+    logical_day::days_inclusive(from, to)?
+        .iter()
+        .map(|d| todo_view::day_agenda(&nodes, d, &today))
+        .collect()
+}
+
+fn undated_roots(conn: &Connection) -> CoreResult<Vec<Todo>> {
+    let mut roots = Vec::new();
+    for t in todo_repo::undated(conn)? {
+        if schedule::placement(&t).is_none() && parent_of(conn, &t)?.is_none() {
+            roots.push(t);
+        }
+    }
+    Ok(roots)
+}
+
+pub(crate) fn undated_count(conn: &Connection) -> CoreResult<usize> {
+    with_snapshot(conn, |conn| Ok(undated_roots(conn)?.len()))
+}
+
+pub fn undated(conn: &Connection) -> CoreResult<Vec<TodoView>> {
+    let today = local_today();
+    let mut rows = with_snapshot(conn, |conn| {
+        undated_roots(conn)?
+            .into_iter()
+            .map(|t| todo_view::project(&node(conn, t)?, &today))
+            .collect::<CoreResult<Vec<_>>>()
     })?;
-    todo_view::day_agenda(&nodes, day, today)
+    todo_view::by_day(&mut rows);
+    Ok(rows)
 }
 
 /// 完成热力图。顶层待办与子任务都计数，父任务已删除的不计。
 pub fn heatmap(conn: &Connection, weeks: u32) -> CoreResult<TodoHeatmap> {
-    let today = local_today();
+    heatmap_on(conn, weeks, &local_today())
+}
+pub(crate) fn heatmap_on(conn: &Connection, weeks: u32, today: &str) -> CoreResult<TodoHeatmap> {
     let mut done = BTreeMap::new();
     with_snapshot(conn, |conn| -> CoreResult<()> {
-        for t in todo_repo::completed_through(conn, &today)? {
+        for t in todo_repo::completed_through(conn, today)? {
             if parent_of(conn, &t)?.is_some_and(|p| p.deleted_at.is_some()) {
                 continue;
             }
@@ -197,7 +281,7 @@ pub fn heatmap(conn: &Connection, weeks: u32) -> CoreResult<TodoHeatmap> {
         }
         Ok(())
     })?;
-    todo_view::heatmap(&done, weeks, &today)
+    todo_view::heatmap(&done, weeks, today)
 }
 
 pub fn day_agenda(conn: &Connection, day: &str) -> CoreResult<DayAgenda> {
@@ -205,14 +289,16 @@ pub fn day_agenda(conn: &Connection, day: &str) -> CoreResult<DayAgenda> {
 }
 
 pub fn month_summary(conn: &Connection, month: &str) -> CoreResult<Vec<DayCounts>> {
-    let today = local_today();
+    month_summary_on(conn, month, &local_today())
+}
+
+pub(crate) fn month_summary_on(
+    conn: &Connection,
+    month: &str,
+    today: &str,
+) -> CoreResult<Vec<DayCounts>> {
     let (start, end) = todo_view::month_bounds(month)?;
-    let nodes = with_snapshot(conn, |conn| {
-        let open_before = today.starts_with(month).then_some(today.as_str());
-        let rows = todo_repo::candidates(conn, &start, &end, None, open_before)?;
-        top_level(conn, rows)
-    })?;
-    todo_view::month_summary(&nodes, month, &today)
+    todo_view::month_summary(&load_range(conn, &start, &end, today)?, month, today)
 }
 
 pub fn list_range(
@@ -228,11 +314,11 @@ pub fn list_range(
     }
     let today = local_today();
     let nodes = with_snapshot(conn, |conn| {
-        top_level(conn, todo_repo::candidates(conn, from, to, None, None)?)
+        top_level(conn, todo_repo::candidates(conn, from, to, None)?)
     })?;
     let mut rows = nodes
         .iter()
-        .filter(|n| (from..=to).contains(&n.todo.planned_day.as_str()))
+        .filter(|n| schedule::placement(&n.todo).is_some_and(|(a, b)| a <= to && b >= from))
         .map(|n| todo_view::project(n, &today))
         .collect::<CoreResult<Vec<_>>>()?;
     todo_view::by_day(&mut rows);
@@ -265,12 +351,13 @@ fn reopen(tx: &Connection, id: &str, actor: Actor) -> CoreResult<Todo> {
     change(tx, id, completion(None), actor, "todo.reopen")
 }
 
-/// 改动日期、时间或归属之后调用，不满足时整个事务回滚。
-fn check_limit(tx: &Connection, child: &Todo) -> CoreResult<()> {
-    match parent_of(tx, child)? {
-        Some(p) => todo_view::check_not_later(child, &p),
-        None => Ok(()),
+fn check_limit(tx: &Connection, t: &Todo) -> CoreResult<()> {
+    let parent = parent_of(tx, t)?;
+    schedule::validate(&t.schedule, parent.is_some())?;
+    if let Some(p) = parent {
+        schedule::check_child(&t.schedule, &p.schedule)?;
     }
+    Ok(())
 }
 
 /// 新增、移入、重开或恢复了未完成的子任务时，已完成的父任务改回未完成。
@@ -283,26 +370,27 @@ fn reopen_done_parent(tx: &Connection, child: &Todo, actor: Actor) -> CoreResult
     Ok(())
 }
 
-fn insert(tx: &Connection, input: &CreateTodoInput, today: &str, actor: Actor) -> CoreResult<Todo> {
+fn insert(tx: &Connection, input: &CreateTodoInput, actor: Actor) -> CoreResult<Todo> {
     let parent = input
         .parent_id
         .as_deref()
         .map(|id| valid_parent(tx, id))
         .transpose()?;
-    // 顶层缺省今天；子任务缺省为空，即跟随父任务。
-    let day = input
-        .planned_day
-        .as_deref()
-        .or(parent.is_none().then_some(today));
-    let mut patch = json!({
-        "title":input.title.trim(),"notes":input.notes,"planned_day":day,
-        "completion":{"status":"open","completed_at":null,"completed_day":null},
-        "sort_order":0.0,"deleted":false
-    });
-    if let Some(time) = &input.time {
-        patch["time"] = json!(time);
+    if let Some(id) = &input.tag_id {
+        tag_service::require_active(tx, id)?;
     }
-    if let Some(p) = &parent {
+    let mut patch = json!({
+        "title": input.title.trim(),
+        "notes": input.notes,
+        "schedule": input.schedule,
+        "location": input.location,
+        "remind_minutes": input.remind_minutes,
+        "tag_id": input.tag_id,
+        "completion": {"status":"open","completed_at":null,"completed_day":null},
+        "sort_order": 0.0,
+        "deleted": false
+    });
+    if let Some(p) = parent {
         patch["parent_id"] = json!(p.id);
     }
     let t = change(
@@ -317,11 +405,19 @@ fn insert(tx: &Connection, input: &CreateTodoInput, today: &str, actor: Actor) -
     for link in &input.links {
         add_attachment(tx, link_meta(&t.id, link, None), actor.clone())?;
     }
-    with_effective_day(tx, t)
+    for child in &input.children {
+        let draft = CreateTodoInput {
+            title: child.title.clone(),
+            parent_id: Some(t.id.clone()),
+            ..Default::default()
+        };
+        insert(tx, &draft, actor.clone())?;
+    }
+    Ok(t)
 }
 
-pub fn create_todo(conn: &Connection, input: &CreateTodoInput, actor: Actor) -> CoreResult<Todo> {
-    write(conn, |tx| insert(tx, input, &local_today(), actor))
+pub fn create(conn: &Connection, input: &CreateTodoInput, actor: Actor) -> CoreResult<Todo> {
+    write(conn, |tx| insert(tx, input, actor))
 }
 
 pub fn create_batch(
@@ -329,72 +425,38 @@ pub fn create_batch(
     inputs: &[CreateTodoInput],
     actor: Actor,
 ) -> CoreResult<Vec<Todo>> {
-    let today = local_today();
     write(conn, |tx| {
         inputs
             .iter()
-            .map(|i| insert(tx, i, &today, actor.clone()))
+            .map(|i| insert(tx, i, actor.clone()))
             .collect()
     })
 }
 
-pub fn edit_todo(
-    conn: &Connection,
-    id: &str,
-    title: Option<&str>,
-    notes: Option<&str>,
-    sort_order: Option<f64>,
-    actor: Actor,
-) -> CoreResult<Todo> {
-    let input = EditTodo {
-        title: title.map(String::from),
-        notes: notes.map(String::from),
-        sort_order,
-        ..Default::default()
-    };
-    edit(conn, id, &input, actor)
-}
-
-pub fn set_time(
-    conn: &Connection,
-    id: &str,
-    time: Option<TodoTime>,
-    actor: Actor,
-) -> CoreResult<Todo> {
-    let input = EditTodo {
-        time: Some(time),
-        ..Default::default()
-    };
-    edit(conn, id, &input, actor)
-}
-
-/// 传 `None` 提成顶层。
 pub fn set_parent(
     conn: &Connection,
     id: &str,
     parent_id: Option<&str>,
     actor: Actor,
 ) -> CoreResult<Todo> {
-    let input = EditTodo {
-        parent_id: Some(parent_id.map(String::from)),
-        ..Default::default()
-    };
-    edit(conn, id, &input, actor)
+    write(conn, |tx| {
+        let t = visible(tx, id)?;
+        let before = t.parent_id.clone();
+        let next = reparent(tx, t, parent_id, actor.clone())?;
+        if next.parent_id != before {
+            check_limit(tx, &next)?;
+            reopen_done_parent(tx, &next, actor)?;
+        }
+        display_tag(tx, next)
+    })
 }
 
 pub fn edit(conn: &Connection, id: &str, input: &EditTodo, actor: Actor) -> CoreResult<Todo> {
-    if input.title.is_none()
-        && input.notes.is_none()
-        && input.sort_order.is_none()
-        && input.time.is_none()
-        && input.parent_id.is_none()
-    {
-        return Err(CoreError::Validation(
-            "请提供标题、备注、时间、父任务或排序值".into(),
-        ));
+    if input == &EditTodo::default() {
+        return Err(CoreError::Validation("请提供要修改的字段".into()));
     }
     write(conn, |tx| {
-        let mut t = get_todo(tx, id)?;
+        let t = visible(tx, id)?;
         let mut patch = json!({});
         if let Some(title) = input
             .title
@@ -404,32 +466,74 @@ pub fn edit(conn: &Connection, id: &str, input: &EditTodo, actor: Actor) -> Core
         {
             patch["title"] = json!(title);
         }
-        if let Some(notes) = input.notes.as_ref().filter(|s| **s != t.notes) {
-            patch["notes"] = json!(notes);
+        if let Some(notes) = &input.notes {
+            let value = notes.as_deref().unwrap_or_default();
+            if value != t.notes {
+                patch["notes"] = json!(value);
+            }
         }
         if let Some(order) = input.sort_order.filter(|n| *n != t.sort_order) {
             patch["sort_order"] = json!(order);
         }
-        if let Some(time) = input.time.as_ref().filter(|v| **v != t.time) {
-            patch["time"] = json!(time);
-        }
-        let mut limited = patch.get("time").is_some();
-        if patch != json!({}) {
-            t = change(tx, &t.id, patch, actor.clone(), "todo.edit")?;
-        }
-        if let Some(parent) = &input.parent_id {
-            let before = t.parent_id.clone();
-            t = reparent(tx, t, parent.as_deref(), actor.clone())?;
-            if t.parent_id != before {
-                limited = true;
-                reopen_done_parent(tx, &t, actor)?;
+        if let Some(location) = &input.location {
+            let value = location.as_deref().unwrap_or_default();
+            if value.contains(['\r', '\n']) || value.trim() != t.location {
+                patch["location"] = json!(value);
             }
         }
-        if limited {
-            check_limit(tx, &t)?;
+        if let Some(minutes) = input.remind_minutes.filter(|v| *v != t.remind_minutes) {
+            patch["remind_minutes"] = json!(minutes);
         }
-        with_effective_day(tx, t)
+        if let Some(tag) = &input.tag_id {
+            if let Some(id) = tag {
+                tag_service::require_active(tx, id)?;
+            }
+            if *tag != t.tag_id {
+                patch["tag_id"] = json!(tag);
+            }
+        }
+        if let Some(s) = &input.schedule {
+            let value = s.clone().unwrap_or_default();
+            if value != t.schedule {
+                patch["schedule"] = json!(value);
+            }
+        }
+        save_edit(tx, t, patch, actor, "todo.edit")
     })
+}
+
+fn save_edit(
+    tx: &Connection,
+    t: Todo,
+    patch: Value,
+    actor: Actor,
+    action: &str,
+) -> CoreResult<Todo> {
+    if patch == json!({}) {
+        return display_tag(tx, t);
+    }
+    let reschedule = patch.get("schedule").is_some();
+    let next = change(tx, &t.id, patch, actor.clone(), action)?;
+    if reschedule {
+        check_limit(tx, &next)?;
+        let delta = schedule::shift_days(&t.schedule, &next.schedule)?;
+        if delta != 0 {
+            for child in children_of(tx, &t)?
+                .into_iter()
+                .filter(|c| schedule::dates(&c.schedule).is_some())
+            {
+                let shifted = schedule::shifted(&child.schedule, delta)?;
+                change(
+                    tx,
+                    &child.id,
+                    json!({"schedule":shifted}),
+                    actor.clone(),
+                    "todo.move",
+                )?;
+            }
+        }
+    }
+    display_tag(tx, next)
 }
 
 fn reparent(tx: &Connection, t: Todo, parent: Option<&str>, actor: Actor) -> CoreResult<Todo> {
@@ -447,9 +551,13 @@ fn reparent(tx: &Connection, t: Todo, parent: Option<&str>, actor: Actor) -> Cor
         Some(_) => {}
         // 提成顶层后没有父任务可跟随，把当时的日期写成自己的。
         None => {
-            let day = with_effective_day(tx, t.clone())?.planned_day;
-            if t.day_inherited || day != t.planned_day {
-                patch["planned_day"] = json!(day);
+            if let Some(old) = parent_of(tx, &t)? {
+                let promoted = schedule::promoted(&t.schedule, &old.schedule);
+                if promoted != t.schedule {
+                    patch["schedule"] = json!(promoted);
+                }
+            } else if schedule::dates(&t.schedule).is_none() && t.schedule != Schedule::default() {
+                patch["schedule"] = json!(Schedule::default());
             }
         }
     }
@@ -463,9 +571,9 @@ fn reparent(tx: &Connection, t: Todo, parent: Option<&str>, actor: Actor) -> Cor
 /// 取消完成时据此只退回这一批。
 pub fn set_done(conn: &Connection, id: &str, done: bool, actor: Actor) -> CoreResult<Todo> {
     write(conn, |tx| {
-        let t = get_todo(tx, id)?;
+        let t = visible(tx, id)?;
         if (t.status == TodoStatus::Done) == done {
-            return with_effective_day(tx, t);
+            return display_tag(tx, t);
         }
         let children = children_of(tx, &t)?;
         let next = if done {
@@ -485,63 +593,18 @@ pub fn set_done(conn: &Connection, id: &str, done: bool, actor: Actor) -> CoreRe
             reopen(tx, &t.id, actor.clone())?
         };
         reopen_done_parent(tx, &next, actor)?;
-        with_effective_day(tx, next)
+        display_tag(tx, next)
     })
 }
 
-/// 改期。父任务改期时，有自己日期的子任务移动相同天数。
-pub fn move_todo(conn: &Connection, id: &str, day: &str, actor: Actor) -> CoreResult<Todo> {
-    validate_day(day)?;
+pub fn move_todo(conn: &Connection, id: &str, day: Option<&str>, actor: Actor) -> CoreResult<Todo> {
     write(conn, |tx| {
-        let t = get_todo(tx, id)?;
-        if t.planned_day == day && !t.day_inherited {
-            return with_effective_day(tx, t);
+        let t = visible(tx, id)?;
+        let s = schedule::moved(&t.schedule, day, parent_of(tx, &t)?.is_some())?;
+        if s == t.schedule {
+            return display_tag(tx, t);
         }
-        let shift = logical_day::days_between(&t.planned_day, day)?;
-        let children = children_of(tx, &t)?;
-        let next = change(
-            tx,
-            &t.id,
-            json!({"planned_day":day}),
-            actor.clone(),
-            "todo.move",
-        )?;
-        for c in children.iter().filter(|c| !c.day_inherited) {
-            let day = logical_day::add_days(&c.planned_day, shift)?;
-            change(
-                tx,
-                &c.id,
-                json!({"planned_day":day}),
-                actor.clone(),
-                "todo.move",
-            )?;
-        }
-        check_limit(tx, &next)?;
-        with_effective_day(tx, next)
-    })
-}
-
-/// 清除子任务自己的日期，恢复为跟随父任务。
-pub fn follow_parent_day(conn: &Connection, id: &str, actor: Actor) -> CoreResult<Todo> {
-    write(conn, |tx| {
-        let t = get_todo(tx, id)?;
-        if parent_of(tx, &t)?.is_none() {
-            return Err(CoreError::Validation(
-                "只有子任务可以跟随父任务的日期".into(),
-            ));
-        }
-        if t.day_inherited {
-            return with_effective_day(tx, t);
-        }
-        let next = change(
-            tx,
-            &t.id,
-            json!({"planned_day":null}),
-            actor.clone(),
-            "todo.move",
-        )?;
-        check_limit(tx, &next)?;
-        with_effective_day(tx, next)
+        save_edit(tx, t, json!({"schedule":s}), actor, "todo.move")
     })
 }
 
@@ -557,7 +620,7 @@ pub fn set_deleted(conn: &Connection, id: &str, deleted: bool, actor: Actor) -> 
             });
         }
         if t.deleted_at.is_some() == deleted {
-            return with_effective_day(tx, t);
+            return display_tag(tx, t);
         }
         let action = if deleted {
             "todo.delete"
@@ -568,7 +631,7 @@ pub fn set_deleted(conn: &Connection, id: &str, deleted: bool, actor: Actor) -> 
         if !deleted {
             reopen_done_parent(tx, &next, actor)?;
         }
-        with_effective_day(tx, next)
+        display_tag(tx, next)
     })
 }
 
@@ -720,11 +783,10 @@ pub fn import_once_tasks(
             if !dry_run {
                 let input = CreateTodoInput {
                     title: task.title.clone(),
+                    schedule: Schedule::on(&today),
                     ..Default::default()
                 };
-                report
-                    .todos
-                    .push(insert(tx, &input, &today, actor.clone())?);
+                report.todos.push(insert(tx, &input, actor.clone())?);
                 task_service::archive_active(tx, &task, &today, actor.clone())?;
             }
             report.task_ids.push(task.id);

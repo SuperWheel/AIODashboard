@@ -1,48 +1,105 @@
-use dashboard_domain::{DayPeriod, Todo, TodoStatus, TodoTime};
+use crate::timeutil::{read_time, read_time_opt, write_time};
+use dashboard_domain::{DayPeriod, Schedule, ScheduleEnd, ScheduleStart, Todo, TodoStatus};
 use rusqlite::{params, Connection, OptionalExtension, Result, Row};
 
-use crate::timeutil::{read_time, read_time_opt, write_time};
+const COLS: &str = "id,title,notes,parent_id,status,completed_at,completed_day,sort_order,
+    created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,
+    location,remind_minutes,tag_id";
 
-const COLS:&str="id,title,notes,planned_day,status,completed_at,completed_day,sort_order,created_at,updated_at,deleted_at,time_kind,time_value,parent_id,day_inherited";
-
-fn read_time_of_day(r: &Row) -> Result<Option<TodoTime>> {
-    let (kind, value): (Option<String>, Option<String>) = (r.get(11)?, r.get(12)?);
-    Ok(match (kind.as_deref(), value) {
-        (None, None) => None,
-        (Some("at"), Some(v)) => Some(TodoTime::At(v)),
-        (Some("before"), Some(v)) => Some(TodoTime::Before(v)),
-        (Some("period"), Some(v)) => Some(TodoTime::Period(match v.as_str() {
-            "morning" => DayPeriod::Morning,
-            "afternoon" => DayPeriod::Afternoon,
-            "evening" => DayPeriod::Evening,
-            _ => return Err(rusqlite::Error::InvalidQuery),
-        })),
-        _ => return Err(rusqlite::Error::InvalidQuery),
-    })
-}
-
-fn time_columns(t: &Option<TodoTime>) -> (Option<&str>, Option<&str>) {
-    match t {
-        None => (None, None),
-        Some(TodoTime::At(v)) => (Some("at"), Some(v)),
-        Some(TodoTime::Before(v)) => (Some("before"), Some(v)),
-        Some(TodoTime::Period(p)) => (
-            Some("period"),
-            Some(match p {
-                DayPeriod::Morning => "morning",
-                DayPeriod::Afternoon => "afternoon",
-                DayPeriod::Evening => "evening",
-            }),
-        ),
+fn period(v: &str) -> Result<DayPeriod> {
+    match v {
+        "morning" => Ok(DayPeriod::Morning),
+        "afternoon" => Ok(DayPeriod::Afternoon),
+        "evening" => Ok(DayPeriod::Evening),
+        _ => Err(rusqlite::Error::InvalidQuery),
     }
 }
 
+fn period_str(p: DayPeriod) -> &'static str {
+    match p {
+        DayPeriod::Morning => "morning",
+        DayPeriod::Afternoon => "afternoon",
+        DayPeriod::Evening => "evening",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+pub enum LegacyTime {
+    At(String),
+    Before(String),
+    Period(DayPeriod),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LegacyFields {
+    pub day: Option<String>,
+    pub time: Option<LegacyTime>,
+}
+
+pub fn legacy(c: &Connection, id: &str) -> Result<Option<LegacyFields>> {
+    c.query_row(
+        "SELECT planned_day,day_inherited,time_kind,time_value FROM todos WHERE id=?1",
+        [id],
+        |r| {
+            let day = if r.get::<_, bool>(1)? {
+                None
+            } else {
+                Some(r.get(0)?)
+            };
+            let time = match (
+                r.get::<_, Option<String>>(2)?.as_deref(),
+                r.get::<_, Option<String>>(3)?,
+            ) {
+                (None, None) => None,
+                (Some("at"), Some(v)) => Some(LegacyTime::At(v)),
+                (Some("before"), Some(v)) => Some(LegacyTime::Before(v)),
+                (Some("period"), Some(v)) => Some(LegacyTime::Period(period(&v)?)),
+                _ => return Err(rusqlite::Error::InvalidQuery),
+            };
+            Ok(LegacyFields { day, time })
+        },
+    )
+    .optional()
+}
+
+pub fn save_legacy(c: &Connection, t: &Todo, old: &LegacyFields) -> Result<()> {
+    let (kind, value) = match &old.time {
+        None => (None, None),
+        Some(LegacyTime::At(v)) => (Some("at"), Some(v.as_str())),
+        Some(LegacyTime::Before(v)) => (Some("before"), Some(v.as_str())),
+        Some(LegacyTime::Period(p)) => (Some("period"), Some(period_str(*p))),
+    };
+    let day = old
+        .day
+        .clone()
+        .unwrap_or_else(|| t.created_at.date_naive().to_string());
+    c.execute(
+        "UPDATE todos SET planned_day=?2,day_inherited=?3,time_kind=?4,time_value=?5 WHERE id=?1",
+        params![t.id, day, old.day.is_none(), kind, value],
+    )?;
+    Ok(())
+}
+
 fn map(r: &Row) -> Result<Todo> {
+    let start = ScheduleStart {
+        day: r.get(11)?,
+        time: r.get(12)?,
+        period: r
+            .get::<_, Option<String>>(13)?
+            .as_deref()
+            .map(period)
+            .transpose()?,
+    };
+    let end = ScheduleEnd {
+        day: r.get(14)?,
+        time: r.get(15)?,
+    };
     Ok(Todo {
         id: r.get(0)?,
         title: r.get(1)?,
         notes: r.get(2)?,
-        planned_day: r.get(3)?,
+        parent_id: r.get(3)?,
         status: match r.get::<_, String>(4)?.as_str() {
             "open" => TodoStatus::Open,
             "done" => TodoStatus::Done,
@@ -54,9 +111,14 @@ fn map(r: &Row) -> Result<Todo> {
         created_at: read_time(r, 8)?,
         updated_at: read_time(r, 9)?,
         deleted_at: read_time_opt(r, 10)?,
-        time: read_time_of_day(r)?,
-        parent_id: r.get(13)?,
-        day_inherited: r.get(14)?,
+        schedule: Schedule {
+            start: (start != ScheduleStart::default()).then_some(start),
+            end: (end != ScheduleEnd::default()).then_some(end),
+            all_day: r.get(16)?,
+        },
+        location: r.get(17)?,
+        remind_minutes: r.get(18)?,
+        tag_id: r.get(19)?,
     })
 }
 
@@ -65,14 +127,52 @@ pub fn save(c: &Connection, t: &Todo) -> Result<()> {
         TodoStatus::Open => "open",
         TodoStatus::Done => "done",
     };
-    let (time_kind, time_value) = time_columns(&t.time);
-    c.execute(&format!("INSERT INTO todos ({COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
-        ON CONFLICT(id) DO UPDATE SET title=excluded.title, notes=excluded.notes, planned_day=excluded.planned_day,
+    let s = t.schedule.start.as_ref();
+    let e = t.schedule.end.as_ref();
+    let sql=format!("INSERT INTO todos ({COLS},planned_day,day_inherited)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,1)
+        ON CONFLICT(id) DO UPDATE SET title=excluded.title,notes=excluded.notes,parent_id=excluded.parent_id,
         status=excluded.status,completed_at=excluded.completed_at,completed_day=excluded.completed_day,
-        sort_order=excluded.sort_order,created_at=excluded.created_at,updated_at=excluded.updated_at,deleted_at=excluded.deleted_at,
-        time_kind=excluded.time_kind,time_value=excluded.time_value,parent_id=excluded.parent_id,day_inherited=excluded.day_inherited"),
-        params![t.id,t.title,t.notes,t.planned_day,status,t.completed_at.map(write_time),t.completed_day,t.sort_order,write_time(t.created_at),write_time(t.updated_at),t.deleted_at.map(write_time),time_kind,time_value,t.parent_id,t.day_inherited])?;
+        sort_order=excluded.sort_order,created_at=excluded.created_at,updated_at=excluded.updated_at,
+        deleted_at=excluded.deleted_at,start_day=excluded.start_day,start_time=excluded.start_time,
+        start_period=excluded.start_period,end_day=excluded.end_day,end_time=excluded.end_time,
+        all_day=excluded.all_day,location=excluded.location,remind_minutes=excluded.remind_minutes,tag_id=excluded.tag_id");
+    c.execute(
+        &sql,
+        params![
+            t.id,
+            t.title,
+            t.notes,
+            t.parent_id,
+            status,
+            t.completed_at.map(write_time),
+            t.completed_day,
+            t.sort_order,
+            write_time(t.created_at),
+            write_time(t.updated_at),
+            t.deleted_at.map(write_time),
+            s.and_then(|v| v.day.as_ref()),
+            s.and_then(|v| v.time.as_ref()),
+            s.and_then(|v| v.period).map(period_str),
+            e.and_then(|v| v.day.as_ref()),
+            e.and_then(|v| v.time.as_ref()),
+            t.schedule.all_day,
+            t.location,
+            t.remind_minutes,
+            t.tag_id,
+            t.created_at.date_naive().to_string(),
+        ],
+    )?;
     Ok(())
+}
+
+pub fn undated(c: &Connection) -> Result<Vec<Todo>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND status='open'
+         AND start_day IS NULL AND end_day IS NULL"
+    ))?;
+    let rows = stmt.query_map([], map)?;
+    rows.collect()
 }
 
 pub fn get(c: &Connection, id: &str) -> Result<Option<Todo>> {
@@ -86,19 +186,19 @@ pub fn suffix_ids(c: &Connection, suffix: &str) -> Result<Vec<String>> {
     rows.collect()
 }
 
-/// 按计划日范围、完成日范围和可选的未完成截止日取并集，分组由 core 决定。
+/// 按起止日范围、完成日范围和可选的未完成截止日取并集，分组由 core 决定。
 pub fn candidates(
     c: &Connection,
     from: &str,
     to: &str,
-    completed: Option<&str>,
     open_before: Option<&str>,
 ) -> Result<Vec<Todo>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND
-        (planned_day BETWEEN ?1 AND ?2 OR completed_day=?3 OR (status='open' AND planned_day<?4))"
+        ((COALESCE(start_day,end_day)<=?2 AND COALESCE(end_day,start_day)>=?1)
+          OR completed_day BETWEEN ?1 AND ?2 OR (status='open' AND COALESCE(end_day,start_day)<?3))"
     ))?;
-    let rows = stmt.query_map(params![from, to, completed, open_before], map)?;
+    let rows = stmt.query_map(params![from, to, open_before], map)?;
     rows.collect()
 }
 

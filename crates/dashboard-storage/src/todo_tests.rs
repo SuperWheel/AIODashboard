@@ -13,7 +13,7 @@ fn upgrade_v8_keeps_data_and_creates_todo_indexes() -> rusqlite::Result<()> {
     migrate(&c)?;
     assert_eq!(
         c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        10
+        11
     );
     assert_eq!(task_repo::get(&c, "existing")?.unwrap().title, "原任务");
     for (table, indexes) in [
@@ -29,7 +29,7 @@ fn upgrade_v8_keeps_data_and_creates_todo_indexes() -> rusqlite::Result<()> {
         ("sync_field_clock", &["entity_id,field"]),
         ("app_settings", &["key"]),
     ] {
-        let mut stmt=c.prepare("SELECT (SELECT group_concat(name) FROM pragma_index_info(i.name)) FROM pragma_index_list(?1) i")?;
+        let mut stmt=c.prepare("SELECT (SELECT group_concat(coalesce(name,'expr')) FROM pragma_index_info(i.name)) FROM pragma_index_list(?1) i")?;
         let actual = stmt
             .query_map([table], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -53,11 +53,11 @@ fn explicit_directory_and_version_ceiling() -> rusqlite::Result<()> {
     drop(c);
     let c = open_in_dir(&dir)?;
     assert_eq!(settings_repo::get(&c, "device_id")?, Some(device));
-    c.pragma_update(None, "user_version", 11)?;
+    c.pragma_update(None, "user_version", 12)?;
     assert!(migrate(&c).is_err());
     drop(c);
     let msg = open_in_dir(&dir).unwrap_err().to_string();
-    assert!(msg.contains("11") && msg.contains("10"), "{msg}");
+    assert!(msg.contains("11") && msg.contains("12"), "{msg}");
     std::fs::remove_dir_all(dir).unwrap();
     Ok(())
 }
@@ -97,41 +97,124 @@ fn upgrade_v9_adds_columns_without_touching_rows() -> rusqlite::Result<()> {
     migrate(&c)?;
     let t = todo_repo::get(&c, "tdo_a")?.unwrap();
     assert_eq!((t.title.as_str(), t.notes.as_str()), ("旧待办", "备注"));
-    assert_eq!((t.planned_day.as_str(), t.sort_order), ("2026-12-01", 1.5));
+    assert_eq!(
+        (
+            t.schedule.start.as_ref().unwrap().day.as_deref().unwrap(),
+            t.sort_order
+        ),
+        ("2026-12-01", 1.5)
+    );
     assert_eq!(t.completed_day.as_deref(), Some("2026-12-02"));
-    assert!(t.time.is_none() && t.parent_id.is_none() && !t.day_inherited);
+    assert!(t.schedule.start.unwrap().time.is_none() && t.parent_id.is_none());
     assert_eq!(
         settings_repo::get(&c, "device_id")?.as_deref(),
         Some("dev_old")
     );
     assert_eq!(sync_repo::clocks(&c, "tdo_a")?.len(), 1);
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    assert_eq!(version, 10);
+    assert_eq!(version, 11);
     Ok(())
 }
 
 #[test]
 fn time_parent_and_day_mode_round_trip() -> rusqlite::Result<()> {
-    use dashboard_domain::{DayPeriod, TodoTime};
+    use dashboard_domain::{DayPeriod, Schedule, ScheduleEnd, ScheduleStart};
     let c = Connection::open_in_memory()?;
     migrate(&c)?;
     c.execute_batch("INSERT INTO todos (id,title,notes,planned_day,status,sort_order,created_at,updated_at)
          VALUES ('tdo_a','test','','2026-12-01','open',0,'2026-12-01T00:00:00Z','2026-12-01T00:00:00Z')")?;
     let mut t = todo_repo::get(&c, "tdo_a")?.unwrap();
     t.parent_id = Some("tdo_p".into());
-    t.day_inherited = true;
-    for time in [
-        Some(TodoTime::At("20:00".into())),
-        Some(TodoTime::Before("15:00".into())),
-        Some(TodoTime::Period(DayPeriod::Morning)),
-        Some(TodoTime::Period(DayPeriod::Afternoon)),
-        Some(TodoTime::Period(DayPeriod::Evening)),
-        None,
-    ] {
-        t.time = time;
+    for schedule in [
+        Schedule {
+            start: Some(ScheduleStart {
+                time: Some("20:00".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        Schedule {
+            end: Some(ScheduleEnd {
+                time: Some("15:00".into()),
+                day: None,
+            }),
+            ..Default::default()
+        },
+        Schedule::default(),
+    ]
+    .into_iter()
+    .chain(
+        [DayPeriod::Morning, DayPeriod::Afternoon, DayPeriod::Evening].map(|period| Schedule {
+            start: Some(ScheduleStart {
+                period: Some(period),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+    ) {
+        t.schedule = schedule;
         todo_repo::save(&c, &t)?;
         assert_eq!(todo_repo::get(&c, "tdo_a")?.as_ref(), Some(&t));
     }
     assert_eq!(todo_repo::children(&c, "tdo_p")?, [t]);
+    Ok(())
+}
+
+fn v10() -> Connection {
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch(include_str!("../tests/support/v10.sql"))
+        .unwrap();
+    c
+}
+
+#[test]
+fn a2_preserve_all_old_columns_and_logs() -> rusqlite::Result<()> {
+    let c = v10();
+    let rows = || -> rusqlite::Result<Vec<Vec<rusqlite::types::Value>>> {
+        let mut result = vec![];
+        for table in [
+            "todos",
+            "todo_attachments",
+            "sync_ops",
+            "sync_field_clock",
+            "app_settings",
+        ] {
+            let mut stmt = c.prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))?;
+            let n = if table == "todos" {
+                15
+            } else {
+                stmt.column_count()
+            };
+            for row in stmt.query_map([], |r| {
+                (0..n)
+                    .map(|i| r.get(i))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })? {
+                result.push(row?);
+            }
+        }
+        Ok(result)
+    };
+    let baseline = rows()?;
+    migrate(&c)?;
+    assert_eq!(rows()?, baseline);
+    let before = c.total_changes();
+    migrate(&c)?;
+    assert_eq!(before, c.total_changes());
+    assert_eq!(rows()?, baseline);
+    Ok(())
+}
+
+#[test]
+fn a3_v11_rollback_and_retry() -> rusqlite::Result<()> {
+    let c = v10();
+    c.execute_batch("CREATE TABLE tags(id TEXT)")?;
+    assert!(migrate(&c).is_err());
+    assert_eq!(checked_version(&c)?, 10);
+    assert!(c.prepare("SELECT start_day FROM todos").is_err());
+    c.execute_batch("DROP TABLE tags")?;
+    migrate(&c)?;
+    migrate(&c)?;
+    assert_eq!(checked_version(&c)?, 11);
     Ok(())
 }
