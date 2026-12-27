@@ -70,10 +70,10 @@
 - [x] H7 两库一服：甲建一段时间加标签，乙可见；乙改时间、甲同时完成后收敛
 
 **I. CLI 与 Tauri**
-- [ ] I1 `integration.rs`：五种写法、`--end 16:00` 取开始那天、`--no-schedule`、`move --no-date`、`list --undated`、`--stdin` 新格式、标签命令组、`schema_version = "9"`
-- [ ] I2 旧参数退出码 2；`--stdin` 里的旧键返回校验错误；标签不存在退出码 3
-- [ ] I3 不写日期创建后为没有日期；`import-once-tasks` 仍是今天
-- [ ] I4 Tauri `patch`：缺键不改、null 清除；camelCase 解析
+- [x] I1 `integration.rs`：五种写法、`--end 16:00` 取开始那天、`--no-schedule`、`move --no-date`、`list --undated`、`--stdin` 新格式、标签命令组、`schema_version = "9"`
+- [x] I2 旧参数退出码 2；`--stdin` 里的旧键返回校验错误；标签不存在退出码 3
+- [x] I3 不写日期创建后为没有日期；`import-once-tasks` 仍是今天
+- [x] I4 Tauri `patch`：缺键不改、null 清除；camelCase 解析
 
 **J. 现有首页（vitest）**
 - [ ] J1 时间文字：20:00、15:00 前、15:00–16:00、晚上、全天；跨天的写法
@@ -96,9 +96,9 @@
 
 ## 切片 3：命令行与 Tauri（I）
 
-- [ ] protocol：`SCHEMA_VERSION = "9"`
-- [ ] cli：`todo` 参数、`tag` 命令组、`context today`
-- [ ] tauri：命令按接口清单
+- [x] protocol：`SCHEMA_VERSION = "9"`
+- [x] cli：`todo` 参数、`tag` 命令组、`context today`
+- [x] tauri：命令按接口清单
 
 ## 切片 4：现有界面适配（J）
 
@@ -110,8 +110,8 @@
 ## 收尾
 
 - [ ] `bash scripts/check.sh full` 通过
-- [ ] dev-log：协议 8 → 9、V10 → V11 的迁移说明；`docs/architecture.md`、README 的 CLI 示例
-- [ ] 010 作废条目处加指向本包的说明；告知 011 需要改的部分
+- [x] dev-log：协议 8 → 9、V10 → V11 的迁移说明；`docs/architecture.md`、README 的 CLI 示例
+- [x] 010 作废条目处加指向本包的说明；告知 011 需要改的部分
 - [ ] proposal 标注「已完成」，更新索引
 
 ## 实施记录

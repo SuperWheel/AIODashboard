@@ -45,6 +45,16 @@ AIODashboard 是个人 All-in-One Dashboard：用任务打卡积累日常进度�
 # 查看今天，输出稳定 JSON
 dashboard context today --json
 
+# 待办不填日期时，完成后才归入完成当天
+dashboard todo add "整理书桌" --json
+dashboard todo list --undated --json
+
+# 只写结束时刻时沿用开始日，提醒按分钟设置
+dashboard tag add 学习 --color '#336699'
+dashboard todo add "和导师开会" --start 2026-12-28T15:00 --end 16:00 --location 教室 --remind 15 --tag 学习
+dashboard todo add "交报告" --end 2026-12-29T17:00
+dashboard todo add "研讨会" --start 2026-12-30 --end 2026-12-31 --all-day
+
 # 新建一个每日目标
 dashboard task create --title "喝水" --target 8 --unit 杯 --icon "💧" --json
 
@@ -56,7 +66,7 @@ DASHBOARD_ACTOR=ai dashboard task create --title "整理本周笔记" --json
 dashboard activity list --actor ai --json
 ~~~
 
-业务命令支持 <code>--json</code>；信封为 <code>{ success, data, error, meta }</code>，当前 <code>meta.schema_version</code> 为 <code>"6"</code>。退出码：0 成功、1 一般错误、2 参数错误、3 不存在、4 权限拒绝、5 冲突。GUI 会轮询共享数据，展示 CLI 的变更。
+业务命令支持 <code>--json</code>；信封为 <code>{ success, data, error, meta }</code>，当前 <code>meta.schema_version</code> 为 <code>"9"</code>。退出码：0 成功、1 一般错误、2 参数错误、3 不存在、4 权限拒绝、5 冲突。GUI 会轮询共享数据，展示 CLI 的变更。
 
 AI-Friendly 指可供外部 AI 工具调用的接口；应用没有内置大模型聊天、模型订阅或自动代理执行。
 

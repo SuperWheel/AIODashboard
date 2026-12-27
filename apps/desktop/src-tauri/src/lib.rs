@@ -678,6 +678,13 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_today,
+            todo_commands::tag_list,
+            todo_commands::tag_create,
+            todo_commands::tag_edit,
+            todo_commands::tag_set_deleted,
+            todo_commands::todo_calendar,
+            todo_commands::todo_range,
+            todo_commands::todo_undated,
             todo_commands::todo_day_agenda,
             todo_commands::todo_month_summary,
             todo_commands::todo_heatmap,
@@ -685,7 +692,6 @@ pub fn run() {
             todo_commands::todo_create,
             todo_commands::todo_create_batch,
             todo_commands::todo_edit,
-            todo_commands::todo_set_time,
             todo_commands::todo_set_parent,
             todo_commands::todo_set_done,
             todo_commands::todo_move,
