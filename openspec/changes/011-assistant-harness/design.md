@@ -148,22 +148,67 @@ Kotlin 插件（aio-mobile）：原生库目录、密钥、录音与本机语音
 #### 模型与思考强度
 
 - **官方模型**固定两个，已对照 DSH 内置表和官方文档：`deepseek-flash`（DeepSeek-V4.1-Flash）、`deepseek-v4-pro`（DeepSeek-V4-Pro）。名单随应用更新。
-- **第三方模型**由 `GET <地址>/models` 读取；读不到就用用户手填的名称。
+- **第三方模型**靠「获取模型配置」得到，每个服务存一份用户留下的清单，见下一节。
 - **强度**三档：低 `low`、高 `high`、最高 `max`，两个官方模型都支持。DSH 和官方的缺省是「高」，我们缺省用「低」，因为助手做的是短任务。
 - 官方还能完全关闭思考。**之前真机测到的首字 1.2 秒是在关闭思考时测的**，三档里任何一档都会更慢，要重测。用户已定先不加「关闭思考」，手机上测过速度再议。
-- **不支持强度的模型**：DSH 不会自动降级。声明了不支持却传强度，启动就报错；没声明而服务不认识这个参数，每一轮都是 400。所以要先知道支持哪几档：
-  1. 模型列表里写明了（DeepSeek 的 `effort.supported_levels`），直接用。
-  2. 没写明，由「测试连接」逐档试出来。
-  3. 还不知道，就不发这个参数。
-- 有的服务会接受参数但不理会，测不出来，界面不承诺「一定生效」。
+- **DSH 不会自动降级**。声明了不支持却传强度，启动就报错；没声明而服务不认识这个参数，每一轮都是 400。所以只发送清单里写明支持的档位，不支持或还不知道时不发。
+- 第三方只用 `reasoning_effort` 这一种传法。有的服务用别的参数控制思考（例如只有开和关），在我们这里会显示为「不支持」或「未知」，仍然能对话。
 - 换服务或换模型时结束引擎进程并新开引擎会话，不把一家的思考内容带给另一家。只改强度也要重启进程，但可以接着原来的会话（按源码如此，未实测）。
+
+#### 获取模型配置
+
+用户 2026-12-27 要求：填好配置后点「获取模型配置」，自动读出这把密钥能用的全部模型和各自的思考强度；可以删减、手动添加，再保存。
+
+**模型名能直接拿到，强度多半拿不到**。查到的 `/models` 返回内容：
+
+| 服务 | 和思考有关的字段 |
+|---|---|
+| DeepSeek 官方 | `effort.supported_levels`，写明档位 |
+| OpenAI | 没有 |
+| OpenRouter | `supported_parameters` 里有没有 `reasoning`，不写档位；不带密钥也能读，读到列表不能说明密钥有效 |
+| Kimi | `supports_reasoning` 是或否，不写档位 |
+
+以上来自官方文档，硅基流动、阿里云百炼、火山方舟等没查到。DSH 读模型列表时只取名称和长度上限，不取强度。
+
+**不用现成的能力表**。DSH 依赖的 pi-ai 自带一份目录（1767 个模型），但不能按模型名套用：263 个同名模型出现在多个服务里，其中 126 个在不同服务上的档位不一样。它写的 `deepseek-v4-pro` 不支持「低」，也和官方文档不符。
+
+**分两步获取**：
+
+1. **读列表**：一次 `GET <地址>/models`，马上显示全部模型。写明档位的直接用；写明不支持思考的记为不支持。
+2. **试探强度**：对还不知道的模型，后台逐个试，界面先显示「正在检测」。每个模型依次发：
+   1. 不带强度的请求，带一个空工具。被拒绝，说明不是对话模型（列表里常混有向量、语音模型）或不收工具，助手用不了，标出来，不再往下试。
+   2. 带一个不存在的档位。**如果被接受，说明服务不检查这个参数，后面的结果没有意义，记为未知**。
+   3. 低、高、最高各一次。被接受就是支持，返回 400 或 422 就是不支持。
+
+- 每个请求只有一句固定的英文问候，输出上限 16，一收到成功的响应头就断开。`max_tokens` 被拒绝时改用 `max_completion_tokens` 再试一次，并记住这个服务用哪个。
+- **数量**：通常每个模型 2 到 5 次，最多 6 次。一次获取自动试探列表里的前 12 个，同时最多 4 个请求，总时间 30 秒；没轮到的保持「强度未知」，等用户选中它时再试。
+- **时间**：用假服务测过，假设每次响应 1 秒，12 个模型 60 次请求约 16 秒，100 个模型 500 次约 128 秒，所以必须限量。真实服务的响应时间还没测。
+- **密钥是否有效以第 2 步为准**：有的服务不带密钥也能读列表。所以没有需要试探的模型时，也对第一个模型发一次第 2.1 步的请求；返回密钥无效时，整次获取算失败。
+- **费用**（按常见计费方式估计，没有实测）：被拒绝的请求一般不计费；被接受的会计入很少的输入和最多 16 个输出。按次收费的服务，每次都算一次。
+- 遇到限流（429）、额度用完或密钥失效立即停止全部试探；超时和 5xx 只把这个模型记为未知。
+- 被接受不等于真的生效，界面只写支持哪几档，不承诺效果。
+
+已验证（假服务）：三档、两档、不支持、不检查参数、非对话模型、不收工具、限流，七种都判断正确。
+
+**拿不到时由用户自己勾**：显示「强度未知，可以自己设」。用户没设就不发送参数，助手照常能用。勾错了，那一轮会失败，助手提示「这个模型可能不支持这一档强度」，不自动改。用户自己设的档位，重新获取时如果仍然读不出就保留。
+
+**能不能出待办卡片**放在选中模型时判断，不在获取时逐个试。它要等模型完整回答一次，比试探强度慢得多，也更费额度。第三方的某个模型第一次成为当前模型时，后台检查一次并记住结果：请它调用一个空工具，输出上限 2048，30 秒超时。没有调用就提示「能连上，但可能出不了待办卡片」，不阻止使用。获取时的第 1 个请求只能发现「一定不行」的模型。
+
+**清单**：保存后只留清单里的模型，至少一个；当前模型必须在清单里。最多读取 1000 个。重新获取时，清单里有哪几个不变，只更新强度；手动加的保留；移除过的不会自己回来，界面提示还有几个没加入。
+
+**安全**：
+
+- 地址、密钥、重定向、证书和报错的规则与引擎完全相同，两步都只请求用户填的那个地址。报错原文在 Rust 里读完就丢，只返回错误代码和状态码，不写日志。
+- **密钥还没保存时**，由界面随请求传进来，只在内存里用完即丢，不落盘。没保存就关掉面板，什么都不留下；保存时再传一次。`key` 为空表示用已保存的那把，域名或端口变了就拒绝。
+- 获取和检查都不发送待办和对话内容，所以不需要先同意「把对话发给它」。
 
 #### 密钥怎么存
 
-- **每个服务一条记录**，整体写入、整体删除，不会出现新密钥配旧提示。记录分两部分：
+- **每个服务一条密钥记录**，整体写入、整体删除，不会出现新密钥配旧提示：
   - **加密部分**：完整密钥，加上它所属的域名和端口。手机用 Android Keystore 里不可导出的 AES-GCM 密钥加密，记录放 `noBackupFilesDir`；macOS 放系统钥匙串。
-  - **不加密部分**：名称、地址、模型、支持的档位、密钥的遮挡写法。打开设置页只读这部分，不解密密钥。macOS 打算放在同一个钥匙串条目的属性里，切片 6 验证。
-- 使用密钥前，核对加密部分里的域名和端口与当前地址一致，不一致就当作没有密钥。所以就算有人改了不加密部分的地址，也骗不走密钥。
+  - **不加密部分**：遮挡写法。打开设置页只读这部分，不解密密钥。macOS 打算放在同一个钥匙串条目的属性里，切片 6 验证。
+- **其他设置**（名称、地址、模型清单、当前模型、思考强度、是否同意说明）放本机的一个设置文件，不含密钥，同样不参与备份和同步。模型清单可能有几百条，不适合放进钥匙串。
+- 使用密钥前，核对加密部分里的域名和端口与当前地址一致，不一致就当作没有密钥。所以就算有人改了设置文件里的地址，也骗不走密钥。
 - 不建数据库表。密钥不写进 DSH 的凭据文件（dsh-Go 会写一份明文），不进日志、数据库、同步、诊断信息和命令行参数。更换、清除密钥或切换服务时立即结束引擎进程。
 
 **遮挡写法**（用户 2026-12-27 决定保留末四位）：
@@ -189,7 +234,7 @@ DeepSeek 的报错带密钥末四位；第三方的报错格式不可控，可�
 
 业务规则（地址校验、密钥与地址绑定、选择与缺省）在 core 的 `assistant_provider`，读写安全存储通过接口交给外壳。字段用 snake_case，参数名按 Tauri 惯例用 camelCase。
 
-字段和前端已有的 `ModelServiceSource`（`next/settings/model/types.ts`）一致，标「新增」的是前端还没有的。
+字段和前端已有的 `ModelServiceSource`（`next/settings/model/types.ts`，按 2026-12-27 正在改的版本核对）一致，标「新增」的是前端还没有的。
 
 ```ts
 type ThinkingLevel = "low" | "high" | "max";
@@ -198,7 +243,10 @@ interface ModelOption {
   id: string;
   name: string;
   supports_thinking: boolean;               // 至少有一档确定可用；还不知道时为 false
-  thinking_levels: ThinkingLevel[] | null;  // 新增。null 还不知道；[] 不支持
+  thinking_levels: ThinkingLevel[] | null;  // null 还不知道；[] 不支持
+  manual: boolean;                          // 用户手动加的
+  levels_by_user: boolean;                  // 档位是用户自己设的
+  tools_ok: boolean | null;                 // 新增。null 还没检查；false 可能出不了待办卡片
 }
 interface ModelService {
   id: string;                  // 官方固定为 "official"
@@ -208,8 +256,8 @@ interface ModelService {
   key_saved: boolean;
   key_hint: string | null;     // 遮挡写法；没有密钥或密钥太短时为 null
   model: ModelOption | null;
-  models: ModelOption[];       // 官方给固定的两个；第三方为空数组
-  notice_accepted: boolean;    // 新增。是否已同意把对话发给它；官方恒为 true（由首次使用说明覆盖），第三方换域名后变回 false
+  models: ModelOption[];       // 官方给固定的两个；第三方是保存下来的清单
+  notice_accepted: boolean;    // 是否已同意把对话发给它；官方恒为 true（由首次使用说明覆盖），第三方换域名后变回 false
 }
 interface ModelSettings { services: ModelService[]; service_id: string; thinking: ThinkingLevel }
 
@@ -219,17 +267,23 @@ interface ServiceProbe {
   key: string | null;          // null 用已保存的那把，仅限域名和端口没变
   model: string | null;
 }
-interface ServiceDraft extends ServiceProbe { name: string }
+interface ServiceDraft {
+  service_id: string | null;   // null 是新增
+  name: string;
+  base_url: string;
+  key: string | null;          // null 不换密钥
+  models: ModelOption[];       // 至少一个
+  model: string;               // 当前模型，必须在 models 里
+}
 
 type Failure =
   | "key_rejected" | "unreachable" | "timeout" | "model_missing"
   | "no_quota" | "incompatible" | "unknown"
-  | "rate_limited" | "redirected" | "certificate" | "server_error";   // 这一行新增
+  | "rate_limited" | "redirected" | "certificate" | "server_error";
 
-type TestResult =
-  | { ok: true; tools_ok: boolean; thinking_levels: ThinkingLevel[] | null }   // 后两项新增
-  | { ok: false; failure: Failure; http_status: number | null };               // http_status 新增
-type ModelList = { ok: true; models: ModelOption[] } | { ok: false; failure: Failure };
+type Failed = { ok: false; failure: Failure; http_status: number | null };
+type TestResult = { ok: true; tools_ok: boolean; thinking_levels: ThinkingLevel[] | null } | Failed;
+type ModelList = { ok: true; models: ModelOption[] } | Failed;
 ```
 
 | 命令 | 参数 | 返回 | 前端方法 |
@@ -243,23 +297,28 @@ type ModelList = { ok: true; models: ModelOption[] } | { ok: false; failure: Fai
 | `assistant_key_hint` | `serviceId` | `string \| null`，只有遮挡写法 | 无，`key_hint` 是同一个值 |
 | `assistant_provider_save` | `draft: ServiceDraft` | `ModelSettings` | `saveService` |
 | `assistant_provider_delete` | `serviceId` | `ModelSettings` | `removeService` |
-| `assistant_provider_test` | `probe: ServiceProbe` | `TestResult` | `test` |
-| `assistant_models_list` | `probe: ServiceProbe` | `ModelList`；官方给固定名单，不联网 | `listModels` |
+| `assistant_provider_test` | `probe: ServiceProbe` | `TestResult`；只用于官方 | `test` |
+| `assistant_models_list` | `probe: ServiceProbe` | `ModelList`；获取的第 1 步。官方给固定名单，不联网 | `listModels` |
+| `assistant_models_probe` | `probe: ServiceProbe, modelIds: string[]` | `ModelList`，只含传入的模型；获取的第 2 步，一次最多 12 个 | 新增 `probeModels` |
+| `assistant_model_check` | `serviceId, modelId` | `ModelSettings`；检查工具，顺便补上未知的强度 | 新增 `checkModel` |
 
-- **保存**：新增服务、换域名或端口时必须带密钥；`service_id` 是官方时拒绝。模型可以先不填，但没选模型时助手不能用它。
+- **保存**：新增服务、换域名或端口时必须带密钥；`service_id` 是官方时拒绝。清单为空，或当前模型不在清单里也拒绝。
 - **切换**：没有密钥的服务也可以选中，助手会提示去填，不发请求。第三方的 `notice_accepted` 为 `false` 时，`acceptNotice` 必须为 `true`，否则拒绝。
 - **思考强度**是全局的一个值。换服务或模型后，如果新模型没有当前这一档，就改成它支持的、不超过当前的最高一档（都超过时取最低一档），新的值随返回的设置一起给界面。模型不支持或还不知道时保留原值，但不发送。选不支持的档位会被拒绝。
 - 测试连接和读模型列表失败也正常返回，不抛错。地址不对和格式不兼容都归为 `incompatible`，因为从响应里分不清。
-- 测试得出的 `thinking_levels` 由后端按「地址加模型」记住，保存服务或选中该模型时用上，前端不用回传。
-- 读模型列表和测试连接由 `dashboard-assistant` 用 Rust 直接请求，不启动引擎，也信同一套公共根证书。同样只收 https、不跟随重定向、最多读 4 MB、20 秒超时。
-- **测试连接**发真实的极短请求，字段与引擎发出的一致，并带一个空的测试工具，因为助手必须能调用工具。强度未知时逐档各试一次；`max_tokens` 被拒绝就改试 `max_completion_tokens` 并记下来。最多 6 次请求，会用掉极少量额度，不发送任何待办。
+- **获取**：界面先调 `assistant_models_list`，显示结果后，把前 12 个强度未知的模型传给 `assistant_models_probe`；没有未知的就传第一个模型，用来确认密钥有效。返回 `key_rejected` 时整次获取算失败，不显示「读到 N 个模型」。中途限流时，已经试出来的照常返回，其余仍为未知。地址或密钥改了，界面丢弃还没回来的结果。试出来的强度随 `draft.models` 一起保存。
+- **检查**：当前服务是第三方，且当前模型的 `tools_ok` 为 `null` 时，界面调一次 `assistant_model_check`。检查没做成（断网、限流）时保持 `null`，不改设置，抛出错误代码。
+- 获取、检查和测试连接都由 `dashboard-assistant` 用 Rust 直接请求，不启动引擎，也信同一套公共根证书。同样只收 https、不跟随重定向、最多读 4 MB、20 秒超时。
+- **测试连接**只留给官方，查一次余额接口 `GET https://api.deepseek.com/user/balance`：能区分密钥无效和额度不足，不调用模型，不花额度。官方两个模型的能力是固定的，`tools_ok` 恒为 `true`，档位恒为三档。
 
 #### 与设计稿的出入
 
 | 设计稿 | 规格 | 原因 |
 |---|---|---|
-| 强度始终三段 | 只能选支持的档位；不支持时整行变灰；还不知道时写「测试连接后可以调整」 | DSH 不会自动降级，传错每轮都失败 |
-| 「测试连接」只有正常一种结果 | 增加「能连上，但可能出不了待办卡片」和各类失败 | 有的模型不支持工具 |
+| 获取后一次显示全部结果 | 先出模型名，强度随后补上，中间写「正在检测」 | 逐档试探要十几秒 |
+| 每个模型都有明确的强度 | 超过 12 个时，后面的先显示「强度未知」 | 控制请求数和费用 |
+| 没有标出助手用不了的模型 | `tools_ok` 为 `false` 时标「助手可能用不了」，不自动移除 | 列表里常混有向量、语音模型 |
+| 选中模型后没有提示 | 后台检查一次，可能提示「能连上，但可能出不了待办卡片」 | 有的模型不支持工具 |
 | 没有提到数据会发给谁 | 第一次启用某个第三方服务时说明并确认 | 待办标题和对话会发到新的一方 |
 | 页脚写「保存后不会再显示出来」 | 改成「保存后不会再完整显示」 | 末四位会显示 |
 | 第三方模型示例 `deepseek-v4.1-flash` | 只是示例，可以保留 | 官方的模型名是 `deepseek-flash`，第三方各有各的叫法 |
@@ -380,4 +439,4 @@ system_calendar_links(entity_type, entity_id, system_event_id, content_hash, sta
 1. **真机不可控**：国产系统可能限制或杀掉子进程。切片 0 先在用户的手机上过关口，不过就换方案 E。
 2. **DSH 变动快**：仍是预发布，SDK 协议无兼容承诺，兼容处又依赖 Node 内部接口。锁定版本，升级单独做，并先跑兼容测试。
 3. **理解错了但看起来对**：日期差一天比报错更糟。靠日期表、改前改后对照、可撤销，以及一组固定的中文用例来压低。
-4. **第三方服务千差万别**：「兼容 OpenAI」没有统一标准，工具调用、思考参数、报错各不相同。「测试连接」能挡住大部分，但不能保证每个模型都好用；中文用例的正确率只对官方模型作承诺。
+4. **第三方服务千差万别**：「兼容 OpenAI」没有统一标准，工具调用、思考参数、报错各不相同。获取时的试探和选中后的检查能挡住大部分，但不能保证每个模型都好用；中文用例的正确率只对官方模型作承诺。
