@@ -13,6 +13,7 @@ import { groupTodos, tagFilters, tagGroups } from "../model/groups";
 import { summarize } from "../model/tasks";
 import type { DayLabel, TaskItem } from "../model/types";
 import { Collapse, EnterStagger, FlipList, Presence, SwapView } from "../motion";
+import { useBack } from "../shell/back";
 import ConfirmDialog from "./ConfirmDialog";
 import { DANGER } from "./danger";
 import PickRow from "./PickRow";
@@ -121,6 +122,7 @@ export default function TodoPage({
     setPicked(null);
     setConfirming(false);
   };
+  useBack(picking, stopPicking);
 
   const sections = useMemo<Section[]>(() => {
     if (!tasks) return [];

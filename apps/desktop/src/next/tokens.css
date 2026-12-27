@@ -27,8 +27,11 @@ html:has([data-next-shell]) {
   --nx-heat-2: color-mix(in srgb, var(--ac) 48%, #fff);
   --nx-heat-3: color-mix(in srgb, var(--ac) 74%, #fff);
   --nx-heat-4: var(--ac);
-  --nx-nav-h: max(86px, calc(62px + env(safe-area-inset-bottom)));
-  --nx-top: max(56px, calc(12px + env(safe-area-inset-top)));
+  /* --aio-inset-* 由安卓外壳写入：旧版 WebView 的 env() 不含状态栏和导航条 */
+  --nx-safe-t: max(env(safe-area-inset-top, 0px), var(--aio-inset-top, 0px));
+  --nx-safe-b: max(env(safe-area-inset-bottom, 0px), var(--aio-inset-bottom, 0px));
+  --nx-nav-h: max(86px, calc(62px + var(--nx-safe-b)));
+  --nx-top: max(56px, calc(12px + var(--nx-safe-t)));
 
   color: var(--nx-ink);
   color-scheme: light;
