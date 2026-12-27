@@ -15,7 +15,7 @@ export type AccentKey = "green" | "blue" | "amber" | "graphite";
 export type ThemeMode = "light" | "dark" | "system";
 export type AssistantHost = "server" | "device";
 
-/** 除同步以外的设置项。后端还没有这些字段，先存在本机。 */
+/** 除同步以外的设置项。本机存一份，启动时先用它画；后端也存一份，助手改的是那一份。 */
 export interface Preferences {
   accent: AccentKey;
   theme: ThemeMode;
@@ -37,6 +37,8 @@ export interface SettingsSource {
   version(): Promise<string>;
   readPreferences(): Preferences;
   savePreferences(preferences: Preferences): void;
+  /** 助手也会改设置：从后端取最新的盖到本机这份上，返回合并后的 */
+  pullPreferences(): Promise<Preferences>;
   /** 导出全部数据；不提供时设置页不显示这一行 */
   exportData?(): Promise<void>;
 }

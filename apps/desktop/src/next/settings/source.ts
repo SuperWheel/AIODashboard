@@ -1,10 +1,24 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { currentTime } from "../model/clock";
-import { readPreferences, savePreferences } from "./preferences";
-import type { SettingsSource, SyncConfig, SyncStatus } from "./types";
+import { parsePreferences, readPreferences, savePreferences } from "./preferences";
+import type { Preferences, SettingsSource, SyncConfig, SyncStatus } from "./types";
 
-/** 同步和版本号是真的；其余设置存在本机，导出还没有后端命令。 */
+/** 只取改过的几项，不把本机可能过时的值写回后端。 */
+export function changedPreferences(before: Preferences, after: Preferences): Partial<Preferences> {
+  return Object.fromEntries(
+    Object.entries(after).filter(([key, value]) => value !== before[key as keyof Preferences]),
+  );
+}
+
+/** 上一次写入落定之后才读，否则会读到旧值又盖回来 */
+let saving: Promise<unknown> = Promise.resolve();
+const push = (patch: Partial<Preferences>) => {
+  saving = saving.then(() => invoke("preferences_set", { patch })).catch((e) => console.error("[next] 设置没有存到后端", e));
+  return saving;
+};
+
+/** 导出还没有后端命令。 */
 export const tauriSettingsSource: SettingsSource = {
   syncConfig: () => invoke("sync_config_get"),
   saveSyncConfig: (url, token) => invoke("sync_config_set", { url, token }),
@@ -12,7 +26,23 @@ export const tauriSettingsSource: SettingsSource = {
   syncNow: () => invoke("sync_run"),
   version: getVersion,
   readPreferences,
-  savePreferences,
+  savePreferences(next) {
+    const patch = changedPreferences(readPreferences(), next);
+    savePreferences(next);
+    if (Object.keys(patch).length > 0) void push(patch);
+  },
+  async pullPreferences() {
+    await saving;
+    const stored = await invoke<Partial<Preferences>>("preferences_get");
+    // 第一次：后端还是空的，把本机现有的交给它
+    if (Object.keys(stored).length === 0) {
+      await push(readPreferences());
+      return readPreferences();
+    }
+    const merged = parsePreferences(JSON.stringify({ ...readPreferences(), ...stored }));
+    savePreferences(merged);
+    return merged;
+  },
 };
 
 /** 在浏览器里看界面用的示例，内容照画板。 */
@@ -40,5 +70,6 @@ export function createSampleSettingsSource(now = currentTime().getTime()): Setti
     version: () => Promise.resolve("0.0.4"),
     readPreferences,
     savePreferences,
+    pullPreferences: async () => readPreferences(),
   };
 }

@@ -275,5 +275,5 @@ export function createSampleModelSource(delay = 700, catalog = CATALOG): ModelSe
   };
 }
 
-/** 011 的命令接上之前，页面默认用这一份；放在模块里，来回切页面时改动还在。 */
+/** ?demo 用这一份；放在模块里，来回切页面时改动还在。 */
 export const sampleModelSource = createSampleModelSource();
