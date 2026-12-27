@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useReducedMotion } from "../../motion";
 
 function Stroke({ size, weight, children }: { size: number; weight: number; children: ReactNode }) {
   return (
@@ -55,11 +56,14 @@ export const Trash = () => (
   </svg>
 );
 
-export const Refresh = ({ spinning = false }: { spinning?: boolean }) => (
-  <span className={`flex ${spinning ? "animate-spin motion-reduce:animate-none" : ""}`}>
-    <Stroke size={15} weight={2.4}>
-      <path d="M19.500 12a7.500 7.500 0 1 1-2.200-5.300" />
-      <path d="M19.500 4.500v4h-4" />
-    </Stroke>
-  </span>
-);
+export function Refresh({ spinning = false }: { spinning?: boolean }) {
+  const reduced = useReducedMotion();
+  return (
+    <span className={`flex ${spinning && !reduced ? "animate-spin" : ""}`}>
+      <Stroke size={15} weight={2.4}>
+        <path d="M19.500 12a7.500 7.500 0 1 1-2.200-5.300" />
+        <path d="M19.500 4.500v4h-4" />
+      </Stroke>
+    </span>
+  );
+}

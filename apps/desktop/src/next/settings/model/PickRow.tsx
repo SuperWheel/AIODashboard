@@ -1,5 +1,6 @@
 import { useRef } from "react";
-import { Check, ChevronDown, ChevronUp } from "../../home/icons";
+import { Check, ChevronDown } from "../../home/icons";
+import { ChevronTurn, Collapse, Presence } from "../../motion";
 import { FieldLine } from "./Sheet";
 
 /** 点开后在行下面展开单选的一行；只有一项可选时不能点。 */
@@ -38,50 +39,51 @@ export default function PickRow({
   );
   if (fixed) return <div className={look}>{text}</div>;
 
-  const Chevron = open ? ChevronUp : ChevronDown;
   return (
     <>
       <button
         ref={row}
+        data-press="row"
         type="button"
         aria-expanded={open}
         onClick={() => onOpen(!open)}
         className={`${look} -outline-offset-2!`}
       >
         {text}
-        <span className={`flex flex-none ${open ? "text-[var(--aci)]" : "text-[var(--nx-ink-3)]"}`}>
-          <Chevron size={18} strokeWidth={2.2} />
-        </span>
+        <ChevronTurn open={open} className={`flex-none ${open ? "text-[var(--aci)]" : "text-[var(--nx-ink-3)]"}`}>
+          <ChevronDown size={18} strokeWidth={2.2} />
+        </ChevronTurn>
       </button>
-      {open && (
-        <>
-          <FieldLine />
-          <div role="radiogroup" aria-label={label} className="flex flex-none flex-col py-[4px]">
-            {options.map(({ id, name }) => {
-              const on = id === chosen;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => {
-                    onPick(id);
-                    onOpen(false);
-                    row.current?.focus({ preventScroll: true });
-                  }}
-                  className={`flex h-[46px] items-center gap-[8px] pr-[16px] pl-[18px] text-left text-[16px] -outline-offset-2! ${
-                    on ? "font-semibold text-[var(--aci)]" : ""
-                  }`}
-                >
-                  <span className="nx-num min-w-0 flex-1 truncate">{name}</span>
-                  {on && <Check size={17} strokeWidth={3} />}
-                </button>
-              );
-            })}
-          </div>
-        </>
-      )}
+      <Collapse open={open} className="flex-none">
+        <FieldLine />
+        <div role="radiogroup" aria-label={label} className="flex flex-none flex-col py-[4px]">
+          {options.map(({ id, name }) => {
+            const on = id === chosen;
+            return (
+              <button
+                key={id}
+                data-press="row"
+                type="button"
+                role="radio"
+                aria-checked={on}
+                onClick={() => {
+                  onPick(id);
+                  onOpen(false);
+                  row.current?.focus({ preventScroll: true });
+                }}
+                className={`flex h-[46px] items-center gap-[8px] pr-[16px] pl-[18px] text-left text-[16px] -outline-offset-2! ${
+                  on ? "font-semibold text-[var(--aci)]" : ""
+                }`}
+              >
+                <span className="nx-num min-w-0 flex-1 truncate">{name}</span>
+                <Presence as="span" open={on} preset="scale">
+                  <Check size={17} strokeWidth={3} />
+                </Presence>
+              </button>
+            );
+          })}
+        </div>
+      </Collapse>
     </>
   );
 }

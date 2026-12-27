@@ -4,19 +4,19 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "
 export default function ScrollBox({
   label,
   height,
-  watch,
   showLast,
   children,
 }: {
   label: string;
   height: number;
-  /** 内容条数，变了就重新量一次 */
-  watch: number;
   /** 每加一就滚到最下面 */
   showLast: number;
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  /** 新加的那行是慢慢撑开的，撑开期间一直贴着底边；手一碰清单就不再跟 */
+  const follow = useRef(false);
+  const release = () => { follow.current = false; };
   const [bar, setBar] = useState({ top: 0, size: 0, more: false });
 
   const measure = useCallback(() => {
@@ -35,9 +35,21 @@ export default function ScrollBox({
   }, []);
 
   useLayoutEffect(() => {
-    if (showLast > 0 && box.current) box.current.scrollTop = box.current.scrollHeight;
+    const el = box.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      if (follow.current) el.scrollTop = el.scrollHeight;
+      measure();
+    });
+    observer.observe(el);
+    // 滚动区到达限高后，只有里面的清单还会随行高变化。
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, [measure]);
+
+  useLayoutEffect(() => {
+    if (showLast > 0) follow.current = true;
   }, [showLast]);
-  useLayoutEffect(measure, [measure, watch, showLast]);
 
   return (
     <div className="relative flex-none">
@@ -47,7 +59,10 @@ export default function ScrollBox({
         aria-label={label}
         tabIndex={-1}
         onScroll={measure}
-        className="nx-scroll flex flex-col overflow-y-auto outline-none!"
+        onPointerDownCapture={release}
+        onWheelCapture={release}
+        onKeyDownCapture={release}
+        className="nx-scroll overflow-y-auto outline-none!"
         style={{ maxHeight: height }}
       >
         {children}

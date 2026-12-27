@@ -1,15 +1,19 @@
 import type { ReactNode } from "react";
-import { Check } from "../../home/icons";
+import { CheckDraw, GlideThumb, Presence } from "../../motion";
 import { CARD } from "../rows";
 
-export function Section({ title, children }: { title: string; children: ReactNode }) {
+export function Section({ title, open = true, children }: {
+  title: string;
+  open?: boolean;
+  children: ReactNode;
+}) {
   return (
-    <section className={CARD}>
+    <Presence as="section" open={open} className={CARD}>
       <h2 className="m-0 box-border flex min-h-[34px] items-center pt-[4px] pr-[6px] pl-[10px] text-[14px] leading-[1.2] font-semibold tracking-[0.2px] text-[var(--nx-ink-3)]">
         {title}
       </h2>
       {children}
-    </section>
+    </Presence>
   );
 }
 
@@ -32,6 +36,7 @@ export function RadioRow({
 }) {
   return (
     <label
+      data-press="row"
       className={`relative box-border flex min-w-0 flex-1 cursor-pointer items-center gap-[12px] rounded-[16px] py-[7px] pr-[8px] pl-[8px] ${detail ? "min-h-[62px]" : "min-h-[52px]"} ${FOCUS}`}
     >
       <input
@@ -41,17 +46,16 @@ export function RadioRow({
         onChange={onChoose}
         className="sr-only"
       />
-      <span
-        aria-hidden="true"
-        className="flex size-[24px] flex-none items-center justify-center rounded-full text-white"
-        style={
-          checked
-            ? { background: "color-mix(in srgb, var(--ac) 62%, #4a5a66)" }
-            : { boxShadow: "inset 0 0 0 2px #b4bac4" }
-        }
-      >
-        {checked && <Check size={13} />}
-      </span>
+      <CheckDraw
+        checked={checked}
+        size="detail"
+        round
+        style={{
+          borderWidth: 2,
+          borderColor: checked ? "transparent" : "#b4bac4",
+          backgroundColor: checked ? "color-mix(in srgb, var(--ac) 62%, #4a5a66)" : "transparent",
+        }}
+      />
       <span className="flex min-w-0 flex-1 flex-col gap-[4px]">
         <span
           className={`nx-num text-[16px] leading-[1.3] [overflow-wrap:anywhere] ${checked ? "font-semibold" : ""}`}
@@ -83,7 +87,8 @@ export function SegmentBar<K extends string>({
   onChange: (key: K) => void;
 }) {
   return (
-    <div
+    <GlideThumb
+      activeKey={value}
       role="radiogroup"
       aria-label={label}
       aria-disabled={disabled}
@@ -94,6 +99,8 @@ export function SegmentBar<K extends string>({
         return (
           <label
             key={key}
+            data-thumb-key={disabled ? undefined : key}
+            data-press={disabled ? "none" : "button"}
             className={`relative flex flex-1 items-center justify-center rounded-[18px] text-[15px] ${
               disabled
                 ? "font-medium text-[var(--nx-idle)]"
@@ -101,14 +108,6 @@ export function SegmentBar<K extends string>({
                   ? "font-bold"
                   : "cursor-pointer font-medium text-[var(--nx-ink-2)]"
             } ${FOCUS}`}
-            style={
-              active
-                ? {
-                    background: "linear-gradient(180deg, #fff, rgb(255 255 255 / 0.82))",
-                    boxShadow: "0 3px 8px rgb(24 39 75 / 0.1), inset 0 1px 0 #fff",
-                  }
-                : undefined
-            }
           >
             <input
               type="radio"
@@ -122,6 +121,6 @@ export function SegmentBar<K extends string>({
           </label>
         );
       })}
-    </div>
+    </GlideThumb>
   );
 }

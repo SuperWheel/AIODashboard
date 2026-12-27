@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Close } from "../../home/icons";
+import { Collapse, DURATION, FlipList, Presence, SwapView, useReducedMotion } from "../../motion";
 import { Edit, Plus } from "./icons";
 import { THINKING, levelsText, withLevels, type Checked } from "./logic";
 import ScrollBox from "./ScrollBox";
-import { FieldCard, FieldLine, INPUT, SmallButton } from "./Sheet";
+import { FieldCard, FieldLine, focusSheet, INPUT, SmallButton } from "./Sheet";
 import type { ModelOption, ThinkingLevel } from "./types";
 
 type Levels = ThinkingLevel[] | null;
@@ -18,11 +19,22 @@ export interface ManualDraft {
 const LIST_HEIGHT = 189;
 
 /** 展开后有一截在外面时滚进来，不用再自己找。 */
-function useReveal<T extends HTMLElement>(open: boolean) {
-  const target = useRef<T>(null);
+function useReveal(open: boolean) {
+  const target = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
   useEffect(() => {
-    if (open) target.current?.scrollIntoView({ block: "nearest" });
-  }, [open]);
+    const el = target.current;
+    if (!open || !el) return;
+    let active = true;
+    const container = el.querySelector(".mo-collapse") ?? el.closest(".mo-swap");
+    const moving = container?.getAnimations() ?? [];
+    void Promise.allSettled(moving.map((animation) => animation.finished)).then(() => {
+      if (active && !el.closest("[inert]")) {
+        el.scrollIntoView({ block: "nearest", behavior: reduced ? "instant" : "smooth" });
+      }
+    });
+    return () => { active = false; };
+  }, [open, reduced]);
   return target;
 }
 
@@ -84,11 +96,11 @@ function ModelRow({
   onChange: (model: ModelOption) => void;
   onRemove: () => void;
 }) {
-  const row = useReveal<HTMLDivElement>(open);
   // 从服务读到的强度照着显示，不给改；不知道的和自己设过的才能点开设
   const unknown = model.thinking_levels === null;
   const checking = probing && unknown;
   const editable = !checking && (unknown || model.levels_by_user || model.manual);
+  const row = useReveal(editable && open);
   const useless = model.tools_ok === false;
   const text = (
     <>
@@ -116,6 +128,7 @@ function ModelRow({
         {editable ? (
           <button
             type="button"
+            data-press="row"
             aria-expanded={open}
             aria-label={`${model.name}，${levelsText(model.thinking_levels)}，设置强度`}
             onClick={onOpen}
@@ -128,6 +141,7 @@ function ModelRow({
         )}
         <button
           type="button"
+          data-press="icon"
           aria-label={`移除 ${model.name}`}
           onClick={(e) => {
             // 这一行马上就没了，焦点先交给列表，免得掉到页面外面
@@ -141,15 +155,13 @@ function ModelRow({
           </span>
         </button>
       </div>
-      {editable && open && (
-        <div className="px-[18px] pt-[2px] pb-[12px]">
-          <LevelPicker
-            label={`${model.name} 支持的强度`}
-            value={model.thinking_levels}
-            onChange={(levels) => onChange(withLevels(model, levels))}
-          />
-        </div>
-      )}
+      <Collapse open={editable && open} innerClassName="px-[18px] pt-[2px] pb-[12px]">
+        <LevelPicker
+          label={`${model.name} 支持的强度`}
+          value={model.thinking_levels}
+          onChange={(levels) => onChange(withLevels(model, levels))}
+        />
+      </Collapse>
     </div>
   );
 }
@@ -192,10 +204,11 @@ export default function ModelsCard({
   const [open, setOpen] = useState(startOpen);
   const [added, setAdded] = useState(0);
   const typed = !!manual?.name.trim();
-  const form = useReveal<HTMLDivElement>(manual !== null);
+  const form = useReveal(manual !== null);
 
   const add = () => {
     if (!manualName.ok) return;
+    focusSheet(form.current);
     onAdd();
     setAdded((n) => n + 1);
   };
@@ -210,21 +223,18 @@ export default function ModelsCard({
         {fetchButton}
       </div>
       {status}
-      {models.length > 0 && <FieldLine />}
-
-      {models.length === 0 ? (
+      <Collapse open={models.length === 0}>
         <p className="m-0 px-[18px] pb-[14px] text-[14px] leading-[1.5] text-[var(--nx-ink-3)]">
           {empty}
         </p>
-      ) : (
-        <ScrollBox
-          label="保留的模型"
-          height={LIST_HEIGHT}
-          watch={models.length + (open ? 0.5 : 0)}
-          showLast={added}
-        >
+      </Collapse>
+      <Collapse open={models.length > 0}>
+        <FieldLine />
+      </Collapse>
+      <ScrollBox label="保留的模型" height={LIST_HEIGHT} showLast={added}>
+        <FlipList moveDelay={DURATION.instant}>
           {models.map((m, i) => (
-            <div key={m.id} className="contents">
+            <div key={m.id}>
               {i > 0 && <FieldLine />}
               <ModelRow
                 model={m}
@@ -237,61 +247,77 @@ export default function ModelsCard({
               />
             </div>
           ))}
-        </ScrollBox>
-      )}
+        </FlipList>
+      </ScrollBox>
 
       <FieldLine />
-      {manual ? (
-        <div ref={form} className="flex scroll-mb-[16px] flex-col gap-[10px] px-[18px] pt-[12px] pb-[14px]">
-          <label className="flex flex-col gap-[4px]">
-            <span className="text-[13px] leading-[1.2] font-semibold text-[var(--nx-ink-3)]">
-              模型名
+      <SwapView
+        swapKey={manual ? "manual" : "button"}
+        axis="y"
+        direction={0}
+        className="flex-col"
+        style={{ display: "flex" }}
+      >
+        {manual ? (
+          <div ref={form} className="flex scroll-mb-[16px] flex-col gap-[10px] px-[18px] pt-[12px] pb-[14px]">
+            <label className="flex flex-col gap-[4px]">
+              <span className="text-[13px] leading-[1.2] font-semibold text-[var(--nx-ink-3)]">
+                模型名
+              </span>
+              <input
+                type="text"
+                autoFocus
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                maxLength={200}
+                placeholder="和服务文档里写的一样"
+                value={manual.name}
+                onChange={(e) => onManual({ ...manual, name: e.target.value })}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) add();
+                }}
+                className={INPUT}
+              />
+            </label>
+            <span className="mt-[2px] text-[13px] leading-[1.2] text-[var(--nx-ink-3)]">
+              支持的思考强度，不清楚就不选
             </span>
-            <input
-              type="text"
-              autoFocus
-              autoComplete="off"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              maxLength={200}
-              placeholder="和服务文档里写的一样"
-              value={manual.name}
-              onChange={(e) => onManual({ ...manual, name: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) add();
-              }}
-              className={INPUT}
+            <LevelPicker
+              label="支持的思考强度"
+              value={manual.levels}
+              onChange={(levels) => onManual({ ...manual, levels })}
             />
-          </label>
-          <span className="mt-[2px] text-[13px] leading-[1.2] text-[var(--nx-ink-3)]">
-            支持的思考强度，不清楚就不选
-          </span>
-          <LevelPicker
-            label="支持的思考强度"
-            value={manual.levels}
-            onChange={(levels) => onManual({ ...manual, levels })}
-          />
-          <div className="mt-[2px] flex items-center gap-[8px]">
-            <span role="status" className="flex-1 text-[13px] leading-[1.4] text-[var(--nx-late)]">
-              {typed && !manualName.ok && manualName.error}
-            </span>
-            <SmallButton onClick={() => onManual(null)}>取消</SmallButton>
-            <SmallButton disabled={!manualName.ok} onClick={add}>
-              添加
-            </SmallButton>
+            <div className="mt-[2px] flex items-center gap-[8px]">
+              <span role="status" className="flex-1 text-[13px] leading-[1.4] text-[var(--nx-late)]">
+                <Presence as="span" open={typed && !manualName.ok}>
+                  {!manualName.ok && manualName.error}
+                </Presence>
+              </span>
+              <SmallButton onClick={() => {
+                focusSheet(form.current);
+                onManual(null);
+              }}>
+                取消
+              </SmallButton>
+              <SmallButton disabled={!manualName.ok} onClick={add}>
+                添加
+              </SmallButton>
+            </div>
           </div>
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => onManual({ name: "", levels: null })}
-          className="flex h-[48px] flex-none items-center justify-center gap-[6px] text-[15px] font-semibold text-[var(--aci)] -outline-offset-4!"
-        >
-          <Plus />
-          手动添加模型
-        </button>
-      )}
+        ) : (
+          <button
+            type="button"
+            data-press="row"
+            onClick={() => onManual({ name: "", levels: null })}
+            className="flex h-[48px] flex-none items-center justify-center gap-[6px] text-[15px] font-semibold text-[var(--aci)] -outline-offset-4!"
+          >
+            <Plus />
+            手动添加模型
+          </button>
+        )}
+      </SwapView>
     </FieldCard>
   );
 }

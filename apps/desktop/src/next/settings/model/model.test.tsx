@@ -1,10 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MotionRoot } from "../../motion";
 import { buildCatalog } from "../catalog";
 import { searchSettings } from "../match";
 import { DEFAULTS } from "../preferences";
+import { RadioRow, SegmentBar } from "./choices";
+import { Refresh } from "./icons";
 import KeySheet from "./KeySheet";
 import {
+  THINKING,
   applyProbed,
   checkAddress,
   checkKey,
@@ -32,6 +36,12 @@ import type {
   ServiceProbe,
   ThinkingLevel,
 } from "./types";
+
+// 静态渲染不执行浏览器布局副作用。
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  return { ...react, useLayoutEffect: react.useEffect };
+});
 
 const FAKE_KEY = "not-a-real-key-for-tests";
 const model = (id: string, levels: ThinkingLevel[] | null = ["low", "high", "max"]): ModelOption => ({
@@ -380,30 +390,83 @@ describe("两步获取和检查", () => {
   });
 });
 
+describe("模型服务的动效和控件", () => {
+  it("面板各自只有一层，关着时不渲染控件", async () => {
+    const source = make();
+    const settings = await source.load();
+    const panel = (open: boolean) => {
+      const props = { open, source, session: 1, onClose: () => {} };
+      return [
+        renderToStaticMarkup(<KeySheet {...props} service={settings.services[0]} apply={(r) => r} />),
+        renderToStaticMarkup(
+          <ServiceSheet {...props} settings={settings} service={settings.services[1]} apply={(r) => r} />,
+        ),
+      ];
+    };
+    expect(panel(false)).toEqual(["", ""]);
+    for (const html of panel(true)) {
+      expect(html.match(/role="dialog"/g)).toHaveLength(1);
+      expect(html).toContain("mo-sheet nxs-panel");
+      expect(html).toContain("z-index:45");
+      expect(html).toContain('aria-label="关闭"');
+      expect(html).toContain('aria-label="保存"');
+    }
+  });
+
+  it("保留原生单选、24 像素圆点和原来的描边与填充", () => {
+    const row = (checked: boolean) => renderToStaticMarkup(
+      <RadioRow group="model" checked={checked} title="a" onChoose={() => {}} />,
+    );
+    expect(row(true)).toMatch(/type="radio"[^>]*checked=""/);
+    expect(row(true)).toContain("width:24px;height:24px;border-radius:50%");
+    expect(row(true)).toContain("background-color:color-mix(in srgb, var(--ac) 62%, #4a5a66)");
+    expect(row(false)).toContain("border-color:#b4bac4");
+    expect(row(false)).toContain("border-width:2px");
+  });
+
+  it("禁用强度时保留单选值，不给滑块提供定位项", () => {
+    const bar = (disabled: boolean) => renderToStaticMarkup(
+      <SegmentBar label="思考强度" value="low" disabled={disabled} options={THINKING} onChange={() => {}} />,
+    );
+    expect(bar(false).match(/data-thumb-key=/g)).toHaveLength(3);
+    const disabled = bar(true);
+    expect(disabled).not.toContain("data-thumb-key=");
+    expect(disabled.match(/<input[^>]*type="radio"[^>]*disabled=""/g)).toHaveLength(3);
+    expect(disabled.match(/checked=""/g)).toHaveLength(1);
+  });
+
+  it("减少动态效果时停止获取图标旋转", () => {
+    const icon = (reduced: boolean) => renderToStaticMarkup(
+      <MotionRoot reduced={reduced}><Refresh spinning /></MotionRoot>,
+    );
+    expect(icon(false)).toContain("animate-spin");
+    expect(icon(true)).not.toContain("animate-spin");
+  });
+});
+
 describe("填密钥的面板", () => {
   it("已保存的密钥只写在占位文字里，输入框是空的", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {}); // useLayoutEffect 在服务端渲染时的提醒
     const source = make();
     const { services } = await source.load();
     const html = renderToStaticMarkup(
-      <KeySheet source={source} service={services[0]} apply={(r) => r} onClose={() => {}} />,
+      <KeySheet open session={1} source={source} service={services[0]} apply={(r) => r} onClose={() => {}} />,
     );
     const input = html.match(/<input[^>]*>/)?.[0] ?? "";
     expect(input).toContain('type="password"');
     expect(input).toContain('value=""');
     expect(input).toContain(`placeholder="${services[0].key_hint}"`);
-    vi.restoreAllMocks();
   });
 });
 
 describe("第三方服务的面板", () => {
   const render = async (edit: boolean, catalog?: SampleCatalog, change?: Partial<ModelService>) => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
     const source = createSampleModelSource(0, catalog);
     const settings = await source.load();
     const service = edit ? { ...settings.services[1], ...change } : null;
     const html = renderToStaticMarkup(
       <ServiceSheet
+        open
+        session={1}
         source={source}
         settings={settings}
         service={service}
@@ -411,7 +474,6 @@ describe("第三方服务的面板", () => {
         onClose={() => {}}
       />,
     );
-    vi.restoreAllMocks();
     return html;
   };
   const button = (html: string, text: string) =>
@@ -427,6 +489,8 @@ describe("第三方服务的面板", () => {
 
   it("编辑时列出保存过的清单，可以重新获取和直接保存", async () => {
     const html = await render(true);
+    expect(html).toContain('role="list" aria-label="保留的模型"');
+    expect(html.match(/class="mo-flip-item"/g)).toHaveLength(4);
     expect(html.match(/role="listitem"/g)).toHaveLength(4);
     expect(html).toMatch(/4(<!-- -->)? 个/);
     expect(html).not.toContain("添加方式");

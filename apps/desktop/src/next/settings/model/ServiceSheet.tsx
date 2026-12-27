@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import { Collapse, SwapView } from "../../motion";
+import { Sheet, SheetContent, useSheetValue } from "../../sheet/ui";
 import { showNotice } from "../../shell/Notice";
 import { Refresh } from "./icons";
 import KeyField from "./KeyField";
@@ -18,7 +20,7 @@ import {
 } from "./logic";
 import ModelsCard, { type ManualDraft } from "./ModelsCard";
 import PickRow from "./PickRow";
-import { DangerZone, Field, FieldCard, FieldLine, Hint, INPUT, Sheet } from "./Sheet";
+import { DangerZone, Field, FieldCard, FieldLine, focusSheet, Hint, INPUT, useRequestTurn } from "./Sheet";
 import type {
   Failed,
   ModelOption,
@@ -58,15 +60,7 @@ const LINK =
 /** 清单从哪里读来的：协议和地址都算。 */
 const origin = (protocol: string, url: string) => `${protocol} ${url}`;
 
-/** 添加或编辑第三方服务，service 为 null 是添加。编辑时不能换成另一家，所以没有两页切换。 */
-export default function ServiceSheet({
-  source,
-  settings,
-  service,
-  openModel = null,
-  apply,
-  onClose,
-}: {
+interface ServiceFormProps {
   source: ModelServiceSource;
   /** 协议和常用服务商的名单在这里面 */
   settings: ModelSettings;
@@ -75,41 +69,62 @@ export default function ServiceSheet({
   openModel?: string | null;
   apply: ModelSettingsState["apply"];
   onClose: () => void;
+}
+
+/** 添加或编辑第三方服务，service 为 null 是添加。编辑时不能换成另一家，所以没有两页切换。 */
+export default function ServiceSheet({ open, session, settings, ...props }: Omit<ServiceFormProps, "settings"> & {
+  open: boolean;
+  session: number;
+  settings: ModelSettings | null;
 }) {
+  const turn = useRequestTurn(open, session);
+  const title = props.service ? "编辑第三方服务" : "添加第三方服务";
+  return (
+    <Sheet open={open} title={title} onClose={props.onClose}>
+      {settings && (
+        <ServiceForm key={session} settings={settings} sheetTitle={title} turn={turn} {...props} />
+      )}
+    </Sheet>
+  );
+}
+
+function ServiceForm({
+  source,
+  settings,
+  service,
+  openModel = null,
+  apply,
+  onClose,
+  sheetTitle,
+  turn,
+}: ServiceFormProps & { sheetTitle: string; turn: React.MutableRefObject<number> }) {
   const { protocols, presets } = settings;
   // 从名单里去掉的那家，当作自定义接口来编辑
   const saved = presets.find((p) => p.id === service?.preset);
   const [page, setPage] = useState<Page>(
     (service ? saved : presets.length > 0) ? "preset" : "custom",
   );
-  const [presetId, setPresetId] = useState(
-    saved?.id ?? (presets.length === 1 ? presets[0].id : null),
+  const [presetId, setPresetId] = useSheetValue(
+    () => saved?.id ?? (presets.length === 1 ? presets[0].id : null),
   );
-  const [protocolId, setProtocolId] = useState(service?.protocol ?? protocols[0]?.id ?? "");
+  const [protocolId, setProtocolId] = useSheetValue(() => service?.protocol ?? protocols[0]?.id ?? "");
   /** 服务商还没选时，名单直接展开 */
   const [picking, setPicking] = useState(page === "preset" && presetId === null);
   const shelf = useRef(new Map<string, Filled>());
   const [name, setName] = useState(service?.name ?? "");
   const [url, setUrl] = useState(service?.base_url ?? "");
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useSheetValue(() => "");
   const [urlTouched, setUrlTouched] = useState(false);
-  const [models, setModels] = useState(service?.models ?? []);
+  const [models, setModels] = useSheetValue(() => service?.models ?? []);
   /** 清单是从哪里读来的；地址或协议变了，重新获取就整份换掉 */
   const [readFrom, setReadFrom] = useState(
     service && origin(service.protocol ?? "", service.base_url),
   );
-  const [manual, setManual] = useState<ManualDraft | null>(null);
+  const [manual, setManual] = useSheetValue<ManualDraft | null>(() => null);
   const [fetching, setFetching] = useState<Fetching>({ state: "idle" });
   const [busy, setBusy] = useState(false);
-  const turn = useRef(0);
   const latest = useRef(models);
   latest.current = models;
-  useEffect(
-    () => () => {
-      turn.current++;
-    },
-    [],
-  );
 
   const preset = page === "preset" ? (presets.find((p) => p.id === presetId) ?? null) : null;
   const protocol = (page === "custom" ? protocolId : preset?.protocol) ?? "";
@@ -154,7 +169,7 @@ export default function ServiceSheet({
     const here = slot(page, presetId);
     const there = slot(nextPage, nextPreset);
     setPage(nextPage);
-    setPresetId(nextPreset);
+    if (presetId !== nextPreset) setPresetId(nextPreset);
     if (here === there) return;
     invalidate();
     // 还没选服务商时先填的，归第一个选中的那家
@@ -162,10 +177,10 @@ export default function ServiceSheet({
     if (unclaimed) return;
     shelf.current.set(here, { draft, models, readFrom, manual });
     const filled = shelf.current.get(there) ?? BLANK;
-    setDraft(filled.draft);
-    setModels(filled.models);
+    if (draft !== filled.draft) setDraft(filled.draft);
+    if (models.length || filled.models.length) setModels(filled.models);
     setReadFrom(filled.readFrom);
-    setManual(filled.manual);
+    if (manual !== filled.manual) setManual(filled.manual);
   };
 
   const fetchModels = async () => {
@@ -262,8 +277,8 @@ export default function ServiceSheet({
     (from !== null && readFrom === from && models.some((m) => !m.manual));
 
   return (
-    <Sheet
-      title={service ? "编辑第三方服务" : "添加第三方服务"}
+    <SheetContent
+      title={sheetTitle}
       canSave={canSave}
       saving={busy}
       onSave={save}
@@ -293,193 +308,222 @@ export default function ServiceSheet({
         </div>
       )}
 
-      {(page === "custom" || service) && (
-        <FieldCard>
-          <Field label="名称">
-            <input
-              type="text"
-              autoComplete="off"
-              maxLength={30}
-              placeholder="自己认得出来就行"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className={INPUT}
-            />
-          </Field>
-        </FieldCard>
-      )}
-      {page === "preset" && (
-        <FieldCard>
-          <PickRow
-            label="服务商"
-            options={service ? presets.filter((p) => p.id === presetId) : presets}
-            chosen={presetId}
-            fallback="选一个"
-            open={picking}
-            onOpen={setPicking}
-            onPick={(id) => move("preset", id)}
-          />
-        </FieldCard>
-      )}
-
-      <FieldCard>
-        {page === "custom" && (
-          <>
-            {protocol && (
-              <>
-                <PickRow
-                  label="接口协议"
-                  options={protocols}
-                  chosen={protocol}
-                  fallback={protocol}
-                  open={picking}
-                  onOpen={setPicking}
-                  onPick={(id) => {
-                    if (id === protocolId) return;
-                    setProtocolId(id);
-                    invalidate();
-                  }}
+      <div className="flex-none">
+        <SwapView
+          swapKey={page}
+          axis="x"
+          direction={page === "custom" ? 1 : -1}
+          className="flex-col gap-[12px]"
+          style={{ display: "flex" }}
+        >
+          {(page === "custom" || service) && (
+            <FieldCard>
+              <Field label="名称">
+                <input
+                  type="text"
+                  autoComplete="off"
+                  maxLength={30}
+                  placeholder="自己认得出来就行"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className={INPUT}
                 />
-                {!picking && <FieldLine />}
+              </Field>
+            </FieldCard>
+          )}
+          {page === "preset" && (
+            <FieldCard>
+              <PickRow
+                label="服务商"
+                options={service ? presets.filter((p) => p.id === presetId) : presets}
+                chosen={presetId}
+                fallback="选一个"
+                open={picking}
+                onOpen={setPicking}
+                onPick={(id) => move("preset", id)}
+              />
+            </FieldCard>
+          )}
+
+          <FieldCard>
+            {page === "custom" && (
+              <>
+                {protocol && (
+                  <>
+                    <PickRow
+                      label="接口协议"
+                      options={protocols}
+                      chosen={protocol}
+                      fallback={protocol}
+                      open={picking}
+                      onOpen={setPicking}
+                      onPick={(id) => {
+                        if (id === protocolId) return;
+                        setProtocolId(id);
+                        invalidate();
+                      }}
+                    />
+                    {!picking && <FieldLine />}
+                  </>
+                )}
+                <Field label="接口地址">
+                  <input
+                    type="url"
+                    inputMode="url"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    placeholder={protocols.find((p) => p.id === protocol)?.example ?? "https://"}
+                    aria-invalid={addressError !== null}
+                    value={url}
+                    onChange={(e) => {
+                      setUrl(e.target.value);
+                      invalidate();
+                    }}
+                    onBlur={(e) => {
+                      if (!e.currentTarget.closest("[inert]")) setUrlTouched(true);
+                    }}
+                    className={INPUT}
+                  />
+                </Field>
+                <FieldLine />
               </>
             )}
-            <Field label="接口地址">
-              <input
-                type="url"
-                inputMode="url"
-                autoComplete="off"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                placeholder={protocols.find((p) => p.id === protocol)?.example ?? "https://"}
-                aria-invalid={addressError !== null}
-                value={url}
-                onChange={(e) => {
-                  setUrl(e.target.value);
-                  invalidate();
-                }}
-                onBlur={() => setUrlTouched(true)}
-                className={INPUT}
-              />
-            </Field>
-            <FieldLine />
-          </>
-        )}
-        <KeyField
-          value={draft}
-          saved={keptKey}
-          hint={service?.key_hint ?? null}
-          onChange={(text) => {
-            setDraft(text);
-            invalidate();
+            <KeyField
+              value={draft}
+              saved={keptKey}
+              hint={service?.key_hint ?? null}
+              onChange={(text) => {
+                setDraft(text);
+                invalidate();
+              }}
+            />
+          </FieldCard>
+          {addressError || keyError ? (
+            <Hint bad>{addressError ?? keyError}</Hint>
+          ) : moved && !typedKey ? (
+            <Hint bad>换了地址，要重新填一把密钥。</Hint>
+          ) : page === "custom" ? (
+            <Hint>
+              地址只接受 https，{source.sample ? "这是示例，密钥不会发出去。" : "密钥只发往这个地址。"}
+            </Hint>
+          ) : (
+            <Hint>
+              地址和协议已经配好，只需要填密钥。
+              {preset?.key_url && (
+                <button type="button" onClick={openKeyPage} className={LINK}>
+                  去哪里拿密钥
+                </button>
+              )}
+            </Hint>
+          )}
+        </SwapView>
+      </div>
+
+      <div className="flex-none">
+        <ModelsCard
+          models={models}
+          missing={missing}
+          probing={probing}
+          fetchButton={
+            <button
+              type="button"
+              disabled={!connected || working}
+              onClick={(event) => {
+                focusSheet(event.currentTarget);
+                void fetchModels();
+              }}
+              className={`relative flex h-[36px] flex-none items-center gap-[6px] rounded-[18px] px-[14px] text-[14px] font-bold after:absolute after:-inset-[4px] disabled:cursor-default ${
+                connected
+                  ? "bg-[color-mix(in_srgb,var(--ac)_14%,#fff)] text-[var(--aci)]"
+                  : "bg-[#eef1f4] text-[#a9afba]"
+              }`}
+            >
+              <Refresh spinning={working} />
+              {fetching.state === "busy"
+                ? "正在获取"
+                : working
+                  ? "正在检测强度"
+                  : again
+                    ? "重新获取"
+                    : "获取可用模型"}
+            </button>
+          }
+          status={
+            <div role="status">
+              <Collapse open={fetching.state === "failed"}>
+                <p className="m-0 px-[18px] pb-[10px] text-[14px] leading-[1.5] text-[var(--nx-late)]">
+                  没有获取成功：{fetching.state === "failed" && fetching.text}。
+                </p>
+              </Collapse>
+              <Collapse open={fetching.state === "done" && read.length === 0}>
+                <p className="m-0 px-[18px] pb-[10px] text-[14px] leading-[1.5] text-[var(--nx-ink-2)]">
+                  这个服务没有给出模型。
+                </p>
+              </Collapse>
+              {read.length > 0 && <span className="sr-only">读到 {read.length} 个模型</span>}
+            </div>
+          }
+          empty={
+            read.length > 0
+              ? "都移除了。至少留一个才能保存。"
+              : fetching.state === "failed" || fetching.state === "done"
+                ? "可以再获取一次，或者自己填模型名。至少要有一个才能保存。"
+                : connected
+                  ? "读取这把密钥能用的模型和各自的思考强度，也可以自己添加。"
+                  : page === "preset"
+                    ? "填好密钥后，读取它能用的模型和各自的思考强度。"
+                    : "填好地址和密钥后，读取能用的模型和各自的思考强度。"
+          }
+          startOpen={openModel}
+          manual={manual}
+          manualName={manualName}
+          onChange={setModels}
+          onManual={setManual}
+          onAdd={() => {
+            setModels(kept);
+            setManual(null);
           }}
         />
-      </FieldCard>
-      {addressError || keyError ? (
-        <Hint bad>{addressError ?? keyError}</Hint>
-      ) : moved && !typedKey ? (
-        <Hint bad>换了地址，要重新填一把密钥。</Hint>
-      ) : page === "custom" ? (
-        <Hint>地址只接受 https，密钥只发往这个地址。</Hint>
-      ) : (
-        <Hint>
-          地址和协议已经配好，只需要填密钥。
-          {preset?.key_url && (
-            <button type="button" onClick={openKeyPage} className={LINK}>
-              去哪里拿密钥
-            </button>
-          )}
-        </Hint>
-      )}
-
-      <ModelsCard
-        models={models}
-        missing={missing}
-        probing={probing}
-        fetchButton={
-          <button
-            type="button"
-            disabled={!connected || working}
-            onClick={() => void fetchModels()}
-            className={`relative flex h-[36px] flex-none items-center gap-[6px] rounded-[18px] px-[14px] text-[14px] font-bold after:absolute after:-inset-[4px] disabled:cursor-default ${
-              connected
-                ? "bg-[color-mix(in_srgb,var(--ac)_14%,#fff)] text-[var(--aci)]"
-                : "bg-[#eef1f4] text-[#a9afba]"
-            }`}
-          >
-            <Refresh spinning={working} />
-            {fetching.state === "busy"
-              ? "正在获取"
-              : working
-                ? "正在检测强度"
-                : again
-                  ? "重新获取"
-                  : "获取可用模型"}
-          </button>
-        }
-        status={
-          <div role="status">
-            {fetching.state === "failed" && (
-              <p className="m-0 px-[18px] pb-[10px] text-[14px] leading-[1.5] text-[var(--nx-late)]">
-                没有获取成功：{fetching.text}。
-              </p>
+        <Collapse open={outside.length > 0 || models.length > 0} innerClassName="pt-[12px]">
+          <Hint>
+            <span className="mr-[12px]">
+              {outside.length > 0 ? (
+                <>
+                  读到的里有 {outside.length} 个不在列表里。
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      focusSheet(event.currentTarget);
+                      setModels([...models, ...outside]);
+                    }}
+                    className={LINK}
+                  >
+                    全部加入
+                  </button>
+                </>
+              ) : outdated ? (
+                "地址或协议换过了，这份清单可能对不上，重新获取一次。"
+              ) : (
+                "点 × 移除不用的，保存后只留列表里的模型。"
+              )}
+            </span>
+            {models.length > CLEAR_AT && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  focusSheet(event.currentTarget);
+                  setModels([]);
+                }}
+                className={LINK}
+              >
+                全部移除
+              </button>
             )}
-            {fetching.state === "done" && read.length === 0 && (
-              <p className="m-0 px-[18px] pb-[10px] text-[14px] leading-[1.5] text-[var(--nx-ink-2)]">
-                这个服务没有给出模型。
-              </p>
-            )}
-            {read.length > 0 && <span className="sr-only">读到 {read.length} 个模型</span>}
-          </div>
-        }
-        empty={
-          read.length > 0
-            ? "都移除了。至少留一个才能保存。"
-            : fetching.state === "failed" || fetching.state === "done"
-              ? "可以再获取一次，或者自己填模型名。至少要有一个才能保存。"
-              : connected
-                ? "读取这把密钥能用的模型和各自的思考强度，也可以自己添加。"
-                : page === "preset"
-                  ? "填好密钥后，读取它能用的模型和各自的思考强度。"
-                  : "填好地址和密钥后，读取能用的模型和各自的思考强度。"
-        }
-        startOpen={openModel}
-        manual={manual}
-        manualName={manualName}
-        onChange={setModels}
-        onManual={setManual}
-        onAdd={() => {
-          setModels(kept);
-          setManual(null);
-        }}
-      />
-      {(outside.length > 0 || models.length > 0) && (
-        <Hint>
-          <span className="mr-[12px]">
-            {outside.length > 0 ? (
-              <>
-                读到的里有 {outside.length} 个不在列表里。
-                <button
-                  type="button"
-                  onClick={() => setModels([...models, ...outside])}
-                  className={LINK}
-                >
-                  全部加入
-                </button>
-              </>
-            ) : outdated ? (
-              "地址或协议换过了，这份清单可能对不上，重新获取一次。"
-            ) : (
-              "点 × 移除不用的，保存后只留列表里的模型。"
-            )}
-          </span>
-          {models.length > CLEAR_AT && (
-            <button type="button" onClick={() => setModels([])} className={LINK}>
-              全部移除
-            </button>
-          )}
-        </Hint>
-      )}
+          </Hint>
+        </Collapse>
+      </div>
 
       {service && (
         <DangerZone
@@ -490,6 +534,6 @@ export default function ServiceSheet({
           onConfirm={() => void commit(apply(source.removeService(service.id)), "没有删除成功")}
         />
       )}
-    </Sheet>
+    </SheetContent>
   );
 }

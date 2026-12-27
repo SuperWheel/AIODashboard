@@ -23,6 +23,7 @@ export default function KeyField({
   const paste = async () => {
     try {
       const text = (await navigator.clipboard.readText()).trim();
+      if (!input.current || input.current.closest("[inert]")) return;
       if (text) onChange(text);
       else showNotice("剪贴板里没有文字");
     } catch {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Collapse, DURATION, FlipList, Presence, SwapView } from "../../motion";
 import { showNotice } from "../../shell/Notice";
 import { Dialog } from "../Dialog";
 import { RadioRow, Section, SegmentBar } from "./choices";
@@ -32,15 +33,19 @@ export default function ModelPage({
 }) {
   const { settings, failed, apply, reload } = state;
   const page = useRef<HTMLDivElement>(null);
-  /** 正在编辑的服务 id，"new" 是新加 */
-  const [editing, setEditing] = useState<string | null>(null);
-  /** 打开面板时直接展开哪个模型的档位 */
-  const [openModel, setOpenModel] = useState<string | null>(null);
+  const [{ editing, openModel, session }, setSheet] = useState<{
+    editing: string | null;
+    openModel: string | null;
+    session: number;
+  }>({ editing: null, openModel: null, session: 0 });
   const [consenting, setConsenting] = useState<string | null>(null);
+  const openSheet = (id: string, model: string | null = null) => {
+    setSheet((prev) => ({ editing: id, openModel: model, session: prev.session + 1 }));
+  };
   const closeSheet = useCallback(() => {
-    setEditing(null);
-    setOpenModel(null);
-  }, []);
+    // 上次保存的回调晚到时，不关掉刚打开的表单。
+    setSheet((prev) => prev.session === session ? { editing: null, openModel: null, session } : prev);
+  }, [session]);
   const closeConsent = useCallback(() => setConsenting(null), []);
   useLayoutEffect(() => page.current?.focus({ preventScroll: true }), []);
 
@@ -83,7 +88,7 @@ export default function ModelPage({
       role="region"
       aria-label="模型服务"
       tabIndex={-1}
-      className="nx absolute inset-0 z-30 overflow-hidden"
+      className="nx absolute inset-0 overflow-hidden"
       style={{ outline: "none" }}
     >
       <div
@@ -97,6 +102,7 @@ export default function ModelPage({
         <header className="flex flex-none flex-col gap-[14px]">
           <button
             type="button"
+            data-press="icon"
             aria-label="返回设置"
             onClick={onBack}
             className="nx-glass flex size-[46px] items-center justify-center rounded-full"
@@ -106,19 +112,17 @@ export default function ModelPage({
           <h1 className="m-0 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">模型服务</h1>
         </header>
 
-        {failed && !settings && (
-          <Section title="用哪个服务">
-            <p className={`${NOTE} px-[10px] pt-[6px]`}>模型服务没读出来。</p>
-            <button type="button" onClick={reload} className={TEXT_BUTTON}>
-              重试
-            </button>
-          </Section>
-        )}
+        <Section title="用哪个服务" open={failed && !settings}>
+          <p className={`${NOTE} px-[10px] pt-[6px]`}>模型服务没读出来。</p>
+          <button type="button" onClick={reload} className={TEXT_BUTTON}>
+            重试
+          </button>
+        </Section>
 
         {settings && service && (
           <>
             <Section title="用哪个服务">
-              <div role="radiogroup" aria-label="用哪个服务" className="flex flex-col">
+              <FlipList role="radiogroup" aria-label="用哪个服务">
                 {settings.services.map((s) => (
                   <div key={s.id} className="flex items-center">
                     <RadioRow
@@ -144,32 +148,32 @@ export default function ModelPage({
                     />
                     <button
                       type="button"
+                      data-press="icon"
                       aria-label={`编辑 ${s.name}`}
-                      onClick={() => setEditing(s.id)}
+                      onClick={() => openSheet(s.id)}
                       className="mr-[4px] flex size-[44px] flex-none items-center justify-center rounded-full text-[var(--nx-ink-3)]"
                     >
                       <Edit />
                     </button>
                   </div>
                 ))}
-              </div>
-              {!service.notice_accepted && (
-                <div className="flex flex-col px-[10px] pt-[4px]">
-                  <p className={NOTE}>
-                    地址换过了，还没同意把对话发给「{service.name}」，助手暂时不能用它。
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setConsenting(service.id)}
-                    className={`${TEXT_BUTTON} -ml-[10px]`}
-                  >
-                    查看并同意
-                  </button>
-                </div>
-              )}
+              </FlipList>
+              <Collapse open={!service.notice_accepted} innerClassName="flex flex-col px-[10px] pt-[4px]">
+                <p className={NOTE}>
+                  地址换过了，还没同意把对话发给「{service.name}」，助手暂时不能用它。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setConsenting(service.id)}
+                  className={`${TEXT_BUTTON} -ml-[10px]`}
+                >
+                  查看并同意
+                </button>
+              </Collapse>
               <button
                 type="button"
-                onClick={() => setEditing("new")}
+                data-press="card"
+                onClick={() => openSheet("new")}
                 className="mx-[2px] my-[4px] box-border flex h-[48px] items-center justify-center gap-[6px] rounded-[16px] border-[1.5px] border-dashed border-[rgb(20_24_33/0.2)] text-[15px] font-semibold text-[var(--aci)]"
               >
                 <Plus />
@@ -186,42 +190,44 @@ export default function ModelPage({
               service={service}
               value={settings.thinking}
               onChange={(level) => change(source.setThinking(level))}
-              onSetLevels={() => {
-                setOpenModel(service.model?.id ?? null);
-                setEditing(service.id);
-              }}
+              onSetLevels={() => openSheet(service.id, service.model?.id)}
             />
 
             <p className={`${NOTE} mx-[12px] mt-[2px]`}>
-              密钥只保存在这台设备上，不同步，保存后不会再完整显示。
+              {source.sample
+                ? "这是示例，密钥不会真的保存，只留下遮挡后的样子，退出应用就清空。"
+                : "密钥只保存在这台设备上，不同步，保存后不会再完整显示。"}
             </p>
           </>
         )}
       </div>
 
-      {edited?.official && (
-        <KeySheet source={source} service={edited} apply={apply} onClose={closeSheet} />
-      )}
-      {settings && (editing === "new" || (edited && !edited.official)) && (
-        <ServiceSheet
-          source={source}
-          settings={settings}
-          service={edited}
-          openModel={openModel}
-          apply={apply}
-          onClose={closeSheet}
-        />
-      )}
-      {asked && (
-        <ConsentDialog
-          service={asked}
-          onClose={closeConsent}
-          onAccept={() => {
-            change(source.chooseService(asked.id, true));
-            closeConsent();
-          }}
-        />
-      )}
+      <KeySheet
+        open={!!edited?.official}
+        session={session}
+        source={source}
+        service={edited}
+        apply={apply}
+        onClose={closeSheet}
+      />
+      <ServiceSheet
+        open={editing === "new" || (!!edited && !edited.official)}
+        session={session}
+        source={source}
+        settings={settings}
+        service={edited}
+        openModel={openModel}
+        apply={apply}
+        onClose={closeSheet}
+      />
+      <ConsentDialog
+        service={asked}
+        onClose={closeConsent}
+        onAccept={() => {
+          if (asked) change(source.chooseService(asked.id, true));
+          closeConsent();
+        }}
+      />
     </div>
   );
 }
@@ -238,12 +244,12 @@ function ModelSection({
 
   return (
     <Section title="模型">
-      {total === 0 && (
+      <Collapse open={total === 0}>
         <p className={`${NOTE} px-[10px] pt-[2px] pb-[8px]`}>
           还没有模型，点上面的铅笔去获取或添加。
         </p>
-      )}
-      <div role="radiogroup" aria-label="模型" className="flex flex-col">
+      </Collapse>
+      <FlipList role="radiogroup" aria-label="模型" moveDelay={DURATION.instant}>
         {shown.map((m) => (
           <RadioRow
             key={m.id}
@@ -253,17 +259,21 @@ function ModelSection({
             onChoose={() => onChoose(m.id)}
           />
         ))}
-      </div>
-      {service.model?.tools_ok === false && (
+      </FlipList>
+      <Collapse open={service.model?.tools_ok === false}>
         <p className={`${NOTE} mx-[10px] mt-[2px] mb-[8px] [overflow-wrap:anywhere]`}>
-          {service.model.name} 能连上，但可能出不了待办卡片。
+          {service.model?.name} 能连上，但可能出不了待办卡片。
         </p>
-      )}
-      {shown.length < total && (
-        <button type="button" onClick={() => setAll(true)} className={TEXT_BUTTON}>
-          显示全部 {total} 个
-        </button>
-      )}
+      </Collapse>
+      <Presence
+        as="button"
+        open={shown.length < total}
+        type="button"
+        onClick={() => setAll(true)}
+        className={TEXT_BUTTON}
+      >
+        显示全部 {total} 个
+      </Presence>
     </Section>
   );
 }
@@ -300,12 +310,14 @@ function ThinkingSection({
         disabled={!usable}
         onChange={onChange}
       />
-      <p className={`${NOTE} mx-[10px] mt-[6px] mb-[8px] [overflow-wrap:anywhere]`}>{note}</p>
-      {model && levels === null && !official && (
-        <button type="button" onClick={onSetLevels} className={`${TEXT_BUTTON} -mt-[10px]`}>
-          自己设它支持的档位
-        </button>
-      )}
+      <SwapView swapKey={note} axis="y" direction={0} className="flex-col" style={{ display: "flex" }}>
+        <p className={`${NOTE} mx-[10px] mt-[6px] mb-[8px] [overflow-wrap:anywhere]`}>{note}</p>
+        {model && levels === null && !official && (
+          <button type="button" onClick={onSetLevels} className={`${TEXT_BUTTON} -mt-[10px]`}>
+            自己设它支持的档位
+          </button>
+        )}
+      </SwapView>
     </Section>
   );
 }
@@ -316,15 +328,15 @@ function ConsentDialog({
   onAccept,
   onClose,
 }: {
-  service: ModelService;
+  service: ModelService | undefined;
   onAccept: () => void;
   onClose: () => void;
 }) {
   return (
-    <Dialog title={`启用「${service.name}」`} onClose={onClose}>
+    <Dialog open={!!service} title={service ? `启用「${service.name}」` : ""} onClose={onClose}>
       <p className="mx-[10px] mt-[6px] mb-[16px] text-[15px] leading-[1.6] text-[var(--nx-ink-2)] [overflow-wrap:anywhere]">
         启用后，你对助手说的话，还有近期待办的标题和日期，都会发到{" "}
-        <b className="nx-num font-semibold text-[var(--nx-ink)]">{serviceHost(service)}</b>
+        <b className="nx-num font-semibold text-[var(--nx-ink)]">{service && serviceHost(service)}</b>
         。对方怎么保存和使用这些内容，AIOlist 管不到。
       </p>
       <div className="flex gap-[10px]">
