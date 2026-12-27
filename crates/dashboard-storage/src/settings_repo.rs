@@ -15,3 +15,12 @@ pub fn set(c: &Connection, key: &str, value: &str) -> Result<()> {
     )?;
     Ok(())
 }
+
+pub fn updated_at(c: &Connection, key: &str) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+    c.query_row(
+        "SELECT updated_at FROM app_settings WHERE key=?1",
+        [key],
+        |r| crate::timeutil::read_time(r, 0),
+    )
+    .optional()
+}

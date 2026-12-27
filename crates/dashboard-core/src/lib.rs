@@ -3,6 +3,7 @@
 //! Application 层：所有业务用例的唯一实现。
 //! GUI（Tauri Command）、CLI、AI 都只能通过本 crate 操作数据。
 
+pub mod actions;
 pub mod assistant_draft;
 pub mod assistant_service;
 pub mod blob_store;
@@ -19,6 +20,7 @@ pub mod plugin_network;
 pub mod plugin_package;
 pub mod plugin_runtime;
 pub mod plugin_service;
+pub mod preferences;
 pub mod project_service;
 pub mod schedule;
 pub mod search_service;
