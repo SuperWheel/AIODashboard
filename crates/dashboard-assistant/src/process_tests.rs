@@ -77,7 +77,8 @@ pub(crate) fn real() -> Option<(tempfile::TempDir, DshEngine)> {
         dir,
         DshEngine::new(RuntimePaths {
             node: node.into(),
-            lib_dir: None,
+            // 在安卓上跑测试要指明包里的动态库目录
+            lib_dir: env::var_os("AIO_LIB_DIR").map(Into::into),
             engine_dir,
             state_dir: root.join("state"),
         }),
