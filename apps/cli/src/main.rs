@@ -7,6 +7,7 @@
 //! - `--dry-run`：预览删除等危险操作
 //! - 环境变量 `DASHBOARD_ACTOR=ai|cli|automation|user`：标记操作来源，写入审计日志
 
+mod assistant_cmd;
 mod output;
 mod special_day_cmd;
 mod stats_cmd;
@@ -47,6 +48,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 只读查看本机助手会话
+    Assistant {
+        #[command(subcommand)]
+        cmd: assistant_cmd::AssistantCmd,
+    },
     /// 特殊日（生日、纪念日、倒数日，支持完整 ID 或唯一后缀）
     SpecialDay {
         #[command(subcommand)]
@@ -672,6 +678,7 @@ fn main() {
 
 fn dispatch(cmd: Commands, json_mode: bool) -> CoreResult<Out> {
     match cmd {
+        Commands::Assistant { cmd } => assistant_cmd::run(cmd),
         Commands::SpecialDay { cmd } => special_day_cmd::run(cmd, json_mode),
         Commands::Stats { cmd } => stats_cmd::run(cmd),
         Commands::Sync { cmd } => sync_cmd::run(cmd),
