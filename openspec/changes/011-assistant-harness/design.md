@@ -555,7 +555,7 @@ system_calendar_links(entity_type, entity_id, system_event_id, content_hash, sta
 
 **草稿**
 
-- 模型给的：`{kind:"items", items:[…]}` 或 `{kind:"navigate", page}`。条目是 `{op:"create", title, schedule}` 或 `{op:"update", target:"t1", title?, schedule?}`；修改时缺哪项就是不改哪项，`schedule: null` 是清除时间。多余的字段一律拒绝。
+- 模型给的：`{kind:"items", items:[…]}` 或 `{kind:"navigate", page}`。条目是 `{op:"create", title, schedule?}`（省略或 `null` 就是没有日期，真实模型会这样写）或 `{op:"update", target:"t1", title?, schedule?}`；修改时缺哪项就是不改哪项，`schedule: null` 是清除时间。多余的字段一律拒绝。
 - 本机存的：条目带 `item_id`；修改类带真实 `target_id`、改后的 `title` 与 `schedule`，以及改前的 `before {title, schedule, effective}`。给界面的也是这一份。
 - 校验只有一份，出草稿时和确认时都走它：标题 1–500 字；时间用 `schedule` 模块的规则；1–30 条；代号必须在这次给出的清单里；同一条待办不能改两次；修改必须真的有变化；会带动子任务的父任务改期拒绝；子任务不得晚于父任务。
 - 校验不写库。一轮回复结束时，助手的话和最后一份合格的草稿在同一事务里存下。
