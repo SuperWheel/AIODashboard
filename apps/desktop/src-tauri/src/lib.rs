@@ -713,6 +713,7 @@ pub fn run() {
             todo_commands::todo_set_deleted_many,
             todo_commands::todo_attach_link,
             todo_commands::todo_attach_image,
+            todo_commands::todo_attach_image_bytes,
             todo_commands::todo_detach,
             todo_commands::todo_reorder_attachment,
             todo_commands::todo_read_image,

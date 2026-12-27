@@ -818,6 +818,31 @@ fn stats_report_completed_and_todo_summary() {
 }
 
 #[test]
+fn stats_report_week_start_defaults_to_monday_and_accepts_sunday() {
+    let env = Env::new();
+    let args = ["report", "--scope", "week", "--anchor", "2024-12-29"];
+    let report = |extra: &[&str]| command_json(&env, "stats", &[&args[..], extra].concat());
+    let default = report(&[]);
+    assert_eq!(default["from"], "2024-12-23");
+    assert_eq!(default["to"], "2024-12-29");
+    assert_eq!(report(&["--week-start", "monday"]), default);
+    let sunday = report(&["--week-start", "sunday"]);
+    assert_eq!(sunday["from"], "2024-12-29");
+    assert_eq!(sunday["to"], "2025-01-04");
+    assert_eq!(sunday["weekday_average"][0]["weekday"], 1);
+    assert!(sunday.get("week_start").is_none());
+    let (code, _) = env.cli(&[
+        "stats",
+        "report",
+        "--scope",
+        "week",
+        "--week-start",
+        "friday",
+    ]);
+    assert_eq!(code, 2);
+}
+
+#[test]
 fn stats_report_rejects_rolling_with_anchor_in_clap() {
     let env = Env::new();
     let (code, out) = env.cli(&[

@@ -71,7 +71,7 @@ interface DayCounts {                // 原有字段不变，新增后四项
 
 | 命令 | 参数 | 返回 |
 |---|---|---|
-| `stats_report` | `{ scope, rolling?: boolean, anchor?: string }`；`anchor` 是那段时间里的任意一天，缺省今天，不能与 `rolling` 同时给 | `StatsReport` |
+| `stats_report` | `{ scope, rolling?: boolean, anchor?: string, weekStart?: "monday" \| "sunday" }`；`anchor` 是那段时间里的任意一天，缺省今天，不能与 `rolling` 同时给 | `StatsReport` |
 | `stats_completed` | `{ from, to }`，至多 366 天 | `CompletedItem[]`，最近完成的在前。点开折线、热力格、扇形的小窗由它筛选 |
 | `todo_range_summary` | `{ from, to }`，至多 124 天 | `DayCounts[]`。月历连着前后两个月一起读时用它 |
 | `todo_month_summary` | `{ month }` | `DayCounts[]`，增加了字段 |
@@ -84,7 +84,8 @@ interface DayCounts {                // 原有字段不变，新增后四项
 
 ### ADDED-1：统计时间段
 
-- **要求**：周为周一到周日；月、年为自然月、自然年。最近一周、一月、一年分别是最近 7 天、30 天、含本月的 12 个自然月，止于今天。
+- **要求**：自然周取包含 `anchor` 的 7 天，`weekStart` 缺省为 `monday`（周一至周日），选 `sunday` 时为周日至周六，月、年和滚动窗口忽略该参数，`weekday` 仍以周一为 1。
+- **要求**：月、年为自然月、自然年。最近一周、一月、一年分别是最近 7 天、30 天、含本月的 12 个自然月，止于今天。
 - **要求**：段的开始不能晚于今天。
 - **验收**：纯函数测试覆盖跨年的周、2 月、闰年、滚动窗口跨年、未来拒绝。
 
@@ -140,7 +141,7 @@ interface DayCounts {                // 原有字段不变，新增后四项
 
 ### ADDED-10：CLI
 
-- **要求**：`dashboard stats report --scope week|month|year [--rolling | --anchor <日期>]`、`stats completed --from --to`、`todo summary --from --to`、`todo delete-many <ID>...`、`todo restore-many <ID>...`、`todo search <文字> [--limit N]`，都支持 `--json`。
+- **要求**：`dashboard stats report --scope week|month|year [--rolling | --anchor <日期>] [--week-start monday|sunday]`、`stats completed --from --to`、`todo summary --from --to`、`todo delete-many <ID>...`、`todo restore-many <ID>...`、`todo search <文字> [--limit N]`，都支持 `--json`。
 - **验收**：`integration.rs` 覆盖各命令与 `schema_version = "11"`。
 
 ## 非本变更范围

@@ -818,8 +818,29 @@ pub fn attach_image(
     title: Option<&str>,
     actor: Actor,
 ) -> CoreResult<TodoAttachment> {
+    attach_image_with(conn, id, title, actor, || blob_store::put(dir, file))
+}
+
+pub fn attach_image_bytes(
+    conn: &Connection,
+    id: &str,
+    dir: &Path,
+    bytes: &[u8],
+    title: Option<&str>,
+    actor: Actor,
+) -> CoreResult<TodoAttachment> {
+    attach_image_with(conn, id, title, actor, || blob_store::put_bytes(dir, bytes))
+}
+
+fn attach_image_with(
+    conn: &Connection,
+    id: &str,
+    title: Option<&str>,
+    actor: Actor,
+    store: impl FnOnce() -> CoreResult<blob_store::ImageInfo>,
+) -> CoreResult<TodoAttachment> {
     let todo_id = get_todo(conn, id)?.id;
-    let image = blob_store::put(dir, file)?;
+    let image = store()?;
     write(conn, |tx| {
         let t = get_todo(tx, &todo_id)?;
         let meta = AttachmentMeta {

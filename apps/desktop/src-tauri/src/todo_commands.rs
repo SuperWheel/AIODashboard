@@ -160,6 +160,27 @@ pub(crate) async fn todo_attach_image(
 }
 
 #[tauri::command]
+pub(crate) async fn todo_attach_image_bytes(
+    id: String,
+    bytes: Vec<u8>,
+    title: Option<String>,
+) -> R<TodoAttachment> {
+    tauri::async_runtime::spawn_blocking(move || {
+        todo::attach_image_bytes(
+            &conn()?,
+            &id,
+            &storage::default_data_dir(),
+            &bytes,
+            title.as_deref(),
+            actor(),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub(crate) fn todo_detach(id: String) -> R<TodoAttachment> {
     todo::detach(&conn()?, &id, actor()).map_err(|e| e.to_string())
 }

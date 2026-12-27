@@ -90,7 +90,11 @@ pub fn read(dir: &Path, hash: &str) -> CoreResult<Vec<u8>> {
 }
 
 pub fn put(dir: &Path, file: &Path) -> CoreResult<ImageInfo> {
-    store(dir, &load(file)?, None)
+    put_bytes(dir, &load(file)?)
+}
+
+pub(crate) fn put_bytes(dir: &Path, bytes: &[u8]) -> CoreResult<ImageInfo> {
+    store(dir, bytes, None)
 }
 
 /// 校验通过后再原子落盘，远端文件不能写到请求哈希以外的位置。
