@@ -1,4 +1,6 @@
 import { useMemo } from "react";
+import { AreaFade } from "../motion";
+import { usePlayKey } from "./playback";
 import type { WordStat } from "./types";
 import { CLOUD_HEIGHT, CLOUD_WIDTH, layoutWords, type WordTone } from "./cloud";
 
@@ -22,7 +24,7 @@ export function WordCloud({ words }: { words: WordStat[] }) {
       width="100%"
       className="block overflow-hidden rounded-[14px]"
     >
-      <g aria-hidden="true">
+      <AreaFade playKey={usePlayKey()} inView aria-hidden="true">
         {placed.map((word, i) => (
           <text
             key={i}
@@ -36,7 +38,7 @@ export function WordCloud({ words }: { words: WordStat[] }) {
             {word.text}
           </text>
         ))}
-      </g>
+      </AreaFade>
     </svg>
   );
 }

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { GlideThumb, Presence, SwitchKnob } from "../motion";
 import { Check, ChevronRight } from "../home/icons";
 import { GROUPS, type GroupKey, type RowKey } from "./catalog";
 import { GroupIcon } from "./icons";
@@ -7,7 +8,7 @@ export const CARD = "nx-glass flex flex-none flex-col rounded-[26px] px-[8px] py
 
 export function Group({ group, children }: { group: GroupKey; children: ReactNode }) {
   return (
-    <section className={CARD}>
+    <Presence as="section" open appear preset="rise" className={CARD}>
       <div className="flex min-h-[34px] items-center gap-[6px] pt-[4px] pr-[6px] pl-[10px] text-[var(--nx-ink-3)]">
         <GroupIcon group={group} size={17} />
         <h2 className="m-0 flex-1 text-[14px] leading-[1.2] font-semibold tracking-[0.2px]">
@@ -15,7 +16,7 @@ export function Group({ group, children }: { group: GroupKey; children: ReactNod
         </h2>
       </div>
       {children}
-    </section>
+    </Presence>
   );
 }
 
@@ -28,13 +29,18 @@ interface RowProps {
 }
 
 const ROW =
-  "box-border flex min-h-[52px] w-full items-center gap-[12px] rounded-[18px] py-[7px] pr-[8px] pl-[10px] text-left transition-colors duration-300";
+  "relative isolate box-border flex min-h-[52px] w-full items-center gap-[12px] rounded-[18px] py-[7px] pr-[8px] pl-[10px] text-left";
 
-function rowLook(row: RowKey, flash: RowKey | null) {
-  return {
-    background:
-      flash === row ? "color-mix(in srgb, var(--ac) 14%, transparent)" : "transparent",
-  };
+function Highlight({ active }: { active: boolean }) {
+  return (
+    <Presence
+      as="span"
+      aria-hidden="true"
+      open={active}
+      appear
+      className="pointer-events-none absolute inset-0 -z-10 rounded-[18px] bg-[color-mix(in_srgb,var(--ac)_14%,transparent)]"
+    />
+  );
 }
 
 function RowText({ name, detail }: { name: string; detail?: ReactNode }) {
@@ -71,7 +77,8 @@ export function RowArrow() {
 /** 右边放控件或只读取值的一行 */
 export function Row({ row, name, detail, flash, children }: RowProps & { children?: ReactNode }) {
   return (
-    <div data-setting={row} className={ROW} style={rowLook(row, flash)}>
+    <div data-setting={row} className={ROW}>
+      <Highlight active={flash === row} />
       <RowText name={name} detail={detail} />
       {children}
     </div>
@@ -92,9 +99,10 @@ export function LinkRow({
       type="button"
       data-setting={row}
       className={ROW}
-      style={rowLook(row, flash)}
+      data-press="row"
       onClick={onOpen}
     >
+      <Highlight active={flash === row} />
       <RowText name={name} detail={detail} />
       {value && <RowValue>{value}</RowValue>}
       <RowArrow />
@@ -118,14 +126,13 @@ export function Switch({
       aria-checked={on}
       aria-label={label}
       onClick={() => onChange(!on)}
-      className="relative mr-[4px] h-[30px] w-[50px] flex-none rounded-[15px] transition-colors duration-150 after:absolute after:-inset-[8px]"
-      style={{
-        background: on ? "color-mix(in srgb, var(--ac) 62%, #4a5a66)" : "rgb(20 24 33 / 0.16)",
-      }}
+      className="relative mr-[4px] flex h-[30px] w-[50px] flex-none rounded-[15px] after:absolute after:-inset-[8px]"
     >
-      <span
-        className="absolute top-[3px] left-[3px] size-[24px] rounded-full bg-white shadow-[0_2px_5px_rgb(24_39_75/0.22)] transition-transform duration-150"
-        style={{ transform: on ? "translateX(20px)" : "none" }}
+      <SwitchKnob
+        on={on}
+        style={{
+          backgroundColor: on ? "color-mix(in srgb, var(--ac) 62%, #4a5a66)" : "rgb(20 24 33 / 0.16)",
+        }}
       />
     </button>
   );
@@ -156,14 +163,18 @@ export function Swatches<K extends string>({
             className="flex h-[44px] w-[40px] items-center justify-center"
           >
             <span
-              className="flex size-[26px] items-center justify-center rounded-full text-white"
-              style={{
-                background: color,
-                outline: active ? "2px solid var(--aci)" : undefined,
-                outlineOffset: active ? 2.5 : undefined,
-              }}
+              className="relative flex size-[26px] items-center justify-center rounded-full text-white"
+              style={{ background: color }}
             >
-              {active && <Check size={13} />}
+              <Presence
+                as="span"
+                open={active}
+                preset="scale"
+                className="absolute inset-0 flex items-center justify-center rounded-full"
+                style={{ outline: "2px solid var(--aci)", outlineOffset: 2.5 }}
+              >
+                <Check size={13} />
+              </Presence>
             </span>
           </button>
         );
@@ -184,7 +195,8 @@ export function Segments<K extends string>({
   onChange: (key: K) => void;
 }) {
   return (
-    <div
+    <GlideThumb
+      activeKey={value}
       role="group"
       aria-label={label}
       className="flex h-[40px] flex-none rounded-[20px] bg-[rgb(20_24_33/0.06)] p-[4px]"
@@ -194,25 +206,18 @@ export function Segments<K extends string>({
         return (
           <button
             key={key}
+            data-thumb-key={key}
             type="button"
             aria-pressed={active}
             onClick={() => onChange(key)}
             className={`rounded-[16px] px-[12px] text-[14px] ${
               active ? "font-bold" : "font-medium text-[var(--nx-ink-2)]"
             }`}
-            style={
-              active
-                ? {
-                    background: "linear-gradient(180deg, #fff, rgb(255 255 255 / 0.82))",
-                    boxShadow: "0 3px 8px rgb(24 39 75 / 0.1), inset 0 1px 0 #fff",
-                  }
-                : undefined
-            }
           >
             {name}
           </button>
         );
       })}
-    </div>
+    </GlideThumb>
   );
 }

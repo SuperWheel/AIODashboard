@@ -30,14 +30,6 @@ export function slotX(index: number, count: number, left: number, right: number)
   return count <= 1 ? (left + right) / 2 : left + ((right - left) * index) / (count - 1);
 }
 
-export function nearestIndex(xs: number[], x: number): number {
-  let best = -1;
-  xs.forEach((v, i) => {
-    if (best < 0 || Math.abs(v - x) < Math.abs(xs[best] - x)) best = i;
-  });
-  return best;
-}
-
 const fixed = (n: number) => n.toFixed(1);
 
 /** 单调三次曲线：平滑，但不会冲过相邻两点，所以不会画到 0 以下或最大值以上。 */

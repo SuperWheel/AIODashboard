@@ -12,10 +12,9 @@ const TAG_COLORS: Record<string, string> = {
 export const OTHER_COLOR = "#B4BAC5";
 export const OTHER_LABEL = "其他";
 
-const CENTER = 66;
-const RADIUS = 63;
-/** 选中的那一块往外移多少 */
-const LIFT = 4;
+// PieSlice 固定外移 6 个用户单位，按比例放大画布坐标，实际仍是 4px。
+const SCALE = 6 / 4;
+export const PIE = { size: 132 * SCALE, center: 66 * SCALE, radius: 63 * SCALE, gap: 2 * SCALE };
 /** 小窗尖角指在离圆心多远的地方 */
 const ANCHOR = 50;
 
@@ -25,9 +24,8 @@ export interface Slice {
   color: string;
   count: number;
   percent: number;
-  path: string;
-  /** 选中时的位移 */
-  lift: { x: number; y: number };
+  startAngle: number;
+  endAngle: number;
   anchor: { x: number; y: number };
   stat: TagStat;
 }
@@ -59,30 +57,6 @@ export function sortTags(tags: TagStat[]): TagStat[] {
     );
 }
 
-function pointAt(angle: number, radius: number): { x: number; y: number } {
-  return { x: CENTER + radius * Math.sin(angle), y: CENTER - radius * Math.cos(angle) };
-}
-
-const fixed = (n: number) => n.toFixed(2);
-
-/** 从 12 点方向顺时针的一块扇形，角度用弧度。 */
-export function slicePath(start: number, end: number): string {
-  if (end - start >= Math.PI * 2 - 1e-9) {
-    // 起点和终点重合时一段弧画不出整圆，拆成两段
-    return (
-      `M${CENTER} ${CENTER - RADIUS} A${RADIUS} ${RADIUS} 0 0 1 ${CENTER} ${CENTER + RADIUS}` +
-      ` A${RADIUS} ${RADIUS} 0 0 1 ${CENTER} ${CENTER - RADIUS} Z`
-    );
-  }
-  const a = pointAt(start, RADIUS);
-  const b = pointAt(end, RADIUS);
-  const large = end - start > Math.PI ? 1 : 0;
-  return (
-    `M${CENTER} ${CENTER} L${fixed(a.x)} ${fixed(a.y)}` +
-    ` A${RADIUS} ${RADIUS} 0 ${large} 1 ${fixed(b.x)} ${fixed(b.y)} Z`
-  );
-}
-
 const SPARE_COLORS = Object.values(TAG_COLORS);
 
 export function buildSlices(tags: TagStat[]): Slice[] {
@@ -91,10 +65,10 @@ export function buildSlices(tags: TagStat[]): Slice[] {
   const percents = percentShares(sorted.map((t) => t.done_count));
   let done = 0;
   return sorted.map((stat, i) => {
-    const start = (done / total) * Math.PI * 2;
+    const startAngle = (done / total) * 360;
     done += stat.done_count;
-    const end = (done / total) * Math.PI * 2;
-    const middle = pointAt((start + end) / 2, LIFT);
+    const endAngle = (done / total) * 360;
+    const middle = ((startAngle + endAngle) * Math.PI) / 360;
     return {
       key: stat.id ?? stat.tag ?? "",
       label: stat.tag ?? OTHER_LABEL,
@@ -104,9 +78,9 @@ export function buildSlices(tags: TagStat[]): Slice[] {
           : (stat.color ?? TAG_COLORS[stat.tag] ?? SPARE_COLORS[i % SPARE_COLORS.length]),
       count: stat.done_count,
       percent: percents[i],
-      path: slicePath(start, end),
-      lift: { x: middle.x - CENTER, y: middle.y - CENTER },
-      anchor: pointAt((start + end) / 2, ANCHOR),
+      startAngle,
+      endAngle,
+      anchor: { x: 66 + ANCHOR * Math.sin(middle), y: 66 - ANCHOR * Math.cos(middle) },
       stat,
     };
   });

@@ -1,8 +1,10 @@
 import { useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { addDays, monthOf } from "../model/day";
 import { heatLevel } from "../model/heatmap";
+import { StaggerCells } from "../motion";
+import { usePlayKey } from "./playback";
 import { HeatLegend } from "./Card";
-import { DayPopover } from "./DayPopover";
+import { daySelection } from "./DayPopover";
 import { monthBlocks, nearestCell } from "./heat";
 import { DEEP_HEAT, DEEP_HEAT_FUTURE, legendColors } from "./heatColors";
 import type { WeekStart } from "./periods";
@@ -27,6 +29,7 @@ export function YearHeat({
   weekStart: WeekStart;
   loadDay: (day: string) => Promise<DoneItem[]>;
 }) {
+  const playKey = usePlayKey();
   const wrap = useRef<HTMLDivElement>(null);
   const counts = new Map(days.map((d) => [d.day, d.done_count]));
 
@@ -34,14 +37,10 @@ export function YearHeat({
     const day = cells[index];
     const bounds = wrap.current;
     if (!day || day > today || !bounds) return;
-    const size = (grid.offsetWidth - GAP * 6) / 7;
-    onSelect({
-      chart: "year",
-      id: day,
-      x: grid.offsetLeft + (index % 7) * (size + GAP) + size / 2,
-      y: grid.offsetTop + Math.floor(index / 7) * (size + GAP) - 9,
-      width: bounds.offsetWidth,
-    });
+    const cell = grid.children[index];
+    if (cell instanceof HTMLElement) {
+      onSelect(daySelection("year", cell, bounds.getBoundingClientRect(), day, counts.get(day) ?? 0, loadDay));
+    }
   };
   const click = (e: MouseEvent<HTMLElement>, cells: (string | null)[]) => {
     const grid = e.currentTarget;
@@ -75,7 +74,11 @@ export function YearHeat({
               >
                 {Number(month.slice(5, 7))}月
               </span>
-              <div
+              <StaggerCells
+                playKey={playKey}
+                order="diagonal"
+                columns={7}
+                inView
                 role="group"
                 aria-label={`${Number(month.slice(5, 7))}月，完成 ${total} 件，用方向键看每一天`}
                 tabIndex={0}
@@ -106,13 +109,10 @@ export function YearHeat({
                     }
                   />
                 ))}
-              </div>
+              </StaggerCells>
             </div>
           );
         })}
-        {selected && (
-          <DayPopover at={selected} count={counts.get(selected.id) ?? 0} loadDay={loadDay} />
-        )}
       </div>
       <HeatLegend colors={legendColors(DEEP_HEAT)} />
     </>

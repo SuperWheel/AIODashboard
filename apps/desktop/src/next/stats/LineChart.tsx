@@ -1,7 +1,9 @@
-import { useId, useRef, type KeyboardEvent, type PointerEvent } from "react";
-import { areaPath, nearestIndex, scaleY, slotX, smoothPath } from "./chart";
+import { useId, useRef, type KeyboardEvent } from "react";
+import { areaPath, scaleY, slotX, smoothPath } from "./chart";
 import type { LinePoint } from "./describe";
-import { Popover, PopoverTitle } from "./Popover";
+import { ChartCursor, ChartReveal, useChartScrub } from "../motion";
+import { usePlayKey } from "./playback";
+import { PopoverTitle } from "./Popover";
 import { KEEP_OPEN, type SelectProps } from "./selection";
 
 const VIEW_WIDTH = 312;
@@ -35,51 +37,56 @@ export function LineChart({
   unit?: string;
 }) {
   const gradient = useId();
-  const wrap = useRef<HTMLDivElement>(null);
-  const press = useRef<{ id: string; wasOpen: boolean } | null>(null);
+  const playKey = usePlayKey();
+  const svg = useRef<SVGSVGElement>(null);
+  const pressed = useRef<string>();
   const bottom = height - FOOT;
   const xs = points.map((_, i) => slotX(i, points.length, GRID_LEFT + inset, GRID_RIGHT - inset));
   const known = points.flatMap((p, i) =>
     p.value === null
       ? []
-      : [{ point: p, index: i, x: xs[i], y: scaleY(p.value, ticks, TOP, bottom) }],
+      : [{ point: p, x: xs[i], y: scaleY(p.value, ticks, TOP, bottom) }],
   );
   const active = known.find((k) => k.point.key === selected?.id);
 
   const select = (k: (typeof known)[number]) => {
-    const width = wrap.current?.offsetWidth ?? VIEW_WIDTH;
-    const scale = width / VIEW_WIDTH;
-    onSelect({ chart: name, id: k.point.key, x: k.x * scale, y: k.y * scale - 11, width });
+    const bounds = svg.current?.getBoundingClientRect();
+    if (!bounds) return;
+    const scale = bounds.width / VIEW_WIDTH;
+    const { title, valueText, detail } = k.point;
+    onSelect({
+      chart: name,
+      id: k.point.key,
+      bounds,
+      anchor: {
+        left: bounds.left + k.x * scale,
+        top: bounds.top + k.y * scale - 3,
+        width: 0,
+        height: 6,
+      },
+      label: `${title}，${valueText}`,
+      width: 160,
+      content: (
+        <>
+          <PopoverTitle title={title} value={valueText} />
+          {detail && (
+            <span className="nx-num text-[12px] leading-[1.2] text-[var(--nx-ink-3)]">
+              {detail}
+            </span>
+          )}
+        </>
+      ),
+    });
   };
-  const hit = (e: PointerEvent<SVGSVGElement>) => {
-    const box = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - box.left) / box.width) * VIEW_WIDTH;
-    return known[nearestIndex(known.map((k) => k.x), x)];
-  };
-  const down = (e: PointerEvent<SVGSVGElement>) => {
-    const target = hit(e);
-    if (!target) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    press.current = { id: target.point.key, wasOpen: active === target };
-    select(target);
-  };
-  const move = (e: PointerEvent<SVGSVGElement>) => {
-    if (!press.current) return;
-    const target = hit(e);
-    if (target.point.key === selected?.id) return;
-    press.current.wasOpen = false;
-    select(target);
-  };
-  const up = () => {
-    // 再点一次同一处就收起
-    if (press.current?.wasOpen) onSelect(null);
-    press.current = null;
-  };
-  const cancel = () => {
-    // 手指其实是在上下滚动页面
-    press.current = null;
-    onSelect(null);
-  };
+  const scrub = useChartScrub({
+    points: known,
+    keepOnRelease: true,
+    onIndex: (index) => {
+      if (index === null) return onSelect(null);
+      const point = known[index];
+      if (point && point !== active) select(point);
+    },
+  });
   const key = (e: KeyboardEvent) => {
     const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
     if (!step || known.length === 0) return;
@@ -89,8 +96,17 @@ export function LineChart({
   };
 
   return (
-    <div ref={wrap} className="relative">
+    <div
+      {...scrub}
+      className="relative"
+      onPointerDownCapture={() => { pressed.current = selected?.id; }}
+      onClick={() => {
+        // 拖动的补发点击由 useChartScrub 拦截，只处理再次点按同一点。
+        if (pressed.current && pressed.current === selected?.id) onSelect(null);
+      }}
+    >
       <svg
+        ref={svg}
         role="img"
         aria-label={label}
         tabIndex={0}
@@ -100,10 +116,6 @@ export function LineChart({
         className="block touch-pan-y overflow-visible select-none"
         // 手指点上去不要出现键盘用的焦点框
         onMouseDown={(e) => e.preventDefault()}
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={cancel}
         onKeyDown={key}
       >
         <defs>
@@ -156,17 +168,19 @@ export function LineChart({
               </text>
             ),
         )}
-        <path d={areaPath(known, bottom)} fill={`url(#${gradient})`} />
-        <path
-          d={smoothPath(known)}
-          fill="none"
-          stroke="var(--ac)"
-          strokeWidth="2"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-        {/* 只有一个点时连不成线，不画出来会像没有数据 */}
-        {known.length === 1 && <circle cx={known[0].x} cy={known[0].y} r="2.5" fill="var(--ac)" />}
+        <ChartReveal width={VIEW_WIDTH} height={height} playKey={playKey} inView>
+          <path d={areaPath(known, bottom)} fill={`url(#${gradient})`} />
+          <path
+            d={smoothPath(known)}
+            fill="none"
+            stroke="var(--ac)"
+            strokeWidth="2"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+          />
+          {/* 只有一个点时连不成线，不画出来会像没有数据 */}
+          {known.length === 1 && <circle cx={known[0].x} cy={known[0].y} r="2.5" fill="var(--ac)" />}
+        </ChartReveal>
         {average !== undefined && average > 0 && (
           <line
             x1={GRID_LEFT}
@@ -178,37 +192,14 @@ export function LineChart({
             strokeDasharray="4 4"
           />
         )}
-        {active && (
-          <g>
-            <line
-              x1={active.x}
-              x2={active.x}
-              y1={TOP - 6}
-              y2={bottom}
-              stroke="var(--aci)"
-              strokeWidth="1.2"
-              strokeDasharray="3 3"
-              opacity="0.55"
-            />
-            <circle cx={active.x} cy={active.y} r="6" fill="#fff" />
-            <circle cx={active.x} cy={active.y} r="4" fill="var(--aci)" />
-          </g>
-        )}
+        <ChartCursor
+          active={!!active}
+          x={active?.x ?? 0}
+          y={active?.y ?? 0}
+          top={TOP - 6}
+          bottom={bottom}
+        />
       </svg>
-      {selected && active && (
-        <Popover
-          label={`${active.point.title}，${active.point.valueText}`}
-          at={selected}
-          width={160}
-        >
-          <PopoverTitle title={active.point.title} value={active.point.valueText} />
-          {active.point.detail && (
-            <span className="nx-num text-[12px] leading-[1.2] text-[var(--nx-ink-3)]">
-              {active.point.detail}
-            </span>
-          )}
-        </Popover>
-      )}
     </div>
   );
 }

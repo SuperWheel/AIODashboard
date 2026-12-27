@@ -1,4 +1,12 @@
 import type { ReactNode } from "react";
+import { StatNumber } from "./playback";
+
+// 纪录和趋势已拼好日期与单位，只滚动末尾的统计值。
+function StatText({ text }: { text: string }) {
+  const parts = /^(.*?)(\d+)( (?:件|天|个点))$/.exec(text);
+  if (!parts) return text;
+  return <>{parts[1]}<StatNumber value={Number(parts[2])} />{parts[3]}</>;
+}
 
 /** 白玻璃大卡片：标题在左，一句灰色小结在右，图表直接放进来。 */
 export function Card({
@@ -7,7 +15,7 @@ export function Card({
   children,
 }: {
   title: string;
-  note?: string;
+  note?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -15,7 +23,9 @@ export function Card({
       <div className="flex items-baseline gap-[8px]">
         <h2 className="m-0 flex-1 text-[17px] leading-[1.2] font-bold">{title}</h2>
         {note && (
-          <span className="flex-none text-[13px] leading-[1.2] text-[var(--nx-ink-3)]">{note}</span>
+          <span className="flex-none text-[13px] leading-[1.2] text-[var(--nx-ink-3)]">
+            {typeof note === "string" ? <StatText text={note} /> : note}
+          </span>
         )}
       </div>
       {children}
@@ -36,7 +46,7 @@ export function FiguresCard({ figures }: { figures: Figure[] }) {
         <div key={label} className="flex min-w-0 flex-1 flex-col items-center gap-[8px]">
           <span className="text-[13px] leading-none text-[var(--nx-ink-3)]">{label}</span>
           <span className="nx-num text-[30px] leading-none font-bold tracking-[-0.6px]">
-            {value}
+            <StatNumber value={value} />
             <span className="ml-[2px] text-[13px] font-semibold tracking-normal text-[var(--nx-ink-2)]">
               {unit}
             </span>
@@ -74,7 +84,7 @@ export function PlainRow({
               : "text-[13px] font-medium text-[var(--nx-ink-3)]"
         }`}
       >
-        {value}
+        <StatText text={value} />
       </span>
     </li>
   );

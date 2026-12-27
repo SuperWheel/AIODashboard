@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { PageStack, useOverlayHost } from "../motion";
 import { useClock } from "../home/useClock";
 import { showNotice } from "../shell/Notice";
 import {
@@ -58,6 +60,7 @@ export default function SettingsPage({
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [flash, setFlash] = useState<RowKey | null>(null);
   const page = useRef<HTMLElement>(null);
+  const host = useOverlayHost();
   const modelState = useModelSettings(modelSource);
   const modelText = useMemo(() => describeModel(modelState.settings), [modelState.settings]);
   /** 从哪一行进的「模型服务」子页，null 是没打开 */
@@ -177,6 +180,14 @@ export default function SettingsPage({
 
   const closeDialog = useCallback(() => setDialog(null), []);
   const openSync = (which: "server" | "token") => config && setDialog(which);
+  // PageSwitch 切页时会形成层叠上下文，子页和弹层共用外壳挂载点。
+  const modelStack = (
+    <div className="pointer-events-none contents">
+      <PageStack open={!!modelFrom} base={null} onBack={closeModel} className="pointer-events-auto z-30">
+        <ModelPage source={modelSource} state={modelState} onBack={closeModel} />
+      </PageStack>
+    </div>
+  );
 
   return (
     <>
@@ -344,28 +355,29 @@ export default function SettingsPage({
         )}
       </main>
 
-      {modelFrom && <ModelPage source={modelSource} state={modelState} onBack={closeModel} />}
-      {config && (dialog === "server" || dialog === "token") && (
-        <SyncDialog config={config} focus={dialog} onSave={saveSync} onClose={closeDialog} />
-      )}
-      {dialog === "assistant_host" && (
-        <ChoiceDialog
-          title="助手在哪里运行"
-          options={ASSISTANT_HOSTS}
-          value={preferences.assistant_host}
-          onChoose={(assistant_host) => change({ assistant_host })}
-          onClose={closeDialog}
-        />
-      )}
-      {dialog === "week_start" && (
-        <ChoiceDialog
-          title="每周第一天"
-          options={WEEK_STARTS}
-          value={preferences.week_start}
-          onChoose={(week_start) => change({ week_start })}
-          onClose={closeDialog}
-        />
-      )}
+      {host ? createPortal(modelStack, host) : modelStack}
+      <SyncDialog
+        config={config}
+        focus={dialog === "server" || dialog === "token" ? dialog : null}
+        onSave={saveSync}
+        onClose={closeDialog}
+      />
+      <ChoiceDialog
+        open={dialog === "assistant_host"}
+        title="助手在哪里运行"
+        options={ASSISTANT_HOSTS}
+        value={preferences.assistant_host}
+        onChoose={(assistant_host) => change({ assistant_host })}
+        onClose={closeDialog}
+      />
+      <ChoiceDialog
+        open={dialog === "week_start"}
+        title="每周第一天"
+        options={WEEK_STARTS}
+        value={preferences.week_start}
+        onChoose={(week_start) => change({ week_start })}
+        onClose={closeDialog}
+      />
     </>
   );
 }

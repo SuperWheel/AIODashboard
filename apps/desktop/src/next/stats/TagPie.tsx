@@ -1,7 +1,9 @@
 import { useRef } from "react";
+import { PieReveal, PieSlice } from "../motion";
+import { StatNumber, usePlayKey } from "./playback";
 import { recentDay } from "./describe";
-import { legendSlices, type Slice } from "./pie";
-import { Popover, PopoverMore, PopoverRow, PopoverTitle } from "./Popover";
+import { PIE, legendSlices, type Slice } from "./pie";
+import { PopoverMore, PopoverRow, PopoverTitle } from "./Popover";
 import { KEEP_OPEN, type SelectProps } from "./selection";
 import type { StatsScope } from "./types";
 
@@ -13,57 +15,70 @@ export function TagPie({
   selected,
   onSelect,
 }: SelectProps & { slices: Slice[]; today: string; scope: StatsScope }) {
-  const wrap = useRef<HTMLDivElement>(null);
+  const playKey = usePlayKey();
+  const svg = useRef<SVGSVGElement>(null);
   const active = selected && slices.find((s) => `tag:${s.key}` === selected.id);
 
   const toggle = (slice: Slice) => {
     if (active === slice) return onSelect(null);
+    const bounds = svg.current?.parentElement?.getBoundingClientRect();
+    const box = svg.current?.getBoundingClientRect();
+    if (!bounds || !box) return;
     onSelect({
       chart: "tags",
       id: `tag:${slice.key}`,
-      x: slice.anchor.x,
-      y: slice.anchor.y - 6,
-      width: wrap.current?.offsetWidth ?? 312,
+      bounds,
+      anchor: { left: box.left + slice.anchor.x, top: box.top + slice.anchor.y + 2, width: 0, height: 0 },
+      label: `${slice.label}，完成 ${slice.count} 件`,
+      width: 176,
+      content: (
+        <>
+          <PopoverTitle title={slice.label} value={`${slice.count} 件`} dot={slice.color} />
+          {slice.stat.recent.slice(0, 2).map((item) => (
+            <PopoverRow
+              key={item.id}
+              title={item.title}
+              note={recentDay(item.completed_day, today, scope)}
+            />
+          ))}
+          <PopoverMore count={slice.count - Math.min(2, slice.stat.recent.length)} />
+        </>
+      ),
     });
   };
 
   return (
-    <div ref={wrap} className="relative flex items-center gap-[24px]">
+    <div className="relative flex items-center gap-[24px]">
       <svg
+        ref={svg}
         role="group"
         aria-label="完成的待办按标签的分布"
         width="132"
         height="132"
-        viewBox="0 0 132 132"
+        viewBox={`0 0 ${PIE.size} ${PIE.size}`}
         className="block flex-none overflow-visible"
       >
-        {slices.map((slice) => (
-          <path
-            key={slice.key}
-            role="button"
-            tabIndex={0}
-            aria-label={`${slice.label}，${slice.count} 件，占 ${slice.percent}%`}
-            aria-expanded={active === slice}
-            {...KEEP_OPEN}
-            d={slice.path}
-            fill={slice.color}
-            stroke="#fff"
-            strokeWidth="2"
-            strokeLinejoin="round"
-            className="cursor-pointer transition-transform duration-150"
-            style={{
-              transform: active === slice ? `translate(${slice.lift.x}px, ${slice.lift.y}px)` : "none",
-            }}
-            // 手指点上去不要出现键盘用的焦点框
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => toggle(slice)}
-            onKeyDown={(e) => {
-              if (e.key !== "Enter" && e.key !== " ") return;
-              e.preventDefault();
-              toggle(slice);
-            }}
-          />
-        ))}
+        <PieReveal size={PIE.size} playKey={playKey} inView>
+          {slices.map((slice) => (
+            <PieSlice
+              key={slice.key}
+              label={`${slice.label}，${slice.count} 件，占 ${slice.percent}%`}
+              aria-expanded={active === slice}
+              {...KEEP_OPEN}
+              startAngle={slice.startAngle}
+              endAngle={slice.endAngle}
+              radius={PIE.radius}
+              cx={PIE.center}
+              cy={PIE.center}
+              gap={PIE.gap}
+              fill={slice.color}
+              active={active === slice}
+              style={{ opacity: 1 }}
+              onMouseDown={(e) => e.preventDefault()}
+              onSelect={() => toggle(slice)}
+            />
+          ))}
+        </PieReveal>
       </svg>
       <ul className="m-0 flex min-w-0 flex-1 list-none flex-col gap-[11px] p-0">
         {legendSlices(slices).map((slice) => (
@@ -78,25 +93,12 @@ export function TagPie({
             />
             <span className="min-w-0 flex-1 truncate">{slice.label}</span>
             <span className="nx-num flex-none font-bold">
-              {slice.percent}
+              <StatNumber value={slice.percent} />
               <span className="ml-px text-[11px] font-semibold text-[var(--nx-ink-2)]">%</span>
             </span>
           </li>
         ))}
       </ul>
-      {selected && active && (
-        <Popover label={`${active.label}，完成 ${active.count} 件`} at={selected} width={176}>
-          <PopoverTitle title={active.label} value={`${active.count} 件`} dot={active.color} />
-          {active.stat.recent.slice(0, 2).map((item) => (
-            <PopoverRow
-              key={item.id}
-              title={item.title}
-              note={recentDay(item.completed_day, today, scope)}
-            />
-          ))}
-          <PopoverMore count={active.count - Math.min(2, active.stat.recent.length)} />
-        </Popover>
-      )}
     </div>
   );
 }

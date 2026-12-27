@@ -1,11 +1,13 @@
 import { Fragment, type MouseEvent } from "react";
 import { addDays, weekdayIndex } from "../model/day";
+import { StaggerCells } from "../motion";
+import { usePlayKey } from "./playback";
 import { HeatLegend } from "./Card";
 import { weekdayName } from "./describe";
 import { BANDS, relativeLevel } from "./heat";
 import { SOFT_HEAT, legendColors } from "./heatColors";
 import { WEEKDAYS } from "./periods";
-import { DoneRows, Popover, PopoverTitle } from "./Popover";
+import { DoneRows, PopoverTitle } from "./Popover";
 import { KEEP_OPEN, type SelectProps } from "./selection";
 import type { BandStat } from "./types";
 
@@ -17,30 +19,42 @@ export function WeekHeat({
   selected,
   onSelect,
 }: SelectProps & { from: string; today: string; bands: BandStat[] }) {
+  const playKey = usePlayKey();
   const days = Array.from({ length: 7 }, (_, i) => addDays(from, i));
   const items = new Map(bands.map((b) => [`${b.day} ${b.band}`, b.items]));
   const max = Math.max(0, ...bands.map((b) => b.items.length));
-  const active = selected && {
-    day: selected.id.slice(0, 10),
-    band: BANDS.find((b) => b.key === selected.id.slice(11))!,
-    items: items.get(selected.id) ?? [],
-  };
-
-  const toggle = (e: MouseEvent<HTMLButtonElement>, id: string) => {
+  const toggle = (e: MouseEvent<HTMLButtonElement>, day: string, band: (typeof BANDS)[number]) => {
+    const id = `${day} ${band.key}`;
     if (selected?.id === id) return onSelect(null);
-    const cell = e.currentTarget;
+    const done = items.get(id) ?? [];
     onSelect({
       chart: "bands",
       id,
-      x: cell.offsetLeft + cell.offsetWidth / 2,
-      y: cell.offsetTop - 9,
-      width: (cell.offsetParent as HTMLElement).offsetWidth,
+      anchor: e.currentTarget,
+      bounds: e.currentTarget.parentElement!.getBoundingClientRect(),
+      label: `${weekdayName(day)}${band.label}完成的 ${done.length} 件`,
+      width: 196,
+      roomy: true,
+      content: (
+        <>
+          <PopoverTitle
+            title={`${weekdayName(day)} · ${band.label}`}
+            hint={band.hint}
+            value={`${done.length} 件`}
+          />
+          <DoneRows items={done} tall />
+        </>
+      ),
     });
   };
 
   return (
     <>
-      <div
+      <StaggerCells
+        playKey={playKey}
+        order="diagonal"
+        columns={8}
+        inView
         role="group"
         aria-label="每天各个时段完成的件数，颜色越深完成得越多"
         className="relative grid items-center gap-[5px]"
@@ -68,7 +82,7 @@ export function WeekHeat({
                   {...KEEP_OPEN}
                   aria-label={`${weekdayName(day)}${band.label}，完成 ${count} 件`}
                   aria-expanded={open}
-                  onClick={(e) => toggle(e, id)}
+                  onClick={(e) => toggle(e, day, band)}
                   className="h-[30px] rounded-[9px]"
                   style={{
                     background: SOFT_HEAT[relativeLevel(count, max)],
@@ -91,22 +105,7 @@ export function WeekHeat({
             {day === today ? "今天" : WEEKDAYS[weekdayIndex(day)]}
           </span>
         ))}
-        {selected && active && (
-          <Popover
-            label={`${weekdayName(active.day)}${active.band.label}完成的 ${active.items.length} 件`}
-            at={selected}
-            width={196}
-            roomy
-          >
-            <PopoverTitle
-              title={`${weekdayName(active.day)} · ${active.band.label}`}
-              hint={active.band.hint}
-              value={`${active.items.length} 件`}
-            />
-            <DoneRows items={active.items} tall />
-          </Popover>
-        )}
-      </div>
+      </StaggerCells>
       <HeatLegend colors={legendColors(SOFT_HEAT)} />
     </>
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { heatLevel } from "../model/heatmap";
-import { areaPath, countTicks, nearestIndex, percentTicks, scaleY, slotX, smoothPath } from "./chart";
+import { areaPath, countTicks, percentTicks, scaleY, slotX, smoothPath } from "./chart";
 import {
   dailyAverage,
   dailyPoints,
@@ -22,7 +22,9 @@ import {
   weekdayAverages,
 } from "./heat";
 import { isCurrentPeriod, monthEnd, periodsOf, shiftMonth, weekdayOrder } from "./periods";
-import { buildSlices, legendSlices, percentShares, slicePath, sortTags } from "./pie";
+import { sliceOffset, slicePath } from "../motion/stats";
+import { PIE, buildSlices, legendSlices, percentShares, sortTags } from "./pie";
+import { placeNear } from "../motion/overlay";
 import { placePopover } from "./placement";
 import { SAMPLE_TODAY, sampleStatsSource } from "./sample";
 import type { StatsScope, TagStat } from "./types";
@@ -107,12 +109,6 @@ describe("折线", () => {
     expect(slotX(0, 1, 0, 10)).toBe(5);
   });
 
-  it("找离手指最近的点", () => {
-    expect(nearestIndex([10, 20, 30], 24)).toBe(1);
-    expect(nearestIndex([10, 20, 30], 999)).toBe(2);
-    expect(nearestIndex([], 1)).toBe(-1);
-  });
-
   it("还没到的日子没有值，今天写「今天」", async () => {
     const period = periodsOf("week", today)[1];
     const points = dailyPoints(period, (await report("week", "本周")).days, today);
@@ -152,16 +148,25 @@ describe("扇形", () => {
     const [study] = buildSlices([
       tag("学习", 9), tag("工作", 5), tag("健康", 4), tag("生活", 3), tag("阅读", 1), tag(null, 2),
     ]);
-    expect(study.path).toBe("M66 66 L66.00 3.00 A63 63 0 0 1 110.55 110.55 Z");
-    expect(study.lift.x).toBeCloseTo(3.7, 2);
-    expect(study.lift.y).toBeCloseTo(-1.53, 2);
+    const scale = 132 / PIE.size;
+    const { startAngle, endAngle } = study;
+    expect([startAngle, endAngle]).toEqual([0, 135]);
+    expect([PIE.center * scale, PIE.radius * scale, PIE.gap * scale]).toEqual([66, 63, 2]);
+    const end = sliceOffset(endAngle, endAngle, PIE.radius);
+    expect((PIE.center + end.x) * scale).toBeCloseTo(110.55, 2);
+    expect((PIE.center + end.y) * scale).toBeCloseTo(110.55, 2);
+    const lift = sliceOffset(startAngle, endAngle);
+    expect(lift.x * scale).toBeCloseTo(3.7, 2);
+    expect(lift.y * scale).toBeCloseTo(-1.53, 2);
     expect(study.anchor.x).toBeCloseTo(112.2, 1);
     expect(study.color).toBe("#4C97D8");
   });
 
   it("只有一个标签时是整圆，超过半圆用大弧", () => {
-    expect(buildSlices([tag("学习", 4)])[0].path).not.toContain("L");
-    expect(slicePath(0, Math.PI * 1.5)).toContain(" 0 1 1 ");
+    const path = ({ startAngle, endAngle }: ReturnType<typeof buildSlices>[number]) =>
+      slicePath(startAngle, endAngle, PIE.radius, PIE.center, PIE.center);
+    expect(path(buildSlices([tag("学习", 4)])[0])).not.toContain("L");
+    expect(path(buildSlices([tag("学习", 3), tag("工作", 1)])[0])).toContain(" 0 1 1 ");
   });
 
   it("说明只列五项，「其他」也算一项", () => {
@@ -249,6 +254,20 @@ describe("词云", () => {
 });
 
 describe("小窗位置", () => {
+  it("完成时间格子靠近屏幕顶端时，小窗翻到下方，靠近底部时在上方", () => {
+    const bounds = { left: 108, top: 8, width: 374, height: 828 };
+    const cell = { left: 178, top: 2, width: 34, height: 30 };
+    const tip = { width: 196, height: 124 };
+    const below = placeNear(cell, tip, bounds, "top");
+    expect(below.placement).toBe("bottom");
+    expect(below.top).toBeGreaterThan(cell.top + cell.height);
+    expect(below.top + tip.height).toBeLessThan(bounds.top + bounds.height);
+    const above = placeNear({ ...cell, top: 800 }, tip, bounds, "top");
+    expect(above.placement).toBe("top");
+    expect(above.top + tip.height).toBeLessThan(800);
+  });
+
+
   it("中间居中，靠边往里收，尖角仍指着目标", () => {
     expect(placePopover(150, 160, 312)).toEqual({ left: 150, arrow: 0 });
     expect(placePopover(20, 160, 312)).toEqual({ left: 72, arrow: -52 });

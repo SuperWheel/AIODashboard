@@ -1,56 +1,78 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef } from "react";
+import { Popup } from "../motion";
 import { placePopover } from "./placement";
-import { KEEP_OPEN, type Selection } from "./selection";
+import { KEEP_OPEN_SELECTOR, type SelectProps } from "./selection";
 import type { DoneItem } from "./types";
 
-/** 图表上弹出的小窗，尖角朝下指着选中的位置。 */
-export function Popover({
-  label,
-  at,
-  width,
-  roomy = false,
-  children,
-}: {
-  label: string;
-  at: Selection;
-  width: number;
-  roomy?: boolean;
-  children: ReactNode;
-}) {
-  const { left, arrow } = placePopover(at.x, width, at.width);
+export function StatsTip({ selected, onSelect }: SelectProps) {
+  const arrow = useRef<HTMLSpanElement>(null);
+  const keep = useRef(false);
+  const open = !!selected;
+
+  // Popup 在 document 捕获阶段收起外部点击，格子和扇形要等 click 自己处理再次点按。
+  useLayoutEffect(() => {
+    if (!open) return;
+    const capture = (event: Event) => {
+      keep.current = event.type === "pointerdown" && event.target instanceof Element &&
+        !!event.target.closest(KEEP_OPEN_SELECTOR);
+    };
+    const close = () => onSelect(null);
+    window.addEventListener("pointerdown", capture, true);
+    window.addEventListener("keydown", capture, true);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("orientationchange", close);
+    return () => {
+      window.removeEventListener("pointerdown", capture, true);
+      window.removeEventListener("keydown", capture, true);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("orientationchange", close);
+    };
+  }, [open, onSelect]);
+
+  // Popup 负责上下翻转，横向仍按图表边界收进来，尖角对准锚点。
+  useLayoutEffect(() => {
+    const tip = arrow.current?.parentElement;
+    const root = tip?.parentElement;
+    if (!selected || !arrow.current || !tip || !root) return;
+    const { bounds, anchor } = selected;
+    const rect = anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
+    const left = root.getBoundingClientRect().left + parseFloat(tip.style.left);
+    const x = rect.left + rect.width / 2;
+    const pos = placePopover(x - bounds.left, tip.offsetWidth, bounds.width);
+    tip.style.translate = `${bounds.left + pos.left - tip.offsetWidth / 2 - left}px 0`;
+    arrow.current.style.translate = `${pos.arrow}px 0`;
+  }, [selected]);
+
   return (
-    <div
+    <Popup
+      open={open}
+      onClose={() => {
+        if (!keep.current) onSelect(null);
+      }}
+      variant="tip"
       role="dialog"
-      aria-label={label}
-      {...KEEP_OPEN}
-      className="absolute z-[3] -translate-y-full transition-opacity duration-150 starting:opacity-0"
+      zIndex={30}
+      anchor={selected?.anchor}
+      label={selected?.label ?? ""}
+      className={`group flex flex-col px-[14px] pb-[9px] ${
+        selected?.roomy ? "gap-[6px] rounded-[18px] pt-[12px]" : "gap-[5px] rounded-[16px] pt-[10px]"
+      }`}
       style={{
-        left,
-        top: at.y,
-        width,
-        marginLeft: -width / 2,
+        width: selected?.width,
         filter: "drop-shadow(0 12px 22px rgb(24 39 75 / 0.18))",
+        background: "linear-gradient(180deg, rgb(255 255 255 / 0.97), rgb(255 255 255 / 0.93))",
+        boxShadow: "inset 0 0 0 1px rgb(255 255 255 / 0.95)",
       }}
     >
-      <div
-        className={
-          roomy
-            ? "flex flex-col gap-[6px] rounded-[18px] px-[14px] pt-[12px] pb-[9px]"
-            : "flex flex-col gap-[5px] rounded-[16px] px-[14px] pt-[10px] pb-[9px]"
-        }
-        style={{
-          background: "linear-gradient(180deg, rgb(255 255 255 / 0.97), rgb(255 255 255 / 0.93))",
-          boxShadow: "inset 0 0 0 1px rgb(255 255 255 / 0.95)",
-        }}
-      >
-        {children}
-      </div>
+      {selected?.content}
       <span
+        ref={arrow}
         aria-hidden="true"
-        className="absolute bottom-[-5px] left-1/2 -ml-[6px] size-[12px] rotate-45 rounded-[3px] bg-white/95"
-        style={{ translate: `${arrow}px 0` }}
+        className="absolute left-1/2 -ml-[6px] size-[12px] rotate-45 rounded-[3px] bg-white/95 group-data-[placement=top]:-bottom-[5px] group-data-[placement=bottom]:-top-[5px]"
       />
-    </div>
+    </Popup>
   );
 }
 

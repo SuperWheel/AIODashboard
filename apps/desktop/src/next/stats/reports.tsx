@@ -20,6 +20,7 @@ import { busiestBand, weekdayAverages } from "./heat";
 import { LineChart } from "./LineChart";
 import { MonthHeat } from "./MonthHeat";
 import { WEEKDAYS, type WeekStart } from "./periods";
+import { StatNumber } from "./playback";
 import { buildSlices } from "./pie";
 import type { Selection } from "./selection";
 import { TagPie } from "./TagPie";
@@ -84,7 +85,7 @@ function DailyCard({
   const points = dailyPoints(period, report.days, today);
   const average = dailyAverage(report.days);
   return (
-    <Card title="每天完成" note={`日均 ${average.toFixed(1)} 件`}>
+    <Card title="每天完成" note={<>日均 <StatNumber value={average} tenths /> 件</>}>
       <LineChart
         name="line"
         label={describeLine("每天完成的件数", points)}
@@ -124,7 +125,7 @@ export function WeekReport(props: ReportProps) {
       </Card>
       <TagsCard {...props} />
       {report.pending.length > 0 && (
-        <Card title="待处理的事项" note={`${report.pending.length} 件`}>
+        <Card title="待处理的事项" note={<><StatNumber value={report.pending.length} /> 件</>}>
           <PlainRows>
             {report.pending.map((item) => (
               <PlainRow
@@ -158,7 +159,7 @@ export function MonthReport(props: ReportProps) {
         ]}
       />
       <DailyCard {...props} month />
-      <Card title={`${period.label}热力图`} note={`${report.active_days} 天活跃`}>
+      <Card title={`${period.label}热力图`} note={<><StatNumber value={report.active_days} /> 天活跃</>}>
         <MonthHeat
           period={period}
           today={today}
@@ -171,7 +172,7 @@ export function MonthReport(props: ReportProps) {
       </Card>
       <WordsCard {...props} />
       <TagsCard {...props} />
-      <Card title="完成情况" note={`计划 ${report.done_count + report.open_count} 件`}>
+      <Card title="完成情况" note={<>计划 <StatNumber value={report.done_count + report.open_count} /> 件</>}>
         <OutcomeBar onTime={report.on_time_count} late={late} open={report.open_count} />
       </Card>
       <Card title="一周里哪天完成得多" note={top >= 0 ? `周${WEEKDAYS[top]}最多` : undefined}>
@@ -197,7 +198,7 @@ export function YearReport(props: ReportProps) {
           { label: "最长连续", value: report.longest_streak, unit: "天" },
         ]}
       />
-      <Card title="每月完成" note={`月均 ${Math.round(average)} 件`}>
+      <Card title="每月完成" note={<>月均 <StatNumber value={Math.round(average)} /> 件</>}>
         <LineChart
           name="line"
           label={describeLine("每月完成的件数", monthly)}
@@ -207,7 +208,7 @@ export function YearReport(props: ReportProps) {
           onSelect={onSelect}
         />
       </Card>
-      <Card title={yearHeatTitle(period, today)} note={`${report.active_days} 天活跃`}>
+      <Card title={yearHeatTitle(period, today)} note={<><StatNumber value={report.active_days} /> 天活跃</>}>
         <YearHeat
           period={period}
           today={today}
