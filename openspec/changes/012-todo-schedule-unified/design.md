@@ -1,6 +1,6 @@
 # Design 012: 待办与日程统一（开始 / 结束时间、地点、提醒设置、标签）
 
-> 按 proposal 的推荐答案书写。代码现状指分支 `claude/todo-subtask-time-ca6b1b`。
+> 规则已由用户确认（2026-12-27）。代码现状指分支 `claude/todo-subtask-time-ca6b1b`。
 
 ## 关键决策
 

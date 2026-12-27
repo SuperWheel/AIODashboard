@@ -3,7 +3,7 @@
 > 协议影响：`meta.schema_version` "8" → "9"，**有字段被替换**，见 MODIFIED-5。
 > Schema 影响：SCHEMA_V11（`todos` 加列、新增 `tags` 表；只增不改）。
 > 同步影响：`sync.protocol/v1` 不变；待办新增合并字段，新增实体 `tag`。
-> 本文按 proposal 的推荐答案书写。用户改了哪条，先改这里再实现。
+> 规则已由用户确认（2026-12-27，全部按 proposal 的推荐）。
 
 ## ADDED
 
