@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { showNotice } from "../shell/Notice";
-import { arrange, homeIds } from "./arrange";
+import { arrange, homeIds, pastIds } from "./arrange";
 import type { DaysSnapshot, DaysSource, DayView } from "./types";
 
 export interface DaysModel {
@@ -99,7 +99,7 @@ export function useDays(source: DaysSource, today: string, refreshKey = 0): Days
     return {
       status: snapshot ? "ready" : failed ? "failed" : "loading",
       all,
-      home: homeIds([...byId.keys()], picks).map((id) => byId.get(id)!),
+      home: homeIds([...byId.keys()], picks, pastIds(all)).map((id) => byId.get(id)!),
       picks,
       reload,
       reorder,

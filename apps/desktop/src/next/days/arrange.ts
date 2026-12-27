@@ -13,10 +13,23 @@ export function arrange({ days, order }: DaysSnapshot, today: string): DayView[]
   return views.sort((a, b) => at(a) - at(b));
 }
 
-/** 首页显示哪几张。选过的以所选为准；选中的都被删掉后回到默认。 */
-export function homeIds(ordered: string[], picks: string[] | null): string[] {
+/**
+ * 首页显示哪几张，规则与后端的 home_position 一致：选过的以所选为准，
+ * 没选过或选中的都被删掉时，取排在最前的几张，跳过已经过去的倒数日。
+ */
+export function homeIds(
+  ordered: string[],
+  picks: string[] | null,
+  past: ReadonlySet<string>,
+): string[] {
   const chosen = (picks ?? []).filter((id) => ordered.includes(id)).slice(0, MAX_HOME_COUNT);
-  return chosen.length > 0 ? chosen : ordered.slice(0, DEFAULT_HOME_COUNT);
+  return chosen.length > 0
+    ? chosen
+    : ordered.filter((id) => !past.has(id)).slice(0, DEFAULT_HOME_COUNT);
+}
+
+export function pastIds(views: DayView[]): ReadonlySet<string> {
+  return new Set(views.filter((v) => v.phase === "past").map((v) => v.day.id));
 }
 
 /** 点一下选中、再点一下取消，后面的序号自动补上。选满后再点新的返回 "full"。 */
@@ -32,8 +45,14 @@ export function moveTo(ids: string[], id: string, target: number): string[] {
 }
 
 /** 拖动时标题下面那句话 */
-export function dropHint(target: number, id: string, order: string[], picks: string[] | null): string {
-  const home = homeIds(moveTo(order, id, target), picks).indexOf(id);
+export function dropHint(
+  target: number,
+  id: string,
+  order: string[],
+  picks: string[] | null,
+  past: ReadonlySet<string>,
+): string {
+  const home = homeIds(moveTo(order, id, target), picks, past).indexOf(id);
   const place = `松手放到第 ${target + 1} 个`;
   return home < 0 ? `${place}。` : `${place}，它会成为首页的第 ${home + 1} 张。`;
 }

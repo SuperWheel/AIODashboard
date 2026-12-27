@@ -1,4 +1,4 @@
-import type { DayPeriod, Schedule, TodoView } from "../api/types";
+import type { DayPeriod, Schedule } from "../api/types";
 import { addDays, formatShortDay, formatWeekday } from "./day";
 
 export const NO_SCHEDULE: Schedule = { start: null, end: null, all_day: false };
@@ -26,25 +26,6 @@ export function lastDay({ start, end }: Schedule): string | null {
 export function hasDay(schedule: Schedule, day: string): boolean {
   const first = firstDay(schedule);
   return first !== null && first <= day && day <= lastDay(schedule)!;
-}
-
-/** 列表显示用的时间安排。协议 8 还没有 effective，按 012 的对照表换算。 */
-export function effectiveSchedule(view: TodoView): Schedule {
-  if (view.effective) return view.effective;
-  const day = view.planned_day ?? null;
-  const { time } = view;
-  if (time?.kind === "before") {
-    return { start: null, end: { day, time: time.value }, all_day: false };
-  }
-  return {
-    start: {
-      day,
-      time: time?.kind === "at" ? time.value : null,
-      period: time?.kind === "period" ? time.value : null,
-    },
-    end: null,
-    all_day: false,
-  };
 }
 
 /** 同一天里的先后：开始时刻，只有结束取结束，时段取其结束；同一时刻先开始的、后截止的；没有时间的排最后。 */

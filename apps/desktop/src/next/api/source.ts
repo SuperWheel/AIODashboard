@@ -18,7 +18,7 @@ export interface TodoSource {
   range(from?: string, to?: string): Promise<TodoView[]>;
   /** 没有日期、也没完成的顶层待办 */
   undated(): Promise<TodoView[]>;
-  /** 逐日的日程，首尾都含，一次最多 62 天 */
+  /** 逐日的日程，首尾都含，一次最多 124 天 */
   calendar(from: string, to: string): Promise<DayAgenda[]>;
   tags(): Promise<Tag[]>;
   createTag(name: string, color: string): Promise<Tag>;
@@ -40,7 +40,6 @@ export interface TodoSource {
 
 export const tauriTodoSource: TodoSource = {
   dayAgenda: (day) => invoke("todo_day_agenda", { day }),
-  // 这几个命令 012 才有，后端合进来之前会报「命令不存在」
   range: (from, to) => invoke("todo_range", { from, to }),
   undated: () => invoke("todo_undated"),
   calendar: (from, to) => invoke("todo_calendar", { from, to }),
@@ -51,21 +50,17 @@ export const tauriTodoSource: TodoSource = {
   show: (id) => invoke("todo_show", { id }),
   create: (params) => invoke("todo_create", { params }),
   createBatch: (items) => invoke("todo_create_batch", { items }),
-  edit: async (id, { title, notes, sortOrder, ...later }) => {
-    // 协议 8 的 todo_edit 不认 012 的字段，默默丢掉会让人以为存上了
-    if (Object.values(later).some((value) => value !== undefined)) {
-      throw new Error("后端还不支持修改时间、地点、提醒和标签");
-    }
-    return invoke("todo_edit", { id, title, notes, sortOrder });
-  },
+  edit: (id, patch) => invoke("todo_edit", { id, patch }),
   setDone: (id, done) => invoke("todo_set_done", { id, done }),
   move: (id, day) => invoke("todo_move", { id, day }),
   setDeleted: (id, deleted) => invoke("todo_set_deleted", { id, deleted }),
   attachLink: (id, url, title) => invoke("todo_attach_link", { id, url, title }),
-  // 现有命令只认磁盘上的路径，手机选图拿到的是内容，要等后端补
-  attachImage: async () => {
-    throw new Error("后端还不支持从这里添加图片");
-  },
+  attachImage: async (id, file) =>
+    invoke("todo_attach_image_bytes", {
+      id,
+      bytes: new Uint8Array(await file.arrayBuffer()),
+      title: file.name,
+    }),
   detach: (id) => invoke("todo_detach", { id }),
   reorderAttachment: (id, sortOrder) =>
     invoke("todo_reorder_attachment", { id, sortOrder }),

@@ -19,7 +19,6 @@ const toParams = ({ date, note, ...rest }: Partial<DayInput>) => ({
   ...(note !== undefined && { notes: note ?? "" }),
 });
 
-/** 013 合进来之前这些命令不存在，读取会失败，总览那一排不显示。 */
 export const tauriDaysSource: DaysSource = {
   async list() {
     const records = await invoke<DayRecord[]>("special_day_list");

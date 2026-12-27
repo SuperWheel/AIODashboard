@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DayPeriod, Schedule, TodoView } from "../api/types";
+import type { DayPeriod, Schedule } from "../api/types";
 import {
-  effectiveSchedule,
   firstDay,
   hasDay,
   lastDay,
@@ -67,22 +66,6 @@ describe("属于哪几天", () => {
     expect(["2026-12-24", "2026-12-25", today, "2026-12-28", "2026-12-29"].map((d) => hasDay(trip, d)))
       .toEqual([false, true, true, true, false]);
     expect(hasDay(NO_SCHEDULE, today)).toBe(false);
-  });
-});
-
-describe("协议 8 的旧字段", () => {
-  const view = (fields: Partial<TodoView>) => fields as TodoView;
-  it("按 012 的对照表换算", () => {
-    expect(effectiveSchedule(view({ planned_day: today }))).toEqual(start(today));
-    expect(effectiveSchedule(view({ planned_day: today, time: { kind: "at", value: "20:00" } })))
-      .toEqual(start(today, "20:00"));
-    expect(effectiveSchedule(view({ planned_day: today, time: { kind: "period", value: "evening" } })))
-      .toEqual(start(today, null, "evening"));
-    expect(effectiveSchedule(view({ planned_day: today, time: { kind: "before", value: "15:00" } })))
-      .toEqual(end(today, "15:00"));
-  });
-  it("有 effective 时以它为准", () => {
-    expect(effectiveSchedule(view({ planned_day: today, effective: NO_SCHEDULE }))).toBe(NO_SCHEDULE);
   });
 });
 

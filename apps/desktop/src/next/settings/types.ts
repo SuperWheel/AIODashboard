@@ -37,6 +37,6 @@ export interface SettingsSource {
   version(): Promise<string>;
   readPreferences(): Preferences;
   savePreferences(preferences: Preferences): void;
-  /** 导出全部数据；后端没有这个命令时不提供，页面会说明还不能用 */
+  /** 导出全部数据；不提供时设置页不显示这一行 */
   exportData?(): Promise<void>;
 }

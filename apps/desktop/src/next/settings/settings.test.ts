@@ -63,6 +63,8 @@ describe("搜索设置", () => {
       version: "", classic: false,
     });
     expect(mobile.some((i) => i.row === "classic")).toBe(false);
+    // 没有导出命令时搜索里也不能搜到
+    expect(mobile.some((i) => i.row === "export")).toBe(false);
   });
 });
 

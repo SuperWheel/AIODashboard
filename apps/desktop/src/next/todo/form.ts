@@ -1,6 +1,5 @@
 import type { TodoSource } from "../api/source";
 import type { TodoDetail } from "../api/types";
-import { effectiveSchedule } from "../model/schedule";
 import type { TodoFormValue } from "../sheet/types";
 import { toCreateParams, todoChanges } from "../sheet/value";
 
@@ -13,11 +12,11 @@ export function toTodoForm(todo: TodoDetail, previews: ReadonlyMap<string, strin
     title: todo.title,
     notes: todo.notes,
     // 编辑的是自己填的时间，不是跟随父任务之后生效的
-    schedule: todo.schedule ?? effectiveSchedule(todo),
+    schedule: todo.schedule,
     repeat: "none",
-    remind_minutes: todo.remind_minutes ?? null,
-    location: todo.location ?? "",
-    tag_id: todo.tag_id ?? null,
+    remind_minutes: todo.remind_minutes,
+    location: todo.location,
+    tag_id: todo.tag_id,
     children: (todo.children ?? []).map(({ id, title }) => ({ id, title })),
     links: attachments.flatMap((a) =>
       a.kind === "link" && a.url ? [{ id: a.id, url: a.url, title: a.title }] : [],

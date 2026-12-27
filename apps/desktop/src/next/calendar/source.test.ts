@@ -23,12 +23,12 @@ describe("由待办换算出日历", () => {
     expect((await source.plan(DEMO_TODAY)).tasks[0]).toMatchObject({ overdueDays: 2 });
   });
 
-  it("超过 62 天分几次查，合起来每天一项", async () => {
+  it("超过 124 天分几次查，合起来每天一项", async () => {
     const { todo, source } = create();
     const calendar = vi.spyOn(todo, "calendar");
-    const days = await source.days("2026-11-01", "2027-02-07");
-    expect(calendar.mock.calls).toEqual([["2026-11-01", "2027-01-01"], ["2027-01-02", "2027-02-07"]]);
-    expect(new Set(days.map((d) => d.day)).size).toBe(99);
+    const days = await source.days("2026-10-01", "2027-02-07");
+    expect(calendar.mock.calls).toEqual([["2026-10-01", "2027-02-01"], ["2027-02-02", "2027-02-07"]]);
+    expect(new Set(days.map((d) => d.day)).size).toBe(130);
   });
 
   it("勾选和删除后，格子、清单、接下来一起变", async () => {

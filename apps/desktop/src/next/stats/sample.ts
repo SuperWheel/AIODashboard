@@ -16,7 +16,7 @@ import type {
 
 /**
  * 示例数据。本周、本月、今年照画板；画板没画的时间段按固定规则生成，
- * 只求看着合理，每次打开都一样。真实命令接上以后这个文件整个删掉。
+ * 只求看着合理，每次打开都一样。只给开发时的 ?demo 用，真实数据见 source.ts。
  */
 export const SAMPLE_TODAY = "2026-12-26";
 
@@ -104,19 +104,15 @@ const PENDING: PendingItem[] = [
 ];
 
 interface SampleItem extends DoneItem {
-  time: string;
   tag: string | null;
 }
 
 function item(day: string, time: string, tag: string, title: string, n: number): SampleItem {
-  const [y, m, d] = day.split("-").map(Number);
-  const [hour, minute] = time.split(":").map(Number);
   return {
     id: `${day}-${n}`,
     title,
     completed_day: day,
-    completed_at: new Date(y, m - 1, d, hour, minute).toISOString(),
-    time,
+    completed_time: time,
     tag: tag === "-" ? null : tag,
   };
 }
@@ -204,13 +200,13 @@ function itemsOf(day: string): SampleItem[] {
   return Array.from({ length: DAYS.get(day)?.done_count ?? 0 }, (_, n) => {
     const [time, tag, title] = POOL_ITEMS[(start + n * 5) % POOL_ITEMS.length];
     return item(day, time, tag, title, n);
-  }).sort((a, b) => (a.time < b.time ? -1 : 1));
+  }).sort((a, b) => (a.completed_time < b.completed_time ? -1 : 1));
 }
 
 function bandOf(time: string): DayBand {
   if (time >= "18:00" || time < "05:00") return "evening";
   if (time >= "12:00") return "afternoon";
-  return time >= "09:00" ? "forenoon" : "morning";
+  return time >= "09:00" ? "morning" : "early";
 }
 
 function streaks(days: DayStat[]): { current: number; longest: number } {
@@ -239,8 +235,9 @@ function countBy<T>(list: T[], keyOf: (value: T) => string): [string, T[]][] {
   return [...groups];
 }
 
+const doneAt = (i: SampleItem) => `${i.completed_day} ${i.completed_time}`;
 const newestFirst = (list: SampleItem[]) =>
-  [...list].sort((a, b) => (a.completed_at < b.completed_at ? 1 : -1));
+  [...list].sort((a, b) => (doneAt(a) < doneAt(b) ? 1 : -1));
 
 function tagsOf(items: SampleItem[], totals?: Record<string, number>): TagStat[] {
   const tags = countBy(items, (i) => i.tag ?? "").map(([tag, list]) => ({
@@ -281,7 +278,7 @@ function report(period: StatsPeriod): StatsReport {
       : [];
   const bands: BandStat[] =
     scope === "week"
-      ? countBy(items, (i) => `${i.completed_day} ${bandOf(i.time)}`).map(([key, list]) => {
+      ? countBy(items, (i) => `${i.completed_day} ${bandOf(i.completed_time)}`).map(([key, list]) => {
           const [day, band] = key.split(" ");
           return { day, band: band as DayBand, items: list };
         })

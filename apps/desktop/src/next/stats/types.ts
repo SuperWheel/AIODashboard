@@ -13,8 +13,8 @@ export interface StatsPeriod {
   to: string;
 }
 
-/** 早上（9 点前）、上午（9–12 点）、下午（12–18 点）、晚上（18 点后）。 */
-export type DayBand = "morning" | "forenoon" | "afternoon" | "evening";
+/** 早上（9 点前）、上午（9–12 点）、下午（12–18 点）、晚上（18 点后），名称与后端一致。 */
+export type DayBand = "early" | "morning" | "afternoon" | "evening";
 
 export interface DayStat {
   day: string;
@@ -33,8 +33,8 @@ export interface DoneItem {
   id: string;
   title: string;
   completed_day: string;
-  /** RFC3339，UTC */
-  completed_at: string;
+  /** 本地时间 HH:MM */
+  completed_time: string;
 }
 
 export interface BandStat {
@@ -44,6 +44,8 @@ export interface BandStat {
 }
 
 export interface TagStat {
+  /** 标签编号，同名的标签靠它区分；示例数据不给 */
+  id?: string | null;
   /** 没有标签的待办归在 null 这一项 */
   tag: string | null;
   /** 标签自己的颜色；不给就按名称取预设色 */

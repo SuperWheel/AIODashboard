@@ -24,10 +24,15 @@ describe("顺序", () => {
 
 describe("首页显示哪几张", () => {
   const all = ["a", "b", "c", "d"];
+  const none = new Set<string>();
 
-  it("没选过取前 3 张", () => expect(homeIds(all, null)).toEqual(["a", "b", "c"]));
-  it("选过以所选为准", () => expect(homeIds(all, ["d", "a"])).toEqual(["d", "a"]));
-  it("选中的都被删掉后回到前 3 张", () => expect(homeIds(all, ["gone"])).toEqual(["a", "b", "c"]));
+  it("没选过取前 3 张", () => expect(homeIds(all, null, none)).toEqual(["a", "b", "c"]));
+  it("没选过时跳过已经过去的，选过的不跳", () => {
+    expect(homeIds(all, null, new Set(["a"]))).toEqual(["b", "c", "d"]);
+    expect(homeIds(all, ["a"], new Set(["a"]))).toEqual(["a"]);
+  });
+  it("选过以所选为准", () => expect(homeIds(all, ["d", "a"], none)).toEqual(["d", "a"]));
+  it("选中的都被删掉后回到前 3 张", () => expect(homeIds(all, ["gone"], none)).toEqual(["a", "b", "c"]));
 });
 
 describe("点选首页卡片", () => {
@@ -45,8 +50,8 @@ describe("点选首页卡片", () => {
 
 it("拖动时说明会放到第几个、是不是首页那几张", () => {
   const order = ["a", "b", "c", "d"];
-  expect(dropHint(1, "d", order, null)).toBe("松手放到第 2 个，它会成为首页的第 2 张。");
-  expect(dropHint(3, "a", order, null)).toBe("松手放到第 4 个。");
+  expect(dropHint(1, "d", order, null, new Set())).toBe("松手放到第 2 个，它会成为首页的第 2 张。");
+  expect(dropHint(3, "a", order, null, new Set())).toBe("松手放到第 4 个。");
   // 手动选过之后，拖动不影响首页
-  expect(dropHint(0, "d", order, ["b"])).toBe("松手放到第 1 个。");
+  expect(dropHint(0, "d", order, ["b"], new Set())).toBe("松手放到第 1 个。");
 });

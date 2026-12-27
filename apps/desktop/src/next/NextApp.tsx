@@ -33,6 +33,7 @@ export default function NextApp({
   const [page, setPage] = useState<PageKey>("home");
   const [allDays, setAllDays] = useState(false);
   const [picking, setPicking] = useState(false);
+  const [modelOpen, setModelOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const onDataChanged = useCallback(() => setRefreshKey((k) => k + 1), []);
   const onOpenTodo = useCallback(() => setPage("todo"), []);
@@ -103,7 +104,13 @@ export default function NextApp({
         <StatsPage source={sources.stats} weekStart={weekStart} refreshKey={refreshKey} />
       )}
       {page === "settings" && (
-        <SettingsPage source={sources.settings} onOpenClassic={openClassic} onSynced={onDataChanged} />
+        <SettingsPage
+          source={sources.settings}
+          modelSource={sources.model}
+          onSubpage={setModelOpen}
+          onOpenClassic={openClassic}
+          onSynced={onDataChanged}
+        />
       )}
       <BottomNav page={page} onNavigate={setPage} />
       {allDays && (
@@ -130,7 +137,7 @@ export default function NextApp({
         page,
         navigate,
         onDataChanged,
-        orb: !allDays && !sheets.open && !(page === "todo" && picking),
+        orb: !allDays && !modelOpen && !sheets.open && !(page === "todo" && picking),
       })}
       <Notice />
     </div>

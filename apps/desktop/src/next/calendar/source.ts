@@ -7,8 +7,8 @@ import { buildTasks, buildTodayTasks } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import type { CalendarDay, CalendarSource, EntryKind } from "./types";
 
-/** 后端一次最多给 62 天（012 ADDED-3） */
-const MAX_DAYS = 62;
+/** 后端一次最多给 124 天（012 ADDED-3） */
+const MAX_DAYS = 124;
 
 function entryKind(task: TaskItem): EntryKind {
   if (task.done) return "done";

@@ -24,8 +24,9 @@ describe("tauriTodoSource", () => {
     ]);
   });
 
-  it("单条和批量创建都保留嵌套的 plannedDay", async () => {
-    const params = { title: "复习", notes: "第 6 章", plannedDay: day, links: [url] };
+  it("单条和批量创建原样交给后端", async () => {
+    const schedule = { start: { day, time: "20:00", period: null }, end: null, all_day: false };
+    const params = { title: "复习", notes: "第 6 章", schedule, tagId: "tag_1", links: [url] };
     await source.create({ ...params });
     await source.createBatch([{ ...params }, { title: "跑步" }]);
     expect(call.mock.calls).toStrictEqual([
@@ -34,13 +35,13 @@ describe("tauriTodoSource", () => {
     ]);
   });
 
-  it("编辑字段放在顶层，保留零值和布尔值", async () => {
-    await source.edit("t1", { title: "习题", notes: "", sortOrder: 0 });
+  it("编辑的字段放进 patch，null 表示清除，保留零值和布尔值", async () => {
+    await source.edit("t1", { notes: "", sortOrder: 0, tagId: null });
     await source.setDone("t1", false);
     await source.move("t1", day);
     await source.setDeleted("t1", true);
     expect(call.mock.calls).toStrictEqual([
-      ["todo_edit", { id: "t1", title: "习题", notes: "", sortOrder: 0 }],
+      ["todo_edit", { id: "t1", patch: { notes: "", sortOrder: 0, tagId: null } }],
       ["todo_set_done", { id: "t1", done: false }],
       ["todo_move", { id: "t1", day }],
       ["todo_set_deleted", { id: "t1", deleted: true }],
@@ -60,9 +61,11 @@ describe("tauriTodoSource", () => {
     ]);
   });
 
-  it("后端还不认的字段直接报错，不默默丢掉", async () => {
-    await expect(source.edit("t1", { title: "a", tagId: null })).rejects.toThrow("后端还不支持");
-    expect(call).not.toHaveBeenCalled();
+  it("选的图片把内容交给后端", async () => {
+    await source.attachImage("t1", new File([new Uint8Array([1, 2])], "票.png"));
+    expect(call.mock.calls).toStrictEqual([
+      ["todo_attach_image_bytes", { id: "t1", bytes: new Uint8Array([1, 2]), title: "票.png" }],
+    ]);
   });
 
   it("添加附件用任务 ID，移除和排序用附件 ID", async () => {

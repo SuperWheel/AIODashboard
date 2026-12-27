@@ -96,7 +96,7 @@ export function buildSlices(tags: TagStat[]): Slice[] {
     const end = (done / total) * Math.PI * 2;
     const middle = pointAt((start + end) / 2, LIFT);
     return {
-      key: stat.tag ?? "",
+      key: stat.id ?? stat.tag ?? "",
       label: stat.tag ?? OTHER_LABEL,
       color:
         stat.tag === null

@@ -1,5 +1,6 @@
 import { createDemoDays } from "../days/demo/source";
 import { setClock } from "../model/clock";
+import { sampleModelSource } from "../settings/model/sample";
 import { createSampleSettingsSource } from "../settings/source";
 import { sampleStatsSource } from "../stats/sample";
 import { createDemoSource } from "./demo";
@@ -19,5 +20,6 @@ export function createDemoSources(): AppSources {
     days: createDemoDays(),
     stats: sampleStatsSource,
     settings: createSampleSettingsSource(),
+    model: sampleModelSource,
   };
 }

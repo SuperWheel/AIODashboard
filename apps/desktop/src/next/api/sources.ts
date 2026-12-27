@@ -2,7 +2,9 @@ import type { DaysSource } from "../days/types";
 import { tauriDaysSource } from "../days/source";
 import { tauriSettingsSource } from "../settings/source";
 import type { SettingsSource } from "../settings/types";
-import { sampleStatsSource } from "../stats/sample";
+import { sampleModelSource } from "../settings/model/sample";
+import type { ModelServiceSource } from "../settings/model/types";
+import { tauriStatsSource } from "../stats/source";
 import type { StatsSource } from "../stats/types";
 import { tauriTodoSource, type TodoSource } from "./source";
 
@@ -15,12 +17,14 @@ export interface AppSources {
   days: DaysSource;
   stats: StatsSource;
   settings: SettingsSource;
+  model: ModelServiceSource;
 }
 
 export const tauriSources: AppSources = {
   todo: tauriTodoSource,
   days: tauriDaysSource,
-  // 014 的命令合进来之前仍是示例，页面顶部会写明「示例数据」
-  stats: sampleStatsSource,
+  stats: tauriStatsSource,
   settings: tauriSettingsSource,
+  // 011 的命令还没做：正式构建里也是示例，子页顶部写明「不会真的连接」，密钥不保留
+  model: sampleModelSource,
 };

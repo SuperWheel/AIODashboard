@@ -11,13 +11,6 @@ export function weekdayName(day: string): string {
   return `周${WEEKDAYS[weekdayIndex(day)]}`;
 }
 
-/** 本地时间 07:20 */
-export function clockTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
-
 export function percent(part: number, total: number): number {
   return total > 0 ? Math.round((part / total) * 100) : 0;
 }

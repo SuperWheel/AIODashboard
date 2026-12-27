@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { clockTime } from "./describe";
 import { placePopover } from "./placement";
 import { KEEP_OPEN, type Selection } from "./selection";
 import type { DoneItem } from "./types";
@@ -142,7 +141,7 @@ export function DoneRows({ items, tall }: { items: DoneItem[]; tall?: boolean })
           dot
           tall={tall}
           title={item.title}
-          note={clockTime(item.completed_at)}
+          note={item.completed_time}
         />
       ))}
       <PopoverMore count={items.length - 3} indent />

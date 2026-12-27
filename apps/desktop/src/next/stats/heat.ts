@@ -4,8 +4,8 @@ import { daysBetween, monthEnd, shiftMonth, weekColumn, type WeekStart } from ".
 import type { BandStat, DayBand, DayStat } from "./types";
 
 export const BANDS: { key: DayBand; label: string; hint: string }[] = [
-  { key: "morning", label: "早上", hint: "9 点前" },
-  { key: "forenoon", label: "上午", hint: "9–12 点" },
+  { key: "early", label: "早上", hint: "9 点前" },
+  { key: "morning", label: "上午", hint: "9–12 点" },
   { key: "afternoon", label: "下午", hint: "12–18 点" },
   { key: "evening", label: "晚上", hint: "18 点后" },
 ];

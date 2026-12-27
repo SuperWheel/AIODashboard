@@ -73,6 +73,8 @@ export function buildCatalog(input: {
   tokenSet: boolean;
   version: string;
   classic: boolean;
+  /** 能不能导出全部数据 */
+  exports?: boolean;
   /** 模型服务三行的取值 */
   model?: { service: string; model: string; thinking: string };
 }): SettingItem[] {
@@ -148,8 +150,10 @@ export function buildCatalog(input: {
     },
     { key: "app", name: "应用", group: "about", value: APP_NAME, row: "app" },
     { key: "version", name: "版本", group: "about", value: input.version, row: "version" },
-    { key: "export", name: "导出我的数据", group: "about", value: "", row: "export" },
   ];
+  if (input.exports) {
+    items.push({ key: "export", name: "导出我的数据", group: "about", value: "", row: "export" });
+  }
   if (input.classic) {
     items.push({ key: "classic", name: "回到经典界面", group: "about", value: "", row: "classic" });
   }

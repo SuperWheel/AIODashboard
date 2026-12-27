@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DayAgenda, Schedule, Tag, TodoView } from "../api/types";
+import { NO_SCHEDULE } from "./schedule";
 import type { TaskItem } from "./types";
 import {
   applyDeleted,
@@ -18,9 +19,16 @@ import {
 const today = "2026-12-26";
 const created = "2026-12-24T12:30:00Z";
 
+const at = (day: string, time: string | null = null): Schedule => ({
+  start: { day, time, period: null }, end: null, all_day: false,
+});
+
+/** 只写 schedule 时，生效的就是它。 */
 function view(id: string, fields: Partial<TodoView> = {}): TodoView {
+  const schedule = fields.schedule ?? at(today);
   return {
-    id, title: id, notes: "备注", planned_day: today, status: "open",
+    id, title: id, notes: "备注", schedule, effective: schedule, effective_from: "self",
+    location: "", remind_minutes: null, remind_at: null, tag_id: null, parent_id: null, status: "open",
     completed_at: null, completed_day: null, sort_order: 0,
     created_at: created, updated_at: created, deleted_at: null,
     is_overdue: false, overdue_days: 0, carried_forward: false,
@@ -33,10 +41,6 @@ function agenda(fields: Partial<DayAgenda>): DayAgenda {
     done_count: 0, total_count: 0, ...fields };
 }
 
-const at = (day: string, time: string | null = null): Schedule => ({
-  start: { day, time, period: null }, end: null, all_day: false,
-});
-
 function task(fields: Partial<TaskItem> = {}): TaskItem {
   return { ...toTaskItem(view("a")), ...fields };
 }
@@ -44,9 +48,10 @@ function task(fields: Partial<TaskItem> = {}): TaskItem {
 const ids = (tasks: TaskItem[]) => tasks.map((item) => item.id);
 
 describe("线上字段映射", () => {
-  it("附件数量缺省为零，协议 8 的日期换算成只填开始", () => {
+  it("附件数量缺省为零，时间用生效的那一份", () => {
     expect(toTaskItem(view("a", { link_count: 4, image_count: 1 })))
       .toMatchObject({ linkCount: 4, imageCount: 1 });
+    expect(toTaskItem(view("a", { effective: at("2026-12-28") })).schedule).toEqual(at("2026-12-28"));
     expect(toTaskItem(view("a"))).toEqual({
       id: "a", title: "a", done: false, notes: "备注", schedule: at(today), completedDay: null, tag: null,
       createdAt: created, linkCount: 0, imageCount: 0, overdueDays: 0, children: [],
@@ -131,9 +136,9 @@ describe("今日任务", () => {
 
 describe("子任务今天到期的父任务", () => {
   const child = (id: string, fields: Partial<TodoView> = {}) =>
-    view(id, { parent_id: "p", day_inherited: false, ...fields });
+    view(id, { parent_id: "p", ...fields });
   const parent = (children: TodoView[]) => view("p", {
-    planned_day: "2026-12-30", time: { kind: "at", value: "20:00" }, children,
+    schedule: at("2026-12-30", "20:00"), children,
   });
 
   it("排在今天之后、早先完成的之前，写明父任务的日期", () => {
@@ -148,10 +153,10 @@ describe("子任务今天到期的父任务", () => {
   it("只看今天到期的子任务，都做完就计入完成，勾选后立即变化", () => {
     const tasks = buildTodayTasks(agenda({ child_due: [parent([
       child("today"),
-      child("late", { planned_day: "2026-12-24", is_overdue: true }),
-      child("caught", { planned_day: "2026-12-24", status: "done", completed_day: today }),
-      child("future", { planned_day: "2026-12-29" }),
-      child("follows", { planned_day: "2026-12-30", day_inherited: true }),
+      child("late", { schedule: at("2026-12-24"), is_overdue: true }),
+      child("caught", { schedule: at("2026-12-24"), status: "done", completed_day: today }),
+      child("future", { schedule: at("2026-12-29") }),
+      child("follows", { schedule: NO_SCHEDULE, effective: at("2026-12-30", "20:00") }),
     ])] }));
     expect(tasks[0].dueToday).toEqual(["today", "late", "caught"]);
     expect(summarize(tasks)).toEqual({ total: 1, done: 0, remaining: 1 });
@@ -161,15 +166,14 @@ describe("子任务今天到期的父任务", () => {
   });
 });
 
-describe("012 的子任务", () => {
+describe("子任务自己的日期", () => {
   it("只有自己日期的子任务算今天到期，跨天的按包含当天算", () => {
     const child = (id: string, schedule: Schedule, fields: Partial<TodoView> = {}) =>
-      view(id, { parent_id: "p", planned_day: undefined, schedule, effective: schedule, ...fields });
-    const none: Schedule = { start: null, end: null, all_day: false };
+      view(id, { parent_id: "p", schedule, ...fields });
     const tasks = buildTodayTasks(agenda({ child_due: [view("p", {
-      planned_day: undefined, schedule: none, effective: none,
+      schedule: NO_SCHEDULE,
       children: [
-        child("follows", none),
+        child("follows", NO_SCHEDULE),
         child("spans", {
           start: { day: "2026-12-25", time: null, period: null },
           end: { day: "2026-12-28", time: null }, all_day: true,

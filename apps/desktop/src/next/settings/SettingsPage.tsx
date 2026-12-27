@@ -13,7 +13,6 @@ import {
 import { ChoiceDialog } from "./Dialog";
 import { describeModel } from "./model/logic";
 import ModelPage from "./model/ModelPage";
-import { sampleModelSource } from "./model/sample";
 import type { ModelServiceSource } from "./model/types";
 import { useModelSettings } from "./model/useModelSettings";
 import { ACCENTS, applyAccent } from "./preferences";
@@ -37,8 +36,7 @@ export interface SettingsPageProps {
   onOpenClassic?: () => void;
   /** 立即同步成功后调用，其他页面据此重新读取 */
   onSynced?: () => void;
-  /** 模型服务；011 的命令接上之前用示例 */
-  modelSource?: ModelServiceSource;
+  modelSource: ModelServiceSource;
   /** 「模型服务」子页打开和关上时调用，外壳据此收起助手小球 */
   onSubpage?: (open: boolean) => void;
 }
@@ -47,7 +45,7 @@ export default function SettingsPage({
   source,
   onOpenClassic,
   onSynced,
-  modelSource = sampleModelSource,
+  modelSource,
   onSubpage,
 }: SettingsPageProps) {
   const now = useClock();
@@ -112,9 +110,8 @@ export default function SettingsPage({
   };
 
   const exportData = async () => {
-    if (!source.exportData) return showNotice("导出还没做好");
     try {
-      await source.exportData();
+      await source.exportData?.();
       showNotice("已导出");
     } catch (reason) {
       showNotice(messageOf(reason, "没有导出成功"));
@@ -124,6 +121,7 @@ export default function SettingsPage({
   const sync = describeSync(config, status, now.getTime());
   const server = config ? serverHost(config.url) : "";
   const classic = onOpenClassic !== undefined;
+  const exports = source.exportData !== undefined;
   const items = useMemo(
     () =>
       buildCatalog({
@@ -134,9 +132,10 @@ export default function SettingsPage({
         tokenSet: config?.token_set ?? false,
         version,
         classic,
+        exports,
         model: modelText,
       }),
-    [preferences, sync.value, server, config, version, classic, modelText],
+    [preferences, sync.value, server, config, version, classic, exports, modelText],
   );
   const searching = query.trim() !== "";
   const hits = useMemo(() => searchSettings(items, query), [items, query]);
@@ -329,12 +328,14 @@ export default function SettingsPage({
                   <RowValue>{version}</RowValue>
                 </span>
               </Row>
-              <LinkRow
-                row="export"
-                name="导出我的数据"
-                flash={flash}
-                onOpen={() => void exportData()}
-              />
+              {source.exportData && (
+                <LinkRow
+                  row="export"
+                  name="导出我的数据"
+                  flash={flash}
+                  onOpen={() => void exportData()}
+                />
+              )}
               {onOpenClassic && (
                 <LinkRow row="classic" name="回到经典界面" flash={flash} onOpen={onOpenClassic} />
               )}

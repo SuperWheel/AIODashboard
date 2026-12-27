@@ -134,7 +134,7 @@ describe("createDemoSource", () => {
     const source = createDemoSource(today);
     const tomorrow = "2026-12-27";
     const { id } = await source.create({ title: "复习", links: ["https://example.com/a"] });
-    await source.createBatch([{ title: "整理", plannedDay: tomorrow }, { title: "洗衣" }]);
+    await source.createBatch([{ title: "整理", schedule: { start: { day: tomorrow, time: null, period: null }, end: null, all_day: false } }, { title: "洗衣" }]);
     await source.edit(id, { title: "复习财管", sortOrder: 0 });
     await source.move(id, tomorrow);
     const agenda = await source.dayAgenda(tomorrow);

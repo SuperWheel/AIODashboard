@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import { showNotice } from "../shell/Notice";
-import { dropHint, homeIds, MAX_HOME_COUNT, moveTo, togglePick } from "./arrange";
+import { dropHint, homeIds, MAX_HOME_COUNT, moveTo, pastIds, togglePick } from "./arrange";
 import DayCardDialog from "./DayCardDialog";
 import DayTile, { TILE_HEIGHT, type TileMark } from "./DayTile";
 import "./days.css";
@@ -72,7 +72,8 @@ export default function DaysPage({ model, onBack, onNewDay, onEditDay, onConfirm
 
   // 拖动途中的顺序：小标和首页名次都按松手后的样子显示
   const shown = drag ? moveTo(ids, drag.id, drag.target) : ids;
-  const home = homeIds(shown, picks);
+  const past = pastIds(all);
+  const home = homeIds(shown, picks, past);
   const opened = all.find((v) => v.day.id === openId);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const closeCard = useCallback(() => setOpenId(null), []);
@@ -120,7 +121,7 @@ export default function DaysPage({ model, onBack, onNewDay, onEditDay, onConfirm
 
   const title = { list: "特殊日", pick: "首页显示", delete: "选择特殊日" }[mode.kind];
   const listHint = drag
-    ? dropHint(drag.target, drag.id, ids, picks)
+    ? dropHint(drag.target, drag.id, ids, picks, past)
     : picks
       ? `选中的 ${home.length} 张显示在首页。长按卡片可以拖动排序。`
       : all.length > 3

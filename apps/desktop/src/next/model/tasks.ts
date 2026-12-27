@@ -1,11 +1,9 @@
-import type { DayAgenda, Schedule, Tag, TodoView } from "../api/types";
+import type { DayAgenda, Tag, TodoView } from "../api/types";
 import { formatShortDay } from "./day";
 import {
-  effectiveSchedule,
   firstDay,
   hasDay,
   lastDay,
-  NO_SCHEDULE,
   relativeDay,
   scheduleText,
 } from "./schedule";
@@ -26,7 +24,7 @@ function mapSingle(view: TodoView, tags: readonly Tag[]): TaskItem {
     title: view.title,
     notes: view.notes,
     done,
-    schedule: effectiveSchedule(view),
+    schedule: view.effective,
     completedDay: done ? view.completed_day : null,
     tag: tag ? { id: tag.id, name: tag.name, color: tag.color } : null,
     overdueDays: !done && view.is_overdue ? view.overdue_days : 0,
@@ -48,16 +46,12 @@ export function toTaskItem(view: TodoView, tags: readonly Tag[] = []): TaskItem 
   };
 }
 
-/** 自己填的时间安排；跟随父任务的子任务没有自己的日期。 */
-function ownSchedule(view: TodoView): Schedule {
-  return view.schedule ?? (view.day_inherited ? NO_SCHEDULE : effectiveSchedule(view));
-}
-
 /** 今天到期的子任务，规则与 todo_view.rs 的 child_due_done 一致。 */
 function dueToday(view: TodoView, today: string): string[] {
   return (view.children ?? [])
     .filter((child) => {
-      const own = ownSchedule(child);
+      // 看自己填的日期：跟随父任务的子任务没有，不算今天到期
+      const own = child.schedule;
       const last = lastDay(own);
       return last !== null
         && (hasDay(own, today)

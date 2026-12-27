@@ -47,14 +47,6 @@ function historyCounts(today: string) {
   return counts;
 }
 
-type DemoTodo = Todo & {
-  parent_id: string | null;
-  schedule: Schedule;
-  location: string;
-  remind_minutes: number | null;
-  tag_id: string | null;
-};
-
 const start = (day: string, time: string | null = null, period: DayPeriod | null = null): Schedule => ({
   start: { day, time, period }, end: null, all_day: false,
 });
@@ -63,7 +55,7 @@ const deadline = (day: string, time: string | null = null): Schedule => ({
 });
 
 /** 属于哪几天（012 MODIFIED-1）：没有日期的，做完之后算在完成那天。 */
-function placement(todo: DemoTodo): Schedule {
+function placement(todo: Todo): Schedule {
   if (firstDay(todo.schedule) || !todo.completed_day) return todo.schedule;
   return start(todo.completed_day);
 }
@@ -72,7 +64,7 @@ function placement(todo: DemoTodo): Schedule {
 export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoSource {
   const counts = historyCounts(today);
   const now = localNoon(today);
-  const todos: DemoTodo[] = [];
+  const todos: Todo[] = [];
   const attachments: TodoAttachment[] = [];
   const images = new Map<string, Uint8Array>();
   const tags: Tag[] = [
@@ -117,14 +109,14 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
   }
 
   function add(
-    { title, notes, plannedDay, links, schedule, location, remindMinutes, tagId, parentId, children }: CreateTodoParams,
+    { title, notes, links, schedule, location, remindMinutes, tagId, parentId, children }: CreateTodoParams,
     options: { doneOn?: string; createdAt?: string } = {},
   ) {
-    const todo: DemoTodo = {
+    const todo: Todo = {
       id: `todo-${todos.length}`,
       title,
       notes: notes ?? "",
-      schedule: structuredClone(schedule ?? (plannedDay ? start(plannedDay) : NO_SCHEDULE)),
+      schedule: structuredClone(schedule ?? NO_SCHEDULE),
       location: location ?? "",
       remind_minutes: remindMinutes ?? null,
       tag_id: tagId ?? null,
@@ -187,7 +179,7 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
   for (const { params, doneOn } of extras) add(params, { createdAt, doneOn });
 
   // 每次查询重建父子视图，避免组件改动或完成状态切换留下旧的延期标记。
-  function view(todo: DemoTodo): TodoView {
+  function view(todo: Todo): TodoView {
     const parent = todo.parent_id ? findTodo(todo.parent_id) : null;
     const inherited = parent !== null && !firstDay(todo.schedule);
     const effective = inherited ? parent.schedule : todo.schedule;
@@ -198,6 +190,7 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
       ...structuredClone(todo),
       effective: structuredClone(effective),
       effective_from: inherited ? "parent" : "self",
+      remind_at: null,
       is_overdue: overdue,
       overdue_days: overdue ? (Date.parse(today) - Date.parse(last)) / dayMs : 0,
       carried_forward: false,
@@ -213,7 +206,7 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
     return result;
   }
 
-  function roots(): DemoTodo[] {
+  function roots(): Todo[] {
     return todos
       .filter((item) => !item.parent_id && !item.deleted_at)
       .sort((a, b) =>
@@ -239,7 +232,7 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
         agenda.completed_earlier.push(view(todo));
       }
     }
-    agenda.carried.sort((a, b) => sortKey(a.schedule!).localeCompare(sortKey(b.schedule!)));
+    agenda.carried.sort((a, b) => sortKey(a.schedule).localeCompare(sortKey(b.schedule)));
     const all = [...agenda.planned, ...agenda.carried, ...agenda.completed_earlier];
     agenda.total_count = all.length;
     agenda.done_count = all.filter((item) => item.status === "done").length;
