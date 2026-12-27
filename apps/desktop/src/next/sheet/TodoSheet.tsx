@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { holdBytes } from "../api/fileBytes";
 import { localDay, localTime } from "../model/day";
 import { FlipList, Presence } from "../motion";
 import { nextHour } from "./dates";
@@ -619,6 +620,7 @@ function AttachmentRows({
             // 清空后再选同一张也会触发
             e.target.value = "";
             if (!picked.length) return;
+            picked.forEach(holdBytes);
             patch({
               images: [...images, ...picked.map((file) => ({ id: null, title: file.name, file, preview: null }))],
             });

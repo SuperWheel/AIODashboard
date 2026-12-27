@@ -56,6 +56,7 @@ export default function BottomNav({
   return (
     <nav
       aria-label="主导航"
+      data-hide-on-keyboard
       className="absolute inset-x-0 bottom-0 box-border flex h-[var(--nx-nav-h)] items-start border-t border-white/95 bg-white/[0.76] px-[14px] pt-2 shadow-[0_-10px_30px_rgb(24_39_75/0.08)] backdrop-blur-[24px] backdrop-saturate-[1.6]"
     >
       {PAGES.map(({ key, label }) => {

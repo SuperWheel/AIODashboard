@@ -45,6 +45,7 @@ function OrbButton({
         if (e.detail === 0) onOpen();
       }}
       aria-label="打开助手，长按可以语音输入"
+      data-hide-on-keyboard
       tabIndex={hidden ? -1 : 0}
       className="absolute right-[14px] flex size-[64px] touch-none items-center justify-center rounded-full select-none"
       style={{

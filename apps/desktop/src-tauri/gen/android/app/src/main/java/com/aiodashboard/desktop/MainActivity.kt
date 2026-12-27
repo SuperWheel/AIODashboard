@@ -77,8 +77,10 @@ class MainActivity : TauriActivity() {
             val bottom = if (visible) 0 else bars.bottom
             webView.evaluateJavascript("""
                 (() => {
-                  const style = document.documentElement?.style;
-                  if (!style) return;
+                  const root = document.documentElement;
+                  if (!root) return;
+                  const style = root.style;
+                  root.toggleAttribute('data-aio-keyboard', $visible);
                   style.setProperty('--aio-inset-top', ${bars.top} / window.devicePixelRatio + 'px');
                   style.setProperty('--aio-inset-bottom', $bottom / window.devicePixelRatio + 'px');
                 })()

@@ -46,6 +46,11 @@ html:has([data-next-shell]) {
   cursor: pointer;
 }
 
+/* 安卓弹出键盘时页面会变矮，底栏和小球先让开。标记由安卓外壳写入 */
+[data-aio-keyboard] .nx [data-hide-on-keyboard] {
+  display: none;
+}
+
 .nx :focus-visible {
   outline: 2px solid var(--aci);
   outline-offset: 2px;

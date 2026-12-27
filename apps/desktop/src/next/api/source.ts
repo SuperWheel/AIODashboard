@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { bytesOf } from "./fileBytes";
 import type {
   CreateTodoParams,
   DayAgenda,
@@ -61,7 +62,7 @@ export const tauriTodoSource: TodoSource = {
   attachImage: async (id, file) =>
     invoke("todo_attach_image_bytes", {
       id,
-      bytes: new Uint8Array(await file.arrayBuffer()),
+      bytes: await bytesOf(file),
       title: file.name,
     }),
   detach: (id) => invoke("todo_detach", { id }),
