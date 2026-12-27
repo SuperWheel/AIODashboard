@@ -91,7 +91,7 @@ function todoItem(id: string, title: string, schedule: Schedule | null, now: Dat
       field("title", "标题", "text", title, title),
       ...(schedule ? [field("schedule", "时间", "schedule", schedule, formatSchedule(schedule, now))] : []),
     ],
-    url: link("new/todo", { title, start: side(schedule?.start), end: side(schedule?.end) }),
+    url: link("new/todo", { title, start: side(schedule?.start), end: side(schedule?.end), period: schedule?.start?.period ?? null, all_day: schedule?.all_day ? "1" : null }),
   };
 }
 
@@ -291,6 +291,8 @@ export function understand(input: string, context: FakeContext): FakeReply {
     }
     const page = PAGES.find(([name]) => text.includes(name));
     const scope = page?.[0] === "统计" && SCOPES.find(([name]) => text.includes(`本${name}`) || text.includes(`这${name}`));
+    const q = page?.[0] === "待办" ? text.match(/搜索?(.+)$/)?.[1].trim() : null;
+    if (page && q) return { text: "好。", navigate: { url: link("todo", { q }), label: `待办 · ${q}` } };
     if (page) {
       return {
         text: "好。",

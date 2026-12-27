@@ -9,7 +9,7 @@ import { useExpanded } from "../home/useExpanded";
 import { useTaskPositions } from "../home/useTaskPositions";
 import { localDay } from "../model/day";
 import { deleteQuestion } from "../model/deletion";
-import { groupTodos, tagFilters, tagGroups } from "../model/groups";
+import { groupTodos, searchTasks, tagFilters, tagGroups } from "../model/groups";
 import { summarize } from "../model/tasks";
 import type { DayLabel, TaskItem } from "../model/types";
 import { Collapse, EnterStagger, FlipList, Presence, SwapView } from "../motion";
@@ -78,6 +78,7 @@ export default function TodoPage({
   source,
   active,
   refreshKey,
+  focus,
   onNewTodo,
   onEditTodo,
   onPicking,
@@ -85,6 +86,8 @@ export default function TodoPage({
   source: TodoSource;
   active: boolean;
   refreshKey: number;
+  /** 从别处跳过来时要找什么。每次跳转传新的对象 */
+  focus?: { q?: string } | null;
   /** 点「+」。不传时按钮不可用 */
   onNewTodo?: () => void;
   /** 详情里点「编辑」。不传时按钮不可用 */
@@ -100,6 +103,17 @@ export default function TodoPage({
 
   const filters = useMemo(() => tagFilters(tasks ?? [], tags), [tasks, tags]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 要找的字，点任何一个标签（包括「全部」）就结束
+  const [query, setQuery] = useState(focus?.q ?? "");
+  const selectTag = useCallback((id: string | null) => {
+    setSelectedId(id);
+    setQuery("");
+  }, []);
+  useEffect(() => {
+    if (!focus) return;
+    setSelectedId(null);
+    setQuery(focus.q ?? "");
+  }, [focus]);
   // 标签可能刚在别处被删掉，那就回到「全部」
   const selected = filters.tags.find((f) => f.tag.id === selectedId)?.tag ?? null;
 
@@ -162,6 +176,13 @@ export default function TodoPage({
         },
       ];
     }
+    if (query) {
+      const { open, done } = searchTasks(tasks, query, today);
+      return [
+        { key: "tag", title: `搜索「${query}」`, badge: <CountBadge count={open.length} />, tasks: open, dayLabel: "full" },
+        { key: "done", title: "已完成", badge: <CountBadge count={done.length} />, tasks: done, dayLabel: "completed" },
+      ];
+    }
     const groups = groupTodos(tasks, today);
     const { done, total } = summarize(groups.today);
     const open = (items: TaskItem[]) => <CountBadge count={items.filter((t) => !t.done).length} />;
@@ -171,7 +192,7 @@ export default function TodoPage({
       { key: "next", title: "接下来", badge: open(groups.next), tasks: groups.next, dayLabel: "full" },
       { key: "undated", title: "没有日期", badge: open(groups.undated), tasks: groups.undated, dayLabel: "full" },
     ];
-  }, [tasks, selected, today]);
+  }, [tasks, selected, query, today]);
   const groupedTasks = useMemo(() => sections.map(section => section.tasks), [sections]);
   const groups = useTaskPositions(groupedTasks);
   const empty = groups.every(rows => !rows.length);
@@ -196,7 +217,7 @@ export default function TodoPage({
             all={tasks && filters.all}
             tags={filters.tags}
             selected={selected?.id ?? null}
-            onSelect={setSelectedId}
+            onSelect={selectTag}
             canAdd={noTags}
             adding={addingTag}
             onAdd={toggleAddTag}
@@ -249,7 +270,7 @@ export default function TodoPage({
         </EnterStagger>
         <Presence open={!!tasks && empty} as="p"
           className="m-0 px-1 text-[15px] leading-[1.6] text-[var(--nx-ink-3)]">
-          {selected ? `「${selected.name}」下面还没有待办。` : "还没有待办。"}
+          {query ? `没有找到「${query}」。点「全部」看所有待办。` : selected ? `「${selected.name}」下面还没有待办。` : "还没有待办。"}
         </Presence>
         <Presence open={!tasks && list.failed}>
           <LoadFailed onRetry={list.reload}>没有读到待办。</LoadFailed>

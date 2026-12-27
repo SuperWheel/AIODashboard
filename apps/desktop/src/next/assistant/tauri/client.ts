@@ -1,8 +1,10 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { AssistantClient, AssistantEvent } from "../client";
+import type { ModelSettings } from "../../settings/model/types";
+import type { AssistantClient, AssistantError, AssistantEvent } from "../client";
 
-/** 后端发完最后一个事件会补一条 done；没有这条时，命令返回后再等这么久 */
-const LATE_MS = 250;
+/** 命令返回之后还没等到 done，再等这么久；期间又来了事件就重新计时 */
+const LATE_MS = 5000;
+const CUT_OFF: AssistantError = { code: "unknown", message: "回复没有收完整，再试一次吧。" };
 
 type WireEvent = AssistantEvent | { type: "done" };
 
@@ -30,6 +32,13 @@ export function streamEvents(
         ended = true;
         wake();
       };
+      const waitForDone = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          failure = { error: CUT_OFF };
+          finish();
+        }, LATE_MS);
+      };
       const abort = () => {
         onAbort();
         finish();
@@ -38,13 +47,14 @@ export function streamEvents(
       start((event) => {
         if (event.type === "done") done = true;
         else queue.push(event);
-        if (done && returned) finish();
-        else wake();
+        if (done && returned) return finish();
+        if (returned) waitForDone();
+        wake();
       }).then(
         () => {
           returned = true;
           if (done) finish();
-          else timer = setTimeout(finish, LATE_MS);
+          else waitForDone();
         },
         (error: unknown) => {
           failure = { error };
@@ -76,21 +86,35 @@ let cancelling: Promise<unknown> = Promise.resolve();
 
 /** 真实后端。命令和字段见 openspec 011 与 src-tauri 的 assistant 命令。 */
 export const tauriAssistantClient: AssistantClient = {
+  recipient: async () => {
+    const [{ services, service_id }, todos] = await Promise.all([
+      invoke<ModelSettings>("assistant_settings_get"),
+      invoke<boolean>("assistant_include_todos_get"),
+    ]);
+    const service = services.find((s) => s.id === service_id);
+    if (!service) throw new Error("没有选中的模型服务");
+    return { service: service.name, todos };
+  },
   warm: () => void invoke("assistant_warm").catch(() => {}),
-  send: (request, signal) =>
-    streamEvents(
+  send: (request, signal) => {
+    let sent = false;
+    return streamEvents(
       async (onEvent) => {
         await cancelling;
         if (signal.aborted) return;
+        sent = true;
         const channel = new Channel<WireEvent>();
         channel.onmessage = onEvent;
         await invoke<void>("assistant_send", { request, onEvent: channel });
       },
       signal,
       () => {
-        cancelling = invoke("assistant_cancel").catch(() => {});
+        // 还没发出去的不用停；在途的停止命令都落定才能发下一条
+        if (!sent) return;
+        cancelling = Promise.all([cancelling, invoke("assistant_cancel").catch(() => {})]);
       },
-    ),
+    );
+  },
   confirm: (draftId, itemIds) => invoke("assistant_confirm", { draftId, itemIds }),
   undo: (commitId) => invoke("assistant_undo", { commitId }),
   listSessions: () => invoke("assistant_sessions"),

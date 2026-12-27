@@ -74,14 +74,47 @@ describe("tauriAssistantClient", () => {
     expect(events).toEqual([text("好"), text("的")]);
   });
 
-  it("后端不发 done 时，返回后稍等片刻也会结束", async () => {
+  it("返回后一直没等到 done，给出已到的再说没收完整；还有事件来就接着等", async () => {
+    vi.useFakeTimers();
     const b = backend();
     const { events, done } = collect();
-    await tick();
+    const outcome = done.then(() => "成功", (e) => e);
+    await vi.advanceTimersByTimeAsync(0);
     b.push(text("好"));
     b.finish();
-    await done;
-    expect(events).toEqual([text("好")]);
+    await vi.advanceTimersByTimeAsync(4000);
+    b.push(text("的"));
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(events).toEqual([text("好"), text("的")]);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(await outcome).toMatchObject({ code: "unknown", message: expect.stringContaining("没有收完整") });
+    vi.useRealTimers();
+  });
+
+  it("还没发出去就被取消的，不会再叫停一次", async () => {
+    const b = backend();
+    const first = new AbortController();
+    const one = collect(first.signal);
+    await tick();
+    first.abort();
+    const second = new AbortController();
+    const two = collect(second.signal);
+    second.abort();
+    await Promise.all([one.done, two.done]);
+    const count = (name: string) => call.mock.calls.filter(([command]) => command === name).length;
+    expect([count("assistant_send"), count("assistant_cancel")]).toEqual([1, 1]);
+    const three = collect();
+    await tick();
+    expect(count("assistant_send")).toBe(2);
+    b.push({ type: "done" });
+    b.finish();
+    await three.done;
+  });
+
+  it("说明发给谁，用的是选中的服务和附带待办的开关", async () => {
+    call.mockImplementation(async (command) =>
+      command === "assistant_include_todos_get" ? false : { service_id: "b", services: [{ id: "a", name: "甲" }, { id: "b", name: "乙" }] });
+    expect(await client.recipient!()).toEqual({ service: "乙", todos: false });
   });
 
   it("已到的事件先给出，再抛出后端的错误", async () => {

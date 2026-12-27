@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { TodoSource } from "../api/source";
 import TaskDetailDialog from "../home/TaskDetailDialog";
 import { toTaskItem } from "../model/tasks";
@@ -31,7 +31,12 @@ export function useLinks(source: TodoSource, shell: Shell) {
   const { fillTodo, newDay, editTodo } = sheets;
   const [focus, setFocus] = useState<Focus | null>(null);
   const [detail, setDetail] = useState<TaskItem | null>(null);
-  const clearFocus = useCallback(() => setFocus(null), []);
+  // 去了别处之后，还没读完的详情不能再弹出来
+  const turn = useRef(0);
+  const clearFocus = useCallback(() => {
+    turn.current++;
+    setFocus(null);
+  }, []);
   const closeDetail = useCallback(() => setDetail(null), []);
 
   const readTask = useCallback(async (id: string) => {
@@ -44,16 +49,17 @@ export function useLinks(source: TodoSource, shell: Shell) {
   const open = useCallback((url: string): boolean => {
     const target = parseLink(url);
     if (!target) return false;
+    const mine = ++turn.current;
     const page = pageOf(target);
     if (page) navigate(page);
     setFocus(target);
     setDetail(null);
     switch (target.to) {
-      case "todo":
-        if (target.q) showNotice("待办页还不能搜索，先看全部");
-        break;
       case "todo_detail":
-        readTask(target.id).then(setDetail, () => showNotice("没找到这条待办，可能已经删了"));
+        readTask(target.id).then(
+          (task) => mine === turn.current && setDetail(task),
+          () => mine === turn.current && showNotice("没找到这条待办，可能已经删了"),
+        );
         break;
       case "days":
         openAllDays();

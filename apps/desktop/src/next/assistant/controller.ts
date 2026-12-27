@@ -118,6 +118,8 @@ export function createAssistantController({
       set({ notice: "这个位置打不开" });
       return false;
     }
+    // 正在读的以前会话不要了，免得读完又把对话打开
+    loading++;
     set({ surface: "closed", notice: null, focus: false });
     return true;
   }
@@ -298,6 +300,8 @@ export function createAssistantController({
     open() {
       client.warm?.();
       set({ surface: "chat" });
+      // 每次都重新读：可能刚在设置里换了服务
+      client.recipient?.().then((recipient) => set({ recipient }), () => {});
     },
     /** 收起。对话和正在进行的回复都保留 */
     close() {

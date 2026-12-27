@@ -107,17 +107,18 @@ export default function StatsPage({ source, weekStart = 0, refreshKey = 0, focus
   const periods = useMemo(() => periodsOf(scope, today, weekStart), [scope, today, weekStart]);
   const period = periods.find((p) => p.key === picked[scope]) ?? periods[1];
 
+  const scroller = useRef<HTMLElement>(null);
   useEffect(() => {
     const wanted = focus?.scope;
     if (!wanted) return;
     setScope(wanted);
     setPicked((all) => ({ ...all, [wanted]: undefined }));
+    scroller.current?.scrollTo({ top: 0 });
   }, [focus]);
 
   const [shown, setLoaded] = useState<Loaded | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const scroller = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let live = true;

@@ -55,4 +55,9 @@ describe("parseLink", () => {
     expect(page("aiolist://settings/model")).toBe("settings");
     expect(page("aiolist://new/todo")).toBeNull();
   });
+
+  it("首尾两年的日期不收，月历翻不过去", () => {
+    expect(parseLink("aiolist://calendar?day=9999-12-31")).toEqual(parseLink("aiolist://calendar"));
+    expect(parseLink("aiolist://calendar?day=0001-01-01")).toEqual(parseLink("aiolist://calendar"));
+  });
 });

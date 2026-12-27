@@ -550,7 +550,7 @@ describe("会话与返回", () => {
   });
 
   it("会话还没读完就回去聊了，读完也不会把人拽走", async () => {
-    for (const leave of ["back", "close", "send"] as const) {
+    for (const leave of ["back", "close", "send", "follow"] as const) {
       const t = await withDraft();
       await t.c.toggleHistory();
       let finish!: () => void;
@@ -560,6 +560,7 @@ describe("会话与返回", () => {
       const picking = t.c.pickSession("slow");
       await t.tick();
       if (leave === "send") t.c.suggest("继续");
+      else if (leave === "follow") t.c.follow("aiolist://new/todo");
       else t.c[leave]();
       finish();
       await picking;

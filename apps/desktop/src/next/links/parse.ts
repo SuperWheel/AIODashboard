@@ -34,6 +34,8 @@ const DAY_KINDS: readonly SpecialDay["kind"][] = ["birthday", "anniversary", "co
 function readDay(text: string | null | undefined): string | null {
   if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
   const date = new Date(`${text}T00:00:00Z`);
+  // 首尾两年翻到相邻月份会算出五位数的年份
+  if (text < "0002" || text >= "9999") return null;
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text ? text : null;
 }
 

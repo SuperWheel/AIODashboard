@@ -65,18 +65,23 @@ export function itemRange(item: CardItem, now: Date) {
   };
 }
 
-const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+/** 真实存在的日期。2 月 30 日这种不能悄悄换成 3 月 2 日 */
+function isDay(text: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const date = new Date(`${text}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(text);
+}
 
 /** 后端写好的文字里的年月日换成平常的说法：「2026-12-30 15:00 至 2026-12-30 16:00」→「明天 15:00–16:00」 */
 export function readable(text: string, now: Date): string {
   return text
     .replace(/(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) 至 \1 (\d{2}:\d{2})/g, "$1 $2–$3")
-    .replace(/(\d{4}-\d{2}-\d{2})( (?=[上下晚前]|安排))?/g, (_, day: string) => formatDay(day, now));
+    .replace(/(\d{4}-\d{2}-\d{2})( (?=[上下晚前]|安排))?/g, (all, day: string) => (isDay(day) ? formatDay(day, now) : all));
 }
 
 function written(type: CardField["type"], value: unknown, text: string, now: Date): string {
   if (type === "schedule" && value && typeof value === "object") return formatSchedule(value as Schedule, now);
-  if (type === "day" && typeof value === "string" && ISO_DAY.test(value)) return calendarDate(new Date(`${value}T00:00`), now);
+  if (type === "day" && typeof value === "string" && isDay(value)) return calendarDate(new Date(`${value}T00:00`), now);
   return text;
 }
 

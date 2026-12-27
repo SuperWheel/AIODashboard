@@ -10,7 +10,7 @@ import { useClock } from "./home/useClock";
 import { useLinks } from "./links";
 import { localDay } from "./model/day";
 import { MotionRoot, PageStack, PageSwitch } from "./motion";
-import { SettingsPage, applyAccent, readPreferences } from "./settings";
+import { SettingsPage, applyAccent } from "./settings";
 import BottomNav from "./shell/BottomNav";
 import Notice from "./shell/Notice";
 import { PAGES, type PageKey } from "./shell/pages";
@@ -44,22 +44,25 @@ export default function NextApp({
   // 助手也能改设置：启动时、它写入或撤销之后都从后端取一次。没有后端时用本机存的
   const pullPreferences = useCallback(async () => {
     try {
-      const { accent } = await sources.settings.pullPreferences();
-      applyAccent(accent);
-      onDataChanged();
+      const before = JSON.stringify(sources.settings.readPreferences());
+      const next = await sources.settings.pullPreferences();
+      applyAccent(next.accent);
+      if (JSON.stringify(next) !== before) onDataChanged();
     } catch (e) {
       console.error("[next] 读取设置失败", e);
     }
   }, [sources.settings, onDataChanged]);
   useEffect(() => void pullPreferences(), [pullPreferences]);
   const onAssistantChanged = useCallback(() => {
+    // 示例设置改在本机内存里，读之前就变了
+    applyAccent(sources.settings.readPreferences().accent);
     onDataChanged();
     void pullPreferences();
-  }, [onDataChanged, pullPreferences]);
+  }, [sources.settings, onDataChanged, pullPreferences]);
 
   const today = localDay(useClock());
   // 在设置页改完，切到别的页面时重新读一次
-  const weekStart = readPreferences().week_start;
+  const weekStart = sources.settings.readPreferences().week_start;
   const days = useDays(sources.days, today, refreshKey);
   const specials = useMemo(() => days.all.map((view) => view.day), [days.all]);
   const sheets = useSheets(sources, onDataChanged);
@@ -128,6 +131,7 @@ export default function NextApp({
             source={sources.todo}
             active={page === "todo"}
             refreshKey={refreshKey}
+            focus={focus?.to === "todo" ? focus : null}
             onNewTodo={sheets.newTodo}
             onEditTodo={sheets.editTodo}
             onPicking={setPicking}
@@ -205,7 +209,7 @@ export default function NextApp({
       {assistant?.({
         openLink: links.open,
         onDataChanged: onAssistantChanged,
-        holdToTalk: () => readPreferences().hold_to_talk,
+        holdToTalk: () => sources.settings.readPreferences().hold_to_talk,
         orb: !allDays && !modelOpen && !sheets.open && !(page === "todo" && picking),
       })}
       <Notice />

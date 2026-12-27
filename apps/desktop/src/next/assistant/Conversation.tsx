@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Presence } from "../motion";
 import { BlockedCard, ItemsCard, JumpCard, ResultView } from "./Cards";
+import type { Recipient } from "./client";
 import type { AssistantController } from "./controller";
 import { fitCount } from "./layout";
 import { OrbAvatar } from "./Orb";
@@ -52,7 +53,7 @@ function Suggestions({ onPick }: { onPick(text: string): void }) {
   );
 }
 
-export function Intro({ grow, onPick }: { grow: number; onPick(text: string): void }) {
+export function Intro({ grow, recipient, onPick }: { grow: number; recipient?: Recipient; onPick(text: string): void }) {
   return (
     <div
       className="pointer-events-none absolute right-[22px] left-[22px] flex flex-col gap-[12px] *:pointer-events-auto"
@@ -68,6 +69,11 @@ export function Intro({ grow, onPick }: { grow: number; onPick(text: string): vo
         <p className="m-0 text-[15px] leading-[1.55] text-[#4A5262]">
           我会整理成待办或日程，也能带你去任意页面。动手之前都会先让你确认。
         </p>
+        {recipient && (
+          <p className="mt-[8px] mb-0 text-[13px] leading-[1.5] text-[#646B78]">
+            你说的话{recipient.todos && "，还有近期待办的标题和日期，"}会发给「{recipient.service}」。
+          </p>
+        )}
       </Rise>
       <Rise order={0} className="">
         <Suggestions onPick={onPick} />

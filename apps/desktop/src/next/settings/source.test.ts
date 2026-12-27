@@ -14,13 +14,17 @@ vi.stubGlobal("localStorage", {
   setItem: (key: string, value: string) => void local.set(key, value),
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   local.clear();
   backend = {};
   call.mockReset().mockImplementation(async (command, args) => {
     if (command === "preferences_set") Object.assign(backend, (args as { patch: object }).patch);
     return { ...backend };
   });
+  // 上一条用例没存完的先存掉
+  await source.pullPreferences();
+  local.clear();
+  for (const key of Object.keys(backend)) delete backend[key];
 });
 
 describe("设置的两份存储", () => {
@@ -65,5 +69,33 @@ describe("设置的两份存储", () => {
     source.savePreferences({ ...DEFAULTS, week_start: 6 });
     await expect(source.pullPreferences()).rejects.toBeTruthy();
     expect(source.readPreferences().week_start).toBe(6);
+  });
+
+  it("读的途中又改了，旧值不会盖回来", async () => {
+    backend = { accent: "green" };
+    const usual = call.getMockImplementation()!;
+    call.mockImplementationOnce(async (...args) => {
+      const old = await usual(...args);
+      source.savePreferences({ ...source.readPreferences(), accent: "blue" });
+      return old;
+    });
+    expect((await source.pullPreferences()).accent).toBe("blue");
+    expect(backend.accent).toBe("blue");
+  });
+
+  it("后端没存进去的留着，下次读之前补上", async () => {
+    backend = { week_start: 0 };
+    call.mockRejectedValueOnce("磁盘满了");
+    source.savePreferences({ ...DEFAULTS, week_start: 6 });
+    await new Promise((done) => setTimeout(done));
+    expect(backend.week_start).toBe(0);
+    expect((await source.pullPreferences()).week_start).toBe(6);
+    expect(backend.week_start).toBe(6);
+  });
+
+  it("后端给的值不认识时，本机原来的不变", async () => {
+    local.set("aio-next-preferences", JSON.stringify({ ...DEFAULTS, theme: "dark" }));
+    backend = { theme: "看不懂", accent: "blue" };
+    expect(await source.pullPreferences()).toMatchObject({ theme: "dark", accent: "blue" });
   });
 });

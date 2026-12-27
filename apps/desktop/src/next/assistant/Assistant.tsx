@@ -120,7 +120,8 @@ export function Assistant({
   useEffect(() => {
     if (!open && !voice) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.isComposing) controller.back();
+      // 安卓返回键也是派一个 Esc 过来，认下了要说一声，否则下面的页面会跟着退
+      if (e.key === "Escape" && !e.isComposing && !e.defaultPrevented && controller.back()) e.preventDefault();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -141,53 +142,63 @@ export function Assistant({
         <div className="pointer-events-auto absolute inset-0">
           {/* 点空白处收起；键盘用 Esc */}
           <div aria-hidden="true" className="absolute inset-0" onClick={controller.close} />
-          {surface === "history" ? (
-            <History
-              sessions={state.sessions}
-              current={state.session_id}
-              now={now}
-              grow={grow}
-              onPick={(id) => void controller.pickSession(id)}
-              onNew={controller.newSession}
+          {/* 让开系统导航条，和小球用同一个高度 */}
+          <div
+            className="absolute inset-x-0 top-0 bottom-[var(--as-lift)]"
+            onClick={(e) => e.target === e.currentTarget && controller.close()}
+          >
+            {surface === "history" ? (
+              <History
+                sessions={state.sessions}
+                current={state.session_id}
+                now={now}
+                grow={grow}
+                onPick={(id) => void controller.pickSession(id)}
+                onNew={controller.newSession}
+              />
+            ) : messages.length > 0 ? (
+              <Conversation
+                key={messages[0].id}
+                messages={messages}
+                grow={grow}
+                now={now}
+                controller={controller}
+              />
+            ) : (
+              <Intro grow={grow} recipient={state.recipient} onPick={controller.suggest} />
+            )}
+            <Composer
+              value={state.composer}
+              focus={state.focus}
+              onFocused={controller.focused}
+              historyOpen={surface === "history"}
+              hidden={voice !== null}
+              onGrow={setGrow}
+              onChange={controller.setComposer}
+              onSubmit={controller.submit}
+              onHistory={() => void controller.toggleHistory()}
+              onAdd={onAdd}
+              onVoice={(output) => onVoice("composer", output)}
             />
-          ) : messages.length > 0 ? (
-            <Conversation
-              key={messages[0].id}
-              messages={messages}
-              grow={grow}
-              now={now}
-              controller={controller}
-            />
-          ) : (
-            <Intro grow={grow} onPick={controller.suggest} />
-          )}
-          <Composer
-            value={state.composer}
-            focus={state.focus}
-            onFocused={controller.focused}
-            historyOpen={surface === "history"}
-            hidden={voice !== null}
-            onGrow={setGrow}
-            onChange={controller.setComposer}
-            onSubmit={controller.submit}
-            onHistory={() => void controller.toggleHistory()}
-            onAdd={onAdd}
-            onVoice={(output) => onVoice("composer", output)}
-          />
-          {notice && (
-            <p
-              role="status"
-              className="as-glass as-rise pointer-events-none absolute left-1/2 m-0 -translate-x-1/2 rounded-[18px] px-[14px] py-[8px] text-[14px] leading-[1.4] whitespace-nowrap text-[#4A5262]"
-              style={{ bottom: 94 + grow }}
-            >
-              {notice}
-            </p>
-          )}
+            {notice && (
+              <p
+                role="status"
+                className="as-glass as-rise pointer-events-none absolute left-1/2 m-0 -translate-x-1/2 rounded-[18px] px-[14px] py-[8px] text-[14px] leading-[1.4] whitespace-nowrap text-[#4A5262]"
+                style={{ bottom: 94 + grow }}
+              >
+                {notice}
+              </p>
+            )}
+          </div>
         </div>
       )}
       {/* 听写时盖住下面的一切，看不见的按钮不能被点到 */}
       {voice && <div aria-hidden="true" className="pointer-events-auto absolute inset-0" />}
-      {voice?.origin === "composer" && <ComposerVoiceScreen voice={voice} width={width} />}
+      {voice?.origin === "composer" && (
+        <div className="pointer-events-none absolute inset-x-0 top-0 bottom-[var(--as-lift)]">
+          <ComposerVoiceScreen voice={voice} width={width} />
+        </div>
+      )}
       {voice?.origin === "orb" && <OrbVoiceScreen voice={voice} />}
       {orb && (
         <OrbButton

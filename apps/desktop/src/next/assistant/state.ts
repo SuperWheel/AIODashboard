@@ -1,6 +1,7 @@
 import type {
   CommitResult,
   Draft,
+  Recipient,
   ResultCard,
   SessionSummary,
   Transcript,
@@ -59,6 +60,8 @@ export interface VoiceState {
 
 export type Surface = "closed" | "chat" | "history";
 export interface AssistantState {
+  /** 说的话会发给谁；没读到时不写 */
+  recipient?: Recipient;
   surface: Surface;
   composer: string;
   session_id: string | null;

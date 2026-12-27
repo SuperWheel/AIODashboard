@@ -20,12 +20,18 @@ export default function Boot() {
 
   useEffect(() => {
     if (!import.meta.env.DEV || !wantsDemo) return;
+    // 严格模式会跑两遍：只留最后一份，否则助手和页面可能各拿一份示例数据
+    let live = true;
     void Promise.all([import("./api/demoSources"), import("./shell/previewAssistant")]).then(
       ([demo, preview]) => {
+        if (!live) return;
         const sources = demo.createDemoSources();
         setSetup({ sources, assistant: preview.createPreviewAssistant(sources) });
       },
     );
+    return () => {
+      live = false;
+    };
   }, []);
 
   return setup && <NextApp {...setup} />;

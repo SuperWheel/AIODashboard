@@ -11,12 +11,55 @@ export function changedPreferences(before: Preferences, after: Preferences): Par
   );
 }
 
-/** 上一次写入落定之后才读，否则会读到旧值又盖回来 */
-let saving: Promise<unknown> = Promise.resolve();
-const push = (patch: Partial<Preferences>) => {
-  saving = saving.then(() => invoke("preferences_set", { patch })).catch((e) => console.error("[next] 设置没有存到后端", e));
+/** 还没存进后端的几项，写失败或中途退出时留着，下次再存 */
+const UNSAVED_KEY = "aio-next-preferences-unsaved";
+let unsaved: Partial<Preferences> | null = null;
+function readUnsaved(): Partial<Preferences> {
+  if (unsaved) return unsaved;
+  try {
+    unsaved = validPreferences(JSON.parse(localStorage.getItem(UNSAVED_KEY) ?? "{}"));
+  } catch {
+    unsaved = {};
+  }
+  return unsaved;
+}
+function keepUnsaved(patch: Partial<Preferences>): void {
+  unsaved = patch;
+  try {
+    localStorage.setItem(UNSAVED_KEY, JSON.stringify(patch));
+  } catch {
+    // 只在这次打开期间记得
+  }
+}
+
+/** 只留认识的键和值 */
+function validPreferences(values: unknown): Partial<Preferences> {
+  const known = parsePreferences(JSON.stringify(values ?? {}));
+  return Object.fromEntries(
+    Object.entries(known).filter(([key, value]) => (values as Record<string, unknown> | null)?.[key] === value),
+  );
+}
+
+let edits = 0;
+let saving: Promise<void> = Promise.resolve();
+function push(): Promise<void> {
+  saving = saving.then(async () => {
+    const patch = readUnsaved();
+    if (Object.keys(patch).length === 0) return;
+    try {
+      await invoke("preferences_set", { patch });
+      // 存的时候又改过的，留给下一次
+      keepUnsaved(
+        Object.fromEntries(
+          Object.entries(readUnsaved()).filter(([key, value]) => patch[key as keyof Preferences] !== value),
+        ),
+      );
+    } catch (e) {
+      console.error("[next] 设置没有存到后端", e);
+    }
+  });
   return saving;
-};
+}
 
 /** 导出还没有后端命令。 */
 export const tauriSettingsSource: SettingsSource = {
@@ -29,19 +72,28 @@ export const tauriSettingsSource: SettingsSource = {
   savePreferences(next) {
     const patch = changedPreferences(readPreferences(), next);
     savePreferences(next);
-    if (Object.keys(patch).length > 0) void push(patch);
+    if (Object.keys(patch).length === 0) return;
+    edits++;
+    keepUnsaved({ ...readUnsaved(), ...patch });
+    void push();
   },
   async pullPreferences() {
-    await saving;
-    const stored = await invoke<Partial<Preferences>>("preferences_get");
-    // 第一次：后端还是空的，把本机现有的交给它
-    if (Object.keys(stored).length === 0) {
-      await push(readPreferences());
-      return readPreferences();
+    for (;;) {
+      await push();
+      const seen = edits;
+      const stored = await invoke<Partial<Preferences>>("preferences_get");
+      // 读的时候又改了，读到的可能是旧值，重来
+      if (seen !== edits) continue;
+      // 第一次：后端还是空的，把本机现有的交给它
+      if (Object.keys(stored).length === 0) {
+        keepUnsaved(readPreferences());
+        await push();
+        return readPreferences();
+      }
+      const merged = { ...readPreferences(), ...validPreferences(stored), ...readUnsaved() };
+      savePreferences(merged);
+      return merged;
     }
-    const merged = parsePreferences(JSON.stringify({ ...readPreferences(), ...stored }));
-    savePreferences(merged);
-    return merged;
   },
 };
 
@@ -54,6 +106,8 @@ export function createSampleSettingsSource(now = currentTime().getTime()): Setti
     last_success_at: new Date(now - 2 * 60_000).toISOString(),
     last_error: null,
   };
+  // 从本机现有的开始，改动只留在内存里，不碰真实设置
+  let preferences = readPreferences();
   return {
     syncConfig: () => Promise.resolve(config),
     saveSyncConfig: (url) => {
@@ -68,8 +122,10 @@ export function createSampleSettingsSource(now = currentTime().getTime()): Setti
       return status;
     },
     version: () => Promise.resolve("0.0.4"),
-    readPreferences,
-    savePreferences,
-    pullPreferences: async () => readPreferences(),
+    readPreferences: () => preferences,
+    savePreferences: (next) => {
+      preferences = next;
+    },
+    pullPreferences: async () => preferences,
   };
 }

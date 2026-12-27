@@ -157,7 +157,14 @@ export interface StoredSession {
   messages: StoredMessage[];
 }
 
+export interface Recipient {
+  service: string;
+  todos: boolean;
+}
+
 export interface AssistantClient {
+  /** 你说的话会发给谁、带不带近期待办，写在空对话里。示例后端什么也不发，没有这个方法 */
+  recipient?(): Promise<Recipient>;
   /** 点开小球时调用，后端可以提前启动。失败不必报 */
   warm?(): void;
   /**

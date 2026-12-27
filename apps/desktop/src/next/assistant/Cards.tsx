@@ -208,6 +208,14 @@ function Swatch({ value }: { value: unknown }) {
 function FieldsBody({ items, now }: { items: CardItem[]; now: Date }) {
   // 类型已经写在标题里（新建生日），不再占一行
   const fields = items.flatMap((item) => item.fields.filter((f) => f.text !== item.tag).map((field) => ({ field, id: `${item.item_id}.${field.key}` })));
+  // 改一条、完成一条时，字段里只有改动，要写明是哪一条
+  const [only] = items;
+  if (items.length === 1 && only.object !== "设置" && !only.fields.some((f) => f.text === only.title)) {
+    fields.unshift({
+      field: { key: "", label: only.object, type: "text", value: null, text: only.title, before: null, before_text: null },
+      id: only.item_id,
+    });
+  }
   return (
     <Panel>
       {fields.map(({ field, id }, i) => {

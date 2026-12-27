@@ -169,6 +169,13 @@ describe("真实后端的写法", () => {
     expect(html).not.toMatch(/2026-12|没有日期/);
   });
 
+  it("只改一条时写明是哪一条，不存在的日期原样显示", () => {
+    const moved = item({ title: "去体检", verb: "修改", target_id: "t", fields: [field({ label: "时间", type: "text", text: "周六", before_text: "周五" })] });
+    expect(card({ draft: { ...draft, template: "single", items: [moved] } })).toMatch(/修改待办.*待办.*去体检.*周五.*周六/);
+    const wrong = item({ object: "特殊日", title: "甲", fields: [field({ type: "day", value: "2026-02-30", text: "2026-02-30" })] });
+    expect(card({ draft: { ...draft, items: [wrong] } })).toContain("2026-02-30");
+  });
+
   it("一条里改了几项设置：清单里逐项写改前改后，写入后写改了哪几项", () => {
     const html = card({ draft: { ...draft, items: [report, appearance] } });
     expect(html).toMatch(/外观与习惯.*主题色.*翠绿.*湖蓝.*每周第一天.*周一.*周日/);
