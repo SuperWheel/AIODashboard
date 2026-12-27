@@ -21,6 +21,8 @@ pub mod project_service;
 pub mod schedule;
 pub mod search_service;
 pub mod snapshot;
+pub mod stats;
+pub mod stats_service;
 pub mod sync_merge;
 pub mod sync_service;
 pub mod tag_service;
@@ -132,3 +134,6 @@ mod todo_family_tests;
 
 #[cfg(test)]
 mod schedule_tests;
+
+#[cfg(test)]
+mod stats_tests;

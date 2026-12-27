@@ -10,7 +10,7 @@ use dashboard_storage::{
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use crate::{
@@ -181,14 +181,70 @@ fn node(conn: &Connection, todo: Todo) -> CoreResult<TodoNode> {
     })
 }
 
-/// 把命中的行归并为顶层待办。命中子任务时取其父任务，日期筛选由调用方再做一次。
-fn top_level(conn: &Connection, rows: Vec<Todo>) -> CoreResult<Vec<TodoNode>> {
-    let mut seen = HashSet::new();
-    let mut nodes = vec![];
+/// 同组子任务共同决定生效时间，命中任意一条都要补齐整组。
+pub(crate) fn family_nodes(conn: &Connection, rows: Vec<Todo>) -> CoreResult<Vec<TodoNode>> {
+    if rows.is_empty() {
+        return Ok(vec![]);
+    }
+    let parent_ids: HashSet<_> = rows.iter().filter_map(|t| t.parent_id.as_deref()).collect();
+    let parents: HashMap<_, _> =
+        todo_repo::by_ids(conn, &parent_ids.into_iter().collect::<Vec<_>>())?
+            .into_iter()
+            .map(|p| (p.id.clone(), p))
+            .collect();
+    let mut roots = HashMap::new();
     for t in rows {
-        let root = parent_of(conn, &t)?.unwrap_or(t);
-        if root.deleted_at.is_none() && seen.insert(root.id.clone()) {
-            nodes.push(node(conn, root)?);
+        let parent = t
+            .parent_id
+            .as_ref()
+            .and_then(|id| parents.get(id))
+            .filter(|p| todo_view::is_child_of(&t, p));
+        if let Some(p) = parent {
+            if p.deleted_at.is_none() {
+                roots
+                    .entry(p.id.clone())
+                    .or_insert_with(|| TodoNode::from(p.clone()));
+            }
+        } else if t.deleted_at.is_none() {
+            roots.insert(t.id.clone(), TodoNode::from(t));
+        }
+    }
+    let ids = roots
+        .values()
+        .filter(|r| r.todo.parent_id.is_none())
+        .map(|r| r.todo.id.as_str())
+        .collect::<Vec<_>>();
+    for child in todo_repo::children_many(conn, &ids)? {
+        if let Some(p) = child.parent_id.as_ref().and_then(|id| roots.get_mut(id)) {
+            p.children.push(child.into());
+        }
+    }
+    let ids = roots
+        .values()
+        .flat_map(|r| std::iter::once(r).chain(&r.children))
+        .map(|v| v.todo.id.as_str())
+        .collect::<Vec<_>>();
+    let counts = todo_repo::attachment_counts(conn, &ids)?;
+    let attach = |v: &mut TodoNode| {
+        if let Some(&pair) = counts.get(&v.todo.id) {
+            (v.link_count, v.image_count) = pair;
+        }
+    };
+    for root in roots.values_mut() {
+        attach(root);
+        root.children.iter_mut().for_each(attach);
+    }
+    Ok(roots.into_values().collect())
+}
+
+fn top_level(conn: &Connection, rows: Vec<Todo>) -> CoreResult<Vec<TodoNode>> {
+    let active: HashSet<_> = tag_repo::list(conn)?.into_iter().map(|t| t.id).collect();
+    let mut nodes = family_nodes(conn, rows)?;
+    for root in &mut nodes {
+        for t in
+            std::iter::once(&mut root.todo).chain(root.children.iter_mut().map(|v| &mut v.todo))
+        {
+            t.tag_id = t.tag_id.take().filter(|id| active.contains(id));
         }
     }
     Ok(nodes)
@@ -298,7 +354,25 @@ pub(crate) fn month_summary_on(
     today: &str,
 ) -> CoreResult<Vec<DayCounts>> {
     let (start, end) = todo_view::month_bounds(month)?;
-    todo_view::month_summary(&load_range(conn, &start, &end, today)?, month, today)
+    range_summary_on(conn, &start, &end, today)
+}
+
+pub fn range_summary(conn: &Connection, from: &str, to: &str) -> CoreResult<Vec<DayCounts>> {
+    range_summary_on(conn, from, to, &local_today())
+}
+
+pub(crate) fn range_summary_on(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+    today: &str,
+) -> CoreResult<Vec<DayCounts>> {
+    validate_day(from)?;
+    validate_day(to)?;
+    if !(0..62).contains(&logical_day::days_between(from, to)?) {
+        return Err(CoreError::Validation("日历范围须为 1–62 天".into()));
+    }
+    todo_view::range_summary(&load_range(conn, from, to, today)?, from, to, today)
 }
 
 pub fn list_range(
@@ -610,28 +684,61 @@ pub fn move_todo(conn: &Connection, id: &str, day: Option<&str>, actor: Actor) -
 
 /// 删除父任务只写父任务一条变更，子任务的可见性由父任务推出。
 pub fn set_deleted(conn: &Connection, id: &str, deleted: bool, actor: Actor) -> CoreResult<Todo> {
-    write(conn, |tx| {
-        let t = lookup(tx, id)?;
-        if parent_of(tx, &t)?.is_some_and(|p| p.deleted_at.is_some()) {
-            return Err(if deleted {
-                CoreError::NotFound(format!("todo {id}"))
-            } else {
-                CoreError::Conflict("父任务已删除，请先恢复父任务".into())
-            });
-        }
-        if t.deleted_at.is_some() == deleted {
-            return display_tag(tx, t);
-        }
-        let action = if deleted {
-            "todo.delete"
+    write(conn, |tx| delete_one(tx, lookup(tx, id)?, deleted, actor))
+}
+
+fn delete_one(tx: &Connection, t: Todo, deleted: bool, actor: Actor) -> CoreResult<Todo> {
+    if parent_of(tx, &t)?.is_some_and(|p| p.deleted_at.is_some()) {
+        return Err(if deleted {
+            CoreError::NotFound(format!("todo {}", t.id))
         } else {
-            "todo.restore"
-        };
-        let next = change(tx, &t.id, json!({"deleted":deleted}), actor.clone(), action)?;
-        if !deleted {
-            reopen_done_parent(tx, &next, actor)?;
+            CoreError::Conflict("父任务已删除，请先恢复父任务".into())
+        });
+    }
+    if t.deleted_at.is_some() == deleted {
+        return display_tag(tx, t);
+    }
+    let action = if deleted {
+        "todo.delete"
+    } else {
+        "todo.restore"
+    };
+    let next = change(tx, &t.id, json!({"deleted":deleted}), actor.clone(), action)?;
+    if !deleted {
+        reopen_done_parent(tx, &next, actor)?;
+    }
+    display_tag(tx, next)
+}
+
+pub fn set_deleted_many(
+    conn: &Connection,
+    ids: &[String],
+    deleted: bool,
+    actor: Actor,
+) -> CoreResult<Vec<Todo>> {
+    if !(1..=500).contains(&ids.len()) {
+        return Err(CoreError::Validation("请提供 1–500 个待办编号".into()));
+    }
+    write(conn, |tx| {
+        // 先把后缀解析成完整编号，父子选择的先后顺序不影响结果。
+        let mut seen = HashSet::new();
+        let mut selected = Vec::new();
+        for id in ids {
+            let t = lookup(tx, id)?;
+            if seen.insert(t.id.clone()) {
+                selected.push(t);
+            }
         }
-        display_tag(tx, next)
+        let roots: HashSet<_> = selected
+            .iter()
+            .filter(|t| t.parent_id.is_none())
+            .map(|t| t.id.clone())
+            .collect();
+        selected
+            .into_iter()
+            .filter(|t| t.parent_id.as_ref().is_none_or(|p| !roots.contains(p)))
+            .map(|t| delete_one(tx, t, deleted, actor.clone()))
+            .collect()
     })
 }
 
@@ -793,4 +900,54 @@ pub fn import_once_tasks(
         }
         Ok(report)
     })
+}
+
+pub fn search(conn: &Connection, query: &str, limit: Option<usize>) -> CoreResult<Vec<TodoView>> {
+    search_on(conn, query, limit, &local_today())
+}
+
+pub(crate) fn search_on(
+    conn: &Connection,
+    query: &str,
+    limit: Option<usize>,
+    today: &str,
+) -> CoreResult<Vec<TodoView>> {
+    let query = query.trim().to_lowercase();
+    let limit = limit.unwrap_or(50);
+    if query.is_empty() {
+        return Err(CoreError::Validation("搜索文字不能为空".into()));
+    }
+    if !(1..=200).contains(&limit) {
+        return Err(CoreError::Validation("搜索条数须为 1–200".into()));
+    }
+    let (nodes, hits) = with_snapshot(conn, |conn| -> CoreResult<_> {
+        let mut rows = todo_repo::search(conn, &query)?;
+        rows.retain(|t| {
+            [&t.title, &t.notes, &t.location]
+                .iter()
+                .any(|field| field.to_lowercase().contains(&query))
+        });
+        let hits: HashSet<_> = rows.iter().map(|t| t.id.clone()).collect();
+        Ok((top_level(conn, rows)?, hits))
+    })?;
+    let mut results = vec![];
+    for node in nodes {
+        let root = todo_view::project(&node, today)?;
+        for v in std::iter::once(&root)
+            .chain(&root.children)
+            .filter(|v| hits.contains(&v.todo.id))
+        {
+            let distance = match schedule::dates(&v.effective) {
+                Some((a, b)) => logical_day::days_between(today, today.clamp(a, b))?.abs(),
+                None => i64::MAX,
+            };
+            results.push((
+                !v.todo.title.to_lowercase().contains(&query),
+                distance,
+                v.clone(),
+            ));
+        }
+    }
+    results.sort_by(|a, b| (a.0, a.1, &a.2.todo.id).cmp(&(b.0, b.1, &b.2.todo.id)));
+    Ok(results.into_iter().take(limit).map(|(_, _, v)| v).collect())
 }

@@ -696,7 +696,7 @@ fn g2_children_created_atomically() {
 }
 
 #[path = "../../dashboard-storage/tests/support/mod.rs"]
-mod fixtures;
+pub(super) mod fixtures;
 
 #[test]
 fn g3_audit_per_op_snapshot_per_commit() {
