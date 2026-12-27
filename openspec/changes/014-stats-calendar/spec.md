@@ -73,7 +73,7 @@ interface DayCounts {                // 原有字段不变，新增后四项
 |---|---|---|
 | `stats_report` | `{ scope, rolling?: boolean, anchor?: string }`；`anchor` 是那段时间里的任意一天，缺省今天，不能与 `rolling` 同时给 | `StatsReport` |
 | `stats_completed` | `{ from, to }`，至多 366 天 | `CompletedItem[]`，最近完成的在前。点开折线、热力格、扇形的小窗由它筛选 |
-| `todo_range_summary` | `{ from, to }`，至多 62 天 | `DayCounts[]`。月历格子含上下月的几天时用它 |
+| `todo_range_summary` | `{ from, to }`，至多 124 天 | `DayCounts[]`。月历连着前后两个月一起读时用它 |
 | `todo_month_summary` | `{ month }` | `DayCounts[]`，增加了字段 |
 | `todo_set_deleted_many` | `{ ids: string[], deleted: boolean }` | `Todo[]` |
 | `todo_search` | `{ query, limit?: number }`，缺省 50，至多 200 | `TodoView[]` |

@@ -19,7 +19,7 @@ interface SpecialDay {
   color: string;                     // "#C08424"，返回时一律大写
   repeat: "yearly" | "none";
   reminders: SpecialDayReminder[];
-  sort_order: number;
+  sort_order: number;                // 0 = 从没手动排过；界面直接用返回的次序
   home_rank: number | null;          // 手动选过首页卡片时的次序，界面请用 home_position
   created_at: string; updated_at: string; deleted_at: string | null;
 }
@@ -39,7 +39,7 @@ interface SpecialDayView extends SpecialDay {
 
 | 命令 | 参数 | 返回 |
 |---|---|---|
-| `special_day_list` | — | `SpecialDayView[]`，按手动排序 |
+| `special_day_list` | — | `SpecialDayView[]`，已排好：手动排过的按手动次序，没排过的按离今天远近 |
 | `special_day_home` | — | `SpecialDayView[]`，首页要显示的几张，已按显示次序 |
 | `special_day_show` | `{ id }` | `SpecialDayView` |
 | `special_day_create` | `{ params: { kind, name, day, notes?, color?, repeat?, reminders? } }` | `SpecialDay` |
@@ -69,12 +69,13 @@ interface SpecialDayView extends SpecialDay {
 
 ### ADDED-3：某一天有哪些
 
-- **要求**：重复的在起始日及以后每年的那天出现；不重复的只在 `day` 出现。同一天多个时按手动排序。
+- **要求**：重复的在起始日及以后每年的那天出现；不重复的只在 `day` 出现。同一天多个时按列表次序。
 - **验收**：测试覆盖起始日前一年不出现、起始日当天 `years = 0`、过去与未来日的 `days_until`、跨年区间；`calendar` 与逐天查询一致。
 
 ### ADDED-4：排序与首页
 
-- **要求**：新建的排在最后。`reorder` 里没列出的排在列出的之后，彼此次序不变；含不存在或已删除的编号时整体拒绝。只写次序变了的条目。
+- **要求**：从没手动排过的（`sort_order` 为 0）按离今天的远近排，已过的在最后；排过的在前，新建的接在后面。第一次手动排序把所有条目的位置固定下来。
+- **要求**：`reorder` 里没列出的排在列出的之后，彼此次序不变；含不存在或已删除的编号时整体拒绝。只写次序变了的条目。
 - **要求**：首页取选中且未删除的，按 `home_rank`，相同时按编号，最多 5 张；一个都没有时，取排序前 3 个未过期的。
 - **要求**：`set_home` 覆盖上一次的选择，同一事务；超过 5 个、重复或不存在的编号拒绝。
 - **验收**：测试覆盖默认前 3、跳过已过期、手动选择、清空、删掉选中的、全部选中的都被删后回到默认、合并后超过 5 个。

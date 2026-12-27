@@ -138,7 +138,6 @@ pub fn create(
     actor: Actor,
 ) -> CoreResult<SpecialDay> {
     write(c, |tx| {
-        let order = rows(tx, true)?.last().map_or(1., |d| d.sort_order + 1.);
         let repeat = input.repeat.unwrap_or(match input.kind {
             SpecialDayKind::Countdown => SpecialDayRepeat::None,
             _ => SpecialDayRepeat::Yearly,
@@ -147,7 +146,7 @@ pub fn create(
             "kind":input.kind,"name":special_day::name(&input.name)?,"notes":input.notes,"day":input.day,
             "color":special_day::color(input.color.as_deref().unwrap_or(special_day::DEFAULT_COLOR))?,
             "repeat":repeat,"reminders":special_day::reminders(input.reminders.clone())?,
-            "sort_order":order,"home_rank":null,"deleted":false,
+            "sort_order":0,"home_rank":null,"deleted":false,
         });
         change(
             tx,
@@ -217,19 +216,21 @@ pub fn reorder(c: &Connection, ids: &[String], actor: Actor) -> CoreResult<Vec<S
         let all = rows(tx, true)?;
         let mut order = resolve_many(&all, ids, false)?;
         let selected: HashSet<_> = order.iter().copied().collect();
-        let active: Vec<_> = all
+        // 没列出的按现在显示的次序接在后面。
+        let active = list(tx)?
             .iter()
-            .enumerate()
-            .filter_map(|(i, d)| d.deleted_at.is_none().then_some(i))
-            .collect();
+            .map(|v| resolve(&all, &v.special_day.id, false))
+            .collect::<CoreResult<Vec<_>>>()?;
         order.extend(active.iter().copied().filter(|i| !selected.contains(i)));
-        if order != active {
+        let unsorted = active.iter().any(|&i| all[i].sort_order <= 0.);
+        if unsorted || order != active {
             // 复用原位置，删除留下的空位不应让其余条目都产生变更。
-            let ties = active
-                .windows(2)
-                .any(|w| all[w[0]].sort_order == all[w[1]].sort_order);
+            let renumber = unsorted
+                || active
+                    .windows(2)
+                    .any(|w| all[w[0]].sort_order == all[w[1]].sort_order);
             for (pos, i) in order.into_iter().enumerate() {
-                let sort = if ties {
+                let sort = if renumber {
                     (pos + 1) as f64
                 } else {
                     all[active[pos]].sort_order

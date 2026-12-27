@@ -107,8 +107,8 @@ interface Tag {
 
 ### ADDED-3：日历区间查询
 
-- **要求**：`todo_service::calendar(from, to)` 逐日返回 `DayAgenda`，与逐天调用 `day_agenda` 的结果相同，只读一次数据。范围最多 62 天。
-- **验收**：测试比对一个跨月区间内两种取法完全一致；超过 62 天、起止颠倒拒绝。
+- **要求**：`todo_service::calendar(from, to)` 逐日返回 `DayAgenda`，与逐天调用 `day_agenda` 的结果相同，只读一次数据。范围最多 124 天（月历连着前后两个月一起读）。
+- **验收**：测试比对一个跨月区间内两种取法完全一致；超过 124 天、起止颠倒拒绝。
 
 ### ADDED-4：地点
 

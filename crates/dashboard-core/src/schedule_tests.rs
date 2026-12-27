@@ -339,7 +339,7 @@ fn d6_calendar_matches_agenda_and_limits_range() {
     kid(&c, &p, Schedule::on(A)).unwrap();
     let u = new(&c, Schedule::default());
     set_done(&c, &u.id, true, CLI).unwrap();
-    for (from, to) in [(A.to_owned(), add_days(A, 61).unwrap()), (day(-1), day(1))] {
+    for (from, to) in [(A.to_owned(), add_days(A, 123).unwrap()), (day(-1), day(1))] {
         let expected: Vec<_> = logical_day::days_inclusive(&from, &to)
             .unwrap()
             .iter()
@@ -347,7 +347,7 @@ fn d6_calendar_matches_agenda_and_limits_range() {
             .collect();
         assert_eq!(json!(calendar(&c, &from, &to).unwrap()), json!(expected));
     }
-    assert!(calendar(&c, A, &add_days(A, 62).unwrap()).is_err());
+    assert!(calendar(&c, A, &add_days(A, 124).unwrap()).is_err());
     assert!(calendar(&c, C, A).is_err());
 }
 
