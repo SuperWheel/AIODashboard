@@ -108,6 +108,8 @@ const BATCH: Duration = Duration::from_secs(30);
 const LIMIT: u64 = 4 * 1024 * 1024;
 #[derive(Default)]
 struct Http {
+    #[cfg(debug_assertions)]
+    offline: bool,
     #[cfg(test)]
     local: Option<String>,
 }
@@ -120,6 +122,10 @@ impl Http {
         timeout: Duration,
         headers_only: bool,
     ) -> Net<Value> {
+        #[cfg(debug_assertions)]
+        if self.offline {
+            return Err(Unreachable.into());
+        }
         if timeout.is_zero() {
             return Err(Timeout.into());
         }
@@ -468,12 +474,18 @@ impl Discovery {
 }
 pub struct ModelService {
     providers: Providers,
-    engine: Arc<dyn Engine>,
+    pub(crate) engine: Arc<dyn Engine>,
     http: Http,
     discovery: Mutex<Discovery>,
     checking: Mutex<()>,
 }
 impl ModelService {
+    #[cfg(debug_assertions)]
+    pub fn offline(mut self) -> Self {
+        self.http.offline = true;
+        self
+    }
+
     pub fn new(
         store: Arc<dyn SettingsStore>,
         secrets: Arc<dyn SecretStore>,

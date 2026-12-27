@@ -419,6 +419,9 @@ impl DshEngine {
         turn: Option<(&EngineSession, &str, &mut dyn TurnHandler)>,
     ) -> Result<()> {
         let gen = self.generation.load(Ordering::SeqCst);
+        if turn.as_ref().is_some_and(|(_, _, h)| h.stopped()) {
+            return Err(Stopped);
+        }
         let mut state = lock(&self.state);
         let deadline = Instant::now() + self.timeout;
         let fingerprint = spec.fingerprint();
@@ -692,4 +695,4 @@ impl Events {
 }
 #[cfg(test)]
 #[path = "process_tests.rs"]
-mod tests;
+pub(crate) mod tests;

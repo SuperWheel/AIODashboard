@@ -24,8 +24,11 @@ globalThis.fetch = async (url, init) => {
   if(last.includes('BADKEY'))return Response.json({error:{message:leak}},{status:401})
   if(last.includes('HTML'))return new Response('<html>'+leak,{status:502})
   const id = 'call_'+(++n)
-  const tool = last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
-  const args = JSON.stringify({args:{deep:[{ok:true},null,3]}})
+  const e2e = body.messages.some(m => m.role === 'user' && JSON.stringify(m).includes('查统计再提醒我领包裹'))
+  const create = last.includes('件已完成')
+  const tool = create ? 'propose' : last.includes('查统计再提醒我领包裹') ? 'query' : last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
+  const args = JSON.stringify(create ? {actions:[{action:'todo.create',args:{title:'领包裹'}}],say:'请确认'}
+    : e2e ? {action:'stats.summary',args:{}} : {args:{deep:[{ok:true},null,3]}})
   const anth = new URL(r.url).pathname.endsWith('/messages')
   let s = ''
   const event = obj => {s+=(anth?'event: '+obj.type+'\n':'')+'data: '+JSON.stringify(obj)+'\n\n'}

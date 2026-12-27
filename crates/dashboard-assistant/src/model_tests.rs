@@ -1,6 +1,5 @@
 use super::*;
 use std::{
-    collections::HashMap,
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
     thread,
@@ -8,30 +7,7 @@ use std::{
 use ApiProtocol::*;
 const KEY: &str = "sk-test-only-key-9876";
 const OTHER: &str = "sk-another-key-1234";
-#[derive(Default)]
-struct Secrets(Mutex<HashMap<String, (String, Option<String>)>>);
-impl SecretStore for Secrets {
-    fn put(&self, id: &str, v: &str, h: Option<&str>) -> CoreResult<()> {
-        lock(&self.0).insert(id.into(), (v.into(), h.map(String::from)));
-        Ok(())
-    }
-    fn get(&self, id: &str) -> CoreResult<Option<String>> {
-        Ok(lock(&self.0).get(id).map(|v| v.0.clone()))
-    }
-    fn hint(&self, id: &str) -> CoreResult<SecretHint> {
-        Ok(lock(&self.0)
-            .get(id)
-            .map(|v| SecretHint {
-                saved: true,
-                hint: v.1.clone(),
-            })
-            .unwrap_or_default())
-    }
-    fn delete(&self, id: &str) -> CoreResult<()> {
-        lock(&self.0).remove(id);
-        Ok(())
-    }
-}
+use crate::MemorySecrets as Secrets;
 struct Request {
     line: String,
     headers: String,
@@ -75,9 +51,7 @@ impl Server {
             }),
             Arc::new(FakeEngine::default()),
         );
-        service.http = Http {
-            local: Some(format!("http://{addr}")),
-        };
+        service.http.local = Some(format!("http://{addr}"));
         let current = Arc::new(AtomicUsize::new(0));
         let respond = Arc::new(respond);
         thread::spawn(move || {

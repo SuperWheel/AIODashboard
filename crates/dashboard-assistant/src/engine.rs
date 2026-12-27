@@ -79,6 +79,9 @@ pub struct ToolReply {
     pub conclude: bool,
 }
 pub trait TurnHandler {
+    fn stopped(&self) -> bool {
+        false
+    }
     fn text(&mut self, delta: &str);
     fn reset(&mut self);
     fn tool(&mut self, name: &str, args: Value) -> ToolReply;
@@ -177,6 +180,12 @@ pub enum FakeEvent {
 }
 #[derive(Default)]
 pub struct FakeEngine {
+    #[cfg(test)]
+    pub(crate) received: Mutex<Vec<(EngineSession, String)>>,
+    #[cfg(test)]
+    pub(crate) replies: Mutex<Vec<ToolReply>>,
+    #[cfg(test)]
+    pub(crate) forgotten: Mutex<Vec<String>>,
     turns: Mutex<VecDeque<Vec<FakeEvent>>>,
     generation: AtomicU64,
     failures: Mutex<Failures>,
@@ -206,11 +215,16 @@ impl Engine for FakeEngine {
     fn turn(
         &self,
         spec: &LaunchSpec,
-        _: &EngineSession,
-        _: &str,
+        _session: &EngineSession,
+        _prompt: &str,
         h: &mut dyn TurnHandler,
     ) -> Result<(), EngineError> {
         let generation = self.generation.load(Ordering::SeqCst);
+        if h.stopped() {
+            return Err(EngineError::Stopped);
+        }
+        #[cfg(test)]
+        lock(&self.received).push((_session.clone(), _prompt.into()));
         self.warm(spec)?;
         let end = Instant::now() + Duration::from_secs(120);
         let check = || {
@@ -229,7 +243,10 @@ impl Engine for FakeEngine {
                 FakeEvent::Text(t) => h.text(&t),
                 FakeEvent::Reset => h.reset(),
                 FakeEvent::Tool(n, v) => {
-                    if h.tool(&n, v).conclude {
+                    let reply = h.tool(&n, v);
+                    #[cfg(test)]
+                    lock(&self.replies).push(reply.clone());
+                    if reply.conclude {
                         break;
                     }
                 }
@@ -251,7 +268,10 @@ impl Engine for FakeEngine {
     fn shutdown(&self) {
         self.cancel()
     }
-    fn forget(&self, _: &str) {}
+    fn forget(&self, _id: &str) {
+        #[cfg(test)]
+        lock(&self.forgotten).push(_id.into());
+    }
 }
 
 #[test]
