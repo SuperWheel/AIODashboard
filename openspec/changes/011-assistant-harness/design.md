@@ -333,6 +333,12 @@ DeepSeek 的报错带密钥末四位；第三方的报错格式不可控，可�
 type ThinkingLevel = "low" | "high" | "max";
 type ApiProtocol = "openai-completions" | "anthropic-messages";   // 新增。首版只有这两种
 
+interface ProtocolOption {     // 新增。接口协议名单，应用自带，只读
+  id: ApiProtocol;
+  name: string;                // "OpenAI Chat Completions"、"Anthropic Messages"
+  example: string;             // 地址还没填时的示例；Anthropic 的写明不含 /v1
+}
+
 interface ServicePreset {      // 新增。常用服务商，应用自带，只读
   id: string;                  // 例如 "openrouter"
   name: string;
@@ -369,13 +375,14 @@ interface ModelSettings {
   services: ModelService[];
   service_id: string;
   thinking: ThinkingLevel;
+  protocols: ProtocolOption[]; // 新增。按显示顺序，第一项是缺省；只有一项时界面不让选
   presets: ServicePreset[];    // 新增。按显示顺序
 }
 
 interface ServiceProbe {
   service_id: string | null;
   preset: string | null;       // 新增。不为 null 时，协议和地址以应用自带的为准，忽略下面两项
-  protocol: ApiProtocol;       // 新增。官方服务忽略
+  protocol: ApiProtocol | null;   // 新增。官方给 null；第三方没有 preset 时必填，给 null 就拒绝
   base_url: string;            // 官方服务忽略这个值，只用固定地址
   key: string | null;          // null 用已保存的那把，仅限域名和端口没变
   model: string | null;
@@ -419,7 +426,7 @@ type ModelList = { ok: true; models: ModelOption[] } | Failed;
 
 - **保存**：新增服务、换域名或端口时必须带密钥；`service_id` 是官方时拒绝。清单为空，或当前模型不在清单里也拒绝。`preset` 不认识、协议不在两种之内也拒绝。
 - **编辑**：换了协议、域名、端口或路径时，后端把清单里的 `tools_ok` 全部改回 `null`。从常用服务商添加的，编辑时只能改名称、密钥和模型。
-- **没有新命令**：常用服务商随 `assistant_settings_get` 一起返回，其余都是加字段。
+- **没有新命令**：接口协议和常用服务商的名单随 `assistant_settings_get` 一起返回，其余都是加字段。
 - **切换**：没有密钥的服务也可以选中，助手会提示去填，不发请求。第三方的 `notice_accepted` 为 `false` 时，`acceptNotice` 必须为 `true`，否则拒绝。
 - **思考强度**是全局的一个值。换服务或模型后，如果新模型没有当前这一档，就改成它支持的、不超过当前的最高一档（都超过时取最低一档），新的值随返回的设置一起给界面。模型不支持或还不知道时保留原值，但不发送。选不支持的档位会被拒绝。
 - 测试连接和读模型列表失败也正常返回，不抛错。地址不对和格式不兼容都归为 `incompatible`，因为从响应里分不清。
