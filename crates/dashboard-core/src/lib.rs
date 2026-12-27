@@ -4,6 +4,7 @@
 //! GUI（Tauri Command）、CLI、AI 都只能通过本 crate 操作数据。
 
 pub mod assistant_draft;
+pub mod assistant_provider;
 pub mod assistant_service;
 pub mod blob_store;
 pub mod checkin_service;

@@ -617,6 +617,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dashboard-assistant"
+version = "0.0.3"
+dependencies = [
+ "dashboard-core",
+ "log",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "dashboard-cli"
 version = "0.0.3"
 dependencies = [
