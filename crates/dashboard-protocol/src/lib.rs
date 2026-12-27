@@ -24,12 +24,13 @@
 //!   total_count，新增 todo heatmap；列表与月汇总改为只含顶层待办，数据库 V10。
 //! - "9"：待办与日程统一（变更包 012），schedule 取代 planned_day 和 time，
 //!   视图增 effective、effective_from、remind_at，支持地点、提醒、标签和没有日期的待办。
+//! - "10"：特殊日（变更包 013），新增 special-day 命令组，按日视图增 special_days。
 
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "9";
+pub const SCHEMA_VERSION: &str = "10";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

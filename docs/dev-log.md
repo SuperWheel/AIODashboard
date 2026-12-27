@@ -5,6 +5,16 @@
 
 ---
 
+## [2026-12-27] Spec 013 后端 · 特殊日
+
+- 新增生日、纪念日、倒数日：每年重复、颜色、多个提醒、手动排序、首页卡片选择、批量删除与恢复，随待办一起同步。规则与前端契约见 [spec](../openspec/changes/013-special-days/spec.md)，设计稿没写清的 8 条取法列在 [proposal](../openspec/changes/013-special-days/proposal.md)，待用户事后确认。
+- 下一次是哪天、还有几天、第几年都在读取时计算，不存库。2 月 29 日在平年按 2 月 28 日。
+- **数据库 V11 → V12**，只新增 `special_days` 表。**协议 9 → 10**，只增：`special-day` 命令组，按日视图增 `special_days`，不影响任何计数。
+- 提醒只存设置并算出 `next_remind_at`，不弹窗。不支持农历。
+- **验证**：`check.sh rust` 通过（236 项），含两库一服互见。没有经过桌面界面操作验证。
+
+---
+
 ## [2026-12-27] Spec 012 后端 · 待办与日程统一
 
 - 待办的时间改为 `schedule`（开始、结束、全天），列表显示用 `effective`。没有日期的待办完成后归入完成那天。新增地点、提醒设置、标签，编辑面板一次保存。规则见 [spec](../openspec/changes/012-todo-schedule-unified/spec.md)。

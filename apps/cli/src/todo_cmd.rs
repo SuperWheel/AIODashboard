@@ -301,6 +301,10 @@ pub(super) fn agenda_text(agenda: &DayAgenda) -> String {
         text.push_str("\n子任务到期\n");
         text.push_str(&rows(&agenda.child_due));
     }
+    if !agenda.special_days.is_empty() {
+        text.push_str("\n特殊日\n");
+        text.push_str(&crate::special_day_cmd::rows(&agenda.special_days));
+    }
     text
 }
 

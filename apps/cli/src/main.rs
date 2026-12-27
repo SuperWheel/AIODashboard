@@ -8,6 +8,7 @@
 //! - 环境变量 `DASHBOARD_ACTOR=ai|cli|automation|user`：标记操作来源，写入审计日志
 
 mod output;
+mod special_day_cmd;
 mod sync_cmd;
 mod tag_cmd;
 mod todo_cmd;
@@ -45,6 +46,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 特殊日（生日、纪念日、倒数日，支持完整 ID 或唯一后缀）
+    SpecialDay {
+        #[command(subcommand)]
+        cmd: special_day_cmd::SpecialDayCmd,
+    },
     /// 配置、查看或执行同步
     Sync {
         #[command(subcommand)]
@@ -660,6 +666,7 @@ fn main() {
 
 fn dispatch(cmd: Commands, json_mode: bool) -> CoreResult<Out> {
     match cmd {
+        Commands::SpecialDay { cmd } => special_day_cmd::run(cmd, json_mode),
         Commands::Sync { cmd } => sync_cmd::run(cmd),
         Commands::Tag { cmd } => tag_cmd::run(cmd),
         Commands::Todo { cmd } => todo_cmd::run(cmd, json_mode),

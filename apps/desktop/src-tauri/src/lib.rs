@@ -5,6 +5,7 @@
 
 pub mod plugin_cron;
 mod plugin_import;
+mod special_day_commands;
 mod todo_commands;
 
 use dashboard_core as core;
@@ -678,6 +679,14 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_today,
+            special_day_commands::special_day_list,
+            special_day_commands::special_day_home,
+            special_day_commands::special_day_show,
+            special_day_commands::special_day_create,
+            special_day_commands::special_day_edit,
+            special_day_commands::special_day_reorder,
+            special_day_commands::special_day_set_home,
+            special_day_commands::special_day_set_deleted,
             todo_commands::tag_list,
             todo_commands::tag_create,
             todo_commands::tag_edit,

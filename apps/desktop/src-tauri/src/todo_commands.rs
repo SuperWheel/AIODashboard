@@ -11,7 +11,7 @@ use dashboard_core::{
 use dashboard_domain::{Tag, Todo, TodoAttachment};
 use std::path::PathBuf;
 
-fn message(error: CoreError) -> String {
+pub(crate) fn message(error: CoreError) -> String {
     match error {
         CoreError::Validation(s) | CoreError::Conflict(s) => s,
         CoreError::NotFound(s) => format!("未找到记录：{s}"),

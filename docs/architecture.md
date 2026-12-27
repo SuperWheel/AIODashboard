@@ -28,10 +28,12 @@ Platform       macOS（SQLite WAL 支持多进程并发）
 
 ## AI CLI 协议
 
-- 统一信封：`{ "success": bool, "data": T|null, "error": {code,message}|null, "meta": {"schema_version":"9"} }`
+- 统一信封：`{ "success": bool, "data": T|null, "error": {code,message}|null, "meta": {"schema_version":"10"} }`
 - Exit Code：0/1/2/3/4/5（见 README）
 - `--json` 全局开关；`--stdin` 复杂输入；`--dry-run` 危险操作预览
 - `DASHBOARD_ACTOR` 环境变量标记来源，写入 `activity_log`
+
+`special-day` 和 Tauri 特殊日命令共用 `special_day_service`，由 core 计算下一次日期、提醒和首页次序。按日视图的 `special_days` 列出当天的特殊日，不计入待办总数和完成数。
 
 待办用 `schedule` 保存输入，列表用 `effective` 和 `effective_from` 显示生效时间及来源。日期和时刻均为本地值。编辑时提供任一时间参数会整体替换安排，`--no-schedule` 清空安排。提醒只返回 `remind_at`，暂不发送通知。
 
