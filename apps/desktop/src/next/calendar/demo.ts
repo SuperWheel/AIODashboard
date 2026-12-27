@@ -2,7 +2,6 @@ import { addDays } from "../model/day";
 import { openFirst } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import { daysBetween } from "./dates";
-import { workLevel } from "./layout";
 import type { CalendarDay, CalendarEntry, CalendarSource, CalendarSpecial, EntryKind } from "./types";
 
 /** 示例数据照画板 GlassCalendar* 的内容，画板里的「今天」。 */
@@ -141,7 +140,6 @@ export function createDemoCalendar(today = DEMO_TODAY): CalendarSource {
         if (!own.length && !specials.length) continue;
         result.push({
           day,
-          level: workLevel(own.length),
           total: own.length,
           open: own.filter((r) => !r.done).length,
           entries: own.map((r): CalendarEntry => ({

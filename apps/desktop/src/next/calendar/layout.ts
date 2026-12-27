@@ -1,6 +1,3 @@
-import { heatLevel } from "../model/heatmap";
-import type { HeatLevel } from "../model/types";
-
 /** 月历卡片的尺寸，数值取自 GlassCalendar / GlassCalendarFull / GlassCalendarWeek。 */
 export const ROW = 46;
 export const ROW_GAP = 2;
@@ -11,9 +8,14 @@ const FOOT_FULL = 17;
 /** 内边距 8 + 下边框 1 */
 const CARD_BOTTOM = 9;
 
-/** 当天工作量的档位，和总览热力图同一套：1–2、3–4、5–6、7 件以上。 */
-export function workLevel(total: number): HeatLevel {
-  return heatLevel(total);
+export type WorkLevel = 0 | 1 | 2 | 3 | 4;
+
+/**
+ * 格子底色的档位：当天有几条，做完没做完都算，4 条以上同一档。
+ * 总览热力图数的是完成了几件，分档不同，不要混用。
+ */
+export function workLevel(total: number): WorkLevel {
+  return Math.max(0, Math.min(4, total)) as WorkLevel;
 }
 
 export type CardHeights = readonly [number, number, number];

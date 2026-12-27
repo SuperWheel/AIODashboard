@@ -8,7 +8,7 @@ export interface PanSample {
   y: number;
 }
 
-const LOCK_DISTANCE = 8;
+export const LOCK_DISTANCE = 8;
 /** 超过这个速度（px/ms）算甩动 */
 const FLICK = 0.4;
 /** 甩动时按这么久的惯性推算落点 */

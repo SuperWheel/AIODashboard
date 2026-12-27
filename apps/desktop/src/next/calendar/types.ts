@@ -1,4 +1,4 @@
-import type { HeatLevel, TaskItem } from "../model/types";
+import type { TaskItem } from "../model/types";
 
 /** 卡片的三个停靠高度：0 单周、1 整月、2 整月展开 */
 export type Detent = 0 | 1 | 2;
@@ -33,9 +33,7 @@ export interface CalendarEntry {
 /** 月汇总里的一天。没有任何安排的日子可以不返回。 */
 export interface CalendarDay {
   day: string;
-  /** 工作量档位，见 layout.ts 的 workLevel */
-  level: HeatLevel;
-  /** 当天待办总数，不含特殊日 */
+  /** 当天待办总数，做完没做完都算，不含特殊日。格子底色按它分档 */
   total: number;
   open: number;
   /** 按显示顺序，不含特殊日 */
