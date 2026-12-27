@@ -36,7 +36,7 @@ scripts/check.sh          # 分层门禁（frontend / rust / full；full 与 CI 
 
 ## 架构红线（不可绕过）
 
-1. **SQL 只出现在 `dashboard-storage`**；其他 crate 出现 `rusqlite` SQL 字符串即违规。
+1. **SQL 只出现在 `dashboard-storage`**；其他 crate 出现 `rusqlite` SQL 字符串即违规。服务端存储位于 `dashboard-storage` 的 `sync-server` 特性下，使用独立数据库与迁移。
 2. **业务逻辑只写在 `dashboard-core`**；Tauri command 与 clap handler 只做参数转换和输出。
 3. **前端禁止直接读写 SQLite**，只能 `invoke` Tauri command。
 4. 所有业务变更必须：写 activity log（`log_activity`）→ 刷新 Widget Snapshot（`snapshot::refresh`）。

@@ -232,7 +232,19 @@ pub fn archive_task(conn: &rusqlite::Connection, id: &str, actor: Actor) -> Core
     if existing.status == TaskStatus::Archived {
         return Ok(existing); // 幂等
     }
-    let today = local_today();
+    archive_active(conn, &existing, &local_today(), actor)?;
+    snapshot::refresh(conn);
+    get_task(conn, id)
+}
+
+/// 调用方已确认任务启用。批量迁入时由外层事务提交后再刷新快照。
+pub(crate) fn archive_active(
+    conn: &rusqlite::Connection,
+    existing: &Task,
+    today: &str,
+    actor: Actor,
+) -> CoreResult<()> {
+    let id = &existing.id;
     task_repo::update(
         conn,
         id,
@@ -241,7 +253,7 @@ pub fn archive_task(conn: &rusqlite::Connection, id: &str, actor: Actor) -> Core
             ..Default::default()
         },
     )?;
-    period_repo::close_open_activity(conn, id, &today)?;
+    period_repo::close_open_activity(conn, id, today)?;
     log_activity(
         conn,
         chrono::Utc::now(),
@@ -251,8 +263,7 @@ pub fn archive_task(conn: &rusqlite::Connection, id: &str, actor: Actor) -> Core
         Some(id),
         &serde_json::json!({ "title": existing.title }),
     );
-    snapshot::refresh(conn);
-    get_task(conn, id)
+    Ok(())
 }
 
 /// 解除「今天刚发生的归档」：恢复 Active 并重开今天关闭的活动区间

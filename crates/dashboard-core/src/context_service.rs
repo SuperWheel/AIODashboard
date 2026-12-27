@@ -37,6 +37,8 @@ pub struct TodayContext {
     pub stats: TodayStats,
     /// 今日有效任务（含打卡状态）
     pub today_tasks: Vec<TaskDayView>,
+    pub today_todos: crate::todo_view::DayAgenda,
+    pub overdue_todo_count: usize,
     pub active_projects: Vec<ProjectSummary>,
     pub open_inbox_count: i64,
     pub recent_notes: Vec<Note>,
@@ -223,7 +225,10 @@ pub fn context_today(conn: &Connection) -> CoreResult<TodayContext> {
     let inbox_open = ds::inbox_repo::count_open(conn)?;
     let recent_notes = ds::note_repo::recent(conn, 3)?;
 
+    let today_todos = crate::todo_service::agenda_on(conn, &today, &today)?;
     Ok(TodayContext {
+        overdue_todo_count: today_todos.carried.len(),
+        today_todos,
         generated_at: now,
         date: today,
         stats: TodayStats {

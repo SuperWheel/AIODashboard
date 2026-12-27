@@ -640,7 +640,9 @@ dependencies = [
  "chrono",
  "croner",
  "dashboard-domain",
+ "dashboard-protocol",
  "dashboard-storage",
+ "imagesize",
  "rusqlite",
  "semver",
  "serde",
@@ -688,6 +690,7 @@ dependencies = [
 name = "dashboard-protocol"
 version = "0.0.3"
 dependencies = [
+ "dashboard-domain",
  "serde",
  "serde_json",
 ]
@@ -701,6 +704,25 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "dashboard-sync-server"
+version = "0.0.3"
+dependencies = [
+ "dashboard-core",
+ "dashboard-domain",
+ "dashboard-protocol",
+ "dashboard-storage",
+ "getrandom 0.4.3",
+ "httparse",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "toml 1.1.4+spec-1.1.0",
+ "ureq",
 ]
 
 [[package]]
@@ -1712,6 +1734,12 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
 ]
+
+[[package]]
+name = "imagesize"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09e54e57b4c48b40f7aec75635392b12b3421fa26fe8b4332e63138ed278459c"
 
 [[package]]
 name = "indexmap"

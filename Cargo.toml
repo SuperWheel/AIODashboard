@@ -6,6 +6,7 @@ members = [
     "crates/dashboard-protocol",
     "crates/dashboard-core",
     "apps/cli",
+    "apps/sync-server",
     "apps/desktop/src-tauri",
 ]
 

@@ -1,0 +1,282 @@
+/*
+ * 助手界面的共用配方：玻璃材质、关键帧、小球动效。数值取自 0.0.4 设计稿的画板。
+ * 布局写在组件的 Tailwind 类里，这里只放一条类写不下、或多处共用的样式。
+ * --ac / --aci 由外壳定义，这里一律带回退值。
+ */
+.as-root {
+  --as-ac: var(--ac, #059669);
+  --as-aci: var(--aci, #04704e);
+  /* 底栏比画板（86px）高出多少，比如带安全区时。小球和它的语音画面一起上移 */
+  --as-lift: calc(var(--nx-nav-h, 86px) - 86px);
+  color: #141821;
+  font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+.as-root button {
+  cursor: pointer;
+}
+.as-root :focus-visible {
+  outline: 2px solid var(--as-ac);
+  outline-offset: 2px;
+}
+/* 输入框有光标，不再画焦点框 */
+.as-root textarea:focus-visible {
+  outline: none;
+}
+.as-num {
+  font-family: "Manrope Variable", "Manrope", "PingFang SC", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 白玻璃：圆钮、胶囊按钮、输入框 */
+.as-glass {
+  background: rgb(255 255 255 / 0.86);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow:
+    0 10px 30px rgb(24 39 75 / 0.09),
+    0 1px 2px rgb(24 39 75 / 0.05);
+}
+/* 柔光玻璃：确认卡片、已加入卡片 */
+.as-soft-glass {
+  background: linear-gradient(
+    168deg,
+    rgb(255 255 255 / 0.86) 0%,
+    rgb(255 255 255 / 0.56) 44%,
+    rgb(255 255 255 / 0.7) 100%
+  );
+  -webkit-backdrop-filter: blur(30px) saturate(1.8);
+  backdrop-filter: blur(30px) saturate(1.8);
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow:
+    0 16px 40px rgb(24 39 75 / 0.11),
+    0 1px 2px rgb(24 39 75 / 0.05),
+    inset 0 1px 0 #fff,
+    inset 0 26px 40px rgb(255 255 255 / 0.5),
+    inset 0 -20px 32px rgb(255 255 255 / 0.32);
+}
+/* 卡片里的浅灰玻璃面板 */
+.as-panel {
+  background: linear-gradient(180deg, rgb(112 122 138 / 0.07), rgb(112 122 138 / 0.12));
+  border: 1px solid rgb(255 255 255 / 0.8);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.9);
+}
+.as-btn-primary {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--as-ac) 62%, #4a5a66),
+    color-mix(in srgb, var(--as-ac) 58%, #3a4852)
+  );
+  box-shadow:
+    0 6px 14px rgb(24 39 75 / 0.12),
+    inset 0 1px 0 rgb(255 255 255 / 0.3);
+  color: #fff;
+}
+.as-btn-secondary {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0.6));
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow:
+    0 6px 14px rgb(24 39 75 / 0.09),
+    0 0 0 1px rgb(20 24 33 / 0.05),
+    inset 0 1px 0 #fff;
+  color: #141821;
+}
+
+/*
+ * 输入框往上的毛玻璃渐变。三层模糊半径递增，起止点按画板上的比例排在 from 与 to 之间。
+ * 注册成百分比类型后，不同画面之间的范围变化可以过渡；不支持 @property 的内核直接跳变。
+ */
+@property --as-from {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 22%;
+}
+@property --as-to {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 56%;
+}
+.as-veil {
+  --as-span: calc(var(--as-to) - var(--as-from));
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 340ms ease,
+    visibility 0s 340ms;
+}
+.as-veil[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 340ms ease,
+    --as-from 340ms ease,
+    --as-to 340ms ease;
+}
+.as-veil > div {
+  position: absolute;
+  inset: 0;
+}
+.as-veil-light {
+  -webkit-backdrop-filter: blur(3px) saturate(1.3);
+  backdrop-filter: blur(3px) saturate(1.3);
+  -webkit-mask-image: linear-gradient(180deg, transparent var(--as-from), #000 calc(var(--as-from) + var(--as-span) * 0.3));
+  mask-image: linear-gradient(180deg, transparent var(--as-from), #000 calc(var(--as-from) + var(--as-span) * 0.3));
+}
+.as-veil-medium {
+  -webkit-backdrop-filter: blur(9px) saturate(1.3);
+  backdrop-filter: blur(9px) saturate(1.3);
+  -webkit-mask-image: linear-gradient(180deg, transparent calc(var(--as-from) + var(--as-span) * 0.2), #000 calc(var(--as-from) + var(--as-span) * 0.6));
+  mask-image: linear-gradient(180deg, transparent calc(var(--as-from) + var(--as-span) * 0.2), #000 calc(var(--as-from) + var(--as-span) * 0.6));
+}
+.as-veil-heavy {
+  background: linear-gradient(
+    180deg,
+    rgb(244 246 248 / 0) calc(var(--as-from) + var(--as-span) * 0.3),
+    rgb(244 246 248 / 0.84) var(--as-to),
+    rgb(244 246 248 / 0.96) 100%
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(1.3);
+  backdrop-filter: blur(22px) saturate(1.3);
+  -webkit-mask-image: linear-gradient(180deg, transparent calc(var(--as-from) + var(--as-span) * 0.45), #000 var(--as-to));
+  mask-image: linear-gradient(180deg, transparent calc(var(--as-from) + var(--as-span) * 0.45), #000 var(--as-to));
+}
+
+.as-scroll {
+  scrollbar-width: none;
+}
+.as-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes as-ring {
+  0% { transform: scale(0.86); opacity: 0.35; }
+  45% { opacity: 1; }
+  100% { transform: scale(1.1); opacity: 0.25; }
+}
+@keyframes as-bar {
+  0%, 100% { transform: scaleY(0.45); }
+  50% { transform: scaleY(1); }
+}
+@keyframes as-dot {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+/* 从下往上浮现；--i 是从底部数起的序号 */
+@keyframes as-rise {
+  from { transform: translateY(14px); opacity: 0; }
+}
+.as-rise {
+  animation: as-rise 320ms cubic-bezier(0.22, 0.7, 0.22, 1) backwards;
+  animation-delay: calc(var(--i, 0) * 45ms);
+}
+@keyframes as-fade {
+  from { opacity: 0; }
+}
+.as-fade {
+  animation: as-fade 200ms ease backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .as-root *:not(.ago-orb):not(.ago-orb *) {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* 小球：光瓣 ↔ 流动声波。原样取自设计稿 assets/orb-motion-snippet.html */
+.ago-orb {
+  --ago-open: cubic-bezier(.22,.7,.22,1);
+  --ago-close: cubic-bezier(.25,.65,.28,1);
+  display: inline-block;
+  vertical-align: middle;
+  position: relative;
+  width: var(--ago-size,52px);
+  aspect-ratio: 1;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+  isolation: isolate;
+  transform: scale(1);
+  transition: transform 300ms var(--ago-close);
+  user-select: none;
+  pointer-events: none;
+}
+.ago-orb > img {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  margin: auto;
+  object-fit: fill;
+}
+.ago-orb > .ago-glass { transform: scale(1.024); opacity: .78; }
+.ago-petals {
+  transform: rotate(0deg) scale(1,1) rotate(0deg);
+  opacity: 1;
+  transition: transform 260ms 40ms var(--ago-open), opacity 145ms 38ms ease-out;
+}
+.ago-orb > .ago-wave {
+  height: 66.38%;
+  opacity: 0;
+  scale: .39 .22;
+  rotate: var(--ago-turn);
+  transition: scale 222ms ease-in-out, rotate 222ms ease-in-out, opacity 140ms 52ms ease-in;
+  animation: var(--ago-current) 3200ms cubic-bezier(.37,0,.63,1) infinite paused;
+}
+.ago-jade { --ago-turn: -13deg; --ago-current: ago-deep; }
+.ago-orb > .ago-mint {
+  --ago-turn: 22deg;
+  --ago-current: ago-light;
+  mix-blend-mode: multiply;
+  animation-delay: -2816ms;
+}
+.ago-orb[data-state="voice"] {
+  transform: scale(1.23076923);
+  transition: transform 460ms var(--ago-open);
+}
+.ago-orb[data-state="voice"] > .ago-petals {
+  transform: rotate(12deg) scale(.58,.14) rotate(78deg);
+  opacity: 0;
+  transition: transform 305ms cubic-bezier(.45,0,.25,1), opacity 155ms 128ms ease-in;
+}
+.ago-orb[data-state="voice"] > .ago-wave {
+  opacity: .94;
+  scale: 1 1;
+  rotate: 0deg;
+  transition: scale 350ms 110ms var(--ago-open), rotate 350ms 110ms var(--ago-open),
+              opacity 165ms 104ms ease-out;
+  animation-play-state: running;
+}
+.ago-orb[data-state="voice"] > .ago-mint { opacity: .81; }
+/* Independent currents. The side margins always cover the viewport. */
+@keyframes ago-deep {
+  0%,100% { transform: translate(0,0) scale(1.018,1) skewY(0deg); }
+  25% { transform: translate(-12%,5%) scale(1.29,.87) skewY(-8deg); }
+  48% { transform: translate(-2%,-2%) scale(1.12,.62) skewY(-3deg); }
+  74% { transform: translate(11%,-5%) scale(1.26,.88) skewY(7deg); }
+}
+@keyframes ago-light {
+  0%,100% { transform: translate(0,2%) scale(1.025,1.33) skewY(3.5deg); }
+  25% { transform: translate(14%,-5%) scale(1.32,1.56) skewY(-4deg); }
+  47% { transform: translate(1%,4%) scale(1.09,1.34) skewY(10deg); }
+  72% { transform: translate(-14%,7%) scale(1.32,1.56) skewY(4deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ago-orb, .ago-orb[data-state="voice"] { transition: none; }
+  .ago-orb[data-state] > .ago-petals, .ago-orb[data-state] > .ago-wave {
+    animation: none;
+    transform: none;
+    rotate: none;
+    scale: none;
+    transition: opacity 140ms linear;
+  }
+  .ago-orb[data-state] > .ago-mint {
+    transform: translateY(2%) scale(1.025,1.33) skewY(3.5deg);
+  }
+}
