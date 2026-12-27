@@ -1,0 +1,16 @@
+.mo-overlay-host {
+  display: contents;
+}
+
+.mo-dragging,
+.mo-dragging * {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mo-presence {
+    animation: none;
+    transition-duration: 0s;
+  }
+}
