@@ -41,7 +41,8 @@ openspec/
 | [008-plugin-security-hardening](changes/008-plugin-security-hardening/proposal.md) | 插件安全与生命周期加固 | 已完成 | 2026-09-08 |
 | [009-job-tracker-plugin](changes/009-job-tracker-plugin/proposal.md) | 求职台插件：表格、面试与进度管理 | 提案（设计及独立 UI 试用完成，正式领域待实施） | — |
 | [010-todo-sync-mobile](changes/010-todo-sync-mobile/proposal.md) | 按日待办 + 多端同步 + 安卓 + AI 梳理 + 新界面（0.0.4） | 进行中 | — |
-| [011-assistant-harness](changes/011-assistant-harness/proposal.md) | 助手运行环境：手机本机运行 DeepSeek Harness（取代 010 切片 5） | 进行中（切片 1 已完成，切片 2 待确认测试清单） | — |
+| [011-assistant-harness](changes/011-assistant-harness/proposal.md) | 助手运行环境：手机本机运行 DeepSeek Harness（取代 010 切片 5） | 进行中（切片 1 已完成，切片 2 实施中） | — |
 | [012-todo-schedule-unified](changes/012-todo-schedule-unified/proposal.md) | 待办与日程统一：开始 / 结束时间、地点、提醒设置、标签（取代 010 的部分决定） | 进行中（后端与界面已完成，助手示例后端归 011） | — |
 | [013-special-days](changes/013-special-days/proposal.md) | 特殊日：生日、纪念日、倒数日 | 已完成 | 2026-12-27 |
 | [014-stats-calendar](changes/014-stats-calendar/proposal.md) | 统计与日历查询、搜索、批量删除 | 已完成 | 2026-12-27 |
+| [015-assistant-actions](changes/015-assistant-actions/proposal.md) | 助手的动作清单：一处登记，助手和命令行共用 | 进行中 | — |
