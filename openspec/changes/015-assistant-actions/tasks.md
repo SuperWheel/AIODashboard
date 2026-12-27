@@ -23,8 +23,8 @@
 ## 实现
 
 - [x] domain、storage（V14）、core（`actions`、`preferences`）、protocol、cli
-- [ ] 引擎的两个工具（011 切片 2）
-- [ ] 通用工具准确率实测，写进 design
+- [x] 引擎的两个工具（011 切片 2）
+- [ ] 通用工具准确率实测，写进 design（初测 18 句对 16 句；经引擎的复测等账号恢复）
 - [ ] `check.sh full`、dev-log、索引
 
 ## 实施记录

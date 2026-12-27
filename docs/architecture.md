@@ -28,7 +28,7 @@ Platform       macOS（SQLite WAL 支持多进程并发）
 
 ## AI CLI 协议
 
-- 统一信封：`{ "success": bool, "data": T|null, "error": {code,message}|null, "meta": {"schema_version":"12"} }`
+- 统一信封：`{ "success": bool, "data": T|null, "error": {code,message}|null, "meta": {"schema_version":"13"} }`
 - Exit Code：0/1/2/3/4/5（见 README）
 - `--json` 全局开关；`--stdin` 复杂输入；`--dry-run` 危险操作预览
 - `DASHBOARD_ACTOR` 环境变量标记来源，写入 `activity_log`
@@ -37,7 +37,11 @@ CLI 和 Tauri 通过 `stats_service` 按完成日查询统计和明细，桌面�
 
 `special-day` 和 Tauri 特殊日命令共用 `special_day_service`，由 core 计算下一次日期、提醒和首页次序。按日视图的 `special_days` 列出当天的特殊日，不计入待办总数和完成数。
 
-`assistant sessions | show` 只读查看本机的助手会话，不提供确认或撤销。草稿校验、确认写入、撤销和会话都在 `assistant_service`：草稿只存本机，用户确认后才在一个事务里写成待办，会话不进同步。引擎和 Tauri 命令还没有接上，规则见 [011](../openspec/changes/011-assistant-harness/design.md)。
+`assistant sessions | show` 只读查看本机的助手会话，不提供确认或撤销。草稿校验、确认写入、撤销和会话都在 `assistant_service`：草稿只存本机，用户确认后才在一个事务里写成待办，会话不进同步。
+
+助手能做的事由 `dashboard-core` 的 `actions` 统一登记，`dashboard action list | run` 和助手共用；清空数据、退出登录等只给跳转，不代做。规则见 [015](../openspec/changes/015-assistant-actions/design.md)。
+
+`crates/dashboard-assistant` 负责一轮对话：取近期待办和日期表，启动本机的 DeepSeek Harness（独立 Node 进程，标准输入输出通信），把模型的查询和提议交给 core，再把文字、结果和卡片逐条发给界面。引擎只能读写自己的目录，只能连当前选中的模型服务。模型服务和密钥的规则在 core 的 `assistant_provider`，密钥存系统安全存储，界面拿不到完整密钥。细节见 [011](../openspec/changes/011-assistant-harness/design.md)。
 
 待办用 `schedule` 保存输入，列表用 `effective` 和 `effective_from` 显示生效时间及来源。日期和时刻均为本地值。编辑时提供任一时间参数会整体替换安排，`--no-schedule` 清空安排。提醒只返回 `remind_at`，暂不发送通知。
 
