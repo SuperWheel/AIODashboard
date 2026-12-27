@@ -1,0 +1,35 @@
+/* 面板的开合和行内展开。只有最基本的过渡，合并后由 next/motion 接管。 */
+@keyframes nxs-fade-in { from { opacity: 0; } }
+@keyframes nxs-fade-out { to { opacity: 0; } }
+@keyframes nxs-rise { from { transform: translateY(100%); } }
+@keyframes nxs-sink { to { transform: translateY(100%); } }
+@keyframes nxs-unfold { from { grid-template-rows: 0fr; opacity: 0; } }
+@keyframes nxs-fold { to { grid-template-rows: 0fr; opacity: 0; } }
+
+.nxs-root[data-state="in"][data-enter="true"] > .nxs-scrim { animation: nxs-fade-in 0.24s ease-out; }
+.nxs-root[data-state="in"][data-enter="true"] > .nxs-panel { animation: nxs-rise 0.32s cubic-bezier(0.22, 0.9, 0.3, 1); }
+.nxs-root[data-state="out"] > .nxs-scrim { animation: nxs-fade-out 0.22s ease-in both; }
+.nxs-root[data-state="out"] > .nxs-panel { animation: nxs-sink 0.22s ease-in both; }
+
+.nxs-reveal { display: grid; grid-template-rows: 1fr; }
+.nxs-reveal > * { min-height: 0; overflow: hidden; }
+.nxs-reveal[data-state="in"] { animation: nxs-unfold 0.22s ease-out; }
+.nxs-reveal[data-state="out"] { animation: nxs-fold 0.18s ease-in both; }
+
+/* 往上滚时内容从标题栏下面淡出去，不硬切 */
+.nxs-body {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 12px);
+  mask-image: linear-gradient(180deg, transparent 0, #000 12px);
+}
+
+.nxs-wheel { scroll-snap-type: y mandatory; overscroll-behavior: contain; }
+.nxs-wheel > * { scroll-snap-align: center; }
+
+.nxs-panel :is(input, textarea)::placeholder { color: #757c89; opacity: 1; font-weight: 400; }
+.nx .nxs-panel:focus-visible,
+.nxs-panel :is(input, textarea):focus-visible { outline: none; }
+.nxs-panel .nxs-field:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ac) 45%, #fff); }
+
+@media (prefers-reduced-motion: reduce) {
+  .nxs-root > *, .nxs-reveal { animation-duration: 1ms !important; }
+}
