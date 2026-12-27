@@ -1,11 +1,14 @@
+import { firstDay, hasDay, lastDay, NO_SCHEDULE, sortKey } from "../model/schedule";
 import type { TodoSource } from "./source";
 import type {
   CreateTodoParams,
   DayAgenda,
   DayCounts,
+  DayPeriod,
+  Schedule,
+  Tag,
   Todo,
   TodoAttachment,
-  TodoPendingFields,
   TodoView,
 } from "./types";
 
@@ -43,13 +46,39 @@ function historyCounts(today: string) {
   return counts;
 }
 
-type DemoTodo = Todo & Pick<TodoPendingFields, "parent_id" | "time">;
+type DemoTodo = Todo & {
+  parent_id: string | null;
+  schedule: Schedule;
+  location: string;
+  remind_minutes: number | null;
+  tag_id: string | null;
+};
+
+const start = (day: string, time: string | null = null, period: DayPeriod | null = null): Schedule => ({
+  start: { day, time, period }, end: null, all_day: false,
+});
+const deadline = (day: string, time: string | null = null): Schedule => ({
+  start: null, end: { day, time }, all_day: false,
+});
+
+/** 属于哪几天（012 MODIFIED-1）：没有日期的，做完之后算在完成那天。 */
+function placement(todo: DemoTodo): Schedule {
+  if (firstDay(todo.schedule) || !todo.completed_day) return todo.schedule;
+  return start(todo.completed_day);
+}
 
 export function createDemoSource(today: string): TodoSource {
   const counts = historyCounts(today);
   const now = localNoon(today);
   const todos: DemoTodo[] = [];
   const attachments: TodoAttachment[] = [];
+  const tags: Tag[] = [
+    ["study", "学习", "#4C97D8"], ["work", "工作", "#C7772B"],
+    ["life", "生活", "#6A4FBE"], ["health", "健康", "#C4588F"],
+  ].map(([id, name, color], index) => ({
+    id: `tag-${id}`, name, color, sort_order: index,
+    created_at: now, updated_at: now, deleted_at: null,
+  }));
 
   function findTodo(id: string) {
     const todo = todos.find((item) => item.id === id);
@@ -85,19 +114,21 @@ export function createDemoSource(today: string): TodoSource {
   }
 
   function add(
-    { title, notes, plannedDay, links }: CreateTodoParams,
-    options: { parentId?: string; time?: string; done?: boolean; createdAt?: string } = {},
+    { title, notes, plannedDay, links, schedule, location, remindMinutes, tagId, parentId, children }: CreateTodoParams,
+    options: { doneOn?: string; createdAt?: string } = {},
   ) {
     const todo: DemoTodo = {
       id: `todo-${todos.length}`,
       title,
       notes: notes ?? "",
-      planned_day: plannedDay ?? today,
-      time: options.time ? { kind: "at", value: options.time } : null,
-      parent_id: options.parentId ?? null,
-      status: options.done ? "done" : "open",
-      completed_at: options.done ? now : null,
-      completed_day: options.done ? today : null,
+      schedule: structuredClone(schedule ?? (plannedDay ? start(plannedDay) : NO_SCHEDULE)),
+      location: location ?? "",
+      remind_minutes: remindMinutes ?? null,
+      tag_id: tagId ?? null,
+      parent_id: parentId ?? null,
+      status: options.doneOn ? "done" : "open",
+      completed_at: options.doneOn ? localNoon(options.doneOn) : null,
+      completed_day: options.doneOn ?? null,
       sort_order: todos.length,
       created_at: options.createdAt ?? now,
       updated_at: now,
@@ -105,47 +136,68 @@ export function createDemoSource(today: string): TodoSource {
     };
     todos.push(todo);
     links?.forEach((url) => addAttachment(todo.id, url));
-    return { ...todo };
+    children?.forEach((child) => add({ title: child.title, parentId: todo.id }));
+    return structuredClone(todo);
   }
 
   const earlier = shift(today, -2);
   const createdAt = localNoon(earlier);
   const url = "https://example.com/";
+  const [study, work, life, health] = tags.map((tag) => tag.id);
+
   const mail = add(
-    { title: "回复导师邮件，确认开题时间", plannedDay: earlier, links: [url] },
+    { title: "回复导师邮件，确认开题时间", schedule: start(earlier), tagId: study, links: [url] },
     { createdAt },
   );
-  const child = { parentId: mail.id, createdAt };
-  add({ title: "发出邮件，等回复", plannedDay: earlier }, child);
+  add({ title: "发出邮件，等回复", parentId: mail.id }, { createdAt });
   for (const title of ["查导师这周的空档", "写好邮件草稿", "附上开题报告初稿"]) {
-    add({ title, plannedDay: earlier }, { ...child, done: true });
+    add({ title, parentId: mail.id }, { createdAt, doneOn: today });
   }
 
   const cpa = add(
     {
       title: "CPA 财管：第 6 章习题 30 道",
       notes: "做完对一遍答案，错题抄到错题本，重点看资本成本那几道。",
+      schedule: start(today, "20:00"),
+      tagId: study,
     },
-    { time: "20:00", createdAt },
+    { createdAt },
   );
   addAttachment(cpa.id, url, "第 6 章 资本成本 · 习题讲解");
   addAttachment(cpa.id, null, "习题 第 42 页");
   addAttachment(cpa.id, null, "错题本 12月20日");
-  add({ title: "把评测结果整理成一页结论" }, { time: "16:30" });
-  add({ title: "预约周五的体检" }, { done: true });
-  add({ title: "给妈妈回电话" }, { done: true });
-  add({ title: "晨跑 3 公里" }, { time: "07:00", done: true });
-  add({ title: "提交报销单", links: [url] }, { done: true });
+  add({ title: "把评测结果整理成一页结论", schedule: start(today, "16:30"), tagId: work });
+  const done = { doneOn: today };
+  add({ title: "预约周五的体检", schedule: start(today), tagId: health }, done);
+  add({ title: "给妈妈回电话", schedule: start(today), tagId: life }, done);
+  add({ title: "晨跑 3 公里", schedule: start(today, "07:00"), tagId: health }, done);
+  add({ title: "提交报销单", schedule: start(today), tagId: work, links: [url] }, done);
+
+  add({ title: "改完开题报告", schedule: deadline(shift(today, 1), "15:00"), tagId: study });
+  add({ title: "去体检", schedule: start(shift(today, 6), null, "morning"), tagId: health });
+  add({ title: "整理书桌", tagId: life });
+  add({ title: "整理错题本", tagId: study });
+  const yesterday = shift(today, -1);
+  add({ title: "背单词 Day 12", schedule: start(yesterday), tagId: study }, { doneOn: yesterday });
+  add({ title: "听完审计第 4 讲", schedule: start(earlier), tagId: study }, { doneOn: earlier });
 
   // 每次查询重建父子视图，避免组件改动或完成状态切换留下旧的延期标记。
   function view(todo: DemoTodo): TodoView {
-    const overdue = todo.status === "open" && todo.planned_day < today;
+    const parent = todo.parent_id ? findTodo(todo.parent_id) : null;
+    const inherited = parent !== null && !firstDay(todo.schedule);
+    const effective = inherited ? parent.schedule : todo.schedule;
+    const last = lastDay(effective);
+    const overdue = todo.status === "open" && last !== null && last < today;
+    const mine = attachments.filter((item) => item.todo_id === todo.id && !item.deleted_at);
     const result: TodoView = {
-      ...todo,
-      time: todo.time && { ...todo.time },
+      ...structuredClone(todo),
+      effective: structuredClone(effective),
+      effective_from: inherited ? "parent" : "self",
       is_overdue: overdue,
-      overdue_days: overdue ? (Date.parse(today) - Date.parse(todo.planned_day)) / dayMs : 0,
+      overdue_days: overdue ? (Date.parse(today) - Date.parse(last)) / dayMs : 0,
       carried_forward: false,
+      link_count: mine.filter((item) => item.kind === "link").length,
+      image_count: mine.filter((item) => item.kind === "image").length,
     };
     if (!todo.parent_id) {
       result.children = todos
@@ -156,32 +208,55 @@ export function createDemoSource(today: string): TodoSource {
     return result;
   }
 
+  function roots(): DemoTodo[] {
+    return todos
+      .filter((item) => !item.parent_id && !item.deleted_at)
+      .sort((a, b) =>
+        Number(a.status === "done") - Number(b.status === "done") || a.sort_order - b.sort_order,
+      );
+  }
+
   return {
     async dayAgenda(day) {
       const agenda: DayAgenda = {
         day, planned: [], carried: [], completed_earlier: [], child_due: [], done_count: 0, total_count: 0,
       };
-      const roots = todos.filter((item) => !item.parent_id && !item.deleted_at);
-      roots.sort((a, b) =>
-        Number(a.status === "done") - Number(b.status === "done") || a.sort_order - b.sort_order,
-      );
-      for (const todo of roots) {
-        if (todo.planned_day === day) {
+      for (const todo of roots()) {
+        const place = placement(todo);
+        const last = lastDay(place);
+        if (last === null) continue;
+        if (hasDay(place, day)) {
           const item = view(todo);
           item.carried_forward = day < today && item.is_overdue;
           agenda.planned.push(item);
-        } else if (todo.planned_day < day && day === today && todo.status === "open") {
+        } else if (last < day && day === today && todo.status === "open") {
           agenda.carried.push(view(todo));
-        } else if (todo.planned_day < day && day <= today && todo.completed_day === day) {
+        } else if (last < day && day <= today && todo.completed_day === day) {
           agenda.completed_earlier.push(view(todo));
         }
       }
-      agenda.carried.sort((a, b) => a.planned_day.localeCompare(b.planned_day));
+      agenda.carried.sort((a, b) => sortKey(a.schedule!).localeCompare(sortKey(b.schedule!)));
       const all = [...agenda.planned, ...agenda.carried, ...agenda.completed_earlier];
       agenda.total_count = all.length;
       agenda.done_count = all.filter((item) => item.status === "done").length;
       return agenda;
     },
+    async range(from = "0001-01-01", to = "9999-12-31") {
+      return roots()
+        .filter((todo) => {
+          const place = placement(todo);
+          const first = firstDay(place);
+          return first !== null && first <= to && lastDay(place)! >= from;
+        })
+        .sort((a, b) => sortKey(placement(a)).localeCompare(sortKey(placement(b))))
+        .map(view);
+    },
+    async undated() {
+      return roots()
+        .filter((todo) => todo.status === "open" && !firstDay(todo.schedule))
+        .map(view);
+    },
+    tags: async () => tags.map((tag) => ({ ...tag })),
     async monthSummary(month) {
       const result: DayCounts[] = [];
       for (let day = `${month}-01`; day.startsWith(`${month}-`); day = shift(day, 1)) {
@@ -211,29 +286,39 @@ export function createDemoSource(today: string): TodoSource {
     },
     create: async (params) => add(params),
     createBatch: async (items) => items.map((params) => add(params)),
-    async edit(id, { title, notes, sortOrder }) {
+    async edit(id, { title, notes, sortOrder, schedule, location, remindMinutes, tagId }) {
       const todo = findTodo(id);
       if (title !== undefined) todo.title = title;
       if (notes !== undefined) todo.notes = notes;
       if (sortOrder !== undefined) todo.sort_order = sortOrder;
-      return { ...todo };
+      if (schedule !== undefined) todo.schedule = structuredClone(schedule);
+      if (location !== undefined) todo.location = location;
+      if (remindMinutes !== undefined) todo.remind_minutes = remindMinutes;
+      if (tagId !== undefined) todo.tag_id = tagId;
+      return structuredClone(todo);
     },
     async setDone(id, done) {
       const todo = findTodo(id);
       todo.status = done ? "done" : "open";
       todo.completed_at = done ? now : null;
       todo.completed_day = done ? today : null;
-      return { ...todo };
+      return structuredClone(todo);
     },
     async move(id, day) {
       const todo = findTodo(id);
-      todo.planned_day = day;
-      return { ...todo };
+      // 第一个有值的日期移到 day，另一头移动相同天数（012 MODIFIED-3）
+      const { schedule } = todo;
+      const from = firstDay(schedule);
+      const days = from ? (Date.parse(day) - Date.parse(from)) / dayMs : 0;
+      if (!from) todo.schedule = start(day);
+      if (schedule.start?.day) schedule.start.day = shift(schedule.start.day, days);
+      if (schedule.end?.day) schedule.end.day = shift(schedule.end.day, days);
+      return structuredClone(todo);
     },
     async setDeleted(id, deleted) {
       const todo = findTodo(id);
       todo.deleted_at = deleted ? now : null;
-      return { ...todo };
+      return structuredClone(todo);
     },
     async attachLink(id, url, title) {
       return addAttachment(findTodo(id).id, url, title);
