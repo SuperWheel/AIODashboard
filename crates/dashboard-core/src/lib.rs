@@ -5,6 +5,7 @@
 
 pub mod actions;
 pub mod assistant_draft;
+pub mod assistant_provider;
 pub mod assistant_service;
 pub mod blob_store;
 pub mod checkin_service;
