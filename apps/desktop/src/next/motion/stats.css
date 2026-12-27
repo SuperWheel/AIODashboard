@@ -15,6 +15,10 @@ g:has(> .mo-pie-slice[aria-pressed="true"]) > .mo-pie-slice[aria-pressed="false"
   opacity: 0.55;
 }
 
+.mo-pie-slice:focus {
+  outline: none;
+}
+
 .nx .mo-pie-slice:focus-visible {
   outline: none;
   stroke: var(--nx-ink);

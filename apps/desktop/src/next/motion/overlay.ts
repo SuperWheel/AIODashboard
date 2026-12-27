@@ -1,0 +1,52 @@
+import { clamp } from "./physics";
+import { DURATION } from "./tokens";
+
+export type Point = { left: number; top: number };
+export type Size = { width: number; height: number };
+export type Rect = Point & Size;
+export type Placement = "center" | "top" | "top-start" | "top-end" | "bottom" | "bottom-start" | "bottom-end";
+
+const DISMISS_FRACTION = 0.4;
+const DISMISS_SPEED = 900;
+const MIN_CELL_SCALE = 0.3;
+
+export function clampToBounds(point: Point, size: Size, bounds: Rect): Point {
+  return {
+    left: clamp(point.left, bounds.left, bounds.left + Math.max(0, bounds.width - size.width)),
+    top: clamp(point.top, bounds.top, bounds.top + Math.max(0, bounds.height - size.height)),
+  };
+}
+
+export function placeNear(anchor: Rect, panel: Size, bounds: Rect, placement: Placement, gap = 8) {
+  const dx = anchor.width - panel.width;
+  const left = anchor.left + (placement.endsWith("-start") ? 0 : placement.endsWith("-end") ? dx : dx / 2);
+  let top = anchor.top + (anchor.height - panel.height) / 2;
+  if (placement !== "center") {
+    const above = anchor.top - gap - bounds.top;
+    const below = bounds.top + bounds.height - (anchor.top + anchor.height + gap);
+    const preferTop = placement.startsWith("top");
+    const flip = preferTop ? above < panel.height && below > above : below < panel.height && above > below;
+    if (flip) {
+      placement = placement.replace(/^(top|bottom)/, preferTop ? "bottom" : "top") as Placement;
+    }
+    top = placement.startsWith("top") ? anchor.top - gap - panel.height : anchor.top + anchor.height + gap;
+  }
+  return { ...clampToBounds({ left, top }, panel, bounds), placement };
+}
+
+// 锚点可以在卡片之外，菜单仍从按钮中心展开。
+export function originFor(anchor: Rect | null, panel: Rect) {
+  if (!anchor) return "50% 50%";
+  return `${anchor.left + anchor.width / 2 - panel.left}px ${anchor.top + anchor.height / 2 - panel.top}px`;
+}
+
+export function cellScale(anchor: Size, panel: Size) {
+  return {
+    x: clamp(anchor.width / Math.max(1, panel.width), MIN_CELL_SCALE, 1),
+    y: clamp(anchor.height / Math.max(1, panel.height), MIN_CELL_SCALE, 1),
+  };
+}
+
+export function shouldDismiss(offset: number, velocity: number, height: number) {
+  return velocity > DISMISS_SPEED || offset + velocity * DURATION.projection / 1000 > height * DISMISS_FRACTION;
+}

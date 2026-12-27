@@ -120,7 +120,8 @@ function listen(el: HTMLElement, options: () => DragOptions) {
     el.addEventListener("lostpointercapture", event => {
       if (event.target === el && event.pointerId === pointerId) end(true);
     }, capture);
-    window.addEventListener("blur", cancel, capture);
+    // 不能放在捕获阶段，否则行内元素失焦也会取消拖动。
+    window.addEventListener("blur", cancel, { signal: controller.signal });
     el.addEventListener("selectstart", event => event.preventDefault(), capture);
   }
 
