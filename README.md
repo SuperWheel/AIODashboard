@@ -73,7 +73,7 @@ DASHBOARD_ACTOR=ai dashboard task create --title "整理本周笔记" --json
 dashboard activity list --actor ai --json
 ~~~
 
-业务命令支持 <code>--json</code>；信封为 <code>{ success, data, error, meta }</code>，当前 <code>meta.schema_version</code> 为 <code>"11"</code>。退出码：0 成功、1 一般错误、2 参数错误、3 不存在、4 权限拒绝、5 冲突。GUI 会轮询共享数据，展示 CLI 的变更。
+业务命令支持 <code>--json</code>；信封为 <code>{ success, data, error, meta }</code>，当前 <code>meta.schema_version</code> 为 <code>"12"</code>。退出码：0 成功、1 一般错误、2 参数错误、3 不存在、4 权限拒绝、5 冲突。GUI 会轮询共享数据，展示 CLI 的变更。
 
 AI-Friendly 指可供外部 AI 工具调用的接口；应用没有内置大模型聊天、模型订阅或自动代理执行。
 

@@ -229,7 +229,7 @@ pub enum TodoCmd {
     },
 }
 
-fn schedule_text(s: &Schedule, overdue: bool) -> String {
+pub(super) fn schedule_text(s: &Schedule, overdue: bool) -> String {
     let point = |day: Option<&str>, clock: Option<&str>| {
         let mut text = day.unwrap_or_default().to_owned();
         if let Some(clock) = clock.filter(|_| !overdue) {

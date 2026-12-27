@@ -171,7 +171,7 @@ fn is_done(v: &TodoView) -> bool {
 }
 
 /// 未完成在前 → 手动排序 → 时间先后（没有时间的在最后）→ 创建先后。
-fn order(a: &TodoView, b: &TodoView, day: Option<&str>) -> Ordering {
+pub(crate) fn order(a: &TodoView, b: &TodoView, day: Option<&str>) -> Ordering {
     let end = |v: &TodoView| schedule::sort_minute(&v.effective, day);
     is_done(a)
         .cmp(&is_done(b))

@@ -27,12 +27,13 @@
 //! - "10"：特殊日（变更包 013），新增 special-day 命令组，按日视图增 special_days。
 //! - "11"：统计与日历查询（变更包 014），新增 stats、待办区间汇总、搜索和批量删除与恢复，
 //!   日汇总增 total_count、level、has_open、special_days。
+//! - "12"：助手会话（变更包 011），只新增只读 assistant 命令组，已有字段不变，数据库 V13。
 
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "11";
+pub const SCHEMA_VERSION: &str = "12";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

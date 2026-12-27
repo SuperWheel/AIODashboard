@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 
 pub mod activity_repo;
+pub mod assistant_repo;
 pub mod attachment_repo;
 pub mod completion_repo;
 pub mod inbox_repo;
@@ -80,7 +81,7 @@ pub fn with_snapshot<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
-const MAX_VERSION: i64 = 12;
+const MAX_VERSION: i64 = 13;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -198,8 +199,46 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             Ok(())
         })?;
     }
+    if version < 13 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 13 {
+                tx.execute_batch(SCHEMA_V13)?;
+                tx.pragma_update(None, "user_version", 13)?;
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+const SCHEMA_V13: &str = r#"
+CREATE TABLE assistant_sessions (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, engine_session_id TEXT,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_assistant_updated ON assistant_sessions(updated_at DESC, id DESC);
+CREATE TABLE assistant_messages (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES assistant_sessions(id),
+    role TEXT NOT NULL CHECK(role IN ('user','assistant')),
+    source TEXT CHECK(source IN ('typed','voice')), text TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX idx_assistant_messages ON assistant_messages(session_id);
+CREATE TABLE assistant_drafts (
+    id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES assistant_sessions(id),
+    message_id TEXT NOT NULL UNIQUE REFERENCES assistant_messages(id),
+    kind TEXT NOT NULL CHECK(kind IN ('items','navigate')), payload TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('pending','superseded','committed')),
+    settled_item_ids TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX idx_assistant_drafts ON assistant_drafts(session_id,kind,status);
+CREATE TABLE assistant_commits (
+    id TEXT PRIMARY KEY, draft_id TEXT NOT NULL REFERENCES assistant_drafts(id),
+    item_ids TEXT NOT NULL, undo TEXT NOT NULL, message TEXT NOT NULL, created_at TEXT NOT NULL,
+    undone_at TEXT, undo_result TEXT
+);
+CREATE INDEX idx_assistant_commits ON assistant_commits(draft_id);
+CREATE UNIQUE INDEX idx_assistant_active ON assistant_commits(draft_id) WHERE undone_at IS NULL;
+"#;
 
 const SCHEMA_V12: &str = r#"
 CREATE TABLE special_days (

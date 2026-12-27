@@ -16,3 +16,31 @@ pub fn refreshes(c: &Connection) -> usize {
     c.query_row("SELECT COUNT(*) FROM refreshes", [], |r| r.get(0))
         .unwrap()
 }
+
+pub fn block_assistant_write(c: &Connection, audit: bool) {
+    let trigger = if audit {
+        "CREATE TEMP TRIGGER reject_write BEFORE INSERT ON activity_log
+        BEGIN SELECT RAISE(ABORT,'拒绝留痕'); END;"
+    } else {
+        "CREATE TEMP TRIGGER reject_write BEFORE INSERT ON todos WHEN NEW.title='第二条'
+        BEGIN SELECT RAISE(ABORT,'拒绝第二条'); END;"
+    };
+    c.execute_batch(trigger).unwrap();
+}
+
+pub fn unblock_assistant_write(c: &Connection) {
+    c.execute_batch("DROP TRIGGER reject_write").unwrap();
+}
+
+pub fn assistant_counts(c: &Connection) -> [usize; 4] {
+    [
+        "assistant_sessions",
+        "assistant_messages",
+        "assistant_drafts",
+        "assistant_commits",
+    ]
+    .map(|table| {
+        c.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    })
+}
