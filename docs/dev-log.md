@@ -5,6 +5,15 @@
 
 ---
 
+## [2026-12-27] AIOlist 手机端：合并五个前端分支并接通（第一阶段，示例数据）
+
+- 在 `claude/loving-spence-81f148` 上合并待办与总览、面板、日历、特殊日、统计与设置五个分支，并互相接通。取舍、层级和与渲染图的差异见 [计划](plans/2026-12-27-aiolist-integration.md)。
+- **数据源**集中为 `next/api/sources.ts` 的 `AppSources`。开发时加 `?demo` 看全部页面的示例数据。
+- **还没接真实后端**：012 / 013 / 014 的命令不在本分支。现在用真实数据库启动，待办和特殊日的新字段会读写失败并提示，统计页是示例数据。
+- **对外名称**改为 AIOlist（窗口标题、`productName`、托盘提示）。identifier、crate、CLI 和数据目录不变。
+- **验证**：`check.sh frontend` 通过。无头 Chromium 390×844 走完五个主页面、全部特殊日页、各面板和弹窗，没有控制台报错。
+- **没测**：Tauri 窗口、真机、Android WebView；托盘提示那一行 Rust 没有编译，留到第二阶段 full 门禁。
+
 ## [2026-12-26] 合并待办核心、手机首页与助手界面，并接到一起
 
 - 在 `claude/assistant-harness-spec-096316` 上合并 `todo-subtask-time-ca6b1b`、`mobile-home-ui-a5b226`、`assistant-ui-4a63a1`。只有本文件冲突，两边都保留。没有推送，`main` 未动。
