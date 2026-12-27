@@ -180,6 +180,23 @@ pub(crate) fn project(
             special_day: d,
         });
     }
+    // 次序为 0 表示从没手动排过，接在排过的后面，彼此按离今天远近，已过的最后。
+    views.sort_by(|a, b| {
+        let manual = |v: &SpecialDayView| {
+            let n = v.special_day.sort_order;
+            if n > 0. {
+                n
+            } else {
+                f64::INFINITY
+            }
+        };
+        let near = |v: &SpecialDayView| (v.is_past, v.occurrence.days_until.abs());
+        manual(a)
+            .total_cmp(&manual(b))
+            .then_with(|| near(a).cmp(&near(b)))
+            .then_with(|| a.special_day.created_at.cmp(&b.special_day.created_at))
+            .then_with(|| a.special_day.id.cmp(&b.special_day.id))
+    });
     for (position, index) in home_indices(&views).into_iter().enumerate() {
         views[index].home_position = Some(position + 1);
     }

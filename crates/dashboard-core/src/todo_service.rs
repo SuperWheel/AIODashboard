@@ -285,6 +285,16 @@ pub(crate) fn agenda_on(conn: &Connection, day: &str, today: &str) -> CoreResult
     })
 }
 
+/// 月历连着前后两个月一起读，补齐整周后最多一百多天。
+fn check_calendar_range(from: &str, to: &str) -> CoreResult<()> {
+    validate_day(from)?;
+    validate_day(to)?;
+    if !(0..124).contains(&logical_day::days_between(from, to)?) {
+        return Err(CoreError::Validation("日历范围须为 1–124 天".into()));
+    }
+    Ok(())
+}
+
 fn calendar_rows(
     conn: &Connection,
     from: &str,
@@ -300,11 +310,7 @@ fn calendar_rows(
 }
 
 pub fn calendar(conn: &Connection, from: &str, to: &str) -> CoreResult<Vec<DayAgenda>> {
-    validate_day(from)?;
-    validate_day(to)?;
-    if !(0..62).contains(&logical_day::days_between(from, to)?) {
-        return Err(CoreError::Validation("日历范围须为 1–62 天".into()));
-    }
+    check_calendar_range(from, to)?;
     let today = local_today();
     let (nodes, rows) = calendar_rows(conn, from, to, &today)?;
     logical_day::days_inclusive(from, to)?
@@ -390,11 +396,7 @@ pub(crate) fn range_summary_on(
     to: &str,
     today: &str,
 ) -> CoreResult<Vec<DayCounts>> {
-    validate_day(from)?;
-    validate_day(to)?;
-    if !(0..62).contains(&logical_day::days_between(from, to)?) {
-        return Err(CoreError::Validation("日历范围须为 1–62 天".into()));
-    }
+    check_calendar_range(from, to)?;
     let (nodes, rows) = calendar_rows(conn, from, to, today)?;
     let mut days = todo_view::range_summary(&nodes, from, to, today)?;
     for d in &mut days {

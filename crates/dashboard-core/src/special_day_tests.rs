@@ -272,9 +272,10 @@ fn t7_reorder_full_partial_and_atomic() {
         names(&reorder(&c, &ids, CLI).unwrap()),
         ["甲", "丙", "乙", "丁", "戊", "己"]
     );
-    assert_eq!(ops(&c).len(), 8);
+    // 第一次手动排序固定全部位置，再排一次不产生变更。
+    assert_eq!(ops(&c).len(), 12);
     reorder(&c, &ids, CLI).unwrap();
-    assert_eq!(ops(&c).len(), 8);
+    assert_eq!(ops(&c).len(), 12);
     assert_eq!(
         names(&reorder(&c, &[ids[3][4..].into()], CLI).unwrap()),
         ["丁", "甲", "丙", "乙", "戊", "己"]
@@ -291,6 +292,29 @@ fn t7_reorder_full_partial_and_atomic() {
         names(&list(&c).unwrap()),
         ["甲", "丙", "乙", "丁", "戊", "庚"]
     );
+}
+
+#[test]
+fn t7_nearness_until_manually_sorted() {
+    let c = db();
+    let day = |n| logical_day::add_days(&local_today(), n).unwrap();
+    let past = add(&c, "countdown", "过期", &day(-1));
+    let far = add(&c, "countdown", "远", &day(20));
+    add(&c, "countdown", "近", &day(2));
+    assert_eq!(names(&list(&c).unwrap()), ["近", "远", "过期"]);
+    add(&c, "countdown", "今天", &day(0));
+    assert_eq!(names(&home(&c).unwrap()), ["今天", "近", "远"]);
+
+    // 只列一个也算手动排过，其余固定在当时显示的次序。
+    let want = ["远", "今天", "近", "过期"];
+    assert_eq!(names(&reorder(&c, &[far.id], CLI).unwrap()), want);
+    add(&c, "countdown", "明天", &day(1));
+    assert_eq!(
+        names(&list(&c).unwrap()),
+        ["远", "今天", "近", "过期", "明天"]
+    );
+    set_deleted(&c, &[past.id], true, CLI).unwrap();
+    assert_eq!(names(&home(&c).unwrap()), ["远", "今天", "近"]);
 }
 
 #[test]

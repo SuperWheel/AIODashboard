@@ -484,8 +484,8 @@ fn t12_range_matches_daily_agendas_and_month() {
             ..done("child", &day(-1), 17)
         },
     );
-    let days = range_summary_on(&c, &day(-2), &day(59), TODAY).unwrap();
-    assert_eq!(days.len(), 62);
+    let days = range_summary_on(&c, &day(-2), &day(121), TODAY).unwrap();
+    assert_eq!(days.len(), 124);
     let month = month_summary_on(&c, "2026-02", TODAY).unwrap();
     assert_eq!(json!(month), json!(days[1..29]));
     for d in &days {
@@ -517,7 +517,7 @@ fn t12_range_matches_daily_agendas_and_month() {
         };
         special_day_service::create(&c, &input, CLI).unwrap();
     }
-    let mut marked = range_summary_on(&c, &day(-2), &day(59), TODAY).unwrap();
+    let mut marked = range_summary_on(&c, &day(-2), &day(121), TODAY).unwrap();
     assert_eq!(marked[1].special_days[0].special_day.name, "生日");
     for d in &mut marked {
         let g = agenda_on(&c, &d.day, TODAY).unwrap();
@@ -525,7 +525,7 @@ fn t12_range_matches_daily_agendas_and_month() {
         d.special_days.clear();
     }
     assert_eq!(json!(marked), before);
-    assert!(range_summary(&c, TODAY, &day(62)).is_err());
+    assert!(range_summary(&c, TODAY, &day(124)).is_err());
     assert!(range_summary(&c, TODAY, &day(-1)).is_err());
 
     let legacy = fixtures::v10();
