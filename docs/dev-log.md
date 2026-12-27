@@ -11,7 +11,7 @@
 - **协议 10 → 11**，只增：`stats report / completed`，`todo summary / delete-many / restore-many / search`；日汇总增 `total_count`、`level`、`has_open`、`special_days`。数据库不变（V12）。
 - 对照前端分支后改了两处：日历区间上限 62 → 124 天（月历一次读三个月）；特殊日没手动排过时按离今天远近排。
 - 1 万条完成记录生成年统计约 52 毫秒（release，电脑上单次测量）。
-- **验证**：`check.sh full` 的结果见本条末尾。没有经过桌面界面操作验证。
+- **验证**：`check.sh full` 通过（Rust 260 项，桌面前端 243 项）。`apps/desktop/src/next` 仍用旧字段，前端测试用的是示例数据，不代表已接通。没有经过桌面界面操作验证。
 
 ---
 
