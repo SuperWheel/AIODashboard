@@ -1,11 +1,12 @@
-import { keyStaysValid } from "./logic";
+import { keyStaysValid, thinkingOptions } from "./logic";
 import type {
-  Failure,
+  Failed,
   ModelOption,
   ModelService,
   ModelServiceSource,
   ModelSettings,
   ServiceProbe,
+  ThinkingLevel,
 } from "./types";
 
 const DOTS = "•".repeat(12);
@@ -15,18 +16,26 @@ export function maskKey(key: string): string | null {
   return key.length < 16 ? null : `${key.slice(0, 3)}${DOTS}${key.slice(-4)}`;
 }
 
-// 名称取自设计稿，上线前要和官方核对
-const OFFICIAL: ModelOption[] = [
-  { id: "deepseek-v4.1-flash", name: "DeepSeek-V4.1-Flash", supports_thinking: true },
-  { id: "deepseek-v4-pro", name: "DeepSeek-V4-Pro", supports_thinking: true },
-];
-
-const option = (id: string): ModelOption => ({
+const model = (id: string, levels: ThinkingLevel[] | null, name = id): ModelOption => ({
   id,
-  name: id,
-  supports_thinking: id.startsWith("deepseek-"),
+  name,
+  supports_thinking: !!levels?.length,
+  thinking_levels: levels,
 });
-const THIRD_PARTY = ["deepseek-v4.1-flash", "deepseek-v4-pro", "example-lite"].map(option);
+const ALL: ThinkingLevel[] = ["low", "high", "max"];
+
+const OFFICIAL = [
+  model("deepseek-flash", ALL, "DeepSeek-V4.1-Flash"),
+  model("deepseek-v4-pro", ALL, "DeepSeek-V4-Pro"),
+];
+const GATEWAY = [
+  model("deepseek-v4-pro", ALL),
+  model("deepseek-flash", ALL),
+  model("gateway-reasoner", ["low", "high"]),
+  model("gateway-fast", []),
+  model("gateway-vision", null),
+  model("text-embedding-v2", []),
+];
 
 const initial = (): ModelSettings => ({
   services: [
@@ -39,6 +48,7 @@ const initial = (): ModelSettings => ({
       key_hint: `sk-${DOTS}3f9a`,
       model: OFFICIAL[0],
       models: OFFICIAL,
+      notice_accepted: true,
     },
     {
       id: "custom-1",
@@ -46,115 +56,147 @@ const initial = (): ModelSettings => ({
       name: "公司网关",
       base_url: "https://llm.example.com/v1",
       key_saved: true,
-      key_hint: `sk-${DOTS}8c21`,
-      model: THIRD_PARTY[0],
-      models: [],
+      key_hint: `sk-${DOTS}7c2e`,
+      model: GATEWAY[2],
+      models: GATEWAY.slice(0, 4),
+      notice_accepted: false,
     },
   ],
   service_id: "official",
   thinking: "low",
 });
 
+/** 主机名以这些词开头时，分别演示一种失败。 */
+const FAILING_HOSTS: Record<string, Omit<Failed, "ok">> = {
+  offline: { failure: "unreachable" },
+  slow: { failure: "timeout" },
+  cert: { failure: "certificate" },
+  redirect: { failure: "redirected", http_status: 302 },
+  busy: { failure: "rate_limited", http_status: 429 },
+  broken: { failure: "server_error", http_status: 502 },
+  nolist: { failure: "incompatible", http_status: 404 },
+};
+
 /**
  * 看界面用的示例，不发任何请求。传进来的密钥只用来算遮挡写法，算完就丢，不留在任何地方。
- * 想看失败的样子：主机名以 offline 开头连不上，以 nolist 开头读不到模型列表，以 many 开头有 40 个模型；密钥以 bad 开头不被接受。
+ * 主机名以 FAILING_HOSTS 里的词开头会失败，以 many 开头有 40 个模型，以 empty 开头一个也没有；
+ * 密钥以 bad 开头不被接受，以 notool 开头能连上但不会调用工具。
  */
 export function createSampleModelSource(delay = 700): ModelServiceSource {
   let settings = initial();
   let nextId = 2;
 
-  const done = () => Promise.resolve(settings);
   const find = (id: string) => {
     const service = settings.services.find((s) => s.id === id);
     if (!service) throw new Error("没有这个服务");
     return service;
   };
+  /** 正在用的模型没有当前这一档时，换成不超过它的最高一档，都超过就取最低一档。 */
+  const settle = (next: ModelSettings) => {
+    const levels = next.services.find((s) => s.id === next.service_id)?.model?.thinking_levels;
+    if (levels?.length && !levels.includes(next.thinking)) {
+      const usable = thinkingOptions(levels).map((t) => t.key);
+      const below = usable.filter((key) => ALL.indexOf(key) < ALL.indexOf(next.thinking));
+      next = { ...next, thinking: below[below.length - 1] ?? usable[0] };
+    }
+    settings = next;
+    return settings;
+  };
   const patch = (id: string, change: Partial<ModelService>) => {
     find(id);
-    settings = {
+    return settle({
       ...settings,
       services: settings.services.map((s) => (s.id === id ? { ...s, ...change } : s)),
-    };
-    return done();
+    });
   };
-  const probeFailure = (probe: ServiceProbe): Failure | null => {
+  const probeFailure = (probe: ServiceProbe): Failed | null => {
     const saved = settings.services.find((s) => s.id === probe.service_id) ?? null;
     // 真后端也要有这一道：已保存的密钥只发往它自己的地址
-    if (!probe.key && !keyStaysValid(saved, { ok: true, value: probe.base_url })) {
-      return "key_rejected";
+    const homeless = !probe.key && !keyStaysValid(saved, { ok: true, value: probe.base_url });
+    if (homeless || probe.key?.startsWith("bad")) {
+      return { ok: false, failure: "key_rejected", http_status: homeless ? null : 401 };
     }
-    if (new URL(probe.base_url).hostname.startsWith("offline")) return "unreachable";
-    return probe.key?.startsWith("bad") ? "key_rejected" : null;
+    const host = new URL(probe.base_url).hostname;
+    const word = Object.keys(FAILING_HOSTS).find((w) => host.startsWith(w));
+    return word ? { ok: false, ...FAILING_HOSTS[word] } : null;
   };
   const wait = () => new Promise((resolve) => setTimeout(resolve, delay));
 
   return {
     sample: true,
-    load: done,
-    chooseService: async (id) => {
-      find(id);
-      settings = { ...settings, service_id: id };
-      return settings;
+    load: async () => settings,
+    chooseService: async (id, acceptNotice) => {
+      if (!find(id).notice_accepted && !acceptNotice) throw new Error("还没同意把对话发给它");
+      patch(id, { notice_accepted: true });
+      return settle({ ...settings, service_id: id });
     },
     chooseModel: async (id, modelId) => {
       const known = find(id).models.find((m) => m.id === modelId);
-      return patch(id, { model: known ?? option(modelId) });
+      if (!known) throw new Error("没有这个模型");
+      return patch(id, { model: known });
     },
-    setThinking: (thinking) => {
-      settings = { ...settings, thinking };
-      return done();
-    },
+    setThinking: async (thinking) => settle({ ...settings, thinking }),
     setKey: async (id, key) => patch(id, { key_saved: true, key_hint: maskKey(key) }),
     clearKey: async (id) => patch(id, { key_saved: false, key_hint: null }),
-    saveService: async ({ service_id, name, base_url, key, model }) => {
+    saveService: async (draft) => {
+      const { service_id, name, base_url, key, models } = draft;
+      const chosen = models.find((m) => m.id === draft.model);
+      if (!chosen) throw new Error("至少要留一个模型");
       const fields = {
         name,
         base_url,
-        model: model ? option(model) : null,
+        models,
+        model: chosen,
         ...(key ? { key_saved: true, key_hint: maskKey(key) } : {}),
       };
       if (service_id) {
         const service = find(service_id);
         if (service.official) throw new Error("官方服务的地址不能改");
-        if (!key && !keyStaysValid(service, { ok: true, value: base_url })) {
-          throw new Error("换了地址，要重新填密钥");
-        }
-        return patch(service_id, fields);
+        const same = new URL(base_url).origin === new URL(service.base_url).origin;
+        if (!key && !(same && service.key_saved)) throw new Error("换了地址，要重新填密钥");
+        return patch(service_id, {
+          ...fields,
+          notice_accepted: same && service.notice_accepted,
+        });
       }
+      if (!key) throw new Error("先填密钥");
       const added: ModelService = {
         id: `custom-${nextId++}`,
         official: false,
-        key_saved: false,
+        key_saved: true,
         key_hint: null,
-        models: [],
+        notice_accepted: false,
         ...fields,
       };
-      settings = { ...settings, services: [...settings.services, added] };
-      return settings;
+      return settle({ ...settings, services: [...settings.services, added] });
     },
     removeService: async (id) => {
       if (find(id).official) throw new Error("官方服务不能删除");
-      settings = {
+      return settle({
         ...settings,
         services: settings.services.filter((s) => s.id !== id),
         service_id: settings.service_id === id ? settings.services[0].id : settings.service_id,
-      };
-      return settings;
+      });
     },
     test: async (probe) => {
       await wait();
-      const failure = probeFailure(probe);
-      return failure ? { ok: false, failure } : { ok: true };
+      return (
+        probeFailure(probe) ?? {
+          ok: true,
+          tools_ok: !probe.key?.startsWith("notool"),
+          thinking_levels: ALL,
+        }
+      );
     },
     listModels: async (probe) => {
       await wait();
-      const failure = probeFailure(probe);
-      if (failure) return { ok: false, failure };
+      const failed = probeFailure(probe);
+      if (failed) return failed;
       const host = new URL(probe.base_url).hostname;
-      if (host.startsWith("nolist")) return { ok: false, failure: "incompatible" };
+      if (host.startsWith("empty")) return { ok: true, models: [] };
       const models = host.startsWith("many")
-        ? Array.from({ length: 40 }, (_, i) => option(`example-${i + 1}`))
-        : THIRD_PARTY;
+        ? Array.from({ length: 40 }, (_, i) => model(`example-${i + 1}`, i % 3 ? ALL : null))
+        : GATEWAY;
       return { ok: true, models };
     },
   };

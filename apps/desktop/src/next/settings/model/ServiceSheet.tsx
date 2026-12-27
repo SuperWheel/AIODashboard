@@ -1,50 +1,57 @@
 import { useEffect, useRef, useState } from "react";
+import { Check } from "../../home/icons";
 import { showNotice } from "../../shell/Notice";
-import { RadioRow } from "./choices";
+import { Refresh } from "./icons";
 import KeyField from "./KeyField";
-import { FAILURE_TEXT, checkAddress, checkKey, keyStaysValid } from "./logic";
 import {
-  DangerZone,
-  Field,
-  FieldCard,
-  FieldLine,
-  Hint,
-  INPUT,
-  Sheet,
-  SmallButton,
-} from "./Sheet";
-import type { ModelList, ModelService, ModelServiceSource, ServiceProbe } from "./types";
-import { ConnectionTest, useConnection } from "./useConnection";
+  checkAddress,
+  checkKey,
+  checkModelName,
+  failureText,
+  keyStaysValid,
+  manualModel,
+  mergeFetched,
+  outsideModels,
+} from "./logic";
+import ModelsCard, { type ManualDraft } from "./ModelsCard";
+import { DangerZone, Field, FieldCard, FieldLine, Hint, INPUT, Sheet } from "./Sheet";
+import type { ModelOption, ModelService, ModelServiceSource } from "./types";
 import type { ModelSettingsState } from "./useModelSettings";
 
-type Reading = { state: "idle" | "reading" } | { state: "done"; list: ModelList };
+type Fetching =
+  | { state: "idle" | "busy" }
+  | { state: "failed"; text: string }
+  | { state: "done"; models: ModelOption[] };
 
 /** 添加或编辑第三方服务，service 为 null 是添加。 */
 export default function ServiceSheet({
   source,
   service,
+  openModel = null,
   apply,
   onClose,
 }: {
   source: ModelServiceSource;
   service: ModelService | null;
+  /** 打开时直接展开这个模型的档位 */
+  openModel?: string | null;
   apply: ModelSettingsState["apply"];
   onClose: () => void;
 }) {
   const [name, setName] = useState(service?.name ?? "");
   const [url, setUrl] = useState(service?.base_url ?? "");
   const [draft, setDraft] = useState("");
-  const [model, setModel] = useState(service?.model?.id ?? "");
   const [urlTouched, setUrlTouched] = useState(false);
-  const [reading, setReading] = useState<Reading>({ state: "idle" });
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [models, setModels] = useState(service?.models ?? []);
+  /** 清单是从哪个地址读来的；地址变了，重新获取就整份换掉 */
+  const [readFrom, setReadFrom] = useState(service?.base_url ?? null);
+  const [manual, setManual] = useState<ManualDraft | null>(null);
+  const [fetching, setFetching] = useState<Fetching>({ state: "idle" });
   const [busy, setBusy] = useState(false);
-  const { connection, reset, refuse, run } = useConnection(source);
-  const modelInput = useRef<HTMLInputElement>(null);
-  const readTurn = useRef(0);
+  const turn = useRef(0);
   useEffect(
     () => () => {
-      readTurn.current++;
+      turn.current++;
     },
     [],
   );
@@ -54,8 +61,18 @@ export default function ServiceSheet({
   const typedKey = draft.trim() !== "";
   const keptKey = keyStaysValid(service, address);
   const moved = service?.key_saved === true && address.ok && !keptKey;
+  const connected = address.ok && (typedKey ? key.ok : keptKey);
+
+  // 填好了名字还没点「添加」就保存，也算加进去
+  const manualName = checkModelName(manual?.name ?? "", models);
+  const leftover = !!manual?.name.trim();
+  const read = fetching.state === "done" ? fetching.models : [];
+  const kept =
+    manual && manualName.ok
+      ? [...models, manualModel(manualName.value, manual.levels, read)]
+      : models;
   const canSave =
-    name.trim() !== "" && address.ok && (typedKey ? key.ok : keptKey);
+    name.trim() !== "" && connected && kept.length > 0 && !(leftover && !manualName.ok);
 
   // 边打字边报「写得不对」太吵，离开输入框再说；写成 http:// 则马上提示
   const addressError =
@@ -64,43 +81,30 @@ export default function ServiceSheet({
       : null;
   const keyError = typedKey && !key.ok ? key.error : null;
 
-  /** 地址或密钥变了，之前的测试结果和模型列表都不算数。 */
+  /** 地址或密钥变了，上一次获取的结果就不算数。 */
   const invalidate = () => {
-    readTurn.current++;
-    setReading({ state: "idle" });
-    setRefusal(null);
-    reset();
+    turn.current++;
+    setFetching({ state: "idle" });
   };
 
-  /** 测试和读列表共用；内容不够时返回要提示的话。 */
-  const probe = (): ServiceProbe | string => {
-    if (!address.ok) return address.error;
-    if (typedKey ? !key.ok : !keptKey) return key.ok ? "先填密钥" : key.error;
-    return {
-      service_id: service?.id ?? null,
-      base_url: address.value,
-      key: key.ok ? key.value : null,
-      model: model.trim() || null,
-    };
-  };
-
-  const readModels = async () => {
-    const request = probe();
-    if (typeof request === "string") return setRefusal(request);
-    const mine = ++readTurn.current;
-    setRefusal(null);
-    setReading({ state: "reading" });
+  const fetchModels = async () => {
+    if (!connected || !address.ok) return;
+    const mine = ++turn.current;
+    setFetching({ state: "busy" });
     const list = await source
-      .listModels(request)
+      .listModels({
+        service_id: service?.id ?? null,
+        base_url: address.value,
+        key: key.ok ? key.value : null,
+        model: null,
+      })
       .catch(() => ({ ok: false, failure: "unknown" }) as const);
-    if (mine !== readTurn.current) return;
-    setReading({ state: "done", list });
-    if (!list.ok || list.models.length === 0) modelInput.current?.focus();
-  };
-  const test = () => {
-    const request = probe();
-    if (typeof request === "string") refuse(request);
-    else void run(request);
+    if (mine !== turn.current) return;
+    if (!list.ok) return setFetching({ state: "failed", text: failureText(list) });
+    setFetching({ state: "done", models: list.models });
+    if (list.models.length === 0) return;
+    setModels((current) => mergeFetched(current, list.models, readFrom !== address.value));
+    setReadFrom(address.value);
   };
 
   const commit = async (request: Promise<unknown>, failure: string) => {
@@ -114,12 +118,32 @@ export default function ServiceSheet({
     }
   };
   const save = () => {
-    const content = probe();
-    if (!canSave || typeof content === "string") return;
-    void commit(apply(source.saveService({ ...content, name: name.trim() })), "没有保存成功");
+    if (!canSave || !address.ok) return;
+    const current = kept.find((m) => m.id === service?.model?.id) ?? kept[0];
+    void commit(
+      apply(
+        source.saveService({
+          service_id: service?.id ?? null,
+          name: name.trim(),
+          base_url: address.value,
+          key: key.ok ? key.value : null,
+          models: kept,
+          model: current.id,
+        }),
+      ),
+      "没有保存成功",
+    );
   };
 
-  const models = reading.state === "done" && reading.list.ok ? reading.list.models : [];
+  const outside = outsideModels(models, read);
+  const missing = new Set(
+    read.length > 0
+      ? models.filter((m) => !m.manual && !read.some((r) => r.id === m.id)).map((m) => m.id)
+      : [],
+  );
+  const again =
+    fetching.state === "done" ||
+    (address.ok && readFrom === address.value && models.some((m) => !m.manual));
 
   return (
     <Sheet
@@ -182,69 +206,73 @@ export default function ServiceSheet({
         <Hint>要兼容 OpenAI 的接口格式，地址只接受 https。密钥只发往这个地址。</Hint>
       )}
 
-      <FieldCard>
-        <Field
-          label="模型"
-          action={
-            <SmallButton disabled={reading.state === "reading"} onClick={() => void readModels()}>
-              {reading.state === "reading" ? "正在读取" : "从服务读取"}
-            </SmallButton>
-          }
+      <div className="flex flex-none items-center gap-[12px]">
+        <button
+          type="button"
+          disabled={!connected || fetching.state === "busy"}
+          onClick={() => void fetchModels()}
+          className={`flex h-[46px] flex-none items-center gap-[7px] rounded-[23px] px-[20px] text-[15px] font-bold disabled:cursor-default ${
+            again || !connected
+              ? "bg-white disabled:text-[#a9afba]"
+              : "bg-[color-mix(in_srgb,var(--ac)_62%,#4a5a66)] text-white shadow-[0_6px_14px_rgb(24_39_75/0.14)] disabled:opacity-70"
+          }`}
         >
-          <input
-            ref={modelInput}
-            type="text"
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            placeholder="模型名"
-            value={model}
-            onChange={(e) => {
-              setModel(e.target.value);
-              reset();
-            }}
-            className={INPUT}
-          />
-        </Field>
-        {models.length > 0 && (
-          <>
-            <FieldLine />
-            <div
-              role="radiogroup"
-              aria-label="服务里的模型"
-              className="nx-scroll flex max-h-[232px] flex-col overflow-y-auto px-[8px] py-[4px]"
-            >
-              {models.map((m) => (
-                <div key={m.id} className="flex flex-none">
-                  <RadioRow
-                    group="service-model"
-                    checked={m.id === model.trim()}
-                    title={m.name}
-                    onChoose={() => {
-                      setModel(m.id);
-                      reset();
-                    }}
-                  />
-                </div>
-              ))}
-            </div>
-          </>
-        )}
-      </FieldCard>
-      {refusal ? (
-        <Hint bad>{refusal}</Hint>
-      ) : reading.state === "done" && !reading.list.ok ? (
-        <Hint bad>没读到列表：{FAILURE_TEXT[reading.list.failure]}。自己填模型名也可以。</Hint>
-      ) : reading.state === "done" && models.length === 0 ? (
-        <Hint>这个服务没有给出模型，自己填模型名就行。</Hint>
-      ) : models.length > 0 ? (
-        <Hint>选一个，或者自己填模型名。</Hint>
-      ) : (
-        <Hint>读不到列表时可以自己填模型名。</Hint>
-      )}
+          <Refresh spinning={fetching.state === "busy"} />
+          {fetching.state === "busy" ? "正在获取" : again ? "重新获取" : "获取模型配置"}
+        </button>
+        <span
+          role="status"
+          className={`flex min-w-0 items-center gap-[6px] text-[14px] leading-[1.4] font-semibold ${
+            fetching.state === "failed" ? "text-[var(--nx-late)]" : "text-[var(--aci)]"
+          }`}
+        >
+          {fetching.state === "failed" && fetching.text}
+          {read.length > 0 && (
+            <>
+              <Check size={15} strokeWidth={3} />
+              读到 {read.length} 个模型
+            </>
+          )}
+          {fetching.state === "done" && read.length === 0 && (
+            <span className="text-[var(--nx-ink-3)]">这个服务没有给出模型</span>
+          )}
+        </span>
+      </div>
 
-      <ConnectionTest connection={connection} onTest={test} />
+      <ModelsCard
+        models={models}
+        missing={missing}
+        empty={
+          read.length > 0
+            ? "都移除了。至少留一个才能保存。"
+            : fetching.state === "failed" || fetching.state === "done"
+              ? "可以再获取一次，或者自己填模型名。至少要有一个才能保存。"
+              : "地址和密钥填好后，点上面的按钮，读取这把密钥能用的模型和各自的思考强度。"
+        }
+        startOpen={openModel}
+        manual={manual}
+        manualName={manualName}
+        onChange={setModels}
+        onManual={setManual}
+        onAdd={() => {
+          setModels(kept);
+          setManual(null);
+        }}
+      />
+      {outside.length > 0 ? (
+        <Hint>
+          读到的里有 {outside.length} 个不在列表里。
+          <button
+            type="button"
+            onClick={() => setModels([...models, ...outside])}
+            className="relative font-semibold text-[var(--aci)] after:absolute after:-inset-x-[4px] after:-inset-y-[12px]"
+          >
+            全部加入
+          </button>
+        </Hint>
+      ) : (
+        models.length > 0 && <Hint>点 × 移除不用的，保存后只留列表里的模型。</Hint>
+      )}
 
       {service && (
         <DangerZone

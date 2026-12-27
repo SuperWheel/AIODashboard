@@ -1,11 +1,19 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { showNotice } from "../../shell/Notice";
+import { Dialog } from "../Dialog";
 import { RadioRow, Section, SegmentBar } from "./choices";
 import { Back, Edit, Plus } from "./icons";
 import KeySheet from "./KeySheet";
-import { FAILURE_TEXT, THINKING, currentService, shortAddress, visibleModels } from "./logic";
+import {
+  THINKING,
+  currentService,
+  serviceHost,
+  shortAddress,
+  thinkingOptions,
+  visibleModels,
+} from "./logic";
 import ServiceSheet from "./ServiceSheet";
-import type { ModelList, ModelService, ModelServiceSource, ModelSettings } from "./types";
+import type { ModelService, ModelServiceSource, ModelSettings, ThinkingLevel } from "./types";
 import type { ModelSettingsState } from "./useModelSettings";
 
 const NOTE = "m-0 text-[13px] leading-[1.45] text-[var(--nx-ink-3)]";
@@ -26,7 +34,14 @@ export default function ModelPage({
   const page = useRef<HTMLDivElement>(null);
   /** 正在编辑的服务 id，"new" 是新加 */
   const [editing, setEditing] = useState<string | null>(null);
-  const closeSheet = useCallback(() => setEditing(null), []);
+  /** 打开面板时直接展开哪个模型的档位 */
+  const [openModel, setOpenModel] = useState<string | null>(null);
+  const [consenting, setConsenting] = useState<string | null>(null);
+  const closeSheet = useCallback(() => {
+    setEditing(null);
+    setOpenModel(null);
+  }, []);
+  const closeConsent = useCallback(() => setConsenting(null), []);
   useLayoutEffect(() => page.current?.focus({ preventScroll: true }), []);
 
   const change = (request: Promise<ModelSettings>) => {
@@ -35,7 +50,12 @@ export default function ModelPage({
 
   const service = settings && currentService(settings);
   const edited = settings?.services.find((s) => s.id === editing) ?? null;
-  const thinkable = service?.model?.supports_thinking !== false;
+  const asked = settings?.services.find((s) => s.id === consenting);
+
+  const choose = (s: ModelService) => {
+    if (s.notice_accepted) change(source.chooseService(s.id, false));
+    else setConsenting(s.id);
+  };
 
   return (
     <div
@@ -90,15 +110,17 @@ export default function ModelPage({
                           <span className="truncate">{shortAddress(s.base_url)}</span>
                           <span className="flex-none whitespace-pre">
                             {" · "}
-                            {s.key_saved ? (
+                            {!s.key_saved ? (
+                              <span className="text-[var(--nx-late)]">还没填密钥</span>
+                            ) : s.official ? (
                               "密钥已保存"
                             ) : (
-                              <span className="text-[var(--nx-late)]">还没填密钥</span>
+                              `${s.models.length} 个模型`
                             )}
                           </span>
                         </>
                       }
-                      onChoose={() => change(source.chooseService(s.id))}
+                      onChoose={() => choose(s)}
                     />
                     <button
                       type="button"
@@ -111,6 +133,20 @@ export default function ModelPage({
                   </div>
                 ))}
               </div>
+              {!service.notice_accepted && (
+                <div className="flex flex-col px-[10px] pt-[4px]">
+                  <p className={NOTE}>
+                    地址换过了，还没同意把对话发给「{service.name}」，助手暂时不能用它。
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setConsenting(service.id)}
+                    className={`${TEXT_BUTTON} -ml-[10px]`}
+                  >
+                    查看并同意
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => setEditing("new")}
@@ -122,30 +158,22 @@ export default function ModelPage({
             </Section>
 
             <ModelSection
-              // 换了服务、地址或密钥都要重新读列表
-              key={[service.id, service.base_url, service.key_hint, service.key_saved].join()}
-              source={source}
+              key={service.id}
               service={service}
               onChoose={(id) => change(source.chooseModel(service.id, id))}
             />
-
-            <Section title="思考强度">
-              <SegmentBar
-                label="思考强度"
-                options={THINKING}
-                value={settings.thinking}
-                disabled={!thinkable}
-                onChange={(level) => change(source.setThinking(level))}
-              />
-              <p className={`${NOTE} mx-[10px] mt-[6px] mb-[8px]`}>
-                {thinkable
-                  ? "强度越高，回答越慢，用的额度也越多。"
-                  : "这个模型不能调思考强度，换一个模型才能用。"}
-              </p>
-            </Section>
+            <ThinkingSection
+              service={service}
+              value={settings.thinking}
+              onChange={(level) => change(source.setThinking(level))}
+              onSetLevels={() => {
+                setOpenModel(service.model?.id ?? null);
+                setEditing(service.id);
+              }}
+            />
 
             <p className={`${NOTE} mx-[12px] mt-[2px]`}>
-              密钥只保存在这台设备上，不同步，保存后不会再显示出来。
+              密钥只保存在这台设备上，不同步，保存后不会再完整显示。
             </p>
           </>
         )}
@@ -155,55 +183,51 @@ export default function ModelPage({
         <KeySheet source={source} service={edited} apply={apply} onClose={closeSheet} />
       )}
       {(editing === "new" || (edited && !edited.official)) && (
-        <ServiceSheet source={source} service={edited} apply={apply} onClose={closeSheet} />
+        <ServiceSheet
+          source={source}
+          service={edited}
+          openModel={openModel}
+          apply={apply}
+          onClose={closeSheet}
+        />
+      )}
+      {asked && (
+        <ConsentDialog
+          service={asked}
+          onClose={closeConsent}
+          onAccept={() => {
+            change(source.chooseService(asked.id, true));
+            closeConsent();
+          }}
+        />
       )}
     </div>
   );
 }
 
 function ModelSection({
-  source,
   service,
   onChoose,
 }: {
-  source: ModelServiceSource;
   service: ModelService;
   onChoose: (modelId: string) => void;
 }) {
-  const { id, official, base_url, key_saved, model } = service;
-  const [list, setList] = useState<ModelList | null>(null);
   const [all, setAll] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const reads = !official && key_saved;
-
-  useEffect(() => {
-    if (!reads) return;
-    let live = true;
-    setList(null);
-    source.listModels({ service_id: id, base_url, key: null, model: null }).then(
-      (result) => live && setList(result),
-      () => live && setList({ ok: false, failure: "unknown" }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [source, reads, id, base_url, attempt]);
-
-  const { shown, total } = visibleModels(
-    official ? service.models : list?.ok ? list.models : [],
-    model,
-    all,
-  );
-  const empty = shown.length === 0;
+  const { shown, total } = visibleModels(service.models, service.model, all);
 
   return (
     <Section title="模型">
+      {total === 0 && (
+        <p className={`${NOTE} px-[10px] pt-[2px] pb-[8px]`}>
+          还没有模型，点上面的铅笔去获取或添加。
+        </p>
+      )}
       <div role="radiogroup" aria-label="模型" className="flex flex-col">
         {shown.map((m) => (
           <RadioRow
             key={m.id}
             group="model"
-            checked={m.id === model?.id}
+            checked={m.id === service.model?.id}
             title={m.name}
             onChoose={() => onChoose(m.id)}
           />
@@ -214,28 +238,85 @@ function ModelSection({
           显示全部 {total} 个
         </button>
       )}
-      <div aria-live="polite" className="flex flex-col">
-        {reads && !list && <p className={`${NOTE} px-[10px] pt-[2px] pb-[8px]`}>正在读取模型列表</p>}
-        {reads && list && !list.ok && (
-          <>
-            <p className={`${NOTE} px-[10px] pt-[2px]`}>
-              没读到模型列表：{FAILURE_TEXT[list.failure]}。
-              {empty ? "可以点上面的铅笔自己填模型名。" : "先用自己填的这个。"}
-            </p>
-            <button type="button" onClick={() => setAttempt((n) => n + 1)} className={TEXT_BUTTON}>
-              重新读取
-            </button>
-          </>
-        )}
-        {reads && list?.ok && empty && (
-          <p className={`${NOTE} px-[10px] pt-[2px] pb-[8px]`}>
-            这个服务没有给出模型，可以点上面的铅笔自己填模型名。
-          </p>
-        )}
-        {!official && !key_saved && (
-          <p className={`${NOTE} px-[10px] pt-[2px] pb-[8px]`}>填好密钥后才能读取模型列表。</p>
-        )}
-      </div>
     </Section>
+  );
+}
+
+function ThinkingSection({
+  service,
+  value,
+  onChange,
+  onSetLevels,
+}: {
+  service: ModelService;
+  value: ThinkingLevel;
+  onChange: (level: ThinkingLevel) => void;
+  /** 去面板里给这个模型设档位 */
+  onSetLevels: () => void;
+}) {
+  const { model, official } = service;
+  const levels = model ? model.thinking_levels : null;
+  const options = levels ? thinkingOptions(levels) : [];
+  const usable = options.length > 0;
+  let note = "先选一个模型。";
+  if (model && levels === null) note = `还不知道 ${model.name} 支持哪几档，先不发送强度。`;
+  else if (model && !usable) note = "这个模型不能调思考强度，换一个模型才能用。";
+  else if (model && options.length === THINKING.length) note = "强度越高，回答越慢，用的额度也越多。";
+  else if (model && options.length === 2) note = `${model.name} 支持两档。`;
+  else if (model) note = `${model.name} 只支持这一档。`;
+
+  return (
+    <Section title="思考强度">
+      <SegmentBar
+        label="思考强度"
+        options={usable ? options : THINKING}
+        value={value}
+        disabled={!usable}
+        onChange={onChange}
+      />
+      <p className={`${NOTE} mx-[10px] mt-[6px] mb-[8px] [overflow-wrap:anywhere]`}>{note}</p>
+      {model && levels === null && !official && (
+        <button type="button" onClick={onSetLevels} className={`${TEXT_BUTTON} -mt-[10px]`}>
+          自己设它支持的档位
+        </button>
+      )}
+    </Section>
+  );
+}
+
+/** 第一次启用某个第三方服务前，说明对话会发给谁。 */
+function ConsentDialog({
+  service,
+  onAccept,
+  onClose,
+}: {
+  service: ModelService;
+  onAccept: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog title={`启用「${service.name}」`} onClose={onClose}>
+      <p className="mx-[10px] mt-[6px] mb-[16px] text-[15px] leading-[1.6] text-[var(--nx-ink-2)] [overflow-wrap:anywhere]">
+        启用后，你对助手说的话，还有近期待办的标题和日期，都会发到{" "}
+        <b className="nx-num font-semibold text-[var(--nx-ink)]">{serviceHost(service)}</b>
+        。对方怎么保存和使用这些内容，AIOlist 管不到。
+      </p>
+      <div className="flex gap-[10px]">
+        <button
+          type="button"
+          onClick={onClose}
+          className="h-[48px] flex-1 rounded-[24px] bg-white text-[16px] font-semibold"
+        >
+          取消
+        </button>
+        <button
+          type="button"
+          onClick={onAccept}
+          className="nx-btn-primary h-[48px] flex-1 rounded-[24px] text-[16px] font-semibold"
+        >
+          同意并启用
+        </button>
+      </div>
+    </Dialog>
   );
 }

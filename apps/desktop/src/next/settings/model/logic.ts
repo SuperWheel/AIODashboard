@@ -1,4 +1,11 @@
-import type { Failure, ModelOption, ModelService, ModelSettings, ThinkingLevel } from "./types";
+import type {
+  Failed,
+  Failure,
+  ModelOption,
+  ModelService,
+  ModelSettings,
+  ThinkingLevel,
+} from "./types";
 
 export const THINKING: { key: ThinkingLevel; name: string }[] = [
   { key: "low", name: "低" },
@@ -12,13 +19,22 @@ export const FAILURE_TEXT: Record<Failure, string> = {
   timeout: "等了太久没有回应",
   model_missing: "没有这个模型",
   no_quota: "额度用完了",
-  incompatible: "接口格式对不上",
+  incompatible: "地址不对，或接口格式不兼容",
+  rate_limited: "请求太频繁，等一会儿再试",
+  redirected: "这个地址会跳转到别处，没有继续连",
+  certificate: "证书有问题，没有连接",
+  server_error: "服务那边出错了",
   unknown: "没有连上",
 };
 
+export function failureText({ failure, http_status }: Failed): string {
+  const text = FAILURE_TEXT[failure] ?? FAILURE_TEXT.unknown;
+  return http_status ? `${text}（${http_status}）` : text;
+}
+
 export type Checked = { ok: true; value: string } | { ok: false; error: string };
 
-/** 没写协议的按 https 补上；带账号、参数的不收，免得密钥混进地址里。 */
+/** 没写协议的按 https 补上，末尾误带的 /chat/completions 去掉；带账号、参数的不收，免得密钥混进地址里。 */
 export function checkAddress(text: string): Checked {
   const typed = text.trim();
   if (!typed) return { ok: false, error: "先填接口地址" };
@@ -32,7 +48,7 @@ export function checkAddress(text: string): Checked {
   if (url.username || url.password || url.search || url.hash) {
     return { ok: false, error: "地址里不要带账号、? 或 #" };
   }
-  return { ok: true, value: url.href.replace(/\/+$/, "") };
+  return { ok: true, value: url.href.replace(/(\/chat\/completions)?\/*$/, "") };
 }
 
 /** 密钥要放进请求头，只能是不带空格的英文字符。 */
@@ -58,8 +74,24 @@ export function shortAddress(url: string): string {
   return url.replace(/^https:\/\//i, "").replace(/\/+$/, "");
 }
 
+/** 同意书里写清楚发给哪个主机。 */
+export function serviceHost(service: ModelService): string {
+  return shortAddress(service.base_url).split("/")[0];
+}
+
 export function currentService(settings: ModelSettings): ModelService | undefined {
   return settings.services.find((s) => s.id === settings.service_id) ?? settings.services[0];
+}
+
+/** 「低 · 高」「不支持思考强度」这类说明。 */
+export function levelsText(levels: ThinkingLevel[] | null): string {
+  if (levels === null) return "强度未知，可以自己设";
+  return thinkingOptions(levels).map((t) => t.name).join(" · ") || "不支持思考强度";
+}
+
+/** 支持的几档，一律按低到高排。 */
+export function thinkingOptions(levels: ThinkingLevel[]) {
+  return THINKING.filter((t) => levels.includes(t.key));
 }
 
 /** 设置页三行和搜索里显示的取值。 */
@@ -67,19 +99,83 @@ export function describeModel(settings: ModelSettings | null) {
   const service = settings && currentService(settings);
   if (!service) return { service: "", model: "", thinking: "" };
   const name = service.model?.name ?? "还没选";
+  const levels = service.model?.thinking_levels;
   return {
     service: service.name,
     model: service.official ? name.replace(/^DeepSeek-/, "") : name,
     thinking:
-      service.model?.supports_thinking === false
-        ? "模型不支持"
-        : (THINKING.find((t) => t.key === settings.thinking)?.name ?? ""),
+      levels === null
+        ? "未知"
+        : levels?.length === 0
+          ? "模型不支持"
+          : (THINKING.find((t) => t.key === settings.thinking)?.name ?? ""),
   };
+}
+
+/** 用户自己填的模型名。 */
+export function checkModelName(text: string, models: ModelOption[]): Checked {
+  const typed = text.trim();
+  if (!typed) return { ok: false, error: "先填模型名" };
+  if (/\s/.test(typed)) return { ok: false, error: "模型名里不能有空格" };
+  if (models.some((m) => m.id === typed)) return { ok: false, error: "列表里已经有这个模型" };
+  return { ok: true, value: typed };
+}
+
+/** 手动加一个。填的是这次读到过的、又没自己勾强度时，直接用读到的那个。 */
+export function manualModel(
+  id: string,
+  levels: ThinkingLevel[] | null,
+  fetched: ModelOption[] = [],
+): ModelOption {
+  const known = levels === null && fetched.find((m) => m.id === id);
+  if (known) return known;
+  const blank = { id, name: id, supports_thinking: false, thinking_levels: null };
+  return { ...withLevels(blank, levels), manual: true };
+}
+
+/** 用户给强度未知的模型设档位；设回 null 等于没设。 */
+export function withLevels(model: ModelOption, levels: ThinkingLevel[] | null): ModelOption {
+  return {
+    ...model,
+    thinking_levels: levels,
+    supports_thinking: !!levels?.length,
+    levels_by_user: levels !== null,
+  };
+}
+
+/** 服务以后读得出强度时以读到的为准；还是读不出，才保留用户自己设的。 */
+const refresh = (mine: ModelOption | undefined, fetched: ModelOption): ModelOption =>
+  mine?.levels_by_user && fetched.thinking_levels === null
+    ? withLevels(fetched, mine.thinking_levels)
+    : fetched;
+
+/**
+ * 把获取到的模型并进清单。
+ * - 第一次获取，或者换了地址：读到的全部放进来，手动加的留在后面。
+ * - 重新获取：清单里有哪几个不变，只更新各自的强度。用户移除过的不会自己回来，
+ *   界面另外提示还有几个不在清单里，可以一次加入。
+ */
+export function mergeFetched(
+  current: ModelOption[],
+  fetched: ModelOption[],
+  replace: boolean,
+): ModelOption[] {
+  const mine = new Map(current.map((m) => [m.id, m]));
+  const read = new Map(fetched.map((m) => [m.id, refresh(mine.get(m.id), m)]));
+  if (replace || current.every((m) => m.manual)) {
+    return [...read.values(), ...current.filter((m) => m.manual && !read.has(m.id))];
+  }
+  return current.map((m) => read.get(m.id) ?? m);
+}
+
+/** 读到了、但不在清单里的。 */
+export function outsideModels(current: ModelOption[], fetched: ModelOption[]): ModelOption[] {
+  return fetched.filter((f) => !current.some((m) => m.id === f.id));
 }
 
 const FOLD_AT = 6;
 
-/** 有的服务会给出上百个模型：先列几个，正在用的那个一定在里面。 */
+/** 留下的模型很多时先列几个，正在用的那个一定在里面。 */
 export function visibleModels(models: ModelOption[], chosen: ModelOption | null, all: boolean) {
   const list =
     chosen && !models.some((m) => m.id === chosen.id) ? [chosen, ...models] : models;
