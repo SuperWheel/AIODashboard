@@ -9,6 +9,7 @@ import Notice from "./shell/Notice";
 import PlaceholderPage from "./shell/PlaceholderPage";
 import { PAGES, type PageKey } from "./shell/pages";
 import type { AssistantSlot } from "./shell/slots";
+import TodoPage from "./todo/TodoPage";
 
 export default function NextApp({
   source,
@@ -33,7 +34,10 @@ export default function NextApp({
           onOpenTodo={onOpenTodo}
         />
       </div>
-      {page !== "home" && (
+      <div hidden={page !== "todo"}>
+        <TodoPage source={source} active={page === "todo"} refreshKey={refreshKey} />
+      </div>
+      {page !== "home" && page !== "todo" && (
         <PlaceholderPage title={PAGES.find((p) => p.key === page)!.label}>
           {page === "settings" && !isMobileUserAgent(navigator.userAgent) && (
             <button

@@ -47,6 +47,20 @@ describe("tauriTodoSource", () => {
     ]);
   });
 
+  it("待办页的三个查询用 012 的命令名", async () => {
+    await source.range(day);
+    await source.undated();
+    await source.tags();
+    expect(call.mock.calls).toStrictEqual([
+      ["todo_range", { from: day, to: undefined }], ["todo_undated"], ["tag_list"],
+    ]);
+  });
+
+  it("后端还不认的字段直接报错，不默默丢掉", async () => {
+    await expect(source.edit("t1", { title: "a", tagId: null })).rejects.toThrow("后端还不支持");
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("添加附件用任务 ID，移除和排序用附件 ID", async () => {
     await source.attachLink("t1", url, "讲解");
     await source.attachImage("t1", "/tmp/page.png");

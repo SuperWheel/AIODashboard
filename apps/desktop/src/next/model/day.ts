@@ -37,6 +37,10 @@ export function formatDateLine(now: Date): string {
   return `${formatShortDay(day)} · 星期${weekdays[weekdayIndex(day)]}`;
 }
 
+export function formatWeekday(day: string): string {
+  return `周${weekdays[weekdayIndex(day)]}`;
+}
+
 export function formatShortDay(day: string): string {
   return `${Number(day.slice(5, 7))}月${Number(day.slice(8, 10))}日`;
 }

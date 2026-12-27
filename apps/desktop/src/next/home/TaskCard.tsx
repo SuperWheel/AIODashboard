@@ -1,16 +1,28 @@
-import { Fragment, memo, type ReactNode } from "react";
-import { childProgress, subtitleParts } from "../model/tasks";
-import type { TaskItem } from "../model/types";
+import { memo, type ReactNode } from "react";
+import { childProgress, taskChips } from "../model/tasks";
+import type { DayLabel, TaskItem } from "../model/types";
+import SwipeToDelete from "../todo/SwipeToDelete";
+import type { SwipeRows } from "../todo/useSwipeDelete";
 import Checkbox from "./Checkbox";
 import { ChevronDown, ChevronUp } from "./icons";
+import TaskChips from "./TaskChips";
 import { useLongPress } from "./useLongPress";
 
 interface TaskCardProps {
   task: TaskItem;
+  /** 逻辑日 YYYY-MM-DD，胶囊里写「明天」要用 */
+  today: string;
+  /** 胶囊里的日期怎么写，缺省按「今天」卡片 */
+  dayLabel?: DayLabel;
+  /** 按标签筛选时，卡片上不再重复写标签 */
+  hideTag?: boolean;
   expanded: boolean;
   onToggleExpand: (id: string) => void;
   onToggleDone: (id: string, done: boolean) => void;
   onOpenDetail: (task: TaskItem) => void;
+  /** 不传就不能左滑 */
+  swipe?: SwipeRows;
+  swipeOpen?: boolean;
 }
 
 const backShadow = "inset 0 0 0 1px rgb(20 24 33 / 0.1), 0 1px 2px rgb(20 24 33 / 0.04)";
@@ -19,6 +31,7 @@ const line = "inset 0 0 0 1px var(--nx-line)";
 const doneOpaque = "bg-[#fcfdfd]";
 const doneLine = "inset 0 0 0 1px rgb(20 24 33 / 0.045)";
 
+/** 收起的父任务下面叠着的两张底卡 */
 function Stack({ done }: { done: boolean }) {
   return (
     <span aria-hidden="true" className={done ? "opacity-55" : undefined}>
@@ -40,103 +53,81 @@ function Stack({ done }: { done: boolean }) {
   );
 }
 
-function Subtitle({ task }: { task: TaskItem }) {
-  const parts = subtitleParts(task);
-  if (!parts.length) return null;
-  const color = task.done ? "text-[var(--nx-ink-done-2)]" : "text-[var(--nx-ink-3)]";
-  return (
-    <div className={`flex flex-wrap items-center gap-[6px] text-[13px] leading-[1.3] ${color}`}>
-      {parts.map(({ kind, text }, index) => (
-        <Fragment key={kind + text}>
-          {index > 0 && <span aria-hidden="true">·</span>}
-          <span
-            className={
-              task.done || kind === "meta"
-                ? undefined
-                : kind === "time"
-                  ? "nx-num font-semibold text-[var(--nx-ink-2)]"
-                  : "font-semibold text-[var(--nx-late)]"
-            }
-          >
-            {text}
-          </span>
-        </Fragment>
-      ))}
-    </div>
-  );
-}
-
 type RowProps = Pick<TaskCardProps, "task" | "onToggleDone" | "onOpenDetail"> & {
   sub?: boolean;
-  stacked?: boolean;
+  /** 标题下面的胶囊 */
+  chips?: ReactNode;
+  /** 右边的展开按钮 */
   children?: ReactNode;
 };
 
-function TaskRow({ task, sub, stacked, onToggleDone, onOpenDetail, children }: RowProps) {
+/** 卡片里的一行：父任务或子任务。外形由卡片画，这里只有内容。 */
+function TaskRow({ task, sub, chips, onToggleDone, onOpenDetail, children }: RowProps) {
   const open = () => onOpenDetail(task);
   const press = useLongPress(open);
   const size = sub
-    ? "min-h-[50px] rounded-[12px] py-[3px] pl-[2px] pr-[14px] text-[15px]"
-    : `min-h-[66px] rounded-[14px] py-[9px] pl-[4px] text-[16px] ${children ? "pr-[4px]" : "pr-[14px]"}`;
-  const front = !task.done ? "bg-white" : stacked ? doneOpaque : "bg-white/50";
-  const border = task.done ? doneLine : line;
-  const boxShadow = stacked && !task.done ? `${border}, 0 2px 5px rgb(20 24 33 / 0.06)` : border;
+    ? "min-h-[46px] py-px pr-[14px] pl-[2px] text-[15px]"
+    : `min-h-[66px] py-[9px] pl-[4px] text-[16px] ${children ? "pr-[4px]" : "pr-[14px]"}`;
 
   return (
     <div
       {...press}
-      className={`select-none [-webkit-touch-callout:none] ${stacked ? "relative mb-[9px]" : ""}`}
+      className={`flex items-center gap-[2px] select-none [-webkit-touch-callout:none] ${size}`}
     >
-      {stacked && <Stack done={task.done} />}
+      <Checkbox
+        done={task.done}
+        late={!sub && task.overdueDays > 0}
+        size={sub ? "sub" : "card"}
+        label={task.title}
+        onToggle={(done) => onToggleDone(task.id, done)}
+      />
       <div
-        className={`relative flex items-center gap-[2px] ${size} ${front}`}
-        style={{ boxShadow }}
+        role="button"
+        tabIndex={0}
+        className="flex min-w-0 flex-1 flex-col gap-[5px]"
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            if (!event.repeat) open();
+          }
+        }}
+        onClick={(event) => {
+          // 读屏器的激活没有指针手势。
+          if (event.detail === 0) open();
+        }}
       >
-        <Checkbox
-          done={task.done}
-          late={task.overdueDays > 0}
-          size={sub ? "sub" : "card"}
-          label={task.title}
-          onToggle={(done) => onToggleDone(task.id, done)}
-        />
-        <div
-          role="button"
-          tabIndex={0}
-          className="flex min-w-0 flex-1 flex-col gap-[3px]"
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              if (!event.repeat) open();
-            }
-          }}
-          onClick={(event) => {
-            // 读屏器的激活没有指针手势。
-            if (event.detail === 0) open();
-          }}
-        >
-          <div className={`truncate leading-[1.35] ${task.done ? "text-[var(--nx-ink-done)]" : "text-[var(--nx-ink)]"}`}>
-            {task.title}
-          </div>
-          {!sub && <Subtitle task={task} />}
+        <div className={`truncate leading-[1.35] ${task.done ? "text-[var(--nx-ink-done)]" : "text-[var(--nx-ink)]"}`}>
+          {task.title}
         </div>
-        {children}
+        {chips}
       </div>
+      {children}
     </div>
   );
 }
 
 export default memo(function TaskCard({
-  task, expanded, onToggleExpand, onToggleDone, onOpenDetail,
+  task, today, dayLabel, hideTag, expanded, onToggleExpand, onToggleDone, onOpenDetail,
+  swipe, swipeOpen = false,
 }: TaskCardProps) {
   const { done, total } = childProgress(task);
   const Chevron = expanded ? ChevronUp : ChevronDown;
-  return (
-    <div className="flex flex-col gap-[6px]">
+  const stacked = total > 0 && !expanded;
+  const background = !task.done ? "bg-white" : stacked ? doneOpaque : "bg-white/50";
+  const border = task.done ? doneLine : line;
+  const frame = {
+    className: `rounded-[14px] ${background} ${expanded && total > 0 ? "pb-[8px]" : ""}`,
+    style: { boxShadow: stacked && !task.done ? `${border}, 0 2px 5px rgb(20 24 33 / 0.06)` : border },
+  };
+  const backdrop = stacked && <Stack done={task.done} />;
+
+  const content = (
+    <>
       <TaskRow
         task={task}
+        chips={<TaskChips chips={taskChips(task, today, { dayLabel, hideTag })} done={task.done} />}
         onToggleDone={onToggleDone}
         onOpenDetail={onOpenDetail}
-        stacked={total > 0 && !expanded}
       >
         {total > 0 && (
           <button
@@ -157,11 +148,8 @@ export default memo(function TaskCard({
         )}
       </TaskRow>
       {expanded && total > 0 && (
-        <div className="relative ml-[26px] flex flex-col gap-[6px]">
-          <span
-            aria-hidden="true"
-            className="absolute top-[2px] bottom-[25px] -left-[14px] w-[2px] rounded-[1px] bg-[rgb(20_24_33/0.1)]"
-          />
+        // 36px 让子任务的勾选框和父任务标题的第一个字左对齐
+        <div className="ml-[36px] flex flex-col">
           {task.children.map((child) => (
             <TaskRow
               key={child.id}
@@ -171,6 +159,27 @@ export default memo(function TaskCard({
               onOpenDetail={onOpenDetail}
             />
           ))}
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <div className={stacked ? "mb-[9px]" : undefined}>
+      {swipe ? (
+        <SwipeToDelete
+          open={swipeOpen}
+          onOpenChange={(open) => swipe.onOpenChange(task.id, open)}
+          onRequestDelete={() => swipe.onRequestDelete(task.id)}
+          frame={frame}
+          backdrop={backdrop}
+        >
+          {content}
+        </SwipeToDelete>
+      ) : (
+        <div className="relative">
+          {backdrop}
+          <div className={`relative ${frame.className}`} style={frame.style}>{content}</div>
         </div>
       )}
     </div>

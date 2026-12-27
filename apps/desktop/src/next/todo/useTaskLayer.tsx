@@ -1,0 +1,69 @@
+import { useCallback, useEffect, useState } from "react";
+import type { TodoSource } from "../api/source";
+import TaskDetailDialog from "../home/TaskDetailDialog";
+import type { TaskList } from "../home/useTaskList";
+import { deleteQuestion } from "../model/deletion";
+import { findTask } from "../model/tasks";
+import type { TaskItem } from "../model/types";
+import ConfirmDialog from "./ConfirmDialog";
+import { useSwipeDelete } from "./useSwipeDelete";
+
+/**
+ * 有任务卡片的页面共用的两样弹层：长按看详情、左滑删除前的确认。
+ * layer 要放在滚动区域外面，和页面的 main 平级，才能盖住底栏。
+ */
+export function useTaskLayer({
+  source,
+  today,
+  list: { tasks, toggleDone, remove },
+  onEditTodo,
+}: {
+  source: TodoSource;
+  today: string;
+  list: Pick<TaskList, "tasks" | "toggleDone" | "remove">;
+  onEditTodo?: (id: string) => void;
+}) {
+  // 只记 id：弹窗里勾选之后，标题旁的状态要跟着列表一起变
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const detail = tasks && detailId ? findTask(tasks, detailId) : null;
+  // 任务被移走后要忘掉它，否则移回来时弹窗会自己再打开
+  const lost = detailId !== null && !detail;
+  useEffect(() => {
+    if (lost) setDetailId(null);
+  }, [lost]);
+  const openDetail = useCallback((task: TaskItem) => setDetailId(task.id), []);
+  const closeDetail = useCallback(() => setDetailId(null), []);
+  const loadDetail = useCallback((id: string) => source.show(id), [source]);
+  const loadImage = useCallback((sha256: string) => source.readImage(sha256), [source]);
+
+  const swipe = useSwipeDelete(useCallback((id: string) => remove([id]), [remove]));
+  const target = tasks && swipe.targetId ? findTask(tasks, swipe.targetId) : null;
+
+  const layer = (
+    <>
+      {detail && (
+        <TaskDetailDialog
+          task={detail}
+          today={today}
+          loadDetail={loadDetail}
+          loadImage={loadImage}
+          onToggleDone={toggleDone}
+          onEdit={onEditTodo && ((id) => {
+            closeDetail();
+            onEditTodo(id);
+          })}
+          onClose={closeDetail}
+        />
+      )}
+      {target && (
+        <ConfirmDialog
+          title={deleteQuestion([target])}
+          onConfirm={swipe.confirm}
+          onCancel={swipe.cancel}
+        />
+      )}
+    </>
+  );
+
+  return { openDetail, swipe: swipe.rows, swipeOpenId: swipe.openId, layer };
+}
