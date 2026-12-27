@@ -5,6 +5,22 @@
 
 ---
 
+## [2026-12-28] AIOlist 安卓 arm64 工程与签名打包（010 切片 4）
+
+- 保留 `com.aiodashboard.desktop` 和 0.0.3，最低 API 30，编译和目标 API 36。移动插件在创建窗口前用 `app_data_dir()` 初始化数据目录，环境变量仍优先。桌面保留托盘、关窗隐藏、对话框和插件启动扫描。
+- Android 使用固定浅色主题和现有图标。MainActivity 处理返回、键盘及系统栏，页面重载后刷新安全区。外链通过 Kotlin `ACTION_VIEW` 交给系统处理，避免新增 opener 引起现有依赖升级。保留 Tauri 2.11.5、wry 0.55.1、tao 0.35.3、CLI 2.11.4。
+- 首次签名运行 `bash scripts/android-keystore.sh`，默认配置位于 `~/.config/aiolist/android-signing.properties`，可用 `AIOLIST_ANDROID_SIGNING` 指定其他路径。相对 `storeFile` 从属性文件目录解析。运行 `bash scripts/build-android.sh` 在 `apps/desktop/src-tauri/gen/android/out/` 生成签名 APK，调试构建追加 `--debug`。
+- 本次 release 仅含 arm64-v8a，签名与 zipalign 验证通过，R8 后的 DEX 保留启动和桥接类，22 个 JNI 声明全部匹配动态库导出。隔离数据库及快照后 `bash scripts/check.sh rust` 通过，268 项通过，0 失败，1 项手动计时测试忽略。
+- **引擎随包**：Node 24.24.0（Termux，arm64）作为 `libnode_exec.so`，依赖库和裁剪后的 DSH 0.3.0-rc.5 放资源压缩包，首次用助手时解到私有目录，校验后整体切换。原料只从本机 `~/.cache/aiolist/engine-src/` 读，SHA-256 固定在 `scripts/assistant-runtime/inputs.sha256`。密钥用 Android Keystore 加密，放不备份的目录。
+- **测试**：`bash scripts/test-android.sh [emulator-…]` 跑插件单测和设备端测试，只接受模拟器。引擎仓库的测试交叉编译后在模拟器里全部通过（真引擎，仿造的模型服务）。
+- **模拟器里走过**（Android 16，arm64）：四种待办、编辑、勾选、滑动删除、图片和链接附件；日历三档切换和新建；三种特殊日；统计、设置搜索、每周第一天；返回键、软键盘、安全区；杀掉重开和覆盖升级后数据还在。助手用编造的密钥走到 DeepSeek，得到「密钥无效」。
+- **量到的**：首次解包约 2 秒，引擎 1.1 到 1.4 秒就绪，占内存约 110 MB。
+- **补一处**：WebView 不让网页读剪贴板，填密钥的「粘贴」按钮由外壳代读，只对应用主页面开放。
+- **验证**：合入集成基线 `908ab8a` 后 `check.sh full` 通过（Rust 375 项，前端 598 项）；之后只改了 `MainActivity.kt`，在正式包上复验。
+- **没测**：真机、真实模型、中文输入法、深色外观、多设备同步。
+
+---
+
 ## [2026-12-28] AIOlist 手机端：助手五种卡片、应用内跳转、接真实后端
 
 - **五种卡片**：清单、单项、跳转、结果、代办不了，按后端给的模板和字段画，加新功能不用再写卡片。确认前不写入；取消勾选、失败提示、撤销、重试照旧。时间按今天重写（「明天 15:00」），不直接显示后端给的年月日。

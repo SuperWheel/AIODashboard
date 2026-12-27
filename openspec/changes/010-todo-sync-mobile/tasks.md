@@ -120,11 +120,11 @@ CLI 与 Tauri
 ## 切片 4：安卓
 
 - [x] 工具链：JDK 17（Homebrew `openjdk@17`）、Android SDK（`/opt/homebrew/share/android-commandlinetools`，platform 36、build-tools 36）、NDK 29.0.14206865、Rust 四个安卓目标
-- [ ] `tauri android init`；`crate-type` 增 `staticlib` / `cdylib`；桌面专属代码加 `#[cfg(desktop)]`
-- [ ] 数据目录取应用私有目录；网络权限；自签 keystore（不入库）
-- [ ] 手机布局：底部导航、单列、点击区域、软键盘与安全区
-- [ ] 从相册或相机选图
-- [ ] 模拟器或实机走查：新增、完成、改期、离线新增后同步、与 Mac 互见
+- [x] `tauri android init`；`crate-type` 增 `staticlib` / `cdylib`；桌面专属代码加 `#[cfg(desktop)]`
+- [x] 数据目录取应用私有目录；网络权限；自签 keystore（不入库）
+- [x] 手机布局：底部导航、单列、点击区域、软键盘与安全区
+- [x] 从相册选图（系统相册选择器；没有做直接拍照）
+- [ ] 模拟器或实机走查：新增、完成、改期、离线新增后同步、与 Mac 互见（模拟器里新增、完成、改期已过；同步和互见没测）
 
 ## 切片 5：AI 梳理
 

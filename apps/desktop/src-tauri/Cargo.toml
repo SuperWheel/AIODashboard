@@ -6,15 +6,14 @@ description = "AIODashboard Desktop (Tauri 2)"
 
 [lib]
 name = "dashboard_desktop_lib"
-# 纯桌面端只需 rlib；staticlib/cdylib 是移动端(iOS/Android)才需要的
-crate-type = ["rlib"]
+# iOS 链接 staticlib，Android 加载 cdylib，桌面入口使用 rlib。
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-dialog = "2"
+tauri = { version = "2", features = [] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
@@ -28,6 +27,10 @@ dashboard-domain = { workspace = true }
 dashboard-storage = { workspace = true }
 dashboard-core = { workspace = true }
 dashboard-assistant = { path = "../../../crates/dashboard-assistant" }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-dialog = "2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { PageStack, useOverlayHost } from "../motion";
 import { useClock } from "../home/useClock";
+import { useBack } from "../shell/back";
 import { showNotice } from "../shell/Notice";
 import {
   APP_NAME,
@@ -177,6 +178,8 @@ export default function SettingsPage({
   }, [focus]);
 
   const closeModel = useCallback(() => setModelFrom(null), []);
+  useBack(searching, exitSearch);
+  useBack(!!modelFrom, closeModel);
   const subpage = useRef(onSubpage);
   subpage.current = onSubpage;
   useEffect(() => {

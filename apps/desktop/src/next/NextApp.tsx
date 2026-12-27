@@ -11,6 +11,7 @@ import { useLinks } from "./links";
 import { localDay } from "./model/day";
 import { MotionRoot, PageStack, PageSwitch } from "./motion";
 import { SettingsPage, applyAccent } from "./settings";
+import { goBack, useBack } from "./shell/back";
 import BottomNav from "./shell/BottomNav";
 import Notice from "./shell/Notice";
 import { PAGES, type PageKey } from "./shell/pages";
@@ -23,6 +24,7 @@ const order = PAGES.map(({ key }) => key);
 
 // 放在首次渲染之前，换过主题色的人启动时不会先闪一下绿色
 applyAccent();
+window.__aioBack = goBack;
 const openClassic = isMobileUserAgent(navigator.userAgent)
   ? undefined
   : () => switchShell("classic");
@@ -106,6 +108,9 @@ export default function NextApp({
 
   // 左边缘右滑和子页自己的返回按钮做同一件事：正在选择时先退出选择
   const daysBack = useRef<() => void>();
+  // 安卓返回键：子页先关，再回总览，在总览上才退到后台
+  useBack(page !== "home", () => goTo("home"));
+  useBack(allDays, () => daysBack.current?.());
 
   function renderPage(key: PageKey) {
     switch (key) {

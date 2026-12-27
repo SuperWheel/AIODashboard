@@ -4,6 +4,7 @@
 //! 所有 SQL 只允许出现在本 crate 内。
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rusqlite::Connection;
 
@@ -27,21 +28,37 @@ pub mod task_repo;
 mod timeutil;
 pub mod todo_repo;
 
-/// 解析数据库文件路径：
-/// 1. 环境变量 `DASHBOARD_DB_PATH`
-/// 2. 默认 `~/Library/Application Support/AIODashboard/dashboard.db`
-pub fn default_db_path() -> PathBuf {
-    if let Ok(p) = std::env::var("DASHBOARD_DB_PATH") {
-        if !p.is_empty() {
-            return PathBuf::from(p);
+static DEFAULT_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// 由宿主在第一次访问数据库前设置。重复初始化时仅接受同一路径。
+pub fn set_default_data_dir(dir: PathBuf) -> std::io::Result<()> {
+    if let Err(dir) = DEFAULT_DATA_DIR.set(dir) {
+        if DEFAULT_DATA_DIR.get() != Some(&dir) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "应用数据目录已设置",
+            ));
         }
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home)
-        .join("Library")
-        .join("Application Support")
-        .join("AIODashboard")
-        .join("dashboard.db")
+    Ok(())
+}
+
+pub fn default_db_path() -> PathBuf {
+    resolve_db_path(
+        std::env::var("DASHBOARD_DB_PATH").ok().as_deref(),
+        DEFAULT_DATA_DIR.get().map(PathBuf::as_path),
+        std::env::var("HOME").ok().as_deref(),
+    )
+}
+
+fn resolve_db_path(db_path: Option<&str>, data_dir: Option<&Path>, home: Option<&str>) -> PathBuf {
+    if let Some(path) = db_path.filter(|p| !p.is_empty()) {
+        return PathBuf::from(path);
+    }
+    if let Some(dir) = data_dir {
+        return dir.join("dashboard.db");
+    }
+    PathBuf::from(home.unwrap_or(".")).join("Library/Application Support/AIODashboard/dashboard.db")
 }
 
 /// 调用方指定应用数据目录。数据库与 blobs 目录共享这一根目录。
@@ -609,6 +626,43 @@ COMMIT;
 
 #[cfg(test)]
 mod tests {
+    use super::{resolve_db_path, Path};
+
+    #[test]
+    fn db_override_wins_over_app_dir_and_home() {
+        assert_eq!(
+            resolve_db_path(
+                Some("/tmp/other.db"),
+                Some(Path::new("/private")),
+                Some("/home")
+            ),
+            Path::new("/tmp/other.db")
+        );
+    }
+
+    #[test]
+    fn app_dir_works_with_or_without_home() {
+        for home in [Some("/home"), None] {
+            assert_eq!(
+                resolve_db_path(Some(""), Some(Path::new("/private")), home),
+                Path::new("/private/dashboard.db")
+            );
+        }
+    }
+
+    #[test]
+    fn desktop_keeps_legacy_paths() {
+        let relative = "Library/Application Support/AIODashboard/dashboard.db";
+        assert_eq!(
+            resolve_db_path(None, None, Some("/home")),
+            Path::new("/home").join(relative)
+        );
+        assert_eq!(
+            resolve_db_path(None, None, None),
+            Path::new(".").join(relative)
+        );
+    }
+
     #[test]
     fn migration_v6_backfills_sort_order_per_band() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
