@@ -22,6 +22,7 @@
 - [x] 5. 日历换成新任务卡、左滑和特殊日行
 - [x] 6. 助手小球五个主页面都显示，子页面和面板打开时收起；「每周第一天」让日历和热力图也跟随
 - [x] 7. 对外名称改成 AIOlist；viewport 加 `maximum-scale=1`
+- [x] 换上定稿的应用图标（主会话追加）
 
 第二阶段（等主会话通知）：
 
@@ -51,6 +52,8 @@
 - **选择模式**下小球也收起，照 `GlassTodoPick`。
 - **重复实现只留一份**：左滑、特殊日行、类型图标、时间写法分别用 `todo/`、`days/`、`model/` 的，删掉 `calendar/` 和 `sheet/` 里的副本。
 - **改名的影响**：`productName` 改成 AIOlist 后，装新包会得到 `AIOlist.app`，不会覆盖旧的 `AIODashboard.app`。数据目录、bundle identifier、crate 名和 CLI 名都没动，数据照常读到。
+
+- **应用图标**由 `src-tauri/icons/source/generate.py` 从两张定稿图生成。`tauri icon` 的默认结果有两处不能直接用：iOS 图带透明通道；安卓自适应图标的前景会被放大裁边。脚本里补上了，安卓底色用图标自己的 `#059669`。以后不要直接跑 `npx tauri icon`，它默认读的 `apps/desktop/app-icon.png` 还是旧图标。
 
 ## 验证
 

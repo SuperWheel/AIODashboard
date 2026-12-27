@@ -12,7 +12,8 @@
 - **还没接真实后端**：012 / 013 / 014 的命令不在本分支。现在用真实数据库启动，待办和特殊日的新字段会读写失败并提示，统计页是示例数据。
 - **对外名称**改为 AIOlist（窗口标题、`productName`、托盘提示）。identifier、crate、CLI 和数据目录不变。
 - **验证**：`check.sh frontend` 通过。无头 Chromium 390×844 走完五个主页面、全部特殊日页、各面板和弹窗，没有控制台报错。
-- **没测**：Tauri 窗口、真机、Android WebView；托盘提示那一行 Rust 没有编译，留到第二阶段 full 门禁。
+- **应用图标**换成用户选定的那张，桌面、iOS、安卓和 favicon 都换了。重新生成用 `apps/desktop/src-tauri/icons/source/generate.py`，不要直接跑 `npx tauri icon`。用临时数据库启动过一次调试版应用，系统登记的图标是新的。
+- **没测**：桌面窗口里的界面、真机、Android WebView；Rust 的测试和 clippy 留到第二阶段 full 门禁。
 
 ## [2026-12-26] 合并待办核心、手机首页与助手界面，并接到一起
 
