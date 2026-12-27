@@ -3,10 +3,12 @@ use std::collections::BTreeMap;
 
 use chrono::{DateTime, Utc};
 use dashboard_domain::{
-    new_id, Actor, AttachmentKind, AttachmentMeta, Hlc, Schedule, SyncOp, Tag, Todo,
-    TodoAttachment, TodoStatus,
+    new_id, Actor, AttachmentKind, AttachmentMeta, Hlc, Schedule, SpecialDay, SpecialDayKind,
+    SpecialDayRepeat, SyncOp, Tag, Todo, TodoAttachment, TodoStatus,
 };
-use dashboard_storage::{attachment_repo, settings_repo, sync_repo, tag_repo, todo_repo, with_tx};
+use dashboard_storage::{
+    attachment_repo, settings_repo, special_day_repo, sync_repo, tag_repo, todo_repo, with_tx,
+};
 use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
@@ -14,9 +16,10 @@ use serde_json::{json, Value};
 use crate::{
     blob_store, log_activity,
     schedule::{self, validate_day},
-    snapshot, CoreError, CoreResult,
+    snapshot, special_day, CoreError, CoreResult,
 };
 
+pub(crate) const SPECIAL_DAY: &str = "special_day";
 pub(crate) const TAG: &str = "tag";
 pub(crate) const TODO: &str = "todo";
 pub(crate) const ATTACHMENT: &str = "todo_attachment";
@@ -62,6 +65,7 @@ pub fn next_hlc(now: i64, seen: Option<&Hlc>, device: &str) -> CoreResult<Hlc> {
 pub struct MergeState {
     pub todo: Option<Todo>,
     pub tag: Option<Tag>,
+    pub special_day: Option<SpecialDay>,
     pub legacy: todo_repo::LegacyFields,
     pub attachment: Option<TodoAttachment>,
     pub clocks: BTreeMap<String, Hlc>,
@@ -118,6 +122,34 @@ fn validate_meta(m: &AttachmentMeta) -> CoreResult<()> {
                 return Err(invalid_field("meta"));
             }
         }
+    }
+    Ok(())
+}
+
+fn special_day_field(
+    d: &mut SpecialDay,
+    key: &str,
+    v: &Value,
+    ts: DateTime<Utc>,
+) -> CoreResult<()> {
+    match key {
+        "kind" if v.is_string() => d.kind = decode(v)?,
+        "name" => d.name = special_day::name(v.as_str().ok_or_else(|| invalid_field(key))?)?,
+        "notes" => d.notes = special_day::notes(decode(v)?)?,
+        "day" => {
+            let day = decode::<String>(v)?;
+            validate_day(&day)?;
+            d.day = day;
+        }
+        "color" => d.color = special_day::color(v.as_str().ok_or_else(|| invalid_field(key))?)?,
+        "repeat" if v.is_string() => d.repeat = decode(v)?,
+        "reminders" if v.as_array().is_some_and(|a| a.iter().all(Value::is_object)) => {
+            d.reminders = special_day::reminders(decode(v)?)?
+        }
+        "sort_order" => d.sort_order = decode(v)?,
+        "home_rank" => d.home_rank = decode(v)?,
+        "deleted" => d.deleted_at = decode::<bool>(v)?.then_some(ts),
+        _ => return Err(invalid_field(key)),
     }
     Ok(())
 }
@@ -274,7 +306,37 @@ fn merge_fields(
     let mut next = state.clone();
     let id = &op.entity_id;
     let ts = op.created_at;
+    if next.special_day.is_some() && op.entity_type != SPECIAL_DAY {
+        return Err(invalid_field("entity_type"));
+    }
     match op.entity_type.as_str() {
+        SPECIAL_DAY
+            if id.starts_with("spd_")
+                && next.todo.is_none()
+                && next.attachment.is_none()
+                && next.tag.is_none() =>
+        {
+            let d = next.special_day.get_or_insert_with(|| SpecialDay {
+                id: id.clone(),
+                kind: SpecialDayKind::Birthday,
+                name: String::new(),
+                notes: String::new(),
+                day: String::new(),
+                color: special_day::DEFAULT_COLOR.into(),
+                repeat: SpecialDayRepeat::Yearly,
+                reminders: Vec::new(),
+                sort_order: 0.,
+                home_rank: None,
+                created_at: ts,
+                updated_at: ts,
+                deleted_at: None,
+            });
+            if &d.id != id {
+                return Err(invalid_field("entity_id"));
+            }
+            d.created_at = d.created_at.min(ts);
+            d.updated_at = d.updated_at.max(ts);
+        }
         TODO if id.starts_with("tdo_") && next.attachment.is_none() && next.tag.is_none() => {
             let t = next.todo.get_or_insert_with(|| Todo {
                 id: id.clone(),
@@ -350,13 +412,19 @@ fn merge_fields(
         } else {
             &mut next
         };
-        let result = match (&mut target.todo, &mut target.attachment, &mut target.tag) {
-            (Some(_), _, _) if matches!(field.as_str(), "planned_day" | "time") => {
+        let result = match (
+            &mut target.todo,
+            &mut target.attachment,
+            &mut target.tag,
+            &mut target.special_day,
+        ) {
+            (Some(_), _, _, _) if matches!(field.as_str(), "planned_day" | "time") => {
                 legacy_field(&mut target.legacy, field, value)
             }
-            (Some(t), _, _) => todo_field(t, field, value, ts),
-            (_, Some(a), _) => attachment_field(a, field, value, ts),
-            (_, _, Some(t)) => tag_field(t, field, value, ts),
+            (Some(t), _, _, _) => todo_field(t, field, value, ts),
+            (_, Some(a), _, _) => attachment_field(a, field, value, ts),
+            (_, _, _, Some(d)) => special_day_field(d, field, value, ts),
+            (_, _, Some(t), _) => tag_field(t, field, value, ts),
             _ => return Err(invalid_field("entity_type")),
         };
         match result {
@@ -393,6 +461,7 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
                 current.legacy = todo_repo::legacy(tx, id)?.unwrap_or_default();
             }
         }
+        SPECIAL_DAY => current.special_day = special_day_repo::get(tx, id)?,
         TAG => current.tag = tag_repo::get(tx, id)?,
         ATTACHMENT => current.attachment = attachment_repo::get(tx, id)?,
         _ => return Err(invalid_field("entity_type")),
@@ -403,6 +472,9 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
         if next.legacy != current.legacy {
             todo_repo::save_legacy(tx, t, &next.legacy)?;
         }
+    }
+    if let Some(d) = &next.special_day {
+        special_day_repo::save(tx, d)?;
     }
     if let Some(tag) = &next.tag {
         tag_repo::save(tx, tag)?;
@@ -418,7 +490,7 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
     Ok(next)
 }
 
-/// 仅从待办事务内部调用。时钟上限由已提交及本事务内的日志共同确定。
+/// 仅从写事务内部调用。时钟上限由已提交及本事务内的日志共同确定。
 pub(crate) fn local_change(
     tx: &Connection,
     entity_type: &str,
@@ -482,6 +554,7 @@ pub(crate) fn apply_remote_page(
             // 坏时钟不能写入日志，否则 max_hlc 会阻断后续本机写入。
             let known = match op.entity_type.as_str() {
                 TODO => op.entity_id.starts_with("tdo_"),
+                SPECIAL_DAY => op.entity_id.starts_with("spd_"),
                 TAG => op.entity_id.starts_with("tag_"),
                 ATTACHMENT => op.entity_id.starts_with("att_"),
                 _ => false,

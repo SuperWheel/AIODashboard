@@ -13,7 +13,7 @@ fn upgrade_v8_keeps_data_and_creates_todo_indexes() -> rusqlite::Result<()> {
     migrate(&c)?;
     assert_eq!(
         c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?,
-        11
+        MAX_VERSION
     );
     assert_eq!(task_repo::get(&c, "existing")?.unwrap().title, "原任务");
     for (table, indexes) in [
@@ -53,11 +53,11 @@ fn explicit_directory_and_version_ceiling() -> rusqlite::Result<()> {
     drop(c);
     let c = open_in_dir(&dir)?;
     assert_eq!(settings_repo::get(&c, "device_id")?, Some(device));
-    c.pragma_update(None, "user_version", 12)?;
+    c.pragma_update(None, "user_version", MAX_VERSION + 1)?;
     assert!(migrate(&c).is_err());
     drop(c);
     let msg = open_in_dir(&dir).unwrap_err().to_string();
-    assert!(msg.contains("11") && msg.contains("12"), "{msg}");
+    assert!(msg.contains("12") && msg.contains("13"), "{msg}");
     std::fs::remove_dir_all(dir).unwrap();
     Ok(())
 }
@@ -112,7 +112,7 @@ fn upgrade_v9_adds_columns_without_touching_rows() -> rusqlite::Result<()> {
     );
     assert_eq!(sync_repo::clocks(&c, "tdo_a")?.len(), 1);
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    assert_eq!(version, 11);
+    assert_eq!(version, MAX_VERSION);
     Ok(())
 }
 
@@ -215,6 +215,6 @@ fn a3_v11_rollback_and_retry() -> rusqlite::Result<()> {
     c.execute_batch("DROP TABLE tags")?;
     migrate(&c)?;
     migrate(&c)?;
-    assert_eq!(checked_version(&c)?, 11);
+    assert_eq!(checked_version(&c)?, MAX_VERSION);
     Ok(())
 }

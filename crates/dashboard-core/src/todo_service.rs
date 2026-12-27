@@ -221,7 +221,12 @@ fn load_range(conn: &Connection, from: &str, to: &str, today: &str) -> CoreResul
 }
 
 pub(crate) fn agenda_on(conn: &Connection, day: &str, today: &str) -> CoreResult<DayAgenda> {
-    todo_view::day_agenda(&load_range(conn, day, day, today)?, day, today)
+    with_snapshot(conn, |conn| {
+        let mut agenda = todo_view::day_agenda(&load_range(conn, day, day, today)?, day, today)?;
+        let rows = crate::special_day_service::list_on(conn, today)?;
+        agenda.special_days = crate::special_day::occurring_on(&rows, day, today)?;
+        Ok(agenda)
+    })
 }
 
 pub fn calendar(conn: &Connection, from: &str, to: &str) -> CoreResult<Vec<DayAgenda>> {
@@ -231,10 +236,19 @@ pub fn calendar(conn: &Connection, from: &str, to: &str) -> CoreResult<Vec<DayAg
         return Err(CoreError::Validation("日历范围须为 1–62 天".into()));
     }
     let today = local_today();
-    let nodes = load_range(conn, from, to, &today)?;
+    let (nodes, rows) = with_snapshot(conn, |conn| -> CoreResult<_> {
+        Ok((
+            load_range(conn, from, to, &today)?,
+            crate::special_day_service::list_on(conn, &today)?,
+        ))
+    })?;
     logical_day::days_inclusive(from, to)?
         .iter()
-        .map(|d| todo_view::day_agenda(&nodes, d, &today))
+        .map(|d| {
+            let mut agenda = todo_view::day_agenda(&nodes, d, &today)?;
+            agenda.special_days = crate::special_day::occurring_on(&rows, d, &today)?;
+            Ok(agenda)
+        })
         .collect()
 }
 

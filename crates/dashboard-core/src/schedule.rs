@@ -13,7 +13,7 @@ pub(crate) fn validate_day(day: &str) -> CoreResult<()> {
     Ok(())
 }
 
-fn clock_minute(text: &str) -> Option<u32> {
+pub(crate) fn clock_minute(text: &str) -> Option<u32> {
     let (h, m) = text.split_once(':')?;
     let two_digits = |s: &str| s.len() == 2 && s.bytes().all(|b| b.is_ascii_digit());
     if !two_digits(h) || !two_digits(m) {

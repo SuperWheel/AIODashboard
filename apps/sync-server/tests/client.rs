@@ -558,3 +558,43 @@ fn h7_tagged_interval_and_concurrent_completion_converge() {
     assert_eq!(result.tag_id, t.tag_id);
     assert_eq!(result.status, TodoStatus::Done);
 }
+
+#[test]
+fn t12_special_days_sync_across_two_clients() {
+    use dashboard_core::special_day_service as days;
+    use serde_json::{from_value, json};
+    two_clients!(a, b, sync_agenda);
+    let params = from_value(json!({"kind":"birthday","name":"生日","day":PLAN_DAY,
+        "reminders":[{"days_before":1,"time":"09:00"}]}))
+    .unwrap();
+    let d = days::create(&a, &params, Actor::User).unwrap();
+    let agenda = sync_agenda(PLAN_DAY);
+    assert_eq!(agenda.special_days[0].special_day, d);
+    assert_eq!((agenda.done_count, agenda.total_count), (0, 0));
+    let ids = [d.id];
+    days::edit(
+        &a,
+        &ids[0],
+        &from_value(json!({"name":"新名"})).unwrap(),
+        Actor::User,
+    )
+    .unwrap();
+    days::edit(
+        &b,
+        &ids[0],
+        &from_value(json!({"notes":"备注"})).unwrap(),
+        Actor::User,
+    )
+    .unwrap();
+    days::set_home(&b, &ids, Actor::User).unwrap();
+    sync_agenda(PLAN_DAY);
+    let cards = days::home(&a).unwrap();
+    assert_eq!(cards, days::home(&b).unwrap());
+    assert_eq!(cards[0].special_day.name, "新名");
+    assert_eq!(cards[0].special_day.notes, "备注");
+    assert!(cards[0].special_day.home_rank.is_some());
+    days::set_deleted(&a, &ids, true, Actor::User).unwrap();
+    assert!(sync_agenda(PLAN_DAY).special_days.is_empty());
+    days::set_deleted(&b, &ids, false, Actor::User).unwrap();
+    assert_eq!(sync_agenda(PLAN_DAY).special_days.len(), 1);
+}
