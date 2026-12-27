@@ -8,7 +8,10 @@
 //! - 环境变量 `DASHBOARD_ACTOR=ai|cli|automation|user`：标记操作来源，写入审计日志
 
 mod output;
+mod special_day_cmd;
+mod stats_cmd;
 mod sync_cmd;
+mod tag_cmd;
 mod todo_cmd;
 mod util;
 
@@ -44,12 +47,27 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 特殊日（生日、纪念日、倒数日，支持完整 ID 或唯一后缀）
+    SpecialDay {
+        #[command(subcommand)]
+        cmd: special_day_cmd::SpecialDayCmd,
+    },
+    /// 待办统计与完成明细
+    Stats {
+        #[command(subcommand)]
+        cmd: stats_cmd::StatsCmd,
+    },
     /// 配置、查看或执行同步
     Sync {
         #[command(subcommand)]
         cmd: sync_cmd::SyncCmd,
     },
-    /// 按日待办（支持完整 ID 或唯一后缀）
+    /// 待办标签（支持完整 ID 或唯一后缀）
+    Tag {
+        #[command(subcommand)]
+        cmd: tag_cmd::TagCmd,
+    },
+    /// 待办与日程（支持完整 ID 或唯一后缀）
     Todo {
         #[command(subcommand)]
         cmd: todo_cmd::TodoCmd,
@@ -654,7 +672,10 @@ fn main() {
 
 fn dispatch(cmd: Commands, json_mode: bool) -> CoreResult<Out> {
     match cmd {
+        Commands::SpecialDay { cmd } => special_day_cmd::run(cmd, json_mode),
+        Commands::Stats { cmd } => stats_cmd::run(cmd),
         Commands::Sync { cmd } => sync_cmd::run(cmd),
+        Commands::Tag { cmd } => tag_cmd::run(cmd),
         Commands::Todo { cmd } => todo_cmd::run(cmd, json_mode),
         Commands::Task { cmd } => task_cmd(cmd),
         Commands::Library { cmd } => library_cmd(cmd),
@@ -1757,7 +1778,11 @@ fn context_cmd(cmd: ContextCmd) -> CoreResult<Out> {
                 ctx.stats.missed_last_7d,
                 ctx.open_inbox_count
             );
-            let _ = writeln!(text, "-- 今日待办（逾期 {}）", ctx.overdue_todo_count);
+            let _ = writeln!(
+                text,
+                "-- 今日待办（逾期 {}，没有日期 {}）",
+                ctx.overdue_todo_count, ctx.undated_todo_count
+            );
             let _ = writeln!(text, "{}", todo_cmd::agenda_text(&ctx.today_todos));
             let _ = writeln!(text, "-- 今日任务");
             for v in &ctx.today_tasks {

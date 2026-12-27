@@ -14,6 +14,52 @@
 - **验证**：`check.sh frontend` 通过。无头 Chromium 390×844 走完五个主页面、全部特殊日页、各面板和弹窗，没有控制台报错。
 - **应用图标**换成用户选定的那张，桌面、iOS、安卓和 favicon 都换了。重新生成用 `apps/desktop/src-tauri/icons/source/generate.py`，不要直接跑 `npx tauri icon`。用临时数据库启动过一次调试版应用，系统登记的图标是新的。
 - **没测**：桌面窗口里的界面、真机、Android WebView；Rust 的测试和 clippy 留到第二阶段 full 门禁。
+## [2026-12-27] Spec 014 后端 · 统计、日历汇总、搜索、批量删除
+
+- 新增周 / 月 / 年统计（含最近一周、一月、一年）、完成明细、日历区间汇总、待办搜索、批量删除与恢复。规则与前端契约见 [spec](../openspec/changes/014-stats-calendar/spec.md)，设计稿没写清的 11 条取法列在 [proposal](../openspec/changes/014-stats-calendar/proposal.md)，待用户事后确认。
+- **协议 10 → 11**，只增：`stats report / completed`，`todo summary / delete-many / restore-many / search`；日汇总增 `total_count`、`level`、`has_open`、`special_days`。数据库不变（V12）。
+- 对照前端分支后改了两处：日历区间上限 62 → 124 天（月历一次读三个月）；特殊日没手动排过时按离今天远近排。
+- 1 万条完成记录生成年统计约 52 毫秒（release，电脑上单次测量）。
+- **验证**：`check.sh full` 通过（Rust 260 项，桌面前端 243 项）。`apps/desktop/src/next` 仍用旧字段，前端测试用的是示例数据，不代表已接通。没有经过桌面界面操作验证。
+
+---
+
+## [2026-12-27] Spec 013 后端 · 特殊日
+
+- 新增生日、纪念日、倒数日：每年重复、颜色、多个提醒、手动排序、首页卡片选择、批量删除与恢复，随待办一起同步。规则与前端契约见 [spec](../openspec/changes/013-special-days/spec.md)，设计稿没写清的 8 条取法列在 [proposal](../openspec/changes/013-special-days/proposal.md)，待用户事后确认。
+- 下一次是哪天、还有几天、第几年都在读取时计算，不存库。2 月 29 日在平年按 2 月 28 日。
+- **数据库 V11 → V12**，只新增 `special_days` 表。**协议 9 → 10**，只增：`special-day` 命令组，按日视图增 `special_days`，不影响任何计数。
+- 提醒只存设置并算出 `next_remind_at`，不弹窗。不支持农历。
+- **验证**：`check.sh rust` 通过（236 项），含两库一服互见。没有经过桌面界面操作验证。
+
+---
+
+## [2026-12-27] Spec 012 后端 · 待办与日程统一
+
+- 待办的时间改为 `schedule`（开始、结束、全天），列表显示用 `effective`。没有日期的待办完成后归入完成那天。新增地点、提醒设置、标签，编辑面板一次保存。规则见 [spec](../openspec/changes/012-todo-schedule-unified/spec.md)。
+- **数据库 V10 → V11**。`todos` 只加列，新增 `tags` 表。旧的计划日和时间换算进新列，原列保留，只用来回放旧变更；迁移不产生变更记录。所有设备要一起升级后再同步，旧程序会跳过 `schedule`。
+- **协议 8 → 9，有字段被替换**：
+  - `planned_day`、`time`、`day_inherited` → `schedule`；`time_inherited` → `effective`、`effective_from`。
+  - 新增 `location`、`remind_minutes`、`remind_at`、`tag_id`，`context today` 增 `undated_todo_count`，新增 `tag` 命令组。
+  - 新建时不给日期，以前是今天，现在是没有日期。
+  - `todo add / edit` 的 `--day`、`--at`、`--before`、`--period`、`--no-time` 换成 `--start`、`--end`、`--all-day`、`--no-schedule`。旧参数和旧 JSON 键会报错。
+  - `todo edit --parent / --no-parent` 须单独执行，不能和其他修改写在一条命令里。
+- **前端还没适配**：`apps/desktop/src/next` 仍用旧字段，合并时按 spec「给前端的契约」改。在那之前，新界面接真实数据会出错。
+- 提醒只算出 `remind_at`，不弹窗。
+- **验证**：`check.sh rust` 通过。迁移用改动前的程序写出的 V10 库核对，按天分组、徽标、逾期、月汇总、热力图一致。混合新旧日志乱序回放 128 轮结果一致。两库一服 12 项通过。没有经过桌面界面操作验证。
+
+---
+
+## [2026-12-27] Spec 012 提案 · 待办与日程统一
+
+- 用户 2026-12-27 改了决定：待办和日程是同一种东西，区别只看开始、结束填没填。010 里「日程为独立实体」「待办时间不带起止」因此作废。
+- 建变更包 [012-todo-schedule-unified](../openspec/changes/012-todo-schedule-unified/proposal.md)：时间改成可选的开始 / 结束加全天；没有日期的待办完成后归入完成那天；地点、提醒设置、标签建议这一轮做，重复后放。计划占用数据库 V11、CLI 协议 9。编号 011 已被助手运行环境占用。
+- 核对「提醒不由应用响铃」：出处是 011，不是 010。本包只存提醒设置。
+- 验证：迁移 SQL 在临时内存库上按 V9、V10 的真实建表语句试跑，七种旧写法换算正确。没有改产品代码，未跑门禁。
+- 用户同日答复「按推荐」：13 个问题全部按推荐，测试清单一并确认。
+- 状态：方案已确认，未开始实现；开工分支待定。
+
+---
 
 ## [2026-12-26] 合并待办核心、手机首页与助手界面，并接到一起
 

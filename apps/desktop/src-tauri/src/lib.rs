@@ -5,6 +5,8 @@
 
 pub mod plugin_cron;
 mod plugin_import;
+mod special_day_commands;
+mod stats_commands;
 mod todo_commands;
 
 use dashboard_core as core;
@@ -678,18 +680,37 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_today,
+            special_day_commands::special_day_list,
+            special_day_commands::special_day_home,
+            special_day_commands::special_day_show,
+            special_day_commands::special_day_create,
+            special_day_commands::special_day_edit,
+            special_day_commands::special_day_reorder,
+            special_day_commands::special_day_set_home,
+            special_day_commands::special_day_set_deleted,
+            stats_commands::stats_report,
+            stats_commands::stats_completed,
+            todo_commands::tag_list,
+            todo_commands::tag_create,
+            todo_commands::tag_edit,
+            todo_commands::tag_set_deleted,
+            todo_commands::todo_calendar,
+            todo_commands::todo_range,
+            todo_commands::todo_undated,
             todo_commands::todo_day_agenda,
             todo_commands::todo_month_summary,
+            todo_commands::todo_range_summary,
+            todo_commands::todo_search,
             todo_commands::todo_heatmap,
             todo_commands::todo_show,
             todo_commands::todo_create,
             todo_commands::todo_create_batch,
             todo_commands::todo_edit,
-            todo_commands::todo_set_time,
             todo_commands::todo_set_parent,
             todo_commands::todo_set_done,
             todo_commands::todo_move,
             todo_commands::todo_set_deleted,
+            todo_commands::todo_set_deleted_many,
             todo_commands::todo_attach_link,
             todo_commands::todo_attach_image,
             todo_commands::todo_detach,
