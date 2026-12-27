@@ -17,6 +17,7 @@ pub mod period_repo;
 pub mod plugin_repo;
 pub mod project_repo;
 pub mod settings_repo;
+pub mod special_day_repo;
 pub mod sync_repo;
 #[cfg(feature = "sync-server")]
 pub mod sync_server;
@@ -79,7 +80,7 @@ pub fn with_snapshot<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
-const MAX_VERSION: i64 = 11;
+const MAX_VERSION: i64 = 12;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -188,8 +189,29 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             Ok(())
         })?;
     }
+    if version < 12 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 12 {
+                tx.execute_batch(SCHEMA_V12)?;
+                tx.pragma_update(None, "user_version", 12)?;
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+const SCHEMA_V12: &str = r#"
+CREATE TABLE special_days (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK(kind IN ('birthday','anniversary','countdown')),
+  name TEXT NOT NULL, notes TEXT NOT NULL, day TEXT NOT NULL, color TEXT NOT NULL,
+  repeat TEXT NOT NULL CHECK(repeat IN ('yearly','none')),
+  reminders TEXT NOT NULL,
+  sort_order REAL NOT NULL, home_rank INTEGER,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+);
+"#;
 
 const SCHEMA_V11: &str = r#"
 ALTER TABLE todos ADD COLUMN start_day TEXT;
@@ -546,7 +568,7 @@ mod tests {
         let v: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 11);
+        assert_eq!(v, super::MAX_VERSION);
         // 回填后：同档内按 created_at 递增、1024 步进、互不相同
         let mut stmt = conn
             .prepare("SELECT id, sort_order FROM tasks ORDER BY sort_order ASC")

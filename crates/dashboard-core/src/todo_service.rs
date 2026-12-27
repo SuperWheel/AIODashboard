@@ -277,7 +277,26 @@ fn load_range(conn: &Connection, from: &str, to: &str, today: &str) -> CoreResul
 }
 
 pub(crate) fn agenda_on(conn: &Connection, day: &str, today: &str) -> CoreResult<DayAgenda> {
-    todo_view::day_agenda(&load_range(conn, day, day, today)?, day, today)
+    with_snapshot(conn, |conn| {
+        let mut agenda = todo_view::day_agenda(&load_range(conn, day, day, today)?, day, today)?;
+        let rows = crate::special_day_service::list_on(conn, today)?;
+        agenda.special_days = crate::special_day::occurring_on(&rows, day, today)?;
+        Ok(agenda)
+    })
+}
+
+fn calendar_rows(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+    today: &str,
+) -> CoreResult<(Vec<TodoNode>, Vec<crate::special_day::SpecialDayView>)> {
+    with_snapshot(conn, |conn| {
+        Ok((
+            load_range(conn, from, to, today)?,
+            crate::special_day_service::list_on(conn, today)?,
+        ))
+    })
 }
 
 pub fn calendar(conn: &Connection, from: &str, to: &str) -> CoreResult<Vec<DayAgenda>> {
@@ -287,10 +306,14 @@ pub fn calendar(conn: &Connection, from: &str, to: &str) -> CoreResult<Vec<DayAg
         return Err(CoreError::Validation("日历范围须为 1–62 天".into()));
     }
     let today = local_today();
-    let nodes = load_range(conn, from, to, &today)?;
+    let (nodes, rows) = calendar_rows(conn, from, to, &today)?;
     logical_day::days_inclusive(from, to)?
         .iter()
-        .map(|d| todo_view::day_agenda(&nodes, d, &today))
+        .map(|d| {
+            let mut agenda = todo_view::day_agenda(&nodes, d, &today)?;
+            agenda.special_days = crate::special_day::occurring_on(&rows, d, &today)?;
+            Ok(agenda)
+        })
         .collect()
 }
 
@@ -372,7 +395,12 @@ pub(crate) fn range_summary_on(
     if !(0..62).contains(&logical_day::days_between(from, to)?) {
         return Err(CoreError::Validation("日历范围须为 1–62 天".into()));
     }
-    todo_view::range_summary(&load_range(conn, from, to, today)?, from, to, today)
+    let (nodes, rows) = calendar_rows(conn, from, to, today)?;
+    let mut days = todo_view::range_summary(&nodes, from, to, today)?;
+    for d in &mut days {
+        d.special_days = crate::special_day::occurring_on(&rows, &d.day, today)?;
+    }
+    Ok(days)
 }
 
 pub fn list_range(

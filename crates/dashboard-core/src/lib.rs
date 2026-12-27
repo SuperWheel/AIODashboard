@@ -21,6 +21,8 @@ pub mod project_service;
 pub mod schedule;
 pub mod search_service;
 pub mod snapshot;
+pub mod special_day;
+pub mod special_day_service;
 pub mod stats;
 pub mod stats_service;
 pub mod sync_merge;
@@ -133,7 +135,14 @@ mod todo_tests;
 mod todo_family_tests;
 
 #[cfg(test)]
+#[path = "../../dashboard-storage/tests/support/mod.rs"]
+mod fixtures;
+
+#[cfg(test)]
 mod schedule_tests;
+
+#[cfg(test)]
+mod special_day_tests;
 
 #[cfg(test)]
 mod stats_tests;

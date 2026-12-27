@@ -21,6 +21,13 @@ pub fn get(c: &Connection, id: &str) -> Result<Option<Tag>> {
         .optional()
 }
 
+/// 恢复标签也需要匹配已删除的编号。
+pub fn suffix_ids(c: &Connection, suffix: &str) -> Result<Vec<String>> {
+    let mut stmt = c.prepare("SELECT id FROM tags WHERE substr(id,-length(?1))=?1 LIMIT 2")?;
+    let rows = stmt.query_map([suffix], |r| r.get(0))?;
+    rows.collect()
+}
+
 pub fn list(c: &Connection) -> Result<Vec<Tag>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM tags WHERE deleted_at IS NULL ORDER BY sort_order,created_at,id"

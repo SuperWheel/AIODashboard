@@ -8,17 +8,23 @@
 
 ### ADDED-1：待办实体
 
+> 2026-12-27：不给日期不再等于今天，而是没有日期，见 [012](../012-todo-schedule-unified/spec.md) ADDED-2。
+
 - **要求**：新实体 Todo，id 前缀 `tdo`。字段：`title`（1–500 字符）、`notes`（纯文本，可为空）、`planned_day`（本地逻辑日 YYYY-MM-DD）、`status`（`open` | `done`）、`completed_at`（UTC）、`completed_day`（完成时的本地逻辑日）、`sort_order`、`created_at`、`updated_at`、`deleted_at`（软删除）。
 - **要求**：不复用 Task，不带循环、目标次数、星级。
 - **验收**：core 测试覆盖创建默认值（缺省计划日 = 今天）、标题与日期校验、越界拒绝。
 
 ### ADDED-2：逾期与顺延（计算，不改数据）
 
+> 2026-12-27：「计划日」改为最后一天，见 [012](../012-todo-schedule-unified/spec.md) MODIFIED-1。
+
 - **要求**：`is_overdue = status == open && planned_day < 今天`；`overdue_days = 今天 − planned_day`。两者是只读派生字段，由 core 纯函数计算，不落库。
 - **要求**：「今天」唯一来源仍是 `context_service::local_today`。
 - **验收**：纯函数测试覆盖当天、昨天、跨月、已完成不算逾期、未来日不算逾期。
 
 ### ADDED-3：按日视图（日程）
+
+> 2026-12-27：归属日期改以开始 / 结束为准，见 [012](../012-todo-schedule-unified/spec.md) MODIFIED-1。
 
 - **要求**：`todo_service::day_agenda(day)` 返回某天应展示的待办，分三组：
   - **当日计划**：`planned_day == day` 的待办（含已完成）。
@@ -30,10 +36,14 @@
 
 ### ADDED-4：月历汇总
 
+> 2026-12-27：归属日期改以开始 / 结束为准，见 [012](../012-todo-schedule-unified/spec.md) MODIFIED-1。
+
 - **要求**：`todo_service::month_summary(year_month)` 返回该月每天的 `planned_count`、`done_count`、`open_count`，以及今天格子上的 `carried_count`（顺延数）。
 - **验收**：core 测试覆盖空月、跨月边界、软删除条目不计数。
 
 ### ADDED-5：待办操作
+
+> 2026-12-27：改期规则由 [012](../012-todo-schedule-unified/spec.md) MODIFIED-3 取代。
 
 - **要求**：创建、改标题与备注、完成、取消完成、改期（改 `planned_day`）、调整顺序、删除（软删除）、恢复。
 - **要求**：完成与取消完成幂等；改期到过去日允许（会立即成为逾期）。
@@ -50,6 +60,8 @@
 - **验收**：core 测试覆盖链接校验、非法协议拒绝、图片类型与大小限制、同一文件重复添加只存一份。
 
 ### ADDED-7：CLI `todo` 命令组
+
+> 2026-12-27：时间参数由 [012](../012-todo-schedule-unified/spec.md) MODIFIED-5 取代。
 
 - **要求**：`dashboard todo add | list | show | done | reopen | move | edit | delete | restore | attach-link | attach-image | detach`，全部支持 `--json`。
 - **要求**：`todo list` 支持 `--day YYYY-MM-DD`（缺省今天，输出按日视图三组）、`--overdue`、`--from/--to`。
@@ -155,6 +167,8 @@
 
 ### ADDED-18：待办的时间
 
+> 2026-12-27：整条由 [012](../012-todo-schedule-unified/spec.md) ADDED-1 取代。
+
 - **要求**：Todo 增可选字段 `time`，形状 `{kind, value}`；没有时间为 `null`。
   - `at`：时刻，`value` 为 `HH:MM`（24 小时制）。
   - `before`：某时刻之前，`value` 为 `HH:MM`。
@@ -165,6 +179,8 @@
 - **验收**：core 测试覆盖三种写法、非法值（`24:00`、`9:5`、未知时段）拒绝、清除时间、改期后保留。
 
 ### ADDED-19：一级子任务
+
+> 2026-12-27：子任务的日期、时间、改期、提成顶层由 [012](../012-todo-schedule-unified/spec.md) MODIFIED-2 取代；完成、删除、归属不变。
 
 - **要求**：Todo 增可选字段 `parent_id`。子任务与待办是同一实体，同样可以有备注、时间与附件。
 - **要求**（生效规则）：`parent_id` 指向的待办存在，且它自己的 `parent_id` 为空时，该条才算子任务；否则按顶层待办展示。判断是 core 纯函数，不改数据。
@@ -203,16 +219,22 @@
 
 ### ADDED-22：日程（只定方向，本轮不实现）
 
+> 2026-12-27：整条作废，日程不再是独立实体，见 [012](../012-todo-schedule-unified/spec.md)。
+
 - **要求**：日程是独立实体（id 前缀 `evt`），字段：标题、备注、开始与结束（本地日期加 `HH:MM`）、软删除。没有完成状态，不逾期，不计入徽标与热力图。
 - **要求**：走独立切片与独立迁移；全天、跨天、重复、地点、提醒在日历页评审后再定。
 - **注意**：不认识该实体的旧客户端会跳过它的变更并推进游标。因此须在首次分发 0.0.4 之前完成，或同时提供重新拉取的办法。
 
 ### MODIFIED-3：按日视图与月汇总（改 ADDED-3、ADDED-4）
 
+> 2026-12-27：归属日期改以开始 / 结束为准，见 [012](../012-todo-schedule-unified/spec.md) MODIFIED-1。
+
 - **要求**：三组与 `list_range` 只列顶层待办，子任务放在各自父任务的 `children` 里。月汇总只数顶层。
 - **要求**：组内排序改为 未完成在前 → `sort_order` → 时间先后（无时间在后）→ `created_at`。时间先后以 `at` 与 `before` 的时刻、时段的结束（上午 12:00、下午 18:00、晚上 24:00）比较。顺延组仍先按 `planned_day`。
 
 ### MODIFIED-4：合并字段（改 ADDED-10）
+
+> 2026-12-27：`time`、`planned_day` 只用于回放旧变更，见 [012](../012-todo-schedule-unified/spec.md) MODIFIED-4。
 
 - **要求**：增加两个独立合并字段 `time`（整体合并）与 `parent_id`。旧变更没有这两个键时视为空。
 - **要求**：`planned_day` 可以为 null，表示跟随父任务。此时存储的日期用创建时的 UTC 日期占位，仅在它按顶层展示时才会被看到。

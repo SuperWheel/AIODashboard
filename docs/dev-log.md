@@ -5,6 +5,22 @@
 
 ---
 
+## [2026-12-27] Spec 012 后端 · 待办与日程统一
+
+- 待办的时间改为 `schedule`（开始、结束、全天），列表显示用 `effective`。没有日期的待办完成后归入完成那天。新增地点、提醒设置、标签，编辑面板一次保存。规则见 [spec](../openspec/changes/012-todo-schedule-unified/spec.md)。
+- **数据库 V10 → V11**。`todos` 只加列，新增 `tags` 表。旧的计划日和时间换算进新列，原列保留，只用来回放旧变更；迁移不产生变更记录。所有设备要一起升级后再同步，旧程序会跳过 `schedule`。
+- **协议 8 → 9，有字段被替换**：
+  - `planned_day`、`time`、`day_inherited` → `schedule`；`time_inherited` → `effective`、`effective_from`。
+  - 新增 `location`、`remind_minutes`、`remind_at`、`tag_id`，`context today` 增 `undated_todo_count`，新增 `tag` 命令组。
+  - 新建时不给日期，以前是今天，现在是没有日期。
+  - `todo add / edit` 的 `--day`、`--at`、`--before`、`--period`、`--no-time` 换成 `--start`、`--end`、`--all-day`、`--no-schedule`。旧参数和旧 JSON 键会报错。
+  - `todo edit --parent / --no-parent` 须单独执行，不能和其他修改写在一条命令里。
+- **前端还没适配**：`apps/desktop/src/next` 仍用旧字段，合并时按 spec「给前端的契约」改。在那之前，新界面接真实数据会出错。
+- 提醒只算出 `remind_at`，不弹窗。
+- **验证**：`check.sh rust` 通过。迁移用改动前的程序写出的 V10 库核对，按天分组、徽标、逾期、月汇总、热力图一致。混合新旧日志乱序回放 128 轮结果一致。两库一服 12 项通过。没有经过桌面界面操作验证。
+
+---
+
 ## [2026-12-27] Spec 012 提案 · 待办与日程统一
 
 - 用户 2026-12-27 改了决定：待办和日程是同一种东西，区别只看开始、结束填没填。010 里「日程为独立实体」「待办时间不带起止」因此作废。

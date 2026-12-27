@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    context_service::local_today, logical_day::add_days, sync_merge::*, tag_service as tags,
-    todo_service::*,
+    context_service::local_today, fixtures, logical_day::add_days, sync_merge::*,
+    tag_service as tags, todo_service::*,
 };
 use dashboard_domain::{Hlc, Schedule, SyncOp, Todo, TodoStatus};
 use dashboard_storage::{sync_repo, todo_repo};
@@ -694,9 +694,6 @@ fn g2_children_created_atomically() {
     )
     .is_err());
 }
-
-#[path = "../../dashboard-storage/tests/support/mod.rs"]
-pub(super) mod fixtures;
 
 #[test]
 fn g3_audit_per_op_snapshot_per_commit() {

@@ -22,6 +22,34 @@ pub fn list(c: &Connection) -> CoreResult<Vec<Tag>> {
     Ok(tag_repo::list(c)?)
 }
 
+/// 标签命令按完整编号或唯一后缀查找，含已删除的标签。
+pub fn resolve_id(c: &Connection, input: &str) -> CoreResult<String> {
+    if let Some(tag) = tag_repo::get(c, input)? {
+        return Ok(tag.id);
+    }
+    match tag_repo::suffix_ids(c, input)?.as_slice() {
+        [] => Err(CoreError::NotFound(format!("tag {input}"))),
+        [id] => Ok(id.clone()),
+        _ => Err(CoreError::Validation(format!(
+            "ID 后缀 {input} 不唯一，请输入更长的后缀"
+        ))),
+    }
+}
+
+/// 绑定待办时优先匹配名称，离线合并后可能重名。
+pub fn resolve_active(c: &Connection, input: &str) -> CoreResult<String> {
+    let mut matches = list(c)?.into_iter().filter(|tag| tag.name == input);
+    if let Some(tag) = matches.next() {
+        if matches.next().is_some() {
+            return Err(CoreError::Validation("标签重名，请使用 ID".into()));
+        }
+        return Ok(tag.id);
+    }
+    let id = resolve_id(c, input)?;
+    require_active(c, &id)?;
+    Ok(id)
+}
+
 fn get(c: &Connection, id: &str) -> CoreResult<Tag> {
     tag_repo::get(c, id)?.ok_or_else(|| CoreError::NotFound(format!("tag {id}")))
 }

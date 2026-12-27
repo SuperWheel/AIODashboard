@@ -54,6 +54,7 @@ pub struct TodoView {
 #[derive(Debug, Serialize, Default)]
 pub struct DayAgenda {
     pub day: String,
+    pub special_days: Vec<crate::special_day::SpecialDayView>,
     pub planned: Vec<TodoView>,
     pub carried: Vec<TodoView>,
     pub completed_earlier: Vec<TodoView>,
@@ -74,6 +75,7 @@ pub struct DayCounts {
     pub total_count: usize,
     pub level: u8,
     pub has_open: bool,
+    pub special_days: Vec<crate::special_day::SpecialDayView>,
 }
 
 #[derive(Debug, Serialize)]
@@ -290,6 +292,7 @@ pub(crate) fn range_summary(
                 total_count: agenda.total_count,
                 level: crate::stats::level(agenda.total_count),
                 has_open: agenda.total_count > agenda.done_count,
+                special_days: vec![],
             })
         })
         .collect()

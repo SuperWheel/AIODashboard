@@ -1,7 +1,7 @@
 use crate::{
-    list_activity,
+    fixtures, list_activity,
     logical_day::{add_days, parse_day},
-    schedule_tests::fixtures,
+    special_day_service::{self, CreateSpecialDayInput},
     stats::{self, DayBand::*, StatsReport, StatsScope::*},
     stats_service::{completed_on, report_on},
     tag_service,
@@ -502,6 +502,29 @@ fn t12_range_matches_daily_agendas_and_month() {
         (d.total_count, d.planned_count, d.done_count, d.level),
         (3, 2, 1, 2)
     );
+    // 特殊日逐日与当天清单一致，且不改变任何数量。
+    let before = json!(days);
+    for (name, on) in [("生日", day(-1)), ("纪念日", day(5))] {
+        let kind = serde_json::from_value(json!("anniversary")).unwrap();
+        let input = CreateSpecialDayInput {
+            kind,
+            name: name.into(),
+            day: on,
+            notes: String::new(),
+            color: None,
+            repeat: None,
+            reminders: vec![],
+        };
+        special_day_service::create(&c, &input, CLI).unwrap();
+    }
+    let mut marked = range_summary_on(&c, &day(-2), &day(59), TODAY).unwrap();
+    assert_eq!(marked[1].special_days[0].special_day.name, "生日");
+    for d in &mut marked {
+        let g = agenda_on(&c, &d.day, TODAY).unwrap();
+        assert_eq!(json!(d.special_days), json!(g.special_days));
+        d.special_days.clear();
+    }
+    assert_eq!(json!(marked), before);
     assert!(range_summary(&c, TODAY, &day(62)).is_err());
     assert!(range_summary(&c, TODAY, &day(-1)).is_err());
 

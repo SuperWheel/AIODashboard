@@ -1,123 +1,117 @@
-//! 待办与同步的桌面接口。嵌套输入使用前端 camelCase，输出沿用 core 的 serde 字段。
+//! 待办与同步的桌面接口。参数用 camelCase，schedule 内部和返回值用 snake_case。
 use crate::{actor, conn, storage, R};
 use dashboard_core::{
     blob_store,
     sync_service::{self as sync, SyncConfig, SyncStatus},
-    todo_service::{self as todo, CreateTodoInput, TodoDetail},
-    todo_view::{DayAgenda, DayCounts, TodoHeatmap},
+    tag_service::{self as tag, EditTag},
+    todo_service::{self as todo, CreateTodoInput, EditTodo, TodoDetail},
+    todo_view::{DayAgenda, DayCounts, TodoHeatmap, TodoView},
+    CoreError,
 };
-use dashboard_domain::{Todo, TodoAttachment, TodoTime};
+use dashboard_domain::{Tag, Todo, TodoAttachment};
 use std::path::PathBuf;
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct CreateParams {
-    title: String,
-    #[serde(default)]
-    notes: String,
-    #[serde(alias = "planned_day", alias = "day")]
-    planned_day: Option<String>,
-    #[serde(default)]
-    links: Vec<String>,
-    time: Option<TodoTime>,
-    #[serde(alias = "parent_id")]
-    parent_id: Option<String>,
-}
-
-impl From<CreateParams> for CreateTodoInput {
-    fn from(p: CreateParams) -> Self {
-        Self {
-            title: p.title,
-            notes: p.notes,
-            planned_day: p.planned_day,
-            links: p.links,
-            time: p.time,
-            parent_id: p.parent_id,
-        }
+fn message(error: CoreError) -> String {
+    match error {
+        CoreError::Validation(s) | CoreError::Conflict(s) => s,
+        CoreError::NotFound(s) => format!("未找到记录：{s}"),
+        CoreError::PermissionDenied(s) => format!("没有权限：{s}"),
+        CoreError::Unavailable(s) => format!("服务不可用：{s}"),
+        CoreError::Storage(e) => format!("数据库错误：{e}"),
     }
 }
 
 #[tauri::command]
+pub(crate) fn tag_list() -> R<Vec<Tag>> {
+    tag::list(&conn()?).map_err(message)
+}
+
+#[tauri::command]
+pub(crate) fn tag_create(name: String, color: String) -> R<Tag> {
+    tag::create(&conn()?, &name, &color, actor()).map_err(message)
+}
+
+#[tauri::command]
+pub(crate) fn tag_edit(id: String, patch: EditTag) -> R<Tag> {
+    tag::edit(&conn()?, &id, &patch, actor()).map_err(message)
+}
+
+#[tauri::command]
+pub(crate) fn tag_set_deleted(id: String, deleted: bool) -> R<Tag> {
+    tag::set_deleted(&conn()?, &id, deleted, actor()).map_err(message)
+}
+
+#[tauri::command]
+pub(crate) fn todo_calendar(from: String, to: String) -> R<Vec<DayAgenda>> {
+    todo::calendar(&conn()?, &from, &to).map_err(message)
+}
+
+#[tauri::command]
+pub(crate) fn todo_range(from: Option<String>, to: Option<String>) -> R<Vec<TodoView>> {
+    todo::list_range(&conn()?, from.as_deref(), to.as_deref()).map_err(message)
+}
+
+#[tauri::command]
+pub(crate) fn todo_undated() -> R<Vec<TodoView>> {
+    todo::undated(&conn()?).map_err(message)
+}
+
+#[tauri::command]
 pub(crate) fn todo_day_agenda(day: String) -> R<DayAgenda> {
-    todo::day_agenda(&conn()?, &day).map_err(|e| e.to_string())
+    todo::day_agenda(&conn()?, &day).map_err(message)
 }
 
 #[tauri::command]
 pub(crate) fn todo_month_summary(month: String) -> R<Vec<DayCounts>> {
-    todo::month_summary(&conn()?, &month).map_err(|e| e.to_string())
+    todo::month_summary(&conn()?, &month).map_err(message)
 }
 
 /// 完成热力图，`weeks` 缺省 20。
 #[tauri::command]
 pub(crate) fn todo_heatmap(weeks: Option<u32>) -> R<TodoHeatmap> {
-    todo::heatmap(&conn()?, weeks.unwrap_or(20)).map_err(|e| e.to_string())
+    todo::heatmap(&conn()?, weeks.unwrap_or(20)).map_err(message)
 }
 
 #[tauri::command]
 pub(crate) fn todo_show(id: String) -> R<TodoDetail> {
-    todo::show(&conn()?, &id).map_err(|e| e.to_string())
+    todo::show(&conn()?, &id).map_err(message)
 }
 
 #[tauri::command]
-pub(crate) fn todo_create(params: CreateParams) -> R<Todo> {
-    todo::create_todo(&conn()?, &params.into(), actor()).map_err(|e| e.to_string())
+pub(crate) fn todo_create(params: CreateTodoInput) -> R<Todo> {
+    todo::create(&conn()?, &params, actor()).map_err(message)
 }
 
 #[tauri::command]
-pub(crate) fn todo_create_batch(items: Vec<CreateParams>) -> R<Vec<Todo>> {
-    let inputs = items.into_iter().map(Into::into).collect::<Vec<_>>();
-    todo::create_batch(&conn()?, &inputs, actor()).map_err(|e| e.to_string())
+pub(crate) fn todo_create_batch(items: Vec<CreateTodoInput>) -> R<Vec<Todo>> {
+    todo::create_batch(&conn()?, &items, actor()).map_err(message)
 }
 
 #[tauri::command]
-pub(crate) fn todo_edit(
-    id: String,
-    title: Option<String>,
-    notes: Option<String>,
-    sort_order: Option<f64>,
-) -> R<Todo> {
-    todo::edit_todo(
-        &conn()?,
-        &id,
-        title.as_deref(),
-        notes.as_deref(),
-        sort_order,
-        actor(),
-    )
-    .map_err(|e| e.to_string())
-}
-
-/// `time` 传 null 清除。
-#[tauri::command]
-pub(crate) fn todo_set_time(id: String, time: Option<TodoTime>) -> R<Todo> {
-    todo::set_time(&conn()?, &id, time, actor()).map_err(|e| e.to_string())
+pub(crate) fn todo_edit(id: String, patch: EditTodo) -> R<Todo> {
+    todo::edit(&conn()?, &id, &patch, actor()).map_err(message)
 }
 
 /// `parent_id` 传 null 提成顶层。
 #[tauri::command]
 pub(crate) fn todo_set_parent(id: String, parent_id: Option<String>) -> R<Todo> {
-    todo::set_parent(&conn()?, &id, parent_id.as_deref(), actor()).map_err(|e| e.to_string())
+    todo::set_parent(&conn()?, &id, parent_id.as_deref(), actor()).map_err(message)
 }
 
 #[tauri::command]
 pub(crate) fn todo_set_done(id: String, done: bool) -> R<Todo> {
-    todo::set_done(&conn()?, &id, done, actor()).map_err(|e| e.to_string())
+    todo::set_done(&conn()?, &id, done, actor()).map_err(message)
 }
 
-/// `day` 传 null 时，子任务恢复为跟随父任务的日期。
+/// day 为 null 时清除日期，子任务恢复跟随。
 #[tauri::command]
 pub(crate) fn todo_move(id: String, day: Option<String>) -> R<Todo> {
-    let conn = conn()?;
-    match day {
-        Some(day) => todo::move_todo(&conn, &id, &day, actor()),
-        None => todo::follow_parent_day(&conn, &id, actor()),
-    }
-    .map_err(|e| e.to_string())
+    todo::move_todo(&conn()?, &id, day.as_deref(), actor()).map_err(message)
 }
 
 #[tauri::command]
 pub(crate) fn todo_set_deleted(id: String, deleted: bool) -> R<Todo> {
-    todo::set_deleted(&conn()?, &id, deleted, actor()).map_err(|e| e.to_string())
+    todo::set_deleted(&conn()?, &id, deleted, actor()).map_err(message)
 }
 
 #[tauri::command]
@@ -197,39 +191,70 @@ pub(crate) async fn sync_run() -> R<SyncStatus> {
 mod tests {
     use super::*;
 
+    use serde_json::{from_value, json};
+
     #[test]
-    fn nested_create_input_keeps_planned_day() {
-        let params: CreateParams = serde_json::from_value(serde_json::json!({
-            "title":"x","plannedDay":"2026-12-16","links":["https://example.com"]
+    fn todo_create_camel_case_and_snake_case_schedule() {
+        let input: CreateTodoInput = from_value(json!({
+            "title":"备课","parentId":"tdo_p","tagId":"tag_x","remindMinutes":15,
+            "links":["https://example.com"],"children":[{"title":"大纲"}],
+            "location":"教室","schedule":{"start":{"day":"2026-12-28"},"all_day":true}
         }))
         .unwrap();
-        let input: CreateTodoInput = params.into();
-        assert_eq!(input.planned_day.as_deref(), Some("2026-12-16"));
-        assert!(input.notes.is_empty());
+        assert_eq!(input.parent_id.as_deref(), Some("tdo_p"));
+        assert_eq!(input.tag_id.as_deref(), Some("tag_x"));
+        assert_eq!(input.remind_minutes, Some(15));
         assert_eq!(input.links.len(), 1);
-        assert!(input.time.is_none() && input.parent_id.is_none());
+        assert_eq!(input.children[0].title, "大纲");
+        assert_eq!(input.location, "教室");
+        assert!(input.schedule.all_day);
+        assert_eq!(
+            input.schedule.start.unwrap().day.as_deref(),
+            Some("2026-12-28")
+        );
+        for bad in [
+            json!({"title":"x","plannedDay":"2026-12-28"}),
+            json!({"title":"x","time":null}),
+            json!({"title":"x","schedule":{"allDay":true}}),
+            json!({"title":"x","schedule":{"start":{"period":"noon"}}}),
+        ] {
+            assert!(from_value::<CreateTodoInput>(bad).is_err());
+        }
     }
 
     #[test]
-    fn nested_create_input_accepts_time_and_parent() {
-        let params: CreateParams = serde_json::from_value(serde_json::json!({
-            "title":"x","parentId":"tdo_p","time":{"kind":"period","value":"morning"}
+    fn todo_patch_missing_null_and_camel_case() {
+        let missing: EditTodo = from_value(json!({"title":"改名"})).unwrap();
+        assert_eq!(
+            missing,
+            EditTodo {
+                title: Some("改名".into()),
+                ..Default::default()
+            }
+        );
+        let clear: EditTodo = from_value(json!({
+            "notes":null,"schedule":null,"location":null,"remindMinutes":null,"tagId":null
         }))
         .unwrap();
-        let input: CreateTodoInput = params.into();
-        assert_eq!(input.parent_id.as_deref(), Some("tdo_p"));
+        assert_eq!(clear.notes, Some(None));
+        assert_eq!(clear.schedule, Some(None));
+        assert_eq!(clear.location, Some(None));
+        assert_eq!(clear.remind_minutes, Some(None));
+        assert_eq!(clear.tag_id, Some(None));
+        let set: EditTodo = from_value(json!({
+            "schedule":{"end":{"day":"2026-12-28"}},"remindMinutes":0,"tagId":"tag_x","sortOrder":2
+        }))
+        .unwrap();
+        assert_eq!(set.remind_minutes, Some(Some(0)));
+        assert_eq!(set.tag_id, Some(Some("tag_x".into())));
+        assert_eq!(set.sort_order, Some(2.0));
         assert_eq!(
-            input.time,
-            Some(TodoTime::Period(dashboard_domain::DayPeriod::Morning))
+            set.schedule.unwrap().unwrap().end.unwrap().day.as_deref(),
+            Some("2026-12-28")
         );
-        for bad in [
-            serde_json::json!({"kind":"period","value":"noon"}),
-            serde_json::json!({"kind":"range","value":"15:00"}),
-            serde_json::json!({"kind":"at"}),
-        ] {
-            let value = serde_json::json!({"title":"x","time":bad});
-            assert!(serde_json::from_value::<CreateParams>(value).is_err());
-        }
+        let tag: EditTag = from_value(json!({"sortOrder":3})).unwrap();
+        assert_eq!(tag.sort_order, Some(3.0));
+        assert!(from_value::<EditTodo>(json!({"time":null})).is_err());
     }
 
     #[test]
