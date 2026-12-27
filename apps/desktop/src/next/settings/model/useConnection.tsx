@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check } from "../../home/icons";
-import { FAILURE_TEXT } from "./logic";
+import { failureText } from "./logic";
 import type { ModelServiceSource, ServiceProbe } from "./types";
 
 type Connection =
   | { state: "idle" }
   | { state: "testing" }
-  | { state: "ok" }
+  | { state: "ok"; tools: boolean }
   | { state: "failed"; text: string };
 
 /** 测试连接：内容一改，上一次的结果就作废。 */
@@ -33,10 +33,12 @@ export function useConnection(source: ModelServiceSource) {
     setConnection({ state: "testing" });
     const result = await source
       .test(probe)
-      .catch(() => ({ ok: false, failure: "unknown" }) as const);
+      .catch(() => ({ ok: false, failure: "unknown", http_status: null }) as const);
     if (mine !== turn.current) return;
     setConnection(
-      result.ok ? { state: "ok" } : { state: "failed", text: FAILURE_TEXT[result.failure] },
+      result.ok
+        ? { state: "ok", tools: result.tools_ok }
+        : { state: "failed", text: failureText(result) },
     );
   };
   return { connection, reset, refuse, run };
@@ -71,7 +73,10 @@ export function ConnectionTest({
         }`}
       >
         {testing && "正在连接"}
-        {connection.state === "ok" && (
+        {connection.state === "ok" && !connection.tools && (
+          <span className="text-[var(--nx-ink-2)]">能连上，但可能出不了待办卡片</span>
+        )}
+        {connection.state === "ok" && connection.tools && (
           <>
             <Check size={15} strokeWidth={3} />
             连接正常

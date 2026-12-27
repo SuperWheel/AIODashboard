@@ -54,3 +54,12 @@ export const Trash = () => (
     />
   </svg>
 );
+
+export const Refresh = ({ spinning = false }: { spinning?: boolean }) => (
+  <span className={`flex ${spinning ? "animate-spin motion-reduce:animate-none" : ""}`}>
+    <Stroke size={15} weight={2.4}>
+      <path d="M19.500 12a7.500 7.500 0 1 1-2.200-5.300" />
+      <path d="M19.500 4.500v4h-4" />
+    </Stroke>
+  </span>
+);

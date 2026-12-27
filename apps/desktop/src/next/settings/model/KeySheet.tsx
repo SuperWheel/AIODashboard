@@ -46,14 +46,16 @@ export default function KeySheet({
     if (typed && !key.ok) return refuse(key.error);
     void run({
       service_id: service.id,
+      preset: null,
       base_url: service.base_url,
+      protocol: service.protocol,
       key: key.ok ? key.value : null,
       model: service.model?.id ?? null,
     });
   };
   const openKeyPage = () => {
     if (!source.openKeyPage) return showNotice("到 platform.deepseek.com 的 API keys 页面创建");
-    source.openKeyPage().catch(() => showNotice("网页没有打开"));
+    source.openKeyPage(null).catch(() => showNotice("网页没有打开"));
   };
 
   return (
