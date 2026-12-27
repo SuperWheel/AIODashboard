@@ -303,6 +303,16 @@ mod demo {
                     "propose".into(),
                     json!({"direct":true,"actions":[{"action":"open.page","args":{"page":"stats"}}]}),
                 )
+            } else if text.contains("主题色") {
+                FakeEvent::Tool(
+                    "propose".into(),
+                    json!({"say":"要改这项设置吗？","actions":[{"action":"settings.update","args":{"accent":"blue"}}]}),
+                )
+            } else if text.contains("生日") {
+                FakeEvent::Tool(
+                    "propose".into(),
+                    json!({"say":"请确认这个生日。","actions":[{"action":"special_day.create","args":{"kind":"birthday","name":text,"day":"1970-03-08"}}]}),
+                )
             } else if text.contains("明天") {
                 let dates = dashboard_core::assistant_service::date_table()
                     .map_err(|_| EngineError::Failed)?;
