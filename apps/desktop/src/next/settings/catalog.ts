@@ -1,0 +1,137 @@
+import type { Preferences } from "./types";
+
+export type GroupKey = "sync" | "appearance" | "assistant" | "todo" | "about";
+
+export const GROUPS: Record<GroupKey, string> = {
+  sync: "同步",
+  appearance: "外观",
+  assistant: "助手",
+  todo: "待办",
+  about: "关于",
+};
+
+export type RowKey =
+  | "status"
+  | "server"
+  | "token"
+  | "accent"
+  | "theme"
+  | "hold_to_talk"
+  | "confirm"
+  | "assistant_host"
+  | "week_start"
+  | "late_reminder"
+  | "app"
+  | "version"
+  | "export"
+  | "classic";
+
+/** 一条能被搜到的设置。 */
+export interface SettingItem {
+  key: string;
+  name: string;
+  group: GroupKey;
+  /** 在分组之下还挂在哪一行里，比如「立即同步」在「状态」那一行 */
+  parent?: string;
+  value: string;
+  /** 点结果后跳到哪一行 */
+  row: RowKey;
+}
+
+export const THEMES: { key: Preferences["theme"]; name: string }[] = [
+  { key: "light", name: "浅色" },
+  { key: "dark", name: "深色" },
+  { key: "system", name: "跟随系统" },
+];
+
+export const ASSISTANT_HOSTS: { key: Preferences["assistant_host"]; name: string }[] = [
+  { key: "server", name: "同步服务器" },
+  { key: "device", name: "这台设备" },
+];
+
+export const WEEK_STARTS: { key: Preferences["week_start"]; name: string }[] = [
+  { key: 0, name: "周一" },
+  { key: 6, name: "周日" },
+];
+
+export const APP_NAME = "AIOlist（艾欧清单）";
+
+export function nameOf<K>(options: { key: K; name: string }[], key: K): string {
+  return options.find((o) => o.key === key)?.name ?? "";
+}
+
+const onOff = (on: boolean) => (on ? "已开启" : "已关闭");
+
+export function buildCatalog(input: {
+  preferences: Preferences;
+  accentName: string;
+  syncValue: string;
+  server: string;
+  tokenSet: boolean;
+  version: string;
+  classic: boolean;
+}): SettingItem[] {
+  const { preferences: p } = input;
+  const items: SettingItem[] = [
+    { key: "status", name: "状态", group: "sync", value: input.syncValue, row: "status" },
+    { key: "sync_now", name: "立即同步", group: "sync", parent: "状态", value: "", row: "status" },
+    { key: "server", name: "同步服务器", group: "sync", value: input.server, row: "server" },
+    {
+      key: "token",
+      name: "访问令牌",
+      group: "sync",
+      value: input.tokenSet ? "已保存" : "未设置",
+      row: "token",
+    },
+    { key: "accent", name: "主题色", group: "appearance", value: input.accentName, row: "accent" },
+    {
+      key: "theme",
+      name: "明暗",
+      group: "appearance",
+      value: nameOf(THEMES, p.theme),
+      row: "theme",
+    },
+    {
+      key: "hold_to_talk",
+      name: "长按小球说话",
+      group: "assistant",
+      value: onOff(p.hold_to_talk),
+      row: "hold_to_talk",
+    },
+    {
+      key: "confirm",
+      name: "动手前先让我确认",
+      group: "assistant",
+      value: "始终开启",
+      row: "confirm",
+    },
+    {
+      key: "assistant_host",
+      name: "助手在哪里运行",
+      group: "assistant",
+      value: nameOf(ASSISTANT_HOSTS, p.assistant_host),
+      row: "assistant_host",
+    },
+    {
+      key: "week_start",
+      name: "每周第一天",
+      group: "todo",
+      value: nameOf(WEEK_STARTS, p.week_start),
+      row: "week_start",
+    },
+    {
+      key: "late_reminder",
+      name: "顺延提醒",
+      group: "todo",
+      value: onOff(p.late_reminder),
+      row: "late_reminder",
+    },
+    { key: "app", name: "应用", group: "about", value: APP_NAME, row: "app" },
+    { key: "version", name: "版本", group: "about", value: input.version, row: "version" },
+    { key: "export", name: "导出我的数据", group: "about", value: "", row: "export" },
+  ];
+  if (input.classic) {
+    items.push({ key: "classic", name: "回到经典界面", group: "about", value: "", row: "classic" });
+  }
+  return items;
+}
