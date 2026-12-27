@@ -55,7 +55,7 @@ impl TurnHandler for Handler {
         }
     }
 }
-fn real() -> Option<(tempfile::TempDir, DshEngine)> {
+pub(crate) fn real() -> Option<(tempfile::TempDir, DshEngine)> {
     let (Some(node), Some(engine)) = (env::var_os("AIO_NODE"), env::var_os("AIO_ENGINE_DIR"))
     else {
         eprintln!("未设置 AIO_NODE 或 AIO_ENGINE_DIR，跳过真实 DSH 测试");
@@ -86,7 +86,7 @@ fn real() -> Option<(tempfile::TempDir, DshEngine)> {
 fn file(e: &DshEngine, name: &str) -> String {
     fs::read_to_string(e.paths.state_dir.join("runtime").join(name)).unwrap_or_default()
 }
-fn requests(e: &DshEngine) -> Vec<Value> {
+pub(crate) fn requests(e: &DshEngine) -> Vec<Value> {
     file(e, "requests")
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())

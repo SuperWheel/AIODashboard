@@ -1,0 +1,344 @@
+use dashboard_assistant::*;
+use dashboard_core::{CoreError, CoreResult};
+use dashboard_storage as storage;
+use std::{path::PathBuf, sync::Arc};
+
+fn data_dir() -> PathBuf {
+    let mut path = storage::default_db_path();
+    path.pop();
+    path
+}
+fn unavailable() -> CoreError {
+    CoreError::Unavailable("此设备暂不可用".into())
+}
+
+pub(crate) struct Host {
+    pub assistant: Assistant,
+    platform: Arc<platform::Platform>,
+}
+impl Host {
+    pub fn open_external(&self, url: &str) -> Result<(), AssistantError> {
+        let url = tauri::Url::parse(url).map_err(|_| ErrorCode::Invalid)?;
+        if url.scheme() != "https"
+            || url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err(ErrorCode::Invalid.into());
+        }
+        self.platform.open(url.as_str()).map_err(Into::into)
+    }
+}
+
+pub(crate) fn init(app: &tauri::App) -> tauri::Result<Arc<Host>> {
+    use tauri::Manager;
+    let platform = Arc::new(platform::install(app)?);
+    app.handle().plugin(
+        tauri::plugin::Builder::<tauri::Wry>::new("assistant-lifecycle")
+            .on_event(|handle, event| {
+                if matches!(event, tauri::RunEvent::Exit) {
+                    if let Some(host) = handle.try_state::<Arc<Host>>() {
+                        host.assistant.shutdown()
+                    }
+                }
+            })
+            .build(),
+    )?;
+    #[cfg(debug_assertions)]
+    if std::env::var_os("AIO_FAKE_ENGINE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        return Ok(Arc::new(Host {
+            assistant: demo::assistant(|| Ok(storage::open_default()?)),
+            platform,
+        }));
+    }
+    let runtime = platform.clone();
+    let models = ModelService::new(
+        Arc::new(FileSettings::new(data_dir().join("assistant"))),
+        platform.clone(),
+        Arc::new(|id, action| provider::record_change(&storage::open_default()?, id, action)),
+        Arc::new(LazyEngine::new(move || runtime.paths())),
+    );
+    Ok(Arc::new(Host {
+        assistant: Assistant::new(models, || Ok(storage::open_default()?)),
+        platform,
+    }))
+}
+
+#[cfg(target_os = "macos")]
+mod platform {
+    use super::*;
+    use security_framework::passwords::{
+        delete_generic_password, get_generic_password, set_generic_password,
+    };
+    const KEY: &str = "com.aiolist.assistant.key";
+    const HINT: &str = "com.aiolist.assistant.hint";
+    const NOT_FOUND: i32 = -25300;
+    pub struct Platform;
+    pub fn install(_: &tauri::App) -> tauri::Result<Platform> {
+        Ok(Platform)
+    }
+    impl Platform {
+        pub fn paths(&self) -> Result<RuntimePaths, EngineError> {
+            let path = |name| {
+                std::env::var_os(name)
+                    .map(PathBuf::from)
+                    .ok_or(EngineError::Missing)
+            };
+            let node = path("AIO_NODE")?;
+            let engine_dir = path("AIO_ENGINE_DIR")?;
+            if !node.is_file() || !engine_dir.join("node_modules").is_dir() {
+                return Err(EngineError::Missing);
+            }
+            let state_dir = data_dir().join("assistant/engine");
+            std::fs::create_dir_all(&state_dir).map_err(|_| EngineError::Missing)?;
+            Ok(RuntimePaths {
+                node,
+                engine_dir,
+                lib_dir: None,
+                state_dir,
+            })
+        }
+        pub fn open(&self, url: &str) -> CoreResult<()> {
+            let status = std::process::Command::new("/usr/bin/open")
+                .arg(url)
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map_err(|_| unavailable())?;
+            status.success().then_some(()).ok_or_else(unavailable)
+        }
+    }
+    fn read(service: &str, id: &str) -> CoreResult<Option<String>> {
+        match get_generic_password(service, id) {
+            Ok(v) => Ok(Some(String::from_utf8(v).map_err(|_| unavailable())?)),
+            Err(e) if e.code() == NOT_FOUND => Ok(None),
+            Err(_) => Err(unavailable()),
+        }
+    }
+    fn store(service: &str, id: &str, value: Option<&str>) -> CoreResult<()> {
+        if let Some(s) = value {
+            return set_generic_password(service, id, s.as_bytes()).map_err(|_| unavailable());
+        }
+        match delete_generic_password(service, id) {
+            Ok(()) => Ok(()),
+            Err(e) if e.code() == NOT_FOUND => Ok(()),
+            Err(_) => Err(unavailable()),
+        }
+    }
+    impl SecretStore for Platform {
+        fn put(&self, id: &str, value: &str, hint: Option<&str>) -> CoreResult<()> {
+            let old = self.get(id)?;
+            let old_hint = read(HINT, id)?;
+            // 先撤掉旧提示。即使恢复失败，新密钥也不会对应旧提示。
+            store(HINT, id, None)?;
+            let result = store(KEY, id, Some(value))
+                .and_then(|_| store(HINT, id, Some(hint.unwrap_or_default())));
+            if result.is_err() {
+                store(KEY, id, old.as_deref())?;
+                store(HINT, id, old_hint.as_deref())?;
+            }
+            result
+        }
+        fn get(&self, id: &str) -> CoreResult<Option<String>> {
+            read(KEY, id)
+        }
+        fn hint(&self, id: &str) -> CoreResult<SecretHint> {
+            let hint = read(HINT, id)?;
+            Ok(SecretHint {
+                saved: hint.is_some(),
+                hint: hint.filter(|s| !s.is_empty()),
+            })
+        }
+        fn delete(&self, id: &str) -> CoreResult<()> {
+            store(HINT, id, None)?;
+            store(KEY, id, None)
+        }
+    }
+    #[test]
+    #[ignore = "会访问系统钥匙串"]
+    fn keychain_roundtrip() {
+        let id = format!("test-{}", uuid::Uuid::now_v7());
+        Platform.put(&id, "fixture", Some("f…")).unwrap();
+        assert_eq!(Platform.hint(&id).unwrap().hint.as_deref(), Some("f…"));
+        assert_eq!(Platform.get(&id).unwrap().as_deref(), Some("fixture"));
+        Platform.delete(&id).unwrap();
+        assert!(!Platform.hint(&id).unwrap().saved)
+    }
+}
+
+#[cfg(target_os = "android")]
+mod platform {
+    use super::*;
+    use serde::{de::DeserializeOwned, Deserialize};
+    use serde_json::{json, Value};
+    use tauri::{
+        plugin::{Builder, PluginHandle},
+        Manager,
+    };
+    pub struct Platform(PluginHandle<tauri::Wry>);
+    pub fn install(app: &tauri::App) -> tauri::Result<Platform> {
+        app.handle().plugin(
+            Builder::<tauri::Wry>::new("aio-mobile")
+                .setup(|app, api| {
+                    let handle = api
+                        .register_android_plugin("com.aiolist.mobile", "AioMobilePlugin")
+                        .map_err(|_| unavailable())?;
+                    app.manage(Platform(handle));
+                    Ok(())
+                })
+                .build(),
+        )?;
+        Ok(Platform(app.state::<Platform>().inner().0.clone()))
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Info {
+        node: PathBuf,
+        lib_dir: PathBuf,
+        engine_dir: PathBuf,
+        state_dir: PathBuf,
+    }
+    #[derive(Deserialize)]
+    struct Stored {
+        value: Option<String>,
+    }
+    impl Platform {
+        fn call<T: DeserializeOwned>(&self, method: &str, args: Value) -> CoreResult<T> {
+            self.0
+                .run_mobile_plugin(method, args)
+                .map_err(|_| unavailable())
+        }
+        pub fn paths(&self) -> Result<RuntimePaths, EngineError> {
+            let i: Info = self
+                .call("engineInfo", json!({}))
+                .map_err(|_| EngineError::Missing)?;
+            Ok(RuntimePaths {
+                node: i.node,
+                lib_dir: Some(i.lib_dir),
+                engine_dir: i.engine_dir,
+                state_dir: i.state_dir,
+            })
+        }
+        pub fn open(&self, url: &str) -> CoreResult<()> {
+            self.call::<Value>("openExternal", json!({"url":url}))
+                .map(drop)
+        }
+    }
+    impl SecretStore for Platform {
+        fn put(&self, id: &str, value: &str, hint: Option<&str>) -> CoreResult<()> {
+            self.call::<Value>("secretPut", json!({"id":id,"value":value,"hint":hint}))
+                .map(drop)
+        }
+        fn get(&self, id: &str) -> CoreResult<Option<String>> {
+            Ok(self.call::<Stored>("secretGet", json!({"id":id}))?.value)
+        }
+        fn hint(&self, id: &str) -> CoreResult<SecretHint> {
+            self.call("secretHint", json!({"id":id}))
+        }
+        fn delete(&self, id: &str) -> CoreResult<()> {
+            self.call::<Value>("secretDelete", json!({"id":id}))
+                .map(drop)
+        }
+    }
+}
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
+mod platform {
+    use super::*;
+    pub struct Platform;
+    pub fn install(_: &tauri::App) -> tauri::Result<Platform> {
+        Ok(Platform)
+    }
+    impl Platform {
+        pub fn paths(&self) -> Result<RuntimePaths, EngineError> {
+            Err(EngineError::Missing)
+        }
+        pub fn open(&self, _: &str) -> CoreResult<()> {
+            Err(unavailable())
+        }
+    }
+    impl SecretStore for Platform {
+        fn put(&self, _: &str, _: &str, _: Option<&str>) -> CoreResult<()> {
+            Err(unavailable())
+        }
+        fn get(&self, _: &str) -> CoreResult<Option<String>> {
+            Err(unavailable())
+        }
+        fn hint(&self, _: &str) -> CoreResult<SecretHint> {
+            Err(unavailable())
+        }
+        fn delete(&self, _: &str) -> CoreResult<()> {
+            Err(unavailable())
+        }
+    }
+}
+
+#[cfg(debug_assertions)]
+mod demo {
+    use super::*;
+    use serde_json::json;
+    struct Demo(FakeEngine);
+    impl Engine for Demo {
+        fn warm(&self, s: &LaunchSpec) -> Result<(), EngineError> {
+            self.0.warm(s)
+        }
+        fn cancel(&self) {
+            self.0.cancel()
+        }
+        fn shutdown(&self) {
+            self.0.shutdown()
+        }
+        fn forget(&self, id: &str) {
+            self.0.forget(id)
+        }
+        fn turn(
+            &self,
+            s: &LaunchSpec,
+            session: &EngineSession,
+            prompt: &str,
+            h: &mut dyn TurnHandler,
+        ) -> Result<(), EngineError> {
+            let text = prompt
+                .rsplit_once("<用户本次输入>")
+                .and_then(|(_, t)| t.strip_suffix("</用户本次输入>"))
+                .and_then(|v| serde_json::from_str::<String>(v).ok())
+                .unwrap_or_default();
+            let event = if text.contains("统计") {
+                FakeEvent::Tool(
+                    "propose".into(),
+                    json!({"direct":true,"actions":[{"action":"open.page","args":{"page":"stats"}}]}),
+                )
+            } else if text.contains("明天") {
+                let dates = dashboard_core::assistant_service::date_table()
+                    .map_err(|_| EngineError::Failed)?;
+                let day = &dates.get(1).ok_or(EngineError::Failed)?.day;
+                FakeEvent::Tool(
+                    "propose".into(),
+                    json!({"say":"请确认这条待办。","actions":[{"action":"todo.create","args":{"title":text,"schedule":{"start":{"day":day}}}}]}),
+                )
+            } else {
+                FakeEvent::Text("你好！可以试试“明天买菜”或“打开统计”。".into())
+            };
+            self.0.push(vec![event]);
+            self.0.turn(s, session, prompt, h)
+        }
+    }
+    pub fn assistant(
+        open: impl Fn() -> CoreResult<rusqlite::Connection> + Send + Sync + 'static,
+    ) -> Assistant {
+        let models = ModelService::new(
+            Arc::new(MemorySettings::default()),
+            Arc::new(MemorySecrets::default()),
+            Arc::new(|_, _| Ok(())),
+            Arc::new(Demo(FakeEngine::default())),
+        )
+        .offline();
+        let _ = models.assistant_key_set("official", "demo-local-only");
+        Assistant::new(models, open)
+    }
+}
+#[cfg(all(test, debug_assertions, not(target_os = "android")))]
+pub(crate) fn test_host(path: PathBuf) -> Arc<Host> {
+    Arc::new(Host {
+        assistant: demo::assistant(move || Ok(storage::open(&path)?)),
+        platform: Arc::new(platform::Platform),
+    })
+}

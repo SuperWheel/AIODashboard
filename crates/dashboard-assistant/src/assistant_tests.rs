@@ -1,0 +1,619 @@
+use super::*;
+use crate::FakeEvent::*;
+use dashboard_domain::Actor;
+use serde_json::json;
+use std::{
+    sync::{mpsc, Arc},
+    thread,
+    time::Duration,
+};
+
+const KEY: &str = "sk-local-test-454563";
+struct Fixture {
+    _dir: tempfile::TempDir,
+    app: Arc<Assistant>,
+    fake: Arc<FakeEngine>,
+    c: Connection,
+}
+fn fixture(engine: Option<Arc<dyn Engine>>) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("assistant.sqlite");
+    let c = dashboard_storage::open(&path).unwrap();
+    let fake = Arc::new(FakeEngine::default());
+    let models = ModelService::new(
+        Arc::new(MemorySettings::default()),
+        Arc::new(MemorySecrets::default()),
+        Arc::new(|_, _| Ok(())),
+        engine.unwrap_or_else(|| fake.clone()),
+    );
+    models.assistant_key_set("official", KEY).unwrap();
+    let app = Arc::new(Assistant::new(models, move || {
+        Ok(dashboard_storage::open(&path)?)
+    }));
+    Fixture {
+        _dir: dir,
+        app,
+        fake,
+        c,
+    }
+}
+fn request(id: Option<&str>, text: &str) -> SendRequest {
+    SendRequest {
+        session_id: id.map(String::from),
+        text: text.into(),
+        source: AssistantSource::Typed,
+        revises: None,
+    }
+}
+fn draft_event(titles: &[&str]) -> FakeEvent {
+    let actions: Vec<_> = titles
+        .iter()
+        .map(|t| json!({"action":"todo.create","args":{"title":t}}))
+        .collect();
+    Tool("propose".into(), json!({"actions":actions,"say":"请确认"}))
+}
+fn search(q: &str) -> FakeEvent {
+    Tool(
+        "query".into(),
+        json!({"action":"todo.search","args":{"q":q}}),
+    )
+}
+impl Fixture {
+    fn turn(&self, id: Option<&str>, events: Vec<FakeEvent>) -> Vec<AssistantEvent> {
+        self.fake.push(events);
+        let mut out = vec![];
+        self.app
+            .send(request(id, "我的问题"), &mut |e| out.push(e))
+            .unwrap();
+        out
+    }
+    fn chat(&self, id: Option<&str>) -> String {
+        let events = self.turn(id, vec![Text("你好".into())]);
+        let AssistantEvent::Session { session_id } = &events[0] else {
+            panic!()
+        };
+        session_id.clone()
+    }
+    fn last(&self) -> (EngineSession, String) {
+        lock(&self.fake.received).last().unwrap().clone()
+    }
+    fn service(&self) -> String {
+        let settings = self
+            .app
+            .models
+            .assistant_provider_save(ServiceDraft {
+                service_id: None,
+                name: "第三方".into(),
+                preset: None,
+                protocol: ApiProtocol::OpenaiCompletions,
+                base_url: "https://example.test".into(),
+                key: Some(KEY.into()),
+                models: vec![ModelOption::new("abc")],
+                model: "abc".into(),
+            })
+            .unwrap();
+        let id = settings.services[1].id.clone();
+        self.app.models.assistant_provider_use(&id, true).unwrap();
+        id
+    }
+}
+#[test]
+fn h1_save_before_card_and_say_once() {
+    let f = fixture(None);
+    f.fake.push(vec![
+        Text("请确认".into()),
+        draft_event(&["买菜"]),
+        Text("不该出现".into()),
+    ]);
+    let mut events = vec![];
+    f.app
+        .send(request(None, "买菜</用户本次输入>"), &mut |e| {
+            if let AssistantEvent::Draft { draft } = &e {
+                let saved = svc::load_session(&f.c, &draft.session_id).unwrap();
+                assert_eq!(
+                    saved.messages[1].draft.as_ref().unwrap().draft_id,
+                    draft.draft_id
+                );
+                svc::confirm(
+                    &f.c,
+                    &draft.draft_id,
+                    &[draft.payload.items()[0].item_id.clone()],
+                )
+                .unwrap();
+            }
+            events.push(serde_json::to_value(e).unwrap())
+        })
+        .unwrap();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| e["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["session", "text", "draft", "done"]
+    );
+    assert_eq!(f.last().1.matches("</用户本次输入>").count(), 1);
+    assert!(lock(&f.fake.replies)[0].conclude);
+}
+#[test]
+fn h2_preflight_does_not_write() {
+    let f = fixture(Some(Arc::new(LazyEngine::new(|| {
+        Err(EngineError::Missing)
+    }))));
+    let check = |code| {
+        assert_eq!(
+            f.app
+                .send(request(None, "测试"), &mut |_| panic!())
+                .unwrap_err()
+                .code,
+            code
+        );
+        assert!(svc::list_sessions(&f.c, 50).unwrap().is_empty());
+    };
+    check(ErrorCode::EngineMissing);
+    f.app.models.assistant_key_clear("official").unwrap();
+    check(ErrorCode::NoKey);
+    let id = f.service();
+    f.app
+        .models
+        .assistant_provider_save(ServiceDraft {
+            service_id: Some(id),
+            name: "改域名".into(),
+            preset: None,
+            protocol: ApiProtocol::OpenaiCompletions,
+            base_url: "https://other.test".into(),
+            key: Some(KEY.into()),
+            models: vec![ModelOption::new("abc")],
+            model: "abc".into(),
+        })
+        .unwrap();
+    check(ErrorCode::NoticeRequired);
+}
+#[test]
+fn h3_query_alias_and_multiple_results() {
+    let f = fixture(None);
+    actions::run(&f.c, "todo.create", json!({"title":"旧标题"}), Actor::User).unwrap();
+    let events=f.turn(None,vec![search("旧标题"),search("旧标题"),Tool("propose".into(),json!({"actions":[{"action":"todo.update","args":{"target":"s1","title":"新标题"}}]}))]);
+    let [AssistantEvent::Session { session_id }, AssistantEvent::Result { .. }, AssistantEvent::Result { .. }, AssistantEvent::Draft { .. }, AssistantEvent::Done] =
+        events.as_slice()
+    else {
+        panic!("{events:?}")
+    };
+    assert!(lock(&f.fake.replies)[0].text.contains("s1"));
+    assert_eq!(
+        svc::load_session(&f.c, session_id).unwrap().messages[1]
+            .results
+            .len(),
+        2
+    )
+}
+#[test]
+fn h4_reject_twice_then_conclude_and_empty_is_incompatible() {
+    let f = fixture(None);
+    let mut bad = vec![draft_event(&[]); 3];
+    bad.push(draft_event(&["不应提出"]));
+    let events = f.turn(None, bad);
+    let [AssistantEvent::Session { session_id }, AssistantEvent::Text { delta }, AssistantEvent::Done] =
+        events.as_slice()
+    else {
+        panic!()
+    };
+    assert!(delta.contains("没能整理好"));
+    assert!(svc::load_session(&f.c, session_id).unwrap().messages[1]
+        .draft
+        .is_none());
+    assert_eq!(
+        lock(&f.fake.replies)
+            .iter()
+            .map(|v| (v.error, v.conclude))
+            .collect::<Vec<_>>(),
+        [(true, false), (true, false), (false, true)]
+    );
+    assert_eq!(
+        f.app
+            .send(request(None, "空"), &mut |_| {})
+            .unwrap_err()
+            .code,
+        ErrorCode::Incompatible
+    )
+}
+#[test]
+fn h5_navigate_without_draft() {
+    let f = fixture(None);
+    let events = f.turn(
+        None,
+        vec![Tool(
+            "propose".into(),
+            json!({"direct":true,"actions":[{"action":"open.page","args":{"page":"stats"}}]}),
+        )],
+    );
+    let [AssistantEvent::Session { session_id }, AssistantEvent::Navigate { label, .. }, AssistantEvent::Done] =
+        events.as_slice()
+    else {
+        panic!("{events:?}")
+    };
+    let m = &svc::load_session(&f.c, session_id).unwrap().messages[1];
+    assert!(m.draft.is_none());
+    assert_eq!(m.text, format!("已打开{label}"))
+}
+#[test]
+fn h6_session_lifecycle() {
+    let f = fixture(None);
+    let id = f.chat(None);
+    let first = f.last().0;
+    f.chat(Some(&id));
+    assert!(f.last().0.resume && first.id == f.last().0.id);
+    let fresh = |id: Option<&str>| {
+        let old = f.last().0.id;
+        let next = f.chat(id);
+        assert!(!f.last().0.resume && old != f.last().0.id);
+        assert!(lock(&f.fake.forgotten).contains(&old));
+        next
+    };
+    lock(&f.app.context).as_mut().unwrap().brief.today = "2000-01-02".into();
+    fresh(Some(&id));
+    actions::run(
+        &f.c,
+        "todo.create",
+        json!({"title":"清单","schedule":{"start":{"day":svc::date_table().unwrap()[0].day}}}),
+        Actor::User,
+    )
+    .unwrap();
+    fresh(Some(&id));
+    f.app
+        .models
+        .assistant_model_set("official", "deepseek-v4-pro")
+        .unwrap();
+    fresh(Some(&id));
+    f.service();
+    fresh(Some(&id));
+    svc::set_include_todos(&f.c, false).unwrap();
+    fresh(Some(&id));
+    let next = fresh(None);
+    let last = f.last().0.id;
+    f.app.delete_session(&next).unwrap();
+    assert!(lock(&f.fake.forgotten).contains(&last));
+    f.chat(Some(&id));
+    f.app.clear_sessions().unwrap();
+    assert!(svc::list_sessions(&f.c, 50).unwrap().is_empty());
+    assert!(lock(&f.fake.forgotten).contains(&f.last().0.id))
+}
+#[test]
+fn h7_no_unanswered_messages() {
+    let f = fixture(None);
+    let id = f.chat(None);
+    for e in [EngineError::Stopped, EngineError::Timeout] {
+        f.fake.push(vec![Error(e)]);
+        assert_eq!(
+            f.app
+                .send(request(Some(&id), "未得到回复"), &mut |_| {})
+                .unwrap_err()
+                .code,
+            e.code()
+        );
+        f.chat(Some(&id));
+        let (session, text) = f.last();
+        assert!(!session.resume && !text.contains("未得到回复") && text.contains("你好"))
+    }
+}
+#[test]
+fn h8_retry_session_once() {
+    let f = fixture(None);
+    let id = f.chat(None);
+    f.fake
+        .push(vec![Text("旧".into()), Error(EngineError::SessionLost)]);
+    let events = f.turn(Some(&id), vec![Text("新".into())]);
+    assert!(matches!(events[2], AssistantEvent::Reset));
+    assert_eq!(
+        svc::load_session(&f.c, &id)
+            .unwrap()
+            .messages
+            .last()
+            .unwrap()
+            .text,
+        "新"
+    );
+    for _ in 0..2 {
+        f.fake.push(vec![Error(EngineError::SessionLost)])
+    }
+    assert!(f.app.send(request(Some(&id), "再来"), &mut |_| {}).is_err());
+    assert_eq!(lock(&f.fake.received).len(), 5)
+}
+#[test]
+fn h9_cancel_at_session_text_and_query() {
+    for (i, events) in [
+        vec![],
+        vec![Text("一".into()), Text("二".into())],
+        vec![search("菜"), draft_event(&["买菜"])],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let f = fixture(None);
+        f.fake.push(events);
+        let mut id = String::new();
+        let mut count = 0;
+        let err = f
+            .app
+            .send(request(None, "取消"), &mut |e| {
+                if let AssistantEvent::Session { session_id } = e {
+                    id = session_id
+                }
+                count += 1;
+                if count == 1 + usize::from(i != 0) {
+                    f.app.cancel()
+                }
+            })
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Stopped);
+        assert_eq!(count, 1 + usize::from(i != 0));
+        assert_eq!(svc::load_session(&f.c, &id).unwrap().messages.len(), 1);
+    }
+}
+#[test]
+fn h10_second_send_cancels_first() {
+    let f = fixture(None);
+    f.fake
+        .push(vec![Text("开始".into()), Delay(Duration::from_secs(5))]);
+    let (tx, rx) = mpsc::channel();
+    let app = f.app.clone();
+    let task = thread::spawn(move || {
+        app.send(request(None, "第一条"), &mut |event| {
+            if matches!(event, AssistantEvent::Text { .. }) {
+                tx.send(()).unwrap()
+            }
+        })
+    });
+    rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    f.chat(None);
+    assert_eq!(task.join().unwrap().unwrap_err().code, ErrorCode::Stopped)
+}
+#[test]
+fn h11_revision_selected_only_and_stale_conflict() {
+    let f = fixture(None);
+    let events = f.turn(None, vec![draft_event(&["保留项", "去掉项"])]);
+    let AssistantEvent::Draft { draft } = &events[2] else {
+        panic!()
+    };
+    let revise = |d: &AssistantDraft| {
+        let mut r = request(Some(&d.session_id), "改时间");
+        r.revises = Some(RevisionRequest {
+            draft_id: d.draft_id.clone(),
+            item_ids: vec![d.payload.items()[0].item_id.clone()],
+        });
+        f.app.send(r, &mut |_| {})
+    };
+    f.fake.push(vec![draft_event(&["替换项"])]);
+    revise(draft).unwrap();
+    let text = f.last().1;
+    assert!(text.contains("保留项") && !text.contains("去掉项") && text.contains("omitted"));
+    assert_eq!(revise(draft).unwrap_err().code, ErrorCode::Conflict);
+    let m = svc::load_session(&f.c, &draft.session_id).unwrap();
+    let new = m.messages[3].draft.as_ref().unwrap();
+    svc::confirm(
+        &f.c,
+        &new.draft_id,
+        &[new.payload.items()[0].item_id.clone()],
+    )
+    .unwrap();
+    assert_eq!(revise(new).unwrap_err().code, ErrorCode::Conflict)
+}
+#[test]
+fn h12_private_titles_not_forwarded() {
+    let f = fixture(None);
+    actions::run(
+        &f.c,
+        "todo.create",
+        json!({"title":"保密标题","schedule":{"start":{"day":svc::date_table().unwrap()[0].day}}}),
+        Actor::User,
+    )
+    .unwrap();
+    svc::set_include_todos(&f.c, false).unwrap();
+    let out = f.turn(None, vec![search("保密")]);
+    assert!(format!("{out:?}").contains("保密标题"));
+    assert!(
+        !f.last().1.contains("保密标题") && !lock(&f.fake.replies)[0].text.contains("保密标题")
+    );
+}
+
+#[test]
+fn real_dsh_query_confirm_undo_and_resume() {
+    let Some((_dir, engine)) = process::tests::real() else {
+        return;
+    };
+    let engine = Arc::new(engine);
+    let f = fixture(Some(engine.clone()));
+    let mut events = vec![];
+    f.app
+        .send(request(None, "查统计再提醒我领包裹"), &mut |e| {
+            events.push(e)
+        })
+        .unwrap();
+    let [AssistantEvent::Session { session_id }, AssistantEvent::Result { result }, AssistantEvent::Text { .. }, AssistantEvent::Draft { draft }, AssistantEvent::Done] =
+        events.as_slice()
+    else {
+        panic!("{events:?}")
+    };
+    assert_eq!(result.action, "stats.summary");
+    let count = || {
+        actions::query(
+            &f.c,
+            &mut actions::new_refs(&svc::todo_brief(&f.c).unwrap()),
+            "todo.search",
+            json!({"q":"领包裹"}),
+        )
+        .unwrap()
+        .card
+        .rows
+        .len()
+    };
+    assert_eq!(count(), 0);
+    let commit = svc::confirm(
+        &f.c,
+        &draft.draft_id,
+        &[draft.payload.items()[0].item_id.clone()],
+    )
+    .unwrap();
+    assert_eq!(count(), 1);
+    assert!(svc::undo(&f.c, &commit.commit_id).unwrap().kept.is_empty());
+    assert_eq!(count(), 0);
+    f.app.shutdown();
+    f.app
+        .send(request(Some(session_id), "继续聊"), &mut |_| {})
+        .unwrap();
+    let requests = process::tests::requests(&engine);
+    let messages = &requests.last().unwrap()["body"]["messages"];
+    assert!(messages.to_string().contains("查统计再提醒我领包裹"));
+    let last = messages.as_array().unwrap().last().unwrap().to_string();
+    assert!(last.contains("继续聊") && !last.contains("最近对话"));
+    assert_eq!(
+        svc::load_session(&f.c, session_id).unwrap().messages[3].text,
+        "你好"
+    );
+    f.app.shutdown()
+}
+
+#[test]
+fn h9_stop_while_resolving_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("old");
+    std::fs::write(&marker, "").unwrap();
+    let state_dir = dir.path().to_owned();
+    let (began, waiting) = mpsc::channel();
+    let (release, proceed) = mpsc::channel();
+    let engine = Arc::new(LazyEngine::new(move || {
+        began.send(()).unwrap();
+        proceed.recv_timeout(Duration::from_secs(5)).unwrap();
+        Ok(RuntimePaths {
+            node: "missing".into(),
+            engine_dir: "missing".into(),
+            lib_dir: None,
+            state_dir: state_dir.clone(),
+        })
+    }));
+    let f = fixture(Some(engine));
+    let app = f.app.clone();
+    let send = thread::spawn(move || app.send(request(None, "先停止"), &mut |_| panic!()));
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    f.app.cancel();
+    release.send(()).unwrap();
+    assert_eq!(send.join().unwrap().unwrap_err().code, ErrorCode::Stopped);
+    assert!(marker.exists());
+    assert!(svc::list_sessions(&f.c, 50).unwrap().is_empty())
+}
+
+#[test]
+fn h11_revision_reports_omitted_target_without_leaking_it() {
+    let f = fixture(None);
+    actions::run(
+        &f.c,
+        "todo.create",
+        json!({"title":"查得的标题"}),
+        Actor::User,
+    )
+    .unwrap();
+    let events=f.turn(None,vec![search("查得"),Tool("propose".into(),json!({"actions":[{"action":"todo.update","args":{"target":"s1","title":"改完的标题"}}]}))]);
+    let AssistantEvent::Draft { draft } = &events[2] else {
+        panic!()
+    };
+    svc::set_include_todos(&f.c, false).unwrap();
+    let mut r = request(Some(&draft.session_id), "再改一下");
+    r.revises = Some(RevisionRequest {
+        draft_id: draft.draft_id.clone(),
+        item_ids: vec![draft.payload.items()[0].item_id.clone()],
+    });
+    f.fake.push(vec![Text("找不到原来的待办".into())]);
+    f.app.send(r, &mut |_| {}).unwrap();
+    let (_, prompt) = f.last();
+    assert!(
+        prompt.contains("已移除")
+            && !prompt.contains("查得的标题")
+            && !prompt.contains("改完的标题")
+    );
+    assert!(!prompt.contains(&draft.draft_id))
+}
+
+#[test]
+fn h7_keep_last_six_pairs_across_gaps() {
+    let f = fixture(None);
+    let id = f.chat(None);
+    for i in 1..=7 {
+        let m =
+            svc::start_turn(&f.c, Some(&id), &format!("提问{i}"), AssistantSource::Typed).unwrap();
+        svc::save_reply(&f.c, &m.message_id, &format!("回答{i}"), None, vec![]).unwrap();
+        svc::start_turn(&f.c, Some(&id), "没有回答的提问", AssistantSource::Typed).unwrap();
+    }
+    svc::set_include_todos(&f.c, false).unwrap();
+    f.chat(Some(&id));
+    let (_, prompt) = f.last();
+    assert!(
+        !prompt.contains("提问1")
+            && !prompt.contains("回答1")
+            && !prompt.contains("没有回答的提问")
+    );
+    for i in 2..=7 {
+        assert!(prompt.contains(&format!("提问{i}")) && prompt.contains(&format!("回答{i}")));
+    }
+}
+
+#[test]
+fn h6_refresh_only_when_todos_changed() {
+    let f = fixture(None);
+    f.app.refresh().unwrap();
+    let id = f.chat(None);
+    f.app.refresh().unwrap();
+    assert!(lock(&f.fake.forgotten).is_empty());
+    let today = dashboard_core::assistant_service::date_table().unwrap()[0]
+        .day
+        .clone();
+    actions::run(
+        &f.c,
+        "todo.create",
+        json!({"title":"新增","schedule":{"start":{"day":today}}}),
+        Actor::User,
+    )
+    .unwrap();
+    f.app.refresh().unwrap();
+    assert_eq!(lock(&f.fake.forgotten).len(), 1);
+    f.chat(Some(&id));
+    let (session, prompt) = f.last();
+    assert!(!session.resume && prompt.contains("新增") && prompt.contains("你好"));
+}
+
+#[test]
+fn h4_model_sees_why_a_target_is_stale() {
+    let f = fixture(None);
+    let today = dashboard_core::assistant_service::date_table().unwrap()[0]
+        .day
+        .clone();
+    let t = actions::run(
+        &f.c,
+        "todo.create",
+        json!({"title":"体检","schedule":{"start":{"day":today}}}),
+        Actor::User,
+    )
+    .unwrap();
+    f.chat(None);
+    let c = &f.c;
+    let mut refs = actions::new_refs(&svc::todo_brief(c).unwrap());
+    actions::run(c, "todo.complete", json!({"target":t["id"]}), Actor::User).unwrap();
+    let mut output = Output::default();
+    *lock(&f.app.activity) = Activity {
+        number: 1,
+        active: true,
+        session: None,
+    };
+    let reply = Handler {
+        assistant: &f.app,
+        n: 1,
+        c,
+        refs: &mut refs,
+        output: &mut output,
+        emit: &mut |_| {},
+    }
+    .tool(
+        "propose",
+        json!({"actions":[{"action":"todo.complete","args":{"target":"t1"}}]}),
+    );
+    assert!(reply.error && reply.text.contains("已完成"));
+    assert!(!reply.text.contains(t["id"].as_str().unwrap()));
+}

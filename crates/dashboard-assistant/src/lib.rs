@@ -10,3 +10,12 @@ mod process;
 pub use engine::*;
 pub use model::*;
 pub use process::DshEngine;
+mod assistant;
+mod lazy;
+mod prompt;
+pub use assistant::*;
+pub use lazy::LazyEngine;
+#[cfg(any(test, debug_assertions))]
+mod memory;
+#[cfg(any(test, debug_assertions))]
+pub use memory::*;
