@@ -1,5 +1,5 @@
 export const DURATION = {
-  instant: 0, press: 90, fast: 140, base: 220, slow: 320, reducedFade: 120,
+  instant: 0, press: 90, fast: 140, base: 220, slow: 320, push: 400, reducedFade: 120,
   pressDelay: 50, clickGuard: 400, velocityWindow: 80, projection: 180,
 } as const;
 
@@ -7,7 +7,7 @@ export const EASE = {
   out: "cubic-bezier(0.2, 0.8, 0.2, 1)",
   inOut: "cubic-bezier(0.4, 0, 0.2, 1)",
   in: "cubic-bezier(0.4, 0, 1, 1)",
-  emphasized: "cubic-bezier(0.18, 0.9, 0.14, 1)",
+  emphasized: "cubic-bezier(0.32, 0.72, 0, 1)",
 } as const;
 
 export type Spring = { stiffness: number; damping: number; mass: number };

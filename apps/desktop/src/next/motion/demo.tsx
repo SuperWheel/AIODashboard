@@ -49,7 +49,7 @@ function Demo() {
             return (
               <button type="button" key={key} ref={selected ? active : null}
                 aria-current={selected ? "page" : undefined} onClick={() => setSection(item)}
-                className="h-8 shrink-0 rounded-full px-3 aria-current:bg-[var(--aci)] aria-current:text-white">
+                className="h-8 shrink-0 rounded-full px-3 aria-[current=page]:bg-[var(--aci)] aria-[current=page]:text-white">
                 {label}
               </button>
             );
