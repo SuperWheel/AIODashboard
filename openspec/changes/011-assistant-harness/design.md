@@ -112,9 +112,9 @@ Kotlin 插件（aio-mobile）：原生库目录、密钥、录音与本机语音
 
 ### 决策 8：模型服务与密钥
 
-> 2026-12-27 按用户的新要求重写，**待确认**。原来只有 DeepSeek 官方、地址写死、一把密钥。
+> 2026-12-27 按用户的新要求重写，**整体待确认**；其中保留末四位、不支持 http、强度只做三档，用户当天已定。原来只有 DeepSeek 官方、地址写死、一把密钥。
 
-**选择**：第一项固定是 DeepSeek 官方，用户还可以添加兼容 OpenAI 格式的第三方服务。每个服务各有名称、地址、密钥、模型和思考强度，同一时间只用一个。
+**选择**：第一项固定是 DeepSeek 官方，用户还可以添加兼容 OpenAI 格式的第三方服务。每个服务各有名称、地址、密钥和模型，思考强度共用一个，同一时间只用一个服务。
 
 #### 地址从哪里来
 
@@ -150,7 +150,7 @@ Kotlin 插件（aio-mobile）：原生库目录、密钥、录音与本机语音
 - **官方模型**固定两个，已对照 DSH 内置表和官方文档：`deepseek-flash`（DeepSeek-V4.1-Flash）、`deepseek-v4-pro`（DeepSeek-V4-Pro）。名单随应用更新。
 - **第三方模型**由 `GET <地址>/models` 读取；读不到就用用户手填的名称。
 - **强度**三档：低 `low`、高 `high`、最高 `max`，两个官方模型都支持。DSH 和官方的缺省是「高」，我们缺省用「低」，因为助手做的是短任务。
-- 官方还能完全关闭思考。**之前真机测到的首字 1.2 秒是在关闭思考时测的**，三档里任何一档都会更慢，要重测。
+- 官方还能完全关闭思考。**之前真机测到的首字 1.2 秒是在关闭思考时测的**，三档里任何一档都会更慢，要重测。用户已定先不加「关闭思考」，手机上测过速度再议。
 - **不支持强度的模型**：DSH 不会自动降级。声明了不支持却传强度，启动就报错；没声明而服务不认识这个参数，每一轮都是 400。所以要先知道支持哪几档：
   1. 模型列表里写明了（DeepSeek 的 `effort.supported_levels`），直接用。
   2. 没写明，由「测试连接」逐档试出来。
@@ -160,10 +160,19 @@ Kotlin 插件（aio-mobile）：原生库目录、密钥、录音与本机语音
 
 #### 密钥怎么存
 
-- 手机：Kotlin 插件用 Android Keystore 生成不可导出的 AES-GCM 密钥，密文放 `noBackupFilesDir`。macOS：系统钥匙串。
-- **每个服务一条加密记录**，名称、地址、密钥、模型、强度放在一起整体保存、整体删除。不建数据库表：地址和密钥不会对不上，也不会被直接改数据库的程序换掉地址。
-- 密钥不写进 DSH 的凭据文件（dsh-Go 会写一份明文），不进日志、数据库、同步、诊断信息和命令行参数。更换、清除密钥或切换服务时立即结束引擎进程。
-- 界面只能「设置、清除、查看是否已设置」，没有读取密钥的命令。**也不返回开头和末四位**，见「与设计稿的出入」。
+- **每个服务一条记录**，整体写入、整体删除，不会出现新密钥配旧提示。记录分两部分：
+  - **加密部分**：完整密钥，加上它所属的域名和端口。手机用 Android Keystore 里不可导出的 AES-GCM 密钥加密，记录放 `noBackupFilesDir`；macOS 放系统钥匙串。
+  - **不加密部分**：名称、地址、模型、支持的档位、密钥的遮挡写法。打开设置页只读这部分，不解密密钥。macOS 打算放在同一个钥匙串条目的属性里，切片 6 验证。
+- 使用密钥前，核对加密部分里的域名和端口与当前地址一致，不一致就当作没有密钥。所以就算有人改了不加密部分的地址，也骗不走密钥。
+- 不建数据库表。密钥不写进 DSH 的凭据文件（dsh-Go 会写一份明文），不进日志、数据库、同步、诊断信息和命令行参数。更换、清除密钥或切换服务时立即结束引擎进程。
+
+**遮挡写法**（用户 2026-12-27 决定保留末四位）：
+
+- 保存密钥时由 core 算好，例如 `sk-••••••••••••3f9a`：开头 3 位，固定 12 个圆点，末 4 位。圆点数固定，不透露密钥长度。
+- **密钥不足 16 位时不给遮挡写法**，返回 `null`，界面只写「已保存」。这样任何时候露出的都不到一半，至少遮住 9 位。
+- 用 `assistant_key_hint` 读取，设置里也带同一个值。它只读存好的遮挡写法，不碰完整密钥。
+- 遮挡写法只给设置页看：不进同步、日志、活动记录、诊断信息和数据库，不交给引擎，CLI 也读不到。
+- **没有任何命令、日志或诊断信息能拿到完整密钥**。完整密钥只有两个去处：引擎子进程的环境变量，以及 Rust 直接发往该服务的请求。
 
 #### 报错里的密钥
 
@@ -180,53 +189,68 @@ DeepSeek 的报错带密钥末四位；第三方的报错格式不可控，可�
 
 业务规则（地址校验、密钥与地址绑定、选择与缺省）在 core 的 `assistant_provider`，读写安全存储通过接口交给外壳。字段用 snake_case，参数名按 Tauri 惯例用 camelCase。
 
+字段和前端已有的 `ModelServiceSource`（`next/settings/model/types.ts`）一致，标「新增」的是前端还没有的。
+
 ```ts
-type Effort = "low" | "high" | "max";
+type ThinkingLevel = "low" | "high" | "max";
 
-interface AssistantProvider {
-  id: string;                      // 官方固定为 "deepseek"，第三方为 "prv_…"
-  kind: "official" | "custom";
+interface ModelOption {
+  id: string;
   name: string;
-  base_url: string;                // 官方是 "https://api.deepseek.com"，只用来显示
-  key_set: boolean;
-  model: string | null;            // 每个服务各记各的
-  effort: Effort;
-  effort_levels: Effort[] | null;  // null 还不知道；[] 不支持调整
+  supports_thinking: boolean;               // 至少有一档确定可用；还不知道时为 false
+  thinking_levels: ThinkingLevel[] | null;  // 新增。null 还不知道；[] 不支持
 }
-interface AssistantSettings { active_id: string; providers: AssistantProvider[] } // 官方永远在第一个
-
-interface ModelOption { id: string; name: string; effort_levels: Effort[] | null }
-
-// 还没保存的表单也能用。api_key 为空时用 id 对应的已存密钥，仅限地址的域名和端口没变
-interface ProviderTarget { id: string | null; base_url: string | null; api_key: string | null }
-
-interface ProviderCheck {
-  ok: boolean;
-  error: ProviderError | null;
-  http_status: number | null;
-  latency_ms: number;
-  tools_ok: boolean | null;        // false：能连上，但模型没有按要求调用工具，助手可能出不了卡片
-  effort_levels: Effort[] | null;
+interface ModelService {
+  id: string;                  // 官方固定为 "official"
+  official: boolean;
+  name: string;
+  base_url: string;            // 官方是 "https://api.deepseek.com"，只用来显示
+  key_saved: boolean;
+  key_hint: string | null;     // 遮挡写法；没有密钥或密钥太短时为 null
+  model: ModelOption | null;
+  models: ModelOption[];       // 官方给固定的两个；第三方为空数组
+  notice_accepted: boolean;    // 新增。是否已同意把对话发给它；官方恒为 true（由首次使用说明覆盖），第三方换域名后变回 false
 }
-type ProviderError =
-  | "key_missing" | "key_invalid" | "quota" | "rate_limited"
-  | "model_not_found" | "address_not_found" | "not_compatible"
-  | "redirected" | "tls" | "timeout" | "network" | "server";
+interface ModelSettings { services: ModelService[]; service_id: string; thinking: ThinkingLevel }
+
+interface ServiceProbe {
+  service_id: string | null;
+  base_url: string;            // 官方服务忽略这个值，只用固定地址
+  key: string | null;          // null 用已保存的那把，仅限域名和端口没变
+  model: string | null;
+}
+interface ServiceDraft extends ServiceProbe { name: string }
+
+type Failure =
+  | "key_rejected" | "unreachable" | "timeout" | "model_missing"
+  | "no_quota" | "incompatible" | "unknown"
+  | "rate_limited" | "redirected" | "certificate" | "server_error";   // 这一行新增
+
+type TestResult =
+  | { ok: true; tools_ok: boolean; thinking_levels: ThinkingLevel[] | null }   // 后两项新增
+  | { ok: false; failure: Failure; http_status: number | null };               // http_status 新增
+type ModelList = { ok: true; models: ModelOption[] } | { ok: false; failure: Failure };
 ```
 
-| 命令 | 参数 | 返回 |
-|---|---|---|
-| `assistant_settings_get` | 无 | `AssistantSettings` |
-| `assistant_provider_save` | `id: string \| null, name, baseUrl, model, apiKey: string \| null` | `AssistantSettings`；新增和换域名时 `apiKey` 必填。不能用于官方 |
-| `assistant_provider_delete` | `id` | `AssistantSettings`；连密钥一起删，删的是当前服务就切回官方 |
-| `assistant_provider_use` | `id` | `AssistantSettings`；没有密钥时拒绝 |
-| `assistant_provider_tune` | `id, model?: string, effort?: Effort` | `AssistantSettings` |
-| `assistant_key_set` | `id, apiKey` | `AssistantSettings` |
-| `assistant_key_clear` | `id` | `AssistantSettings` |
-| `assistant_models_list` | `target: ProviderTarget` | `ModelOption[]`；官方直接给固定名单，不联网 |
-| `assistant_provider_test` | `target: ProviderTarget, model: string, effort: Effort \| null` | `ProviderCheck`；连不上也算正常返回，不抛错 |
+| 命令 | 参数 | 返回 | 前端方法 |
+|---|---|---|---|
+| `assistant_settings_get` | 无 | `ModelSettings` | `load` |
+| `assistant_provider_use` | `serviceId, acceptNotice: boolean` | `ModelSettings` | `chooseService` |
+| `assistant_model_set` | `serviceId, modelId` | `ModelSettings` | `chooseModel` |
+| `assistant_thinking_set` | `level` | `ModelSettings` | `setThinking` |
+| `assistant_key_set` | `serviceId, key` | `ModelSettings` | `setKey` |
+| `assistant_key_clear` | `serviceId` | `ModelSettings` | `clearKey` |
+| `assistant_key_hint` | `serviceId` | `string \| null`，只有遮挡写法 | 无，`key_hint` 是同一个值 |
+| `assistant_provider_save` | `draft: ServiceDraft` | `ModelSettings` | `saveService` |
+| `assistant_provider_delete` | `serviceId` | `ModelSettings` | `removeService` |
+| `assistant_provider_test` | `probe: ServiceProbe` | `TestResult` | `test` |
+| `assistant_models_list` | `probe: ServiceProbe` | `ModelList`；官方给固定名单，不联网 | `listModels` |
 
-- `assistant_models_list` 失败时抛出的错误信息就是 `ProviderError` 里的代码，界面据此写文案并提示手填。
+- **保存**：新增服务、换域名或端口时必须带密钥；`service_id` 是官方时拒绝。模型可以先不填，但没选模型时助手不能用它。
+- **切换**：没有密钥的服务也可以选中，助手会提示去填，不发请求。第三方的 `notice_accepted` 为 `false` 时，`acceptNotice` 必须为 `true`，否则拒绝。
+- **思考强度**是全局的一个值。换服务或模型后，如果新模型没有当前这一档，就改成它支持的、不超过当前的最高一档（都超过时取最低一档），新的值随返回的设置一起给界面。模型不支持或还不知道时保留原值，但不发送。选不支持的档位会被拒绝。
+- 测试连接和读模型列表失败也正常返回，不抛错。地址不对和格式不兼容都归为 `incompatible`，因为从响应里分不清。
+- 测试得出的 `thinking_levels` 由后端按「地址加模型」记住，保存服务或选中该模型时用上，前端不用回传。
 - 读模型列表和测试连接由 `dashboard-assistant` 用 Rust 直接请求，不启动引擎，也信同一套公共根证书。同样只收 https、不跟随重定向、最多读 4 MB、20 秒超时。
 - **测试连接**发真实的极短请求，字段与引擎发出的一致，并带一个空的测试工具，因为助手必须能调用工具。强度未知时逐档各试一次；`max_tokens` 被拒绝就改试 `max_completion_tokens` 并记下来。最多 6 次请求，会用掉极少量额度，不发送任何待办。
 
@@ -234,15 +258,15 @@ type ProviderError =
 
 | 设计稿 | 规格 | 原因 |
 |---|---|---|
-| 保存后显示 `sk-••••3f9a` | 只写「已保存」 | 显示末四位就要有命令把它读出来，与「只能看是否已保存」矛盾；同时我们又在抹掉报错里的末四位 |
-| 强度始终三段 | 只显示支持的档位；不支持时整行变灰，写「这个模型不能调整思考强度」；还不知道时写「测试连接后可以调整」 | DSH 不会自动降级，传错每轮都失败 |
+| 强度始终三段 | 只能选支持的档位；不支持时整行变灰；还不知道时写「测试连接后可以调整」 | DSH 不会自动降级，传错每轮都失败 |
 | 「测试连接」只有正常一种结果 | 增加「能连上，但可能出不了待办卡片」和各类失败 | 有的模型不支持工具 |
 | 没有提到数据会发给谁 | 第一次启用某个第三方服务时说明并确认 | 待办标题和对话会发到新的一方 |
+| 页脚写「保存后不会再显示出来」 | 改成「保存后不会再完整显示」 | 末四位会显示 |
 | 第三方模型示例 `deepseek-v4.1-flash` | 只是示例，可以保留 | 官方的模型名是 `deepseek-flash`，第三方各有各的叫法 |
 
 #### 不放开的地方
 
-- http 地址，包括局域网。明文传密钥和对话，同一网络里的人都能看到。
+- http 地址，包括局域网（用户已定）。明文传密钥和对话，同一网络里的人都能看到。
 - 忽略证书错误。证书只信应用自带的公共根证书，因此公司自签证书的网关连不上。
 - 自定义请求头、代理、请求参数。它们能改变去向或带出别的内容。
 - 用 CLI、同步或导入文件来设置服务。
@@ -291,7 +315,8 @@ type ProviderError =
 | 诱导修改别的条目 | 只能引用提示里给出的代号；卡片上「修改」要与「新建」有区别，并写出改前改后 |
 | 环境变量或配置文件改掉模型地址 | 地址只来自应用设置，启动时显式给出，加环境白名单、独立目录和网络防护，见决策 8。已验证：在四个位置放配置文件、放 `.env` 都改不动；工作目录的 `.env` 里写 `DEEPSEEK_BASE_URL` 时 DSH 拒绝启动 |
 | 第三方服务用重定向把对话引到别处 | 遇到重定向直接失败。已验证：不加防护时对话会被发到新域名 |
-| 改掉已保存服务的地址来骗取密钥 | 换域名或端口后旧密钥作废 |
+| 改掉已保存服务的地址来骗取密钥 | 换域名或端口后旧密钥作废；加密部分里另存一份域名，使用前核对 |
+| 遮挡写法泄露过多 | 只露开头 3 位和末 4 位，不足 16 位不露；只给设置页看 |
 | 报错里带出密钥，被写进会话文件或日志 | 报错原文在进入 DSH 之前丢弃，见决策 8 |
 | 第三方服务返回恶意内容 | 和粘贴的文字一样不可信：最多是一份奇怪的草稿，用户能拒绝 |
 | 外部 AI 绕过用户确认草稿 | CLI 不提供确认，见决策 10 |
