@@ -11,6 +11,11 @@ import {
   type RowKey,
 } from "./catalog";
 import { ChoiceDialog } from "./Dialog";
+import { describeModel } from "./model/logic";
+import ModelPage from "./model/ModelPage";
+import { sampleModelSource } from "./model/sample";
+import type { ModelServiceSource } from "./model/types";
+import { useModelSettings } from "./model/useModelSettings";
 import { ACCENTS, applyAccent } from "./preferences";
 import { Group, LinkRow, Row, RowValue, Segments, Swatches, Switch } from "./rows";
 import { SearchBox, SearchResults } from "./Search";
@@ -32,9 +37,19 @@ export interface SettingsPageProps {
   onOpenClassic?: () => void;
   /** 立即同步成功后调用，其他页面据此重新读取 */
   onSynced?: () => void;
+  /** 模型服务；011 的命令接上之前用示例 */
+  modelSource?: ModelServiceSource;
+  /** 「模型服务」子页打开和关上时调用，外壳据此收起助手小球 */
+  onSubpage?: (open: boolean) => void;
 }
 
-export default function SettingsPage({ source, onOpenClassic, onSynced }: SettingsPageProps) {
+export default function SettingsPage({
+  source,
+  onOpenClassic,
+  onSynced,
+  modelSource = sampleModelSource,
+  onSubpage,
+}: SettingsPageProps) {
   const now = useClock();
   const [preferences, setPreferences] = useState(() => source.readPreferences());
   const [config, setConfig] = useState<SyncConfig | null>(null);
@@ -45,6 +60,10 @@ export default function SettingsPage({ source, onOpenClassic, onSynced }: Settin
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [flash, setFlash] = useState<RowKey | null>(null);
   const page = useRef<HTMLElement>(null);
+  const modelState = useModelSettings(modelSource);
+  const modelText = useMemo(() => describeModel(modelState.settings), [modelState.settings]);
+  /** 从哪一行进的「模型服务」子页，null 是没打开 */
+  const [modelFrom, setModelFrom] = useState<RowKey | null>(null);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -115,8 +134,9 @@ export default function SettingsPage({ source, onOpenClassic, onSynced }: Settin
         tokenSet: config?.token_set ?? false,
         version,
         classic,
+        model: modelText,
       }),
-    [preferences, sync.value, server, config, version, classic],
+    [preferences, sync.value, server, config, version, classic, modelText],
   );
   const searching = query.trim() !== "";
   const hits = useMemo(() => searchSettings(items, query), [items, query]);
@@ -137,6 +157,24 @@ export default function SettingsPage({ source, onOpenClassic, onSynced }: Settin
     const timer = window.setTimeout(() => setFlash(null), 1400);
     return () => window.clearTimeout(timer);
   }, [flash]);
+
+  const closeModel = useCallback(() => setModelFrom(null), []);
+  const subpage = useRef(onSubpage);
+  subpage.current = onSubpage;
+  useEffect(() => {
+    const main = page.current;
+    if (!modelFrom || !main) return;
+    // 盖在子页下面时不能被点到、也不能用 Tab 走到
+    main.inert = true;
+    subpage.current?.(true);
+    return () => {
+      main.inert = false;
+      main
+        .querySelector<HTMLElement>(`[data-setting="${modelFrom}"]`)
+        ?.focus({ preventScroll: true });
+      subpage.current?.(false);
+    };
+  }, [modelFrom]);
 
   const closeDialog = useCallback(() => setDialog(null), []);
   const openSync = (which: "server" | "token") => config && setDialog(which);
@@ -216,6 +254,27 @@ export default function SettingsPage({ source, onOpenClassic, onSynced }: Settin
             </Group>
 
             <Group group="assistant">
+              <LinkRow
+                row="model_service"
+                name="模型服务"
+                value={modelText.service}
+                flash={flash}
+                onOpen={() => setModelFrom("model_service")}
+              />
+              <LinkRow
+                row="model"
+                name="模型"
+                value={modelText.model}
+                flash={flash}
+                onOpen={() => setModelFrom("model")}
+              />
+              <LinkRow
+                row="thinking"
+                name="思考强度"
+                value={modelText.thinking}
+                flash={flash}
+                onOpen={() => setModelFrom("thinking")}
+              />
               <Row row="hold_to_talk" name="长按小球说话" flash={flash}>
                 <Switch
                   label="长按小球说话"
@@ -284,6 +343,7 @@ export default function SettingsPage({ source, onOpenClassic, onSynced }: Settin
         )}
       </main>
 
+      {modelFrom && <ModelPage source={modelSource} state={modelState} onBack={closeModel} />}
       {config && (dialog === "server" || dialog === "token") && (
         <SyncDialog config={config} focus={dialog} onSave={saveSync} onClose={closeDialog} />
       )}
