@@ -3,6 +3,7 @@ import { localDay, localTime } from "../model/day";
 import { FlipList, Presence } from "../motion";
 import { nextHour } from "./dates";
 import { PlusIcon, TrashIcon } from "./icons";
+import { NewTagFields, useNewTag } from "./NewTag";
 import { DatePanel, TimeWheels } from "./pickers";
 import * as when from "./schedule";
 import type {
@@ -12,7 +13,7 @@ import {
   AddPill, Card, Choices, ChoicePill, ClearButton, Divider, GrowingText, LineField, Pill, Reveal, Row,
   Sheet, SheetContent, Switch, TypeTabs, useAccordion, useSheetValue, ValueRow,
 } from "./ui";
-import { EMPTY_TODO, linkText, LOCATION_MAX, normalizeUrl, TAG_NAME_MAX } from "./value";
+import { EMPTY_TODO, linkText, LOCATION_MAX, normalizeUrl } from "./value";
 
 export interface TodoSheetProps {
   mode: TodoSheetMode;
@@ -495,9 +496,6 @@ function Subtasks({
   );
 }
 
-/** 新标签可选的颜色，取设计稿里六个示例标签的配色。 */
-export const TAG_COLORS = ["#4C97D8", "#C7772B", "#6A4FBE", "#C4588F", "#A3912C", "#109E94"];
-
 function TagRow({
   tags: known, value, onChange, creating, onToggleCreate, onCreateTag,
 }: {
@@ -511,10 +509,11 @@ function TagRow({
   // 刚建好的标签先自己留着，等外面的列表带上它
   const [created, setCreated] = useState<SheetTag[]>([]);
   const tags = [...known, ...created.filter((t) => !known.some((k) => k.id === t.id))];
-  const [name, setName] = useState("");
-  const [picked, setPicked] = useState<string | null>(null);
-  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
-  const color = picked ?? TAG_COLORS.find((c) => !tags.some((t) => t.color === c)) ?? TAG_COLORS[0];
+  const draft = useNewTag(tags, onCreateTag, (tag) => {
+    setCreated((list) => (known.some((t) => t.id === tag.id) ? list : [...list, tag]));
+    onChange(tag.id);
+    onToggleCreate();
+  });
 
   const strip = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -524,29 +523,6 @@ function TagRow({
     const right = el.offsetLeft + el.offsetWidth - strip.current.offsetLeft;
     if (right > strip.current.clientWidth * 0.82) strip.current.scrollLeft = right - strip.current.clientWidth * 0.75;
   }, [value, created]);
-
-  const create = async () => {
-    const text = name.trim();
-    if (!text || state === "busy") return;
-    const same = tags.find((t) => t.name === text);
-    if (same) {
-      onChange(same.id);
-    } else {
-      setState("busy");
-      try {
-        const tag = await onCreateTag!({ name: text, color });
-        setCreated((list) => [...list, tag]);
-        onChange(tag.id);
-      } catch {
-        setState("failed");
-        return;
-      }
-    }
-    setState("idle");
-    setName("");
-    setPicked(null);
-    onToggleCreate();
-  };
 
   return (
     <>
@@ -595,43 +571,7 @@ function TagRow({
         </div>
       </div>
       <Reveal open={creating}>
-        <div className="flex flex-col gap-[10px] px-[14px] py-[12px]">
-          <LineField
-            label="新标签的名字"
-            placeholder="新标签叫什么"
-            value={name}
-            maxLength={TAG_NAME_MAX}
-            autoFocus
-            onChange={(text) => {
-              setName(text);
-              setState("idle");
-            }}
-            onSubmit={() => void create()}
-            action="添加"
-            disabled={!name.trim() || state === "busy"}
-          />
-          <div role="group" aria-label="新标签的颜色" className="flex pl-[1px]">
-            {TAG_COLORS.map((c, i) => (
-              <button
-                key={c}
-                type="button"
-                data-press="icon"
-                aria-label={`颜色 ${i + 1}`}
-                aria-pressed={c === color}
-                onClick={() => setPicked(c)}
-                className="flex h-[36px] w-[36px] items-center justify-center"
-              >
-                <span
-                  className="size-[20px] rounded-full"
-                  style={{ background: c, boxShadow: c === color ? `0 0 0 2px #fff, 0 0 0 4px ${c}` : undefined }}
-                />
-              </button>
-            ))}
-          </div>
-          {state === "failed" && (
-            <p role="alert" className="m-0 pl-[4px] text-[13px] text-[var(--nx-late)]">没建成，再试一次</p>
-          )}
-        </div>
+        <NewTagFields tag={draft} />
       </Reveal>
     </>
   );

@@ -13,6 +13,7 @@ import { groupTodos, tagFilters, tagGroups } from "../model/groups";
 import { summarize } from "../model/tasks";
 import type { DayLabel, TaskItem } from "../model/types";
 import { Collapse, EnterStagger, FlipList, Presence, SwapView } from "../motion";
+import { NewTagFields, useNewTag } from "../sheet";
 import ConfirmDialog from "./ConfirmDialog";
 import { DANGER } from "./danger";
 import PickRow from "./PickRow";
@@ -102,6 +103,15 @@ export default function TodoPage({
   // 标签可能刚在别处被删掉，那就回到「全部」
   const selected = filters.tags.find((f) => f.tag.id === selectedId)?.tag ?? null;
 
+  // 一个标签都没有时，标签栏给一个「添加标签」，在下面展开填名字、选颜色
+  const [addingTag, setAddingTag] = useState(false);
+  const toggleAddTag = useCallback(() => setAddingTag((open) => !open), []);
+  const noTags = tasks !== null && filters.tags.length === 0;
+  const newTag = useNewTag(tags, ({ name, color }) => source.createTag(name, color), () => {
+    setAddingTag(false);
+    list.reload();
+  });
+
   // null = 不在批量选择里
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -180,14 +190,23 @@ export default function TodoPage({
           onCancel={stopPicking}
           onNewTodo={onNewTodo}
         />
-        <Collapse open={!picking && filters.tags.length > 0}
+        <Collapse open={!picking}
           className="-mx-[22px] -mb-[18px] flex-none" innerClassName="flow-root px-[22px] pb-[18px]">
           <TagFilterBar
-            all={filters.all}
+            all={tasks && filters.all}
             tags={filters.tags}
             selected={selected?.id ?? null}
             onSelect={setSelectedId}
+            canAdd={noTags}
+            adding={addingTag}
+            onAdd={toggleAddTag}
           />
+        </Collapse>
+        <Collapse open={!picking && noTags && addingTag}
+          className="-mx-[22px] -mb-[18px] flex-none" innerClassName="flow-root px-[22px] pb-[18px]">
+          <section aria-label="添加标签" className="nx-glass rounded-[24px]">
+            <NewTagFields tag={newTag} />
+          </section>
         </Collapse>
         <EnterStagger id="todo" ready={active && tasks !== null} className="contents" selector=":scope > .nx-glass">
           {sections.map((section, index) => (
