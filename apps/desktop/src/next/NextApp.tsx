@@ -2,14 +2,19 @@ import "@fontsource-variable/manrope";
 import "./tokens.css";
 import { useCallback, useState } from "react";
 import type { TodoSource } from "./api/source";
+import { CalendarPage, createDemoCalendar, DEMO_TODAY } from "./calendar";
 import { isMobileUserAgent, switchShell } from "./entry";
 import HomePage from "./home/HomePage";
 import BottomNav from "./shell/BottomNav";
-import Notice from "./shell/Notice";
+import Notice, { showNotice } from "./shell/Notice";
 import PlaceholderPage from "./shell/PlaceholderPage";
 import { PAGES, type PageKey } from "./shell/pages";
 import type { AssistantSlot } from "./shell/slots";
 import TodoPage from "./todo/TodoPage";
+
+// 后端接上之前日历只有示例数据，合并时换成真实来源并去掉固定的今天
+const calendarSource = createDemoCalendar();
+const calendarStub = () => showNotice("日历现在是示例数据，这一步合并后接上");
 
 export default function NextApp({
   source,
@@ -37,7 +42,17 @@ export default function NextApp({
       <div hidden={page !== "todo"}>
         <TodoPage source={source} active={page === "todo"} refreshKey={refreshKey} />
       </div>
-      {page !== "home" && page !== "todo" && (
+      {page === "calendar" && (
+        <CalendarPage
+          source={calendarSource}
+          today={DEMO_TODAY}
+          refreshKey={refreshKey}
+          onNewEvent={calendarStub}
+          onOpenDetail={calendarStub}
+          onDeleteTodo={calendarStub}
+        />
+      )}
+      {(page === "stats" || page === "settings") && (
         <PlaceholderPage title={PAGES.find((p) => p.key === page)!.label}>
           {page === "settings" && !isMobileUserAgent(navigator.userAgent) && (
             <button
