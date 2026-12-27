@@ -1,0 +1,104 @@
+package com.aiodashboard.desktop
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Insets
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.WindowInsets
+import android.webkit.WebView
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+
+class MainActivity : TauriActivity() {
+    override val handleBackNavigation = false
+    private var page: WebView? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var pendingBack: Runnable? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val light = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = light, navigationBarStyle = light)
+        super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, backCallback)
+    }
+
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            if (pendingBack != null) return
+            val webView = page
+            if (webView == null || webView.progress < 100 || webView.url.isNullOrBlank()) {
+                moveTaskToBack(true)
+                return
+            }
+            val timeout = Runnable {
+                pendingBack = null
+                moveTaskToBack(true)
+            }
+            pendingBack = timeout
+            handler.postDelayed(timeout, 1000)
+            webView.evaluateJavascript("window.__aioBack ? window.__aioBack() : false") { result ->
+                // Ignore late results, including those from a previous press.
+                if (pendingBack !== timeout) return@evaluateJavascript
+                handler.removeCallbacks(timeout)
+                pendingBack = null
+                if (result != "true") moveTaskToBack(true)
+            }
+        }
+    }
+
+    override fun onWebViewCreate(webView: WebView) {
+        super.onWebViewCreate(webView)
+        page = webView
+        // Tauri's AppPlugin registers its own callback during startup. Register
+        // ours last so WebView history cannot take precedence over __aioBack.
+        backCallback.remove()
+        onBackPressedDispatcher.addCallback(this, backCallback)
+        webView.setBackgroundColor(Color.rgb(245, 246, 248))
+        // wry calls onWebViewCreate before setContentView. Attach to the content
+        // container so the WebView receives system bars but never a second IME resize.
+        val content = requireViewById<View>(android.R.id.content)
+        content.setOnApplyWindowInsetsListener { view, insets ->
+            val ime = WindowInsets.Type.ime()
+            val visible = insets.isVisible(ime)
+            val height = if (visible) insets.getInsets(ime).bottom else 0
+            view.setPadding(0, 0, 0, height)
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val bottom = if (visible) 0 else bars.bottom
+            webView.evaluateJavascript("""
+                (() => {
+                  const style = document.documentElement?.style;
+                  if (!style) return;
+                  style.setProperty('--aio-inset-top', ${bars.top} / window.devicePixelRatio + 'px');
+                  style.setProperty('--aio-inset-bottom', $bottom / window.devicePixelRatio + 'px');
+                })()
+            """.trimIndent(), null)
+            WindowInsets.Builder(insets).setInsets(ime, Insets.NONE).setVisible(ime, false).build()
+        }
+        content.requestApplyInsets()
+    }
+
+    // Called by the Android-only Tauri navigation plugin via JNI.
+    fun openExternalUrl(url: String) {
+        val uri = Uri.parse(url)
+        if (uri.scheme != "https" && uri.scheme != "http") return
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "未找到可打开链接的浏览器", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onDestroy() {
+        pendingBack?.let { handler.removeCallbacks(it) }
+        pendingBack = null
+        page = null
+        super.onDestroy()
+    }
+}

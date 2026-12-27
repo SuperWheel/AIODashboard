@@ -5,6 +5,16 @@
 
 ---
 
+## [2026-12-28] AIOlist 安卓 arm64 工程与签名打包（010 切片 4）
+
+- 保留 `com.aiodashboard.desktop` 和 0.0.3，最低 API 30，编译和目标 API 36。移动插件在创建窗口前用 `app_data_dir()` 初始化数据目录，环境变量仍优先。桌面保留托盘、关窗隐藏、对话框和插件启动扫描。
+- Android 使用固定浅色主题和现有图标。MainActivity 处理返回、键盘及系统栏，页面重载后刷新安全区。外链通过 Kotlin `ACTION_VIEW` 交给系统处理，避免新增 opener 引起现有依赖升级。保留 Tauri 2.11.5、wry 0.55.1、tao 0.35.3、CLI 2.11.4。
+- 首次签名运行 `bash scripts/android-keystore.sh`，默认配置位于 `~/.config/aiolist/android-signing.properties`，可用 `AIOLIST_ANDROID_SIGNING` 指定其他路径。相对 `storeFile` 从属性文件目录解析。运行 `bash scripts/build-android.sh` 在 `apps/desktop/src-tauri/gen/android/out/` 生成签名 APK，调试构建追加 `--debug`。
+- 本次 release 仅含 arm64-v8a，签名与 zipalign 验证通过，R8 后的 DEX 保留启动和桥接类，22 个 JNI 声明全部匹配动态库导出。隔离数据库及快照后 `bash scripts/check.sh rust` 通过，268 项通过，0 失败，1 项手动计时测试忽略。
+- 未安装或启动应用。返回、输入法、安全区、外链和真实数据读写仍待设备验收。
+
+---
+
 ## [2026-12-27] AIOlist 手机端：接上真实后端，套上动效（第二阶段）
 
 - 合并 012 / 013 / 014 后端、动效库和「统计与设置」分支。待办、日历、特殊日、统计都读写真实数据库；助手和模型服务仍是示例，界面上有标注。取舍和动效对照表见 [计划](plans/2026-12-27-aiolist-integration.md)。

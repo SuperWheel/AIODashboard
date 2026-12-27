@@ -8,7 +8,12 @@ dist/
 *.local
 
 # Tauri
-apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/gen/schemas/
+keystore
+*.keystore
+*.jks
+keystore.properties
+android-signing.properties
 
 # Data
 *.db

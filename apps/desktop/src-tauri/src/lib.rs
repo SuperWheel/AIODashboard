@@ -4,6 +4,7 @@
 //! 与 CLI 平级：GUI 创建的任务 = CLI 创建的任务。
 
 pub mod plugin_cron;
+#[cfg(desktop)]
 mod plugin_import;
 mod special_day_commands;
 mod stats_commands;
@@ -626,7 +627,9 @@ fn plugin_disable_all(app: tauri::AppHandle) -> R<()> {
 
 /// 唤出面板：应用整体可能被 macOS 隐藏（⌘H / 隐藏其他），仅 window.show() 不够，
 /// 必须先 app.show() 解除应用级隐藏；窗口也可能处于最小化，一并恢复。
+#[cfg(desktop)]
 fn show_panel(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
     let _ = app.show();
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
@@ -635,11 +638,72 @@ fn show_panel(app: &tauri::AppHandle) {
     }
 }
 
+#[cfg(mobile)]
+fn mobile_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    // 插件 setup 早于配置窗口创建，保证第一条 IPC 也使用私有目录。
+    let plugin = tauri::plugin::Builder::<tauri::Wry>::new("aiolist-webview").setup(|app, _| {
+        storage::set_default_data_dir(app.path().app_data_dir()?)?;
+        Ok(())
+    });
+    #[cfg(target_os = "android")]
+    let plugin = plugin
+        .on_navigation(|view, url| {
+            let dev_url = view.config().build.dev_url.as_ref();
+            if !matches!(url.scheme(), "http" | "https")
+                || url.host_str() == Some("tauri.localhost")
+                || (tauri::is_dev() && dev_url.is_some_and(|dev| dev.host() == url.host()))
+            {
+                return true;
+            }
+            // shouldOverrideUrlLoading 在 UI 线程上同步等待，打开浏览器必须异步派发。
+            let target = url.to_string();
+            let _ = view.with_webview(move |platform| {
+                platform.jni_handle().exec(move |env, activity, _| {
+                    let result = env.new_string(target).and_then(|value| {
+                        env.call_method(
+                            activity,
+                            "openExternalUrl",
+                            "(Ljava/lang/String;)V",
+                            &[(&value).into()],
+                        )
+                    });
+                    if result.is_err() {
+                        let _ = env.exception_clear();
+                        eprintln!("无法调用 Android 浏览器");
+                    }
+                });
+            });
+            false
+        })
+        .on_page_load(|view, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                // 重载后 DOM 已被替换，即使系统栏尺寸没变也需要重新派发。
+                let _ = view.with_webview(|platform| {
+                    platform.jni_handle().exec(|env, _, webview| {
+                        if env
+                            .call_method(webview, "requestApplyInsets", "()V", &[])
+                            .is_err()
+                        {
+                            let _ = env.exception_clear();
+                            eprintln!("无法刷新 Android 安全区");
+                        }
+                    });
+                });
+            }
+        });
+    plugin.build()
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
+    let builder = tauri::Builder::default()
         .manage(plugin_cron::CronScheduler::default())
-        .manage(core::plugin_runtime::PluginRuntime::default())
+        .manage(core::plugin_runtime::PluginRuntime::default());
+    #[cfg(mobile)]
+    let builder = builder.plugin(mobile_plugin());
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_dialog::init())
         .on_window_event(|window, event| {
             // 关窗 = 隐藏到托盘：面板后台留存，插件随面板继续运行（plugin-system/v1 决策）
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -677,7 +741,8 @@ pub fn run() {
             app.state::<plugin_cron::CronScheduler>()
                 .rescan(app.handle());
             Ok(())
-        })
+        });
+    builder
         .invoke_handler(tauri::generate_handler![
             get_today,
             special_day_commands::special_day_list,
@@ -759,8 +824,11 @@ pub fn run() {
             delete_inbox_item,
             search_all,
             plugin_list,
+            #[cfg(desktop)]
             plugin_import::plugin_pick_import_source,
+            #[cfg(desktop)]
             plugin_import::plugin_preview_import,
+            #[cfg(desktop)]
             plugin_import::plugin_import,
             plugin_read_manifest,
             plugin_open_context,
@@ -772,10 +840,11 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
+        .run(|_app, _event| {
             // 点程序坞图标唤出面板：窗口隐藏到托盘后，macOS 对 Dock 点击发 Reopen
-            if let tauri::RunEvent::Reopen { .. } = event {
-                show_panel(app);
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                show_panel(_app);
             }
         });
 }

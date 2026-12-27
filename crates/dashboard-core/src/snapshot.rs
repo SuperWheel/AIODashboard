@@ -48,15 +48,16 @@ pub fn snapshot_path() -> PathBuf {
             return PathBuf::from(p);
         }
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let group = PathBuf::from(&home).join("Library/Group Containers/group.com.aiodashboard.shared");
-    if group.is_dir() {
-        return group.join("widget-snapshot.json");
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+        let group =
+            PathBuf::from(home).join("Library/Group Containers/group.com.aiodashboard.shared");
+        if group.is_dir() {
+            return group.join("widget-snapshot.json");
+        }
     }
-    let db_path = ds::default_db_path();
-    db_path
-        .parent()
-        .unwrap_or(std::path::Path::new("."))
+    ds::default_data_dir()
         .join("widget")
         .join("widget-snapshot.json")
 }
