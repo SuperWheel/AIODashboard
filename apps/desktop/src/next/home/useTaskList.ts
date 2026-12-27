@@ -98,15 +98,17 @@ export function useTaskList(
   // 写入排队执行：连续点「完成、取消」时，最后落库的一定是最后一次点的
   const queue = useRef<Promise<void>>(Promise.resolve());
   const write = useCallback(
-    (id: string, change: Pending["change"], run: () => Promise<unknown>, failure: string) => {
+    (ids: string[], change: Pending["change"], run: () => Promise<unknown>, failure: string) => {
       const mine: Pending = { change, settled: false };
-      setPending((now) => new Map(now).set(id, mine));
+      setPending((now) => new Map([...now, ...ids.map((id) => [id, mine] as const)]));
       const finish = (ok: boolean) =>
         setPending((now) => {
-          if (now.get(id) !== mine) return now;
           const next = new Map(now);
-          if (ok) next.set(id, { change, settled: true });
-          else next.delete(id);
+          for (const id of ids) {
+            if (now.get(id) !== mine) continue;
+            if (ok) next.set(id, { change, settled: true });
+            else next.delete(id);
+          }
           return next;
         });
       queue.current = queue.current.then(async () => {
@@ -127,16 +129,13 @@ export function useTaskList(
 
   const toggleDone = useCallback(
     (id: string, done: boolean) =>
-      write(id, { done }, () => source.setDone(id, done),
+      write([id], { done }, () => source.setDone(id, done),
         done ? "没能标记完成，已恢复原样" : "没能取消完成，已恢复原样"),
     [source, write],
   );
   const remove = useCallback(
-    (ids: string[]) => {
-      for (const id of ids) {
-        write(id, "deleted", () => source.setDeleted(id, true), "没能删除，已恢复原样");
-      }
-    },
+    (ids: string[]) =>
+      write(ids, "deleted", () => source.setDeletedMany(ids, true), "没能删除，已恢复原样"),
     [source, write],
   );
 

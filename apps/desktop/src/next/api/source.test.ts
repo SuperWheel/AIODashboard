@@ -40,11 +40,13 @@ describe("tauriTodoSource", () => {
     await source.setDone("t1", false);
     await source.move("t1", day);
     await source.setDeleted("t1", true);
+    await source.setDeletedMany(["t1", "t2"], true);
     expect(call.mock.calls).toStrictEqual([
       ["todo_edit", { id: "t1", patch: { notes: "", sortOrder: 0, tagId: null } }],
       ["todo_set_done", { id: "t1", done: false }],
       ["todo_move", { id: "t1", day }],
       ["todo_set_deleted", { id: "t1", deleted: true }],
+      ["todo_set_deleted_many", { ids: ["t1", "t2"], deleted: true }],
     ]);
   });
 

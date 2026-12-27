@@ -31,6 +31,8 @@ export interface TodoSource {
   setDone(id: string, done: boolean): Promise<Todo>;
   move(id: string, day: string): Promise<Todo>;
   setDeleted(id: string, deleted: boolean): Promise<Todo>;
+  /** 一次最多 500 条，有一条不成就全部不改 */
+  setDeletedMany(ids: string[], deleted: boolean): Promise<Todo[]>;
   attachLink(id: string, url: string, title?: string): Promise<TodoAttachment>;
   attachImage(id: string, file: File): Promise<TodoAttachment>;
   detach(attachmentId: string): Promise<TodoAttachment>;
@@ -54,6 +56,7 @@ export const tauriTodoSource: TodoSource = {
   setDone: (id, done) => invoke("todo_set_done", { id, done }),
   move: (id, day) => invoke("todo_move", { id, day }),
   setDeleted: (id, deleted) => invoke("todo_set_deleted", { id, deleted }),
+  setDeletedMany: (ids, deleted) => invoke("todo_set_deleted_many", { ids, deleted }),
   attachLink: (id, url, title) => invoke("todo_attach_link", { id, url, title }),
   attachImage: async (id, file) =>
     invoke("todo_attach_image_bytes", {

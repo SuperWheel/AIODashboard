@@ -333,6 +333,11 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
       todo.deleted_at = deleted ? now : null;
       return structuredClone(todo);
     },
+    async setDeletedMany(ids, deleted) {
+      const todos = ids.map(findTodo);
+      for (const todo of todos) todo.deleted_at = deleted ? now : null;
+      return structuredClone(todos);
+    },
     async attachLink(id, url, title) {
       return addAttachment(findTodo(id).id, url, title);
     },
