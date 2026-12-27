@@ -1,42 +1,22 @@
-import { useRef, useState, useSyncExternalStore } from "react";
-import { Assistant, createAssistantController, type AssistantPage } from "../assistant";
+import type { AppSources } from "../api/sources";
 import { createFakeClient } from "../assistant/fake/fakeClient";
 import { createFakeSpeech } from "../assistant/fake/fakeSpeech";
-import { showNotice } from "./Notice";
-import type { PageKey } from "./pages";
-import type { AssistantSlot, AssistantSlotProps } from "./slots";
+import { sourceStore } from "../assistant/fake/store";
+import { currentTime } from "../model/clock";
+import { AssistantHost } from "./AssistantHost";
+import type { AssistantSlot } from "./slots";
 
-const pageKey = (page: AssistantPage): PageKey => (page === "overview" ? "home" : page);
-
-function PreviewAssistant(props: AssistantSlotProps) {
-  const latest = useRef(props);
-  latest.current = props;
-  // 只建一次：切换页面时对话要留着
-  const [controller] = useState(() =>
-    createAssistantController({
-      client: createFakeClient(),
-      speech: createFakeSpeech(),
-      onNavigate: (page) => latest.current.navigate(pageKey(page)),
-      onDataChanged: () => latest.current.onDataChanged(),
+/** 浏览器里看界面用：示例后端和示例语音，确认后写进 ?demo 的示例数据，刷新就没了。 */
+export function createPreviewAssistant({ todo, days, settings }: AppSources): AssistantSlot {
+  const client = createFakeClient({
+    now: currentTime,
+    store: sourceStore({
+      todo,
+      days,
+      preferences: settings.readPreferences,
+      savePreferences: settings.savePreferences,
     }),
-  );
-  const { surface, voice } = useSyncExternalStore(controller.subscribe, controller.getState);
-
-  return (
-    <>
-      <Assistant
-        controller={controller}
-        orb={props.orb}
-        onAdd={() => showNotice("「+」要加什么还没定")}
-      />
-      {(surface !== "closed" || voice) && (
-        <p className="pointer-events-none absolute inset-x-0 top-2 m-0 text-center text-[12px] text-[var(--nx-ink-3)]">
-          示例回复，不会写入
-        </p>
-      )}
-    </>
-  );
+  });
+  const speech = createFakeSpeech();
+  return (props) => <AssistantHost {...props} client={client} speech={speech} />;
 }
-
-/** 开发时用假后端把助手挂进外壳，用来看界面和流程。 */
-export const previewAssistant: AssistantSlot = (props) => <PreviewAssistant {...props} />;

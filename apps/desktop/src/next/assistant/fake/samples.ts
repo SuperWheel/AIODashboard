@@ -37,8 +37,8 @@ export function sampleSessions(now: Date): Conversation[] {
     return {
       session_id, title, updated_at: date.toISOString(), tags,
       messages: [
-        { message_id: session_id + "-1", role: "user", text: user },
-        { message_id: session_id + "-2", role: "assistant", text: reply },
+        { message_id: session_id + "-1", role: "user", text: user, results: [] },
+        { message_id: session_id + "-2", role: "assistant", text: reply, results: [] },
       ],
     };
   }

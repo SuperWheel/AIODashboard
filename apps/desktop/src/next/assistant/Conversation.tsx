@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Presence } from "../motion";
+import { BlockedCard, ItemsCard, JumpCard, ResultView } from "./Cards";
 import type { AssistantController } from "./controller";
-import { DraftCard } from "./DraftCard";
 import { fitCount } from "./layout";
 import { OrbAvatar } from "./Orb";
+import { linkLabel } from "./format";
 import type { AssistantMessage, Message } from "./state";
 
 /** 从下往上依次浮现。序号只在出现时取一次，之后来新消息不会让旧消息重播。 */
@@ -88,6 +90,17 @@ function Thinking() {
   );
 }
 
+/** 头像旁的那一行。出卡片时模型可以不说话，这时按卡片补一句。 */
+function lineOf({ text, status, draft, results, opened }: AssistantMessage, now: Date): string {
+  if (opened) return `已打开${linkLabel(opened, now)}。`;
+  if (text || status !== "done") return text;
+  if (draft?.draft.kind === "items") return "梳理好了，看看对不对。";
+  if (draft?.draft.kind === "link") return "点一下就能过去。";
+  if (draft?.draft.kind === "blocked") return "这件事我代办不了。";
+  // 卡片被后来的替换掉了，这一条又没有别的话
+  return results.length > 0 ? "" : "这张卡片后来重新梳理过。";
+}
+
 function Reply({
   message,
   last,
@@ -104,48 +117,65 @@ function Reply({
   now: Date;
   controller: AssistantController;
 }) {
-  const { id, status, text, draft } = message;
-  const locked = replying && draft?.phase === "pending";
+  const { id, status, draft, results, error } = message;
+  const items = draft?.draft.kind === "items" ? draft : null;
+  const locked = replying && items?.phase === "pending";
+  const text = lineOf(message, now);
+  const action = "-my-[10px] px-[8px] py-[10px] font-semibold text-[var(--as-aci)]";
   return (
     <>
-      <div className="flex items-start gap-[8px] px-[6px] pt-[2px]">
+      {(text || error || status === "thinking" || !results.length) && <div className="flex items-start gap-[8px] px-[6px] pt-[2px]">
         <OrbAvatar size={24} />
         {status === "thinking" ? (
           <Thinking />
-        ) : status === "error" ? (
-          <p className="m-0 text-[16px] leading-[1.45]">
-            没连上助手。
-            {last && (
-              <button
-                type="button"
-                onClick={() => controller.retry(id)}
-                className="-my-[10px] px-[8px] py-[10px] font-semibold text-[var(--as-aci)]"
-              >
-                重试
-              </button>
-            )}
-          </p>
         ) : (
-          <p className="m-0 min-w-0 text-[16px] leading-[1.45] break-words whitespace-pre-wrap select-text">
-            {text}
-          </p>
-        )}
-      </div>
-      {draft && (
-        <Rise order={0} className="flex-none">
-          {/* React 18 的类型里还没有 inert */}
-          <div {...(locked ? { inert: "" } : {})} style={{ opacity: locked && !last ? 0.55 : 1, transition: "opacity 160ms ease" }}>
-            <DraftCard
-              state={draft}
-              now={now}
-              undoable={undoable}
-              onToggle={(item) => controller.toggleItem(id, item)}
-              onRevise={controller.revise}
-              onConfirm={() => void controller.confirm(id)}
-              onUndo={() => void controller.undo(id)}
-            />
+          <div className="flex min-w-0 flex-col gap-[4px] text-[16px] leading-[1.45]">
+            {text && <p className="m-0 break-words whitespace-pre-wrap select-text">{text}</p>}
+            {error && (
+              <p role="alert" className="m-0">
+                {error.text}
+                {error.fix && (
+                  <button type="button" onClick={() => controller.follow(error.fix!.url)} className={action}>
+                    {error.fix.label}
+                  </button>
+                )}
+                {last && (
+                  <button type="button" onClick={() => controller.retry(id)} className={action}>
+                    重试
+                  </button>
+                )}
+              </p>
+            )}
           </div>
-        </Rise>
+        )}
+      </div>}
+      {results.map((result) => (
+        <Presence key={result.result_id} open appear preset="rise" className="flex-none">
+          <ResultView result={result} now={now} titled={!text || results.length > 1} onFollow={controller.follow} />
+        </Presence>
+      ))}
+      {draft && (
+        <Presence key={draft.draft.draft_id} open appear preset="rise" className="flex-none">
+          {draft.draft.kind === "link" ? (
+            <JumpCard draft={draft.draft} now={now} onFollow={controller.follow} />
+          ) : draft.draft.kind === "blocked" ? (
+            <BlockedCard draft={draft.draft} onFollow={controller.follow} />
+          ) : (
+            // React 18 的类型里还没有 inert
+            <div {...(locked ? { inert: "" } : {})} style={{ opacity: locked && !last ? 0.55 : 1, transition: "opacity 160ms ease" }}>
+              <ItemsCard
+                state={draft}
+                now={now}
+                undoable={undoable}
+                onToggle={(item) => controller.toggleItem(id, item)}
+                onRevise={controller.revise}
+                onConfirm={() => void controller.confirm(id)}
+                onUndo={() => void controller.undo(id)}
+                onFollow={controller.follow}
+              />
+            </div>
+          )}
+        </Presence>
       )}
     </>
   );

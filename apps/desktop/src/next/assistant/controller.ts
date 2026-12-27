@@ -1,11 +1,12 @@
 import type {
   AssistantClient,
-  AssistantPage,
   Draft,
+  SendRequest,
   SpeechError,
   SpeechRecognizer,
   SpeechSession,
 } from "./client";
+import { errorText, isStopped, sendError } from "./errors";
 import { classifyOrbSwipe, classifySwipe } from "./gesture";
 import {
   INITIAL_STATE,
@@ -19,9 +20,9 @@ import {
 export interface ControllerOptions {
   client: AssistantClient;
   speech: SpeechRecognizer;
-  /** 用户确认了一次跳转 */
-  onNavigate(page: AssistantPage): void;
-  /** 确认或撤销改动了待办、日程，外壳据此重读数据 */
+  /** 打开一个应用内地址，返回 false 是认不出来 */
+  onOpen(url: string): boolean;
+  /** 确认或撤销改动了内容（也可能是设置），外壳据此重读 */
   onDataChanged?(): void;
 }
 
@@ -35,11 +36,13 @@ const SPEECH_NOTICE = {
 /** 从以前的会话里撤销时，当初的原话已经不在了 */
 const UNDONE = "撤销了，要加的话再确认一次。";
 
+const hasContent = (m: AssistantMessage) => m.draft !== undefined || m.results.length > 0 || m.opened !== undefined;
+
 /** 助手的全部状态与副作用，不依赖 React，便于直接测试。外壳创建一次并一直保留。 */
 export function createAssistantController({
   client,
   speech,
-  onNavigate,
+  onOpen,
   onDataChanged,
 }: ControllerOptions) {
   let state: AssistantState = INITIAL_STATE;
@@ -77,19 +80,46 @@ export function createAssistantController({
       : null;
   }
 
+  /** 还能勾选、也还勾着的条目 */
+  function pickedIds({ draft, excluded }: DraftState): string[] {
+    if (draft.kind !== "items") return [];
+    return draft.items
+      .map((item) => item.item_id)
+      .filter((id) => !excluded.includes(id) && !draft.settled_item_ids.includes(id));
+  }
+
   /** 被用户去掉的条目不再带给后端，免得改完又回来 */
-  function pendingDraft(): Draft | null {
+  function revising(): SendRequest["revises"] {
     for (let i = state.messages.length - 1; i >= 0; i--) {
       const m = state.messages[i];
       if (m.role !== "assistant" || m.draft?.phase !== "pending") continue;
-      const { draft, excluded } = m.draft;
-      if (draft.kind !== "items") continue;
-      return {
-        ...draft,
-        items: draft.items.filter((item) => !excluded.includes(item.item_id)),
-      };
+      if (m.draft.draft.kind !== "items") continue;
+      return { draft_id: m.draft.draft.draft_id, item_ids: pickedIds(m.draft) };
     }
     return null;
+  }
+
+  function addDraft(id: string, draft: Draft) {
+    // 等确认的只留最新的一张；只带路的卡片不改数据，旧的留着也没关系
+    set({
+      messages: state.messages.map((m) => {
+        if (m.role !== "assistant") return m;
+        if (m.id === id) return { ...m, draft: { draft, excluded: [], phase: "pending" } };
+        return draft.kind === "items" && m.draft?.phase === "pending" && m.draft.draft.kind === "items"
+          ? { ...m, draft: undefined }
+          : m;
+      }),
+    });
+  }
+
+  /** 打开一个地方并收起对话；认不出来就留在原处说一声 */
+  function open(url: string): boolean {
+    if (!onOpen(url)) {
+      set({ notice: "这个位置打不开" });
+      return false;
+    }
+    set({ surface: "closed", notice: null, focus: false });
+    return true;
   }
 
   function stopReply() {
@@ -98,29 +128,27 @@ export function createAssistantController({
     reply = null;
     set({
       messages: state.messages
-        .filter((m) => !(m.role === "assistant" && m.status === "thinking" && !m.draft))
+        .filter((m) => !(m.role === "assistant" && m.status === "thinking" && !hasContent(m)))
         .map((m) =>
           m.role === "assistant" && m.status !== "error" ? { ...m, status: "done" } : m
         ),
     });
   }
 
-  async function run(text: string, source: "typed" | "voice", history: Message[]) {
+  async function run(text: string, source: "typed" | "voice") {
     const id = uid();
     const abort = new AbortController();
     reply = abort;
-    set({ messages: [...state.messages, { id, role: "assistant", text: "", status: "thinking" }] });
+    set({ messages: [...state.messages, { id, role: "assistant", text: "", status: "thinking", results: [] }] });
     await writing;
     if (abort.signal.aborted) return;
     const request = {
       session_id: state.session_id,
       text,
       source,
-      history: history
-        .filter((m) => m.role === "user" || m.status === "done")
-        .map((m) => ({ role: m.role, text: m.text })),
-      revises: pendingDraft(),
+      revises: revising(),
     };
+    let destination: { url: string; label: string } | null = null;
     try {
       for await (const event of client.send(request, abort.signal)) {
         if (abort.signal.aborted) return;
@@ -128,28 +156,46 @@ export function createAssistantController({
           set({ session_id: event.session_id });
         } else if (event.type === "text") {
           patchMessage(id, (m) => ({ ...m, text: m.text + event.delta, status: "streaming" }));
+        } else if (event.type === "reset") {
+          patchMessage(id, (m) => ({ ...m, text: "", status: "thinking" }));
+        } else if (event.type === "result") {
+          patchMessage(id, (m) => ({
+            ...m,
+            results: [...m.results.filter((r) => r.result_id !== event.result.result_id), event.result],
+          }));
+        } else if (event.type === "draft") {
+          addDraft(id, event.draft);
         } else {
-          // 同一时间只留一张等确认的结果，新的替换旧的；中途去别的页面不影响它
-          set({
-            messages: state.messages.map((m) => {
-              if (m.role !== "assistant") return m;
-              if (m.id === id) {
-                return { ...m, draft: { draft: event.draft, excluded: [], phase: "pending" } };
-              }
-              return m.draft?.phase === "pending" && m.draft.draft.kind === event.draft.kind
-                ? { ...m, draft: undefined }
-                : m;
-            }),
-          });
+          destination = { url: event.url, label: event.label };
         }
       }
       if (abort.signal.aborted) return;
-      patchMessage(id, (m) => ({ ...m, status: m.text || m.draft ? "done" : "error" }));
-    } catch {
+      reply = null;
+      if (destination) arrive(id, destination);
+      patchMessage(id, (m) =>
+        m.text || hasContent(m) ? { ...m, status: "done" } : { ...m, status: "error", error: sendError(null) }
+      );
+    } catch (e) {
       if (abort.signal.aborted) return;
-      patchMessage(id, (m) => ({ ...m, status: "error" }));
+      reply = null;
+      if (isStopped(e)) {
+        set({
+          messages: state.messages.filter((m) => m.id !== id || m.text !== "" || (m.role === "assistant" && hasContent(m))),
+        });
+        patchMessage(id, (m) => ({ ...m, status: "done" }));
+      } else {
+        patchMessage(id, (m) => ({ ...m, status: "error", error: sendError(e) }));
+      }
     }
-    reply = null;
+  }
+
+  /** 用户明说要打开某处。对话已经收起或正在录音时不把人带走，留一张卡片等他点 */
+  function arrive(id: string, { url, label }: { url: string; label: string }) {
+    if (state.surface === "chat" && !state.voice && open(url)) {
+      patchMessage(id, (m) => ({ ...m, opened: { url, label } }));
+    } else {
+      addDraft(id, { draft_id: id, kind: "link", url, label });
+    }
   }
 
   function send(text: string, source: "typed" | "voice", composer = state.composer) {
@@ -157,14 +203,13 @@ export function createAssistantController({
     if (!trimmed || state.voice) return;
     loading++;
     stopReply();
-    const history = state.messages;
     set({
       surface: "chat",
       notice: null,
       composer,
-      messages: [...history, { id: uid(), role: "user", text: trimmed }],
+      messages: [...state.messages, { id: uid(), role: "user", text: trimmed }],
     });
-    void run(trimmed, source, history);
+    void run(trimmed, source);
   }
 
   function dropVoice() {
@@ -233,11 +278,11 @@ export function createAssistantController({
       .some((m) => m.role === "assistant" && m.draft?.draft.kind === "items");
   }
 
-  /** 返回是否成功。只有后端自己的失败才算失败，外壳回调出错不能让已写入的看起来没写入 */
-  async function write(operation: Promise<void>): Promise<boolean> {
+  /** 返回失败原因，成功为 null。只有后端自己的失败才算失败，外壳回调出错不能让已写入的看起来没写入 */
+  async function write(operation: Promise<void>, fallback: string): Promise<string | null> {
     const settled = operation.then(
-      () => true,
-      () => false
+      () => null,
+      (e: unknown) => errorText(e, fallback)
     );
     writing = Promise.all([writing, settled]);
     return settled;
@@ -250,7 +295,10 @@ export function createAssistantController({
       return () => void listeners.delete(listener);
     },
 
-    open: () => set({ surface: "chat" }),
+    open() {
+      client.warm?.();
+      set({ surface: "chat" });
+    },
     /** 收起。对话和正在进行的回复都保留 */
     close() {
       loading++;
@@ -279,15 +327,19 @@ export function createAssistantController({
       const asked = state.messages[index - 1];
       if (asked?.role !== "user") return;
       stopReply();
-      const history = state.messages.slice(0, index - 1);
       set({ messages: state.messages.filter((m) => m.id !== id) });
-      void run(asked.text, "typed", history);
+      void run(asked.text, "typed");
+    },
+    /** 点卡片或提示里的去处 */
+    follow(url: string) {
+      if (!state.voice) open(url);
     },
 
     toggleItem(id: string, item_id: string) {
       const found = findDraft(id);
       if (found?.draft.phase !== "pending" || state.voice) return;
       const { draft, excluded } = found.draft;
+      if (draft.kind !== "items" || draft.settled_item_ids.includes(item_id)) return;
       const next = excluded.includes(item_id)
         ? excluded.filter((other) => other !== item_id)
         : [...excluded, item_id];
@@ -299,45 +351,46 @@ export function createAssistantController({
       const found = findDraft(id);
       // 回复进行中卡片可能正要被替换，这时不接受确认
       if (found?.draft.phase !== "pending" || reply || state.voice) return;
-      const { draft, excluded } = found.draft;
-      const picked =
-        draft.kind === "items"
-          ? draft.items.map((item) => item.item_id).filter((item) => !excluded.includes(item))
-          : [];
-      if (draft.kind === "items" && picked.length === 0) return;
-      patchDraft(id, { phase: "committing", failed: false });
-      const written = await write(
-        client.confirm(draft, picked).then((commit) => {
+      const picked = pickedIds(found.draft);
+      if (picked.length === 0) return;
+      patchDraft(id, { phase: "committing", failed: undefined, kept: undefined });
+      const failed = await write(
+        client.confirm(found.draft.draft.draft_id, picked).then((commit) => {
           patchDraft(id, { phase: "committed", commit, proposal_text: found.message.text });
           patchMessage(id, (m) => ({ ...m, text: commit.message }));
-        })
+        }),
+        "没写进去，再试一次"
       );
-      if (!written) {
-        patchDraft(id, { phase: "pending", failed: true });
-      } else if (draft.kind === "navigate") {
-        set({ surface: "closed" });
-        onNavigate(draft.page);
-      } else {
-        onDataChanged?.();
-      }
+      if (failed) patchDraft(id, { phase: "pending", failed });
+      else onDataChanged?.();
     },
     async undo(id: string) {
       const found = findDraft(id);
       if (found?.draft.phase !== "committed" || !found.draft.commit) return;
-      if (state.voice || hasNewerItems(id)) return;
+      const { draft, commit, proposal_text } = found.draft;
+      if (draft.kind !== "items" || state.voice || hasNewerItems(id)) return;
       if (reply) {
         set({ notice: "等这次整理完再撤销" });
         return;
       }
-      patchDraft(id, { phase: "undoing", failed: false });
-      const undone = await write(client.undo(found.draft.commit.commit_id));
-      if (!undone) {
-        patchDraft(id, { phase: "committed", failed: true });
-        return;
-      }
-      patchDraft(id, { phase: "pending", commit: undefined });
-      patchMessage(id, (m) => ({ ...m, text: found.draft.proposal_text ?? UNDONE }));
-      onDataChanged?.();
+      patchDraft(id, { phase: "undoing", failed: undefined });
+      const failed = await write(
+        client.undo(commit.commit_id).then(({ kept }) => {
+          const settled_item_ids = [...draft.settled_item_ids, ...kept.map((k) => k.item_id)];
+          const left = draft.items.some((item) => !settled_item_ids.includes(item.item_id));
+          patchDraft(id, {
+            draft: { ...draft, settled_item_ids },
+            // 一条都没能还原时，卡片仍是「已加入」，只是不能再撤销
+            phase: left ? "pending" : "committed",
+            commit: undefined,
+            kept: kept.length > 0 ? kept : undefined,
+          });
+          if (left) patchMessage(id, (m) => ({ ...m, text: proposal_text ?? UNDONE }));
+        }),
+        "没撤销成功，再试一次"
+      );
+      if (failed) patchDraft(id, { phase: "committed", failed });
+      else onDataChanged?.();
     },
 
     async toggleHistory() {
@@ -384,6 +437,7 @@ export function createAssistantController({
               role: "assistant",
               text: m.text,
               status: "done",
+              results: m.results,
               draft: draft && {
                 draft,
                 excluded:
@@ -392,7 +446,7 @@ export function createAssistantController({
                         .map((item) => item.item_id)
                         .filter((item) => !commit.item_ids.includes(item))
                     : (excluded_by.get(draft.draft_id) ?? []),
-                phase: commit ? "committed" : "pending",
+                phase: commit || (draft.kind === "items" && draft.status === "committed") ? "committed" : "pending",
                 commit,
               },
             };
@@ -406,6 +460,7 @@ export function createAssistantController({
     startVoice(from: VoiceOrigin) {
       if (state.voice) return;
       loading++;
+      client.warm?.();
       const mine = ++take;
       // 已经有对话时，长按小球也走对话里的听写，整屏的小球语音只出现在第一次
       const origin = from === "orb" && state.messages.length === 0 ? "orb" : "composer";

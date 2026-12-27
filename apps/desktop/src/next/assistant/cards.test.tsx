@@ -1,35 +1,53 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import type { Draft, EventDraft, SessionSummary, TodoDraft } from "./client";
-import { DraftCard } from "./DraftCard";
+import { describe, expect, it, vi } from "vitest";
+import { BlockedCard, ItemsCard, JumpCard, ResultView } from "./Cards";
+import type { CardField, CardItem, ItemsDraft, ResultCard, SessionSummary } from "./client";
 import { History } from "./History";
 import type { DraftState } from "./state";
 
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  return { ...react, useLayoutEffect: react.useEffect };
+});
+
 const now = new Date(2026, 11, 29, 21);
-const todo: TodoDraft = {
-  item_id: "a", kind: "todo", op: "create", title: "改完开题报告",
-  when: { day: "2026-12-30", time: "15:00", relation: "before" },
-};
-const exam: TodoDraft = {
-  item_id: "b", kind: "todo", op: "create", title: "去体检",
-  when: { day: "2027-01-01", period: "morning" },
-};
-const meeting: EventDraft = {
-  item_id: "c", kind: "event", op: "create", title: "和导师开会",
-  start: "2026-12-30T15:00", end: "2026-12-30T16:00",
-};
-const draft: Draft = { kind: "items", draft_id: "d", items: [todo, exam, meeting] };
+const field = (over: Partial<CardField>): CardField =>
+  ({ key: "k", label: "标题", type: "text", value: null, text: "", before: null, before_text: null, ...over });
+const item = (over: Partial<CardItem>): CardItem =>
+  ({ item_id: "a", action: "todo.create", object: "待办", verb: "新建", title: "", target_id: null, fields: [], ...over });
+const report = item({
+  item_id: "a", title: "改完开题报告",
+  fields: [field({ type: "schedule", value: { start: null, end: { day: "2026-12-30", time: "15:00" }, all_day: false }, text: "明天 15:00 前" })],
+});
+const exam = item({
+  item_id: "b", title: "去体检", verb: "修改", target_id: "t1",
+  fields: [field({ key: "schedule", label: "时间", type: "schedule", text: "周六上午", before_text: "周五上午" })],
+});
+const meeting = item({
+  item_id: "c", title: "和导师开会",
+  fields: [field({
+    type: "schedule", text: "明天 15:00–16:00",
+    value: { start: { day: "2026-12-30", time: "15:00", period: null }, end: { day: "2026-12-30", time: "16:00" }, all_day: false },
+  })],
+});
+const birthday = item({
+  item_id: "d", object: "特殊日", title: "妈妈生日", tag: "生日", url: "aiolist://new/special-day?kind=birthday",
+  fields: [
+    field({ label: "名称", text: "妈妈生日" }),
+    field({ key: "date", label: "日期", type: "day", text: "12月31日" }),
+    field({ key: "color", label: "主题色", type: "choice", value: "#C08424", text: "暖金" }),
+  ],
+});
+const draft: ItemsDraft = { kind: "items", template: "list", draft_id: "d", items: [report, exam, meeting, birthday], settled_item_ids: [] };
 const noop = () => {};
 
-function card(overrides: Partial<DraftState> = {}) {
+function card(overrides: Partial<DraftState> = {}, undoable = true) {
   return renderToStaticMarkup(
-    <DraftCard
+    <ItemsCard
       state={{ draft, phase: "pending", excluded: [], ...overrides }}
       now={now}
-      onToggle={noop}
-      onRevise={noop}
-      onConfirm={noop}
-      onUndo={noop}
+      undoable={undoable}
+      onToggle={noop} onRevise={noop} onConfirm={noop} onUndo={noop} onFollow={noop}
     />
   );
 }
@@ -37,93 +55,185 @@ function card(overrides: Partial<DraftState> = {}) {
 function button(html: string, name: string) {
   const buttons = html.match(/<button\b[^>]*>.*?<\/button>/g) ?? [];
   const match = buttons.find((tag) => tag.includes(`>${name}<`));
-  expect(match).toBeDefined();
+  expect(match, name).toBeDefined();
   return match!;
 }
 
-describe("等你确认", () => {
-  it("全选时显示两个面板、起止时间和合计", () => {
+describe("清单卡", () => {
+  it("按对象分面板，日程和待办在一起，修改写着原来的时间", () => {
     const html = card();
-    expect(html).toContain('<section aria-label="等你确认的内容"');
-    expect(html.match(/aria-pressed="true"/g)).toHaveLength(3);
-    expect(html).toMatch(/>待办<.*改完开题报告.*明天 15:00 前.*去体检.*周五上午/);
-    expect(html).toMatch(/>日程<.*和导师开会.*1 小时.*开始.*明天 15:00.*结束.*明天 16:00/);
-    expect(html).toMatch(/共 <span[^>]*>3<\/span> 项.*2 条待办 · 1 个日程/);
-    expect(button(html, "确认加入")).not.toContain("disabled");
-    expect(button(html, "再改改")).not.toContain("disabled");
-  });
-
-  it("取消日程后仍保留勾选框，标题和时间一起淡出，合计只含待办", () => {
-    const html = card({ excluded: ["c"] });
-    expect(html.match(/aria-pressed="false"/g)).toHaveLength(1);
-    expect(html).toContain("border-[1.5px] border-[#B4BAC6]");
-    expect(html).toMatch(/opacity-45.*>和导师开会<.*opacity-45.*开始.*结束/);
-    expect(html).toMatch(/共 <span[^>]*>2<\/span> 项.*>2 条待办</);
-    expect(html).not.toContain("1 个日程");
+    expect(html).toContain('aria-label="等你确认的内容"');
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(4);
+    expect(html).toMatch(/>待办<.*改完开题报告.*明天 15:00 前.*去体检.*>修改<.*周六上午.*原来.*周五上午.*和导师开会.*1 小时.*开始.*明天 15:00.*结束.*明天 16:00.*>特殊日<.*妈妈生日.*>生日<.*12月31日/);
+    expect(html).toMatch(/共 <span[^>]*>4<\/span> 项.*新建 3 · 修改 1/);
     expect(button(html, "确认加入")).not.toContain("disabled");
   });
 
-  it("全部取消时只禁用确认加入", () => {
-    const html = card({ excluded: ["a", "b", "c"] });
-    expect(html).toMatch(/共 <span[^>]*>0<\/span> 项/);
-    expect(html).not.toContain("aria-pressed=\"true\"");
-    expect(button(html, "确认加入")).toContain('disabled=""');
-    expect(button(html, "确认加入")).toContain("opacity-45");
-    expect(button(html, "再改改")).not.toContain("disabled");
-  });
-
-  it("只有修改项被选中时显示确认修改，没有日程就省略整个面板", () => {
-    const change: TodoDraft = { ...exam, op: "update", target_id: "exam", when: null };
-    const mixed: Draft = { ...draft, kind: "items", items: [todo, change] };
-    expect(card({ draft: mixed })).toContain("确认加入");
-    const html = card({ draft: mixed, excluded: ["a"] });
-    expect(html).not.toContain(">日程<");
-    expect(html).toContain("改 1 条");
+  it("去掉的条目变淡并从合计里减掉，只剩修改时按钮跟着变", () => {
+    const html = card({ excluded: ["a", "c", "d"] });
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/opacity-45.*和导师开会/);
+    expect(html).toMatch(/共 <span[^>]*>1<\/span> 项.*>修改 1</);
     expect(button(html, "确认修改")).not.toContain("disabled");
   });
 
-  it("多个日程共用一个面板，分别显示起止时间", () => {
-    const second = { ...meeting, item_id: "e", title: "讨论选题" };
-    const html = card({ draft: { kind: "items", draft_id: "d", items: [meeting, second] } });
-    expect(html).not.toContain(">待办<");
-    expect(html.match(/>日程</g)).toHaveLength(1);
-    expect(html).toMatch(/和导师开会.*开始.*结束.*讨论选题.*开始.*结束/);
+  it("全部去掉时只禁用确认；提交时都不能点；失败时写出原因", () => {
+    const none = card({ excluded: ["a", "b", "c", "d"] });
+    expect(button(none, "确认加入")).toContain('disabled=""');
+    expect(button(none, "再改改")).not.toContain("disabled");
+    const saving = card({ phase: "committing" });
+    expect(button(saving, "正在保存…")).toContain('disabled=""');
+    expect(button(saving, "再改改")).toContain('disabled=""');
+    const failed = card({ failed: "这条待办已经被改过了" });
+    expect(failed).toMatch(/role="alert"[^>]*>这条待办已经被改过了</);
+    expect(button(failed, "确认加入")).not.toContain("disabled");
   });
 
-  it("提交时禁用操作，写入失败时在合计下方提示并恢复按钮", () => {
-    const html = card({ phase: "committing" });
-    expect(button(html, "正在加入…")).toContain('disabled=""');
-    expect(button(html, "再改改")).toContain('disabled=""');
-    const failed = card({ failed: true });
-    expect(failed).toMatch(/2 条待办 · 1 个日程.*没写进去，再试一次.*再改改/);
-    expect(button(failed, "确认加入")).not.toContain("disabled");
+  it("没能还原的条目不能再勾选，下面写着原因", () => {
+    const html = card({
+      draft: { ...draft, settled_item_ids: ["a"] },
+      kept: [{ item_id: "a", title: "改完开题报告", reason: "之后又改过了" }],
+    });
+    expect(html).toMatch(/aria-label="新建：改完开题报告" aria-checked="false" disabled=""/);
+    expect(html).toContain("没有撤销：之后又改过了");
   });
 });
 
-describe("写入与跳转", () => {
-  it("已加入的摘要只列选中项，撤销失败时替换副文字", () => {
-    const html = card({ phase: "committed", excluded: ["a"] });
-    expect(html).toContain("已加入 1 条待办、1 个日程");
-    expect(html).toContain("去体检 · 和导师开会");
-    expect(html).not.toContain("改完开题报告");
-    expect(button(html, "撤销")).not.toContain("disabled");
-    expect(button(card({ phase: "undoing" }), "撤销")).toContain('disabled=""');
-    const failed = card({ phase: "committed", failed: true });
-    expect(failed).toContain("没撤销成功，再试一次");
-    expect(failed).not.toContain("和导师开会");
+describe("单项卡", () => {
+  const single = (items: CardItem[]): ItemsDraft => ({ ...draft, template: "single", items });
+
+  it("新建时一行一个字段，颜色带色块，可以打开面板", () => {
+    const html = card({ draft: single([birthday]) });
+    expect(html).toMatch(/新建生日<.*打开面板.*名称.*妈妈生日.*日期.*12月31日.*主题色.*background:#C08424.*暖金/);
+    expect(html).not.toContain('role="checkbox"');
+    button(html, "确认新建");
   });
 
-  it("跳转前显示箭头和打开按钮，打开后显示勾并移除按钮", () => {
-    const nav: Draft = { draft_id: "n", kind: "navigate", page: "stats" };
-    const html = card({ draft: nav });
-    expect(html).toMatch(/>统计<.*打开这个页面/);
-    expect(html).toContain("M5 12h14");
-    expect(button(html, "打开")).not.toContain("disabled");
-    expect(button(card({ draft: nav, phase: "committing" }), "打开")).toContain("disabled");
-    const opened = card({ draft: nav, phase: "committed" });
-    expect(opened).toContain("已打开");
-    expect(opened).toContain("M5 12.5l4.5");
-    expect(opened).not.toContain("<button");
+  it("几项设置合在一张卡里，写着改前改后", () => {
+    const setting = (item_id: string, label: string, before_text: string, text: string) =>
+      item({ item_id, object: "设置", verb: "修改", title: label, url: "aiolist://settings", fields: [field({ key: item_id, label, before_text, text })] });
+    const html = card({ draft: { ...draft, items: [setting("w", "每周开始", "周一", "周日"), setting("a", "主题色", "翠绿", "湖蓝")] } });
+    expect(html).toMatch(/修改设置<.*打开设置.*每周开始.*周一.*aria-label="改成".*周日.*主题色.*翠绿.*湖蓝.*确认后马上生效，可以撤销/);
+    button(html, "确认修改");
+  });
+});
+
+describe("写入之后", () => {
+  const commit = { commit_id: "c", item_ids: ["b", "c", "d"], message: "加好了。" };
+  it("收成一行摘要，只列写入的；撤销失败时写出原因", () => {
+    const html = card({ phase: "committed", excluded: ["a"], commit });
+    expect(html).toContain("已加入 1 条待办、1 个特殊日，已修改 1 条待办");
+    expect(html).toContain("去体检 · 和导师开会 · 妈妈生日");
+    expect(html).not.toContain("改完开题报告");
+    expect(button(html, "撤销")).not.toContain("disabled");
+    expect(button(card({ phase: "undoing", commit }), "撤销")).toContain('disabled=""');
+    expect(card({ phase: "committed", commit, failed: "没撤销成功，再试一次" })).toContain("没撤销成功，再试一次");
+    expect(card({ phase: "committed", commit }, false)).not.toContain(">撤销<");
+  });
+
+  it("一条都没能还原时说明原因，不再给撤销", () => {
+    const html = card({
+      phase: "committed",
+      draft: { ...draft, items: [report], settled_item_ids: ["a"] },
+      kept: [{ item_id: "a", title: "改完开题报告", reason: "之后又改过了" }],
+    });
+    expect(html).toContain("已加入 1 条待办");
+    expect(html).toContain("「改完开题报告」没有撤销：之后又改过了");
+    expect(html).not.toContain(">撤销<");
+  });
+});
+
+describe("真实后端的写法", () => {
+  const schedule = (start: string | null, time: string | null) =>
+    ({ start: start && { day: start, time, period: null }, end: null, all_day: false });
+  const appearance = item({
+    item_id: "s", object: "设置", verb: "修改", title: "外观与习惯", url: "aiolist://settings/appearance",
+    fields: [
+      field({ key: "accent", label: "主题色", type: "color", value: "#2F7FD8", text: "湖蓝", before: "#059669", before_text: "翠绿" }),
+      field({ key: "week_start", label: "每周第一天", type: "choice", value: 6, text: "周日", before: 0, before_text: "周一" }),
+    ],
+  });
+
+  it("时间按今天重写，不出现年月日的原始写法", () => {
+    const moved = item({
+      item_id: "m", title: "去体检", verb: "修改", target_id: "t",
+      fields: [field({
+        key: "schedule", label: "时间", type: "schedule", value: schedule("2026-12-30", "09:00"), text: "2026-12-30 09:00",
+        before: schedule("2026-12-31", null), before_text: "2026-12-31",
+      })],
+    });
+    const plain = item({ item_id: "p", title: "买牛奶", fields: [field({ key: "schedule", type: "schedule", value: schedule(null, null), text: "没有日期" })] });
+    const born = item({ item_id: "h", object: "特殊日", title: "妈妈", fields: [field({ key: "day", label: "日期", type: "day", value: "1970-12-31", text: "1970-12-31" })] });
+    const html = card({ draft: { ...draft, items: [moved, plain, born] } });
+    expect(html).toMatch(/去体检.*明天 09:00.*原来.*后天.*买牛奶.*1970年12月31日/);
+    expect(html).not.toMatch(/2026-12|没有日期/);
+  });
+
+  it("一条里改了几项设置：清单里逐项写改前改后，写入后写改了哪几项", () => {
+    const html = card({ draft: { ...draft, items: [report, appearance] } });
+    expect(html).toMatch(/外观与习惯.*主题色.*翠绿.*湖蓝.*每周第一天.*周一.*周日/);
+    expect(html).not.toContain("原来");
+    const done = card({ phase: "committed", draft: { ...draft, template: "single", items: [appearance] } });
+    expect(done).toMatch(/已修改 2 项设置.*主题色 · 每周第一天/);
+  });
+
+  it("完成一条不用再写状态从未完成到已完成", () => {
+    const finish = item({ item_id: "f", title: "交房租", verb: "完成", fields: [field({ key: "status", label: "状态", type: "choice", text: "已完成", before_text: "未完成" })] });
+    expect(card({ draft: { ...draft, items: [report, finish] } })).not.toContain("未完成");
+  });
+});
+
+it("换成深色时提示还没做好，其余设置写马上生效", () => {
+  const setting = (key: string, value: string) => card({ draft: { ...draft, template: "single", items: [
+    item({ object: "设置", verb: "修改", fields: [field({ key, type: "choice", value, text: value, before_text: "原来" })] }),
+  ] } });
+  expect(setting("theme", "dark")).toContain("深色还没做好，先记下你的选择");
+  expect(setting("theme", "light")).toContain("确认后马上生效");
+  expect(setting("accent", "blue")).toContain("确认后马上生效");
+});
+
+describe("只带路的卡片", () => {
+  it("跳转卡写去哪里，打开面板的说明由用户保存", () => {
+    const html = renderToStaticMarkup(<JumpCard draft={{ kind: "link", draft_id: "n", url: "aiolist://new/todo", label: "新建待办" }} now={now} onFollow={noop} />);
+    expect(html).toMatch(/新建待办.*打开面板 · 填好后由你保存/);
+    button(html, "前往");
+  });
+
+  it("代办不了卡写原因和去处", () => {
+    const html = renderToStaticMarkup(<BlockedCard draft={{ kind: "blocked", draft_id: "n", reason: "我看不到密钥。", url: "aiolist://settings/model", label: "模型服务" }} onFollow={noop} />);
+    expect(html).toMatch(/这件事要你自己来.*我看不到密钥。/);
+    button(html, "带我去 · 模型服务");
+  });
+});
+
+describe("结果卡", () => {
+  const result: ResultCard = { result_id: "r", action: "todo.search", title: "搜索「体检」", rows: [], more: 0, url: null };
+  const view = (over: Partial<ResultCard>) => renderToStaticMarkup(<ResultView result={{ ...result, ...over }} now={now} onFollow={noop} />);
+
+  it("搜索结果有地址的能点，没有的只是文字，列不下写还有几条", () => {
+    const html = view({ rows: [{ title: "去体检", text: "周六上午", url: "aiolist://todo/1" }, { title: "旧的", text: null, url: null }], more: 3 });
+    expect(html.match(/<button/g)).toHaveLength(1);
+    expect(html).toMatch(/去体检.*周六上午.*旧的.*还有 .*3.* 条没列出来/);
+    expect(html).not.toContain("去看看");
+  });
+
+  it("日期换成平常的说法，一条也没有时说没有找到", () => {
+    expect(view({ title: "2026-12-29 安排", rows: [{ title: "开会", text: "2026-12-30 15:00 至 2026-12-30 16:00", url: null }] }))
+      .toMatch(/>今天安排<.*明天 15:00–16:00/);
+    expect(view({})).toContain("没有找到");
+  });
+
+  it("上面已经有一句话说明时，单张搜索结果不写标题", () => {
+    const html = renderToStaticMarkup(<ResultView titled={false} result={{ ...result, rows: [{ title: "去体检", text: null, url: null }] }} now={now} onFollow={noop} />);
+    expect(html).toContain('aria-label="搜索「体检」"');
+    expect(html).not.toContain(">搜索「体检」<");
+  });
+
+  it("统计有大数字时，前三行排成一行，其余照常列", () => {
+    const row = (title: string, text: string) => ({ title, text, url: null });
+    const html = view({ headline: { value: "12", unit: "件已完成" }, rows: [row("按时", "10 件"), row("延期", "2 件"), row("最忙", "周三"), row("学习", "5 件")], url: "aiolist://stats" });
+    expect(html).toMatch(/去看看.*>12<.*件已完成.*按时.*最忙.*as-panel.*学习/);
+    expect(view({ rows: [row("按时", "10 件")] })).toContain("as-panel");
   });
 });
 

@@ -3,6 +3,7 @@ import {
   SpeechError,
   type AssistantClient,
   type AssistantEvent,
+  type CardItem,
   type Draft,
   type SendRequest,
   type SpeechHandlers,
@@ -10,39 +11,41 @@ import {
 import { createAssistantController } from "./controller";
 import type { AssistantMessage } from "./state";
 
+const item = (item_id: string, title: string): CardItem =>
+  ({ item_id, title, action: "todo.create", object: "待办", verb: "新建", target_id: null, fields: [] });
 const DRAFT: Draft = {
   draft_id: "d1",
   kind: "items",
-  items: [
-    { op: "create", kind: "todo", item_id: "a", title: "改完开题报告", when: null },
-    { op: "create", kind: "todo", item_id: "b", title: "去体检", when: null },
-  ],
+  template: "list",
+  settled_item_ids: [],
+  items: [item("a", "改完开题报告"), item("b", "去体检")],
 };
+const LINK: Draft = { draft_id: "n", kind: "link", url: "aiolist://todo/t1", label: "去体检" };
 
 /** 每次 send 由测试手动推进，用来卡在「正在想」「正在出字」这些中间状态 */
 function setup() {
   const requests: SendRequest[] = [];
-  const replies: { push(e: AssistantEvent): void; end(): void; fail(): void }[] = [];
+  const replies: { push(e: AssistantEvent): void; end(): void; fail(error?: unknown): void }[] = [];
   const client: AssistantClient = {
     async *send(request) {
       requests.push(request);
-      const queue: (AssistantEvent | "end" | "fail")[] = [];
+      const queue: (AssistantEvent | "end" | { fail: unknown })[] = [];
       let wake = () => {};
-      const add = (e: AssistantEvent | "end" | "fail") => {
+      const add = (e: AssistantEvent | "end" | { fail: unknown }) => {
         queue.push(e);
         wake();
       };
-      replies.push({ push: add, end: () => add("end"), fail: () => add("fail") });
+      replies.push({ push: add, end: () => add("end"), fail: (error = new Error("offline")) => add({ fail: error }) });
       for (;;) {
         while (queue.length === 0) await new Promise<void>((resolve) => (wake = resolve));
         const e = queue.shift()!;
         if (e === "end") return;
-        if (e === "fail") throw new Error("offline");
+        if ("fail" in e) throw e.fail;
         yield e;
       }
     },
-    confirm: vi.fn(async () => ({ commit_id: "c1", message: "加好了。" })),
-    undo: vi.fn(async () => {}),
+    confirm: vi.fn(async (_: string, item_ids: string[]) => ({ commit_id: "c1", item_ids, message: "加好了。" })),
+    undo: vi.fn(async () => ({ kept: [] })),
     listSessions: vi.fn(async () => []),
     loadSession: vi.fn(async (session_id: string) => ({ session_id, messages: [] })),
   };
@@ -54,15 +57,15 @@ function setup() {
       return session;
     }),
   };
-  const onNavigate = vi.fn();
+  const onOpen = vi.fn((_: string) => true);
   const onDataChanged = vi.fn();
-  const c = createAssistantController({ client, speech, onNavigate, onDataChanged });
+  const c = createAssistantController({ client, speech, onOpen, onDataChanged });
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
   const lastReply = () => {
     const { messages } = c.getState();
     return messages[messages.length - 1] as AssistantMessage;
   };
-  return { c, client, requests, replies, speech, session, onNavigate, onDataChanged, tick, lastReply, handlers: () => handlers };
+  return { c, client, requests, replies, speech, session, onOpen, onDataChanged, tick, lastReply, handlers: () => handlers };
 }
 
 /** 走到「等你确认」 */
@@ -132,7 +135,7 @@ describe("对话", () => {
     expect(t.lastReply().status).toBe("error");
     t.c.retry(t.lastReply().id);
     await t.tick();
-    expect(t.requests[1]).toMatchObject({ text: "你好", history: [] });
+    expect(t.requests[1]).toMatchObject({ text: "你好", revises: null });
     expect(t.c.getState().messages.map((m) => m.role)).toEqual(["user", "assistant"]);
   });
 
@@ -164,7 +167,7 @@ describe("确认卡片", () => {
     const t = await withDraft();
     t.c.toggleItem(t.id, "b");
     await t.c.confirm(t.id);
-    expect(t.client.confirm).toHaveBeenCalledWith(DRAFT, ["a"]);
+    expect(t.client.confirm).toHaveBeenCalledWith("d1", ["a"]);
     expect(t.lastReply()).toMatchObject({ text: "加好了。", draft: { phase: "committed" } });
     expect(t.onDataChanged).toHaveBeenCalledTimes(1);
     await t.c.undo(t.id);
@@ -188,7 +191,10 @@ describe("确认卡片", () => {
     const t = await withDraft();
     vi.mocked(t.client.confirm).mockRejectedValueOnce(new Error("offline"));
     await t.c.confirm(t.id);
-    expect(t.lastReply().draft).toMatchObject({ phase: "pending", failed: true });
+    expect(t.lastReply().draft).toMatchObject({ phase: "pending", failed: "没写进去，再试一次" });
+    vi.mocked(t.client.confirm).mockRejectedValueOnce({ code: "conflict", message: "这条待办已经被改过了。" });
+    await t.c.confirm(t.id);
+    expect(t.lastReply().draft).toMatchObject({ phase: "pending", failed: "这条待办已经被改过了。" });
   });
 
   it("再改：带上没被去掉的条目，新草稿替换旧卡片，期间旧卡片不能确认", async () => {
@@ -199,7 +205,7 @@ describe("确认卡片", () => {
     t.c.suggest("体检改到周六");
     await t.tick();
     expect(t.requests[1].session_id).toBe("s1");
-    expect(t.requests[1].revises).toMatchObject({ draft_id: "d1", items: [{ item_id: "b" }] });
+    expect(t.requests[1].revises).toEqual({ draft_id: "d1", item_ids: ["b"] });
     await t.c.confirm(t.id);
     expect(t.client.confirm).not.toHaveBeenCalled();
     t.replies[1].push({ type: "draft", draft: { ...DRAFT, draft_id: "d2" } });
@@ -227,7 +233,7 @@ describe("确认卡片", () => {
     const t = await withDraft();
     t.c.suggest("打开统计页");
     await t.tick();
-    t.replies[1].push({ type: "draft", draft: { draft_id: "n", kind: "navigate", page: "stats" } });
+    t.replies[1].push({ type: "draft", draft: LINK });
     t.replies[1].end();
     await t.tick();
     const drafts = t.c.getState().messages.flatMap((m) => (m.role === "assistant" && m.draft ? [m.draft.draft.draft_id] : []));
@@ -238,7 +244,7 @@ describe("确认卡片", () => {
     const t = await withDraft();
     let finish!: () => void;
     vi.mocked(t.client.confirm).mockImplementationOnce(
-      () => new Promise((resolve) => (finish = () => resolve({ commit_id: "c1", message: "加好了。" })))
+      () => new Promise((resolve) => (finish = () => resolve({ commit_id: "c1", item_ids: ["a", "b"], message: "加好了。" })))
     );
     const confirming = t.c.confirm(t.id);
     t.c.suggest("再加一条");
@@ -259,17 +265,118 @@ describe("确认卡片", () => {
     expect(t.lastReply().draft).toMatchObject({ phase: "committed" });
   });
 
-  it("跳转也要点了才走，走之后收起", async () => {
-    const t = setup();
-    t.c.suggest("打开统计页");
+  it("撤销时没能还原的条目留着原因，不能再勾选；一条都没还原就仍是已加入", async () => {
+    const t = await withDraft();
+    await t.c.confirm(t.id);
+    const kept = [{ item_id: "a", title: "改完开题报告", reason: "之后又改过了" }];
+    vi.mocked(t.client.undo).mockResolvedValueOnce({ kept });
+    await t.c.undo(t.id);
+    expect(t.lastReply().draft).toMatchObject({ phase: "pending", kept, draft: { settled_item_ids: ["a"] } });
+    t.c.toggleItem(t.id, "a");
+    await t.c.confirm(t.id);
+    expect(t.client.confirm).toHaveBeenLastCalledWith("d1", ["b"]);
+    vi.mocked(t.client.undo).mockResolvedValueOnce({ kept: [{ item_id: "b", title: "去体检", reason: "之后又改过了" }] });
+    await t.c.undo(t.id);
+    expect(t.lastReply()).toMatchObject({ text: "加好了。", draft: { phase: "committed", commit: undefined } });
+    await t.c.undo(t.id);
+    expect(t.client.undo).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("带路", () => {
+  async function reply(t: ReturnType<typeof setup>, ...events: AssistantEvent[]) {
+    t.c.suggest("去个地方");
     await t.tick();
-    t.replies[0].push({ type: "draft", draft: { draft_id: "n", kind: "navigate", page: "stats" } });
+    const { push, end } = t.replies[t.replies.length - 1];
+    events.forEach(push);
+    end();
+    await t.tick();
+  }
+  const navigate: AssistantEvent = { type: "navigate", url: "aiolist://stats", label: "统计" };
+
+  it("明说打开的，回复结束后直接过去，对话里留一行", async () => {
+    const t = setup();
+    await reply(t, { type: "text", delta: "好" }, navigate);
+    expect(t.onOpen).toHaveBeenCalledWith("aiolist://stats");
+    expect(t.c.getState().surface).toBe("closed");
+    expect(t.lastReply()).toMatchObject({ status: "done", opened: { label: "统计" } });
+    expect(t.lastReply().draft).toBeUndefined();
+  });
+
+  it("已经收起或正在说话时不把人带走，改成一张跳转卡", async () => {
+    for (const away of ["close", "voice"] as const) {
+      const t = setup();
+      t.c.suggest("打开统计");
+      await t.tick();
+      if (away === "close") t.c.close();
+      else t.c.startVoice("composer");
+      t.replies[0].push(navigate);
+      t.replies[0].end();
+      await t.tick();
+      expect(t.onOpen).not.toHaveBeenCalled();
+      expect(t.lastReply().draft).toMatchObject({ draft: { kind: "link", url: "aiolist://stats" } });
+    }
+  });
+
+  it("跳转卡点了才走，走之后收起；认不出来的留在原处提示", async () => {
+    const t = setup();
+    await reply(t, { type: "draft", draft: LINK });
+    expect(t.onOpen).not.toHaveBeenCalled();
+    t.onOpen.mockReturnValueOnce(false);
+    t.c.follow("aiolist://nowhere");
+    expect(t.c.getState()).toMatchObject({ surface: "chat", notice: "这个位置打不开" });
+    t.c.follow("aiolist://todo/t1");
+    expect(t.c.getState()).toMatchObject({ surface: "closed", notice: null });
+    expect(t.client.confirm).not.toHaveBeenCalled();
+  });
+
+  it("只带路的卡片可以有好几张，下一句也不把它们带给后端", async () => {
+    const t = setup();
+    await reply(t, { type: "draft", draft: LINK });
+    await reply(t, { type: "draft", draft: { ...LINK, draft_id: "n2" } });
+    expect(t.requests[1].revises).toBeNull();
+    expect(t.c.getState().messages.filter((m) => m.role === "assistant" && m.draft)).toHaveLength(2);
+  });
+});
+
+describe("结果与出错", () => {
+  it("结果按编号更新；引擎重试时清掉已显示的字", async () => {
+    const t = setup();
+    t.c.suggest("找体检");
+    await t.tick();
+    const result = { result_id: "r", action: "todo.search", title: "搜索", rows: [], more: 0, url: null };
+    t.replies[0].push({ type: "text", delta: "写了一半" });
+    t.replies[0].push({ type: "result", result });
+    t.replies[0].push({ type: "result", result: { ...result, more: 3 } });
+    t.replies[0].push({ type: "reset" });
+    await t.tick();
+    expect(t.lastReply()).toMatchObject({ text: "", status: "thinking", results: [{ more: 3 }] });
     t.replies[0].end();
     await t.tick();
-    expect(t.onNavigate).not.toHaveBeenCalled();
-    await t.c.confirm(t.lastReply().id);
-    expect(t.onNavigate).toHaveBeenCalledWith("stats");
-    expect(t.c.getState().surface).toBe("closed");
+    expect(t.lastReply().status).toBe("done");
+  });
+
+  it("后端写好的原因照着显示，没密钥时给去处；用户自己停的不提示", async () => {
+    const t = setup();
+    t.c.suggest("你好");
+    await t.tick();
+    t.replies[0].fail({ code: "no_key", message: "还没有填密钥。" });
+    await t.tick();
+    expect(t.lastReply().error).toEqual({ text: "还没有填密钥。", fix: { label: "去填密钥", url: "aiolist://settings/model" } });
+    t.c.retry(t.lastReply().id);
+    await t.tick();
+    t.replies[1].fail({ code: "stopped", message: "停了" });
+    await t.tick();
+    expect(t.c.getState().messages.map((m) => m.role)).toEqual(["user"]);
+  });
+
+  it("什么都没回也算没成功，可以重试", async () => {
+    const t = setup();
+    t.c.suggest("你好");
+    await t.tick();
+    t.replies[0].end();
+    await t.tick();
+    expect(t.lastReply()).toMatchObject({ status: "error", error: { text: "没连上助手。" } });
   });
 });
 
@@ -412,11 +519,12 @@ describe("会话与返回", () => {
     vi.mocked(t.client.loadSession).mockResolvedValueOnce({
       session_id: "s9",
       messages: [
-        { message_id: "1", role: "user", text: "安排" },
+        { message_id: "1", role: "user", text: "安排", results: [] },
         {
           message_id: "2",
           role: "assistant",
           text: "加好了。",
+          results: [],
           draft: DRAFT,
           commit: { commit_id: "c", message: "加好了。", item_ids: ["a"] },
         },
@@ -465,18 +573,18 @@ describe("会话与返回", () => {
     await t.c.pickSession("other");
     vi.mocked(t.client.loadSession).mockResolvedValueOnce({
       session_id: "s1",
-      messages: [{ message_id: "1", role: "assistant", text: "好", draft: DRAFT }],
+      messages: [{ message_id: "1", role: "assistant", text: "好", results: [], draft: DRAFT }],
     });
     await t.c.pickSession("s1");
     await t.c.confirm(t.lastReply().id);
-    expect(t.client.confirm).toHaveBeenCalledWith(DRAFT, ["a"]);
+    expect(t.client.confirm).toHaveBeenCalledWith("d1", ["a"]);
   });
 
   it("写入途中切会话，等写入落定才去读", async () => {
     const t = await withDraft();
     let finish!: () => void;
     vi.mocked(t.client.confirm).mockImplementationOnce(
-      () => new Promise((resolve) => (finish = () => resolve({ commit_id: "c1", message: "加好了。" })))
+      () => new Promise((resolve) => (finish = () => resolve({ commit_id: "c1", item_ids: ["a", "b"], message: "加好了。" })))
     );
     const confirming = t.c.confirm(t.id);
     const picking = t.c.pickSession("other");

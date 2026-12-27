@@ -80,12 +80,15 @@ const NOTICE_MS = 4000;
 export function Assistant({
   controller,
   orb = true,
+  holdToTalk = () => true,
   onAdd,
   now = new Date(),
 }: {
   controller: AssistantController;
   /** 是否显示小球。只有总览页需要 */
   orb?: boolean;
+  /** 长按小球要不要开始说话，按下时才问；关掉时和点一下一样 */
+  holdToTalk?(): boolean;
   /** 点输入框里的「+」。具体加什么还没定，交给外壳 */
   onAdd?(): void;
   /** 只用来算「今天」「明天」 */
@@ -190,7 +193,10 @@ export function Assistant({
         <OrbButton
           voice={voice?.origin === "orb"}
           hidden={open}
-          onPress={(output) => onVoice("orb", output)}
+          onPress={(output) => {
+            if (holdToTalk()) onVoice("orb", output);
+            else if (output.type === "tap" || output.type === "release") controller.open();
+          }}
           onOpen={controller.open}
         />
       )}

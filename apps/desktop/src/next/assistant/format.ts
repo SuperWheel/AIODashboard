@@ -1,11 +1,6 @@
-import type {
-  AssistantPage,
-  DraftItem,
-  LocalDateTime,
-  LocalDay,
-  SessionSummary,
-  TodoWhen,
-} from "./client";
+import type { DayPeriod, Schedule } from "../api/types";
+import type { CardField, CardItem, SessionSummary } from "./client";
+import { scheduleOf } from "./client";
 import type { DraftState } from "./state";
 
 // 用本地年月日比较自然日，避免夏令时切换产生 23 或 25 小时的一天。
@@ -20,7 +15,7 @@ function calendarDate(date: Date, now: Date): string {
   return `${year}${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
-export function formatDay(day: LocalDay, now: Date): string {
+export function formatDay(day: string, now: Date): string {
   const date = new Date(`${day}T00:00`);
   const diff = dayNumber(date) - dayNumber(now);
   if (diff === -1) return "昨天";
@@ -31,20 +26,25 @@ export function formatDay(day: LocalDay, now: Date): string {
   return calendarDate(date, now);
 }
 
-const periods = { morning: "上午", afternoon: "下午", evening: "晚上" };
+const PERIODS: Record<DayPeriod, string> = { morning: "上午", afternoon: "下午", evening: "晚上" };
 
-export function formatWhen(when: TodoWhen, now: Date): string {
-  const day = formatDay(when.day, now);
-  if (when.time) return `${day} ${when.time}${when.relation === "before" ? " 前" : ""}`;
-  return when.period ? day + periods[when.period] : day;
+/** 时间按今天重新写：后端给的文字是年月日，而且读旧会话时「明天」会过期。 */
+export function formatSchedule({ start, end, all_day }: Schedule, now: Date): string {
+  const day = start?.day ?? end?.day;
+  if (!day) return "没有日期";
+  const name = formatDay(day, now);
+  // 起止不在同一天，两头都要写
+  if (start?.day && end?.day && end.day !== start.day) {
+    const from = formatSchedule({ start, end: null, all_day: false }, now);
+    return `${from} 至 ${formatDay(end.day, now)}${end.time ? ` ${end.time}` : ""}`;
+  }
+  if (all_day) return `${name} 全天`;
+  if (!start) return end?.time ? `${name} ${end.time} 前` : `${name}截止`;
+  if (start.time) return `${name} ${start.time}${end?.time ? `–${end.time}` : ""}`;
+  return start.period ? name + PERIODS[start.period] : name;
 }
 
-export function formatDateTime(dt: LocalDateTime, now: Date): string {
-  const [day, time] = dt.split("T");
-  return formatWhen({ day, time }, now);
-}
-
-export function formatDuration(start: LocalDateTime, end: LocalDateTime): string {
+export function formatDuration(start: string, end: string): string {
   const total = (Date.parse(end) - Date.parse(start)) / 60_000;
   const hours = Math.floor(total / 60);
   const minutes = total % 60;
@@ -52,48 +52,111 @@ export function formatDuration(start: LocalDateTime, end: LocalDateTime): string
   return minutes ? `${hours} 小时 ${minutes} 分钟` : `${hours} 小时`;
 }
 
-function counts(items: readonly DraftItem[]) {
-  let todos = 0;
-  let events = 0;
-  let updates = 0;
-  for (const item of items) {
-    if (item.op === "update") updates++;
-    else if (item.kind === "todo") todos++;
-    else events++;
+/** 起止都有钟点的按日程的样子画：右边写时长，下面写开始和结束。 */
+export function itemRange(item: CardItem, now: Date) {
+  const schedule = scheduleOf(item);
+  const { start, end } = schedule ?? {};
+  if (!start?.day || !start.time || !end?.time || schedule?.all_day) return null;
+  const endDay = end.day ?? start.day;
+  return {
+    start: `${formatDay(start.day, now)} ${start.time.slice(0, 5)}`,
+    end: `${formatDay(endDay, now)} ${end.time.slice(0, 5)}`,
+    duration: formatDuration(`${start.day}T${start.time}`, `${endDay}T${end.time}`),
+  };
+}
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** 后端写好的文字里的年月日换成平常的说法：「2026-12-30 15:00 至 2026-12-30 16:00」→「明天 15:00–16:00」 */
+export function readable(text: string, now: Date): string {
+  return text
+    .replace(/(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) 至 \1 (\d{2}:\d{2})/g, "$1 $2–$3")
+    .replace(/(\d{4}-\d{2}-\d{2})( (?=[上下晚前]|安排))?/g, (_, day: string) => formatDay(day, now));
+}
+
+function written(type: CardField["type"], value: unknown, text: string, now: Date): string {
+  if (type === "schedule" && value && typeof value === "object") return formatSchedule(value as Schedule, now);
+  if (type === "day" && typeof value === "string" && ISO_DAY.test(value)) return calendarDate(new Date(`${value}T00:00`), now);
+  return text;
+}
+
+export const fieldText = (f: CardField, now: Date) => written(f.type, f.value, f.text, now);
+export const fieldBefore = (f: CardField, now: Date) => f.before_text && written(f.type, f.before, f.before_text, now);
+
+/** 清单里标题右边的那几个字。新建的没有日期就不写。 */
+export function itemTime(item: CardItem, now: Date): string | null {
+  const field = item.fields.find((f) => f.type === "schedule" || f.type === "day");
+  if (!field) return null;
+  const schedule = scheduleOf(item);
+  const undated = schedule && !schedule.start?.day && !schedule.end?.day;
+  return undated && !field.before_text ? null : fieldText(field, now);
+}
+
+/** 标题、时间改动前是什么样，写在「原来」后面 */
+export function itemBefore(item: CardItem, now: Date): string | null {
+  return item.fields.flatMap((f) => (isPick(f) ? [] : fieldBefore(f, now) ?? [])).join(" · ") || null;
+}
+
+/** 去哪里的名字。日期只会出现在日历的地址里，别的名字可能是用户写的标题，原样显示。 */
+export const linkLabel = ({ url, label }: { url: string; label: string }, now: Date) =>
+  url.startsWith("aiolist://calendar") ? readable(label, now) : label;
+
+const isPick = (f: CardField) => f.type === "choice" || f.type === "color";
+
+/** 改了哪几个选项，清单里逐行写「改前 → 改后」。「完成」这个动作已经说明了状态，不用再写。 */
+export const itemPicks = (item: CardItem) =>
+  item.fields.filter((f) => isPick(f) && f.before_text && f.text !== `已${item.verb}`);
+
+/** 写入之后那一行里的名字。几项设置是一条，写改了哪几项。 */
+export const itemName = (item: CardItem) =>
+  item.object === "设置" && item.fields.length > 0 ? item.fields.map((f) => f.label).join(" · ") : item.title;
+
+export const isColor = (value: unknown): value is string =>
+  typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+
+function tally(items: readonly CardItem[], key: (item: CardItem) => string, weight = (_: CardItem) => 1) {
+  const counts = new Map<string, number>();
+  for (const item of items) counts.set(key(item), (counts.get(key(item)) ?? 0) + weight(item));
+  return [...counts];
+}
+
+/** 新建的总写在前面 */
+const byVerb = (items: readonly CardItem[]) =>
+  tally(items, (item) => item.verb).sort(([a], [b]) => Number(b === "新建") - Number(a === "新建"));
+
+/** 「新建 2 · 修改 1」 */
+export function draftCounts(items: readonly CardItem[]): string {
+  return byVerb(items).map(([verb, n]) => `${verb} ${n}`).join(" · ");
+}
+
+const UNITS = new Map([["待办", "条"], ["设置", "项"]]);
+
+/** 「已加入 2 条待办、1 个特殊日，已修改 1 条待办」 */
+export function committedTitle(items: readonly CardItem[]): string {
+  return byVerb(items)
+    .map(([verb]) => {
+      const objects = tally(items.filter((item) => item.verb === verb), (item) => item.object,
+        (item) => (item.object === "设置" ? item.fields.length || 1 : 1))
+        .map(([object, n]) => `${n} ${UNITS.get(object) ?? "个"}${object}`);
+      return `已${verb === "新建" ? "加入" : verb} ${objects.join("、")}`;
+    })
+    .join("，");
+}
+
+/** 主按钮上的字。清单里只要有新建就写「加入」。 */
+export function confirmLabel(items: readonly CardItem[], single: boolean): string {
+  if (items.length === 0 || items.some((item) => item.verb === "新建")) {
+    return single ? "确认新建" : "确认加入";
   }
-  const created: string[] = [];
-  if (todos) created.push(`${todos} 条待办`);
-  if (events) created.push(`${events} 个日程`);
-  return { created, updates };
+  const verb = items[0].verb;
+  return `确认${items.every((item) => item.verb === verb) ? verb : "修改"}`;
 }
 
-export function draftCounts(items: readonly DraftItem[]): string {
-  const { created, updates } = counts(items);
-  if (updates) created.push(`改 ${updates} 条`);
-  return created.join(" · ");
-}
-
-export function committedTitle(items: readonly DraftItem[]): string {
-  const { created, updates } = counts(items);
-  if (!created.length) return updates ? `已改 ${updates} 条` : "";
-  return `已加入 ${created.join("、")}` + (updates ? `，改了 ${updates} 条` : "");
-}
-
-export function pickedItems({ draft, excluded }: DraftState): DraftItem[] {
-  if (draft.kind === "navigate") return [];
-  return draft.items.filter((item) => !excluded.includes(item.item_id));
-}
-
-const pages = {
-  overview: "总览",
-  todo: "待办",
-  calendar: "日历",
-  stats: "统计",
-  settings: "设置",
-};
-
-export function pageName(page: AssistantPage): string {
-  return pages[page];
+export function pickedItems({ draft, excluded }: DraftState): CardItem[] {
+  if (draft.kind !== "items") return [];
+  return draft.items.filter(
+    ({ item_id }) => !excluded.includes(item_id) && !draft.settled_item_ids.includes(item_id),
+  );
 }
 
 export function groupSessions(sessions: readonly SessionSummary[], now: Date) {
