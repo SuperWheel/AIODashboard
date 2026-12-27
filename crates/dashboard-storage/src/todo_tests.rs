@@ -57,7 +57,7 @@ fn explicit_directory_and_version_ceiling() -> rusqlite::Result<()> {
     assert!(migrate(&c).is_err());
     drop(c);
     let msg = open_in_dir(&dir).unwrap_err().to_string();
-    assert!(msg.contains("12") && msg.contains("13"), "{msg}");
+    assert!(msg.contains("15") && msg.contains("14"), "{msg}");
     std::fs::remove_dir_all(dir).unwrap();
     Ok(())
 }
@@ -216,5 +216,64 @@ fn a3_v11_rollback_and_retry() -> rusqlite::Result<()> {
     migrate(&c)?;
     migrate(&c)?;
     assert_eq!(checked_version(&c)?, MAX_VERSION);
+    Ok(())
+}
+
+#[test]
+fn assistant_upgrade_v12_preserves_rows() -> rusqlite::Result<()> {
+    let c = Connection::open_in_memory()?;
+    for schema in [
+        SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
+        SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12,
+    ] {
+        c.execute_batch(schema)?;
+    }
+    c.execute_batch("PRAGMA user_version=12;
+    INSERT INTO special_days VALUES('spd_old','birthday','生日','备注','2000-01-01','#123456','yearly','[]',1,NULL,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z',NULL);
+    INSERT INTO todos(id,title,notes,planned_day,status,sort_order,created_at,updated_at)
+    VALUES('tdo_old','原待办','备注','','open',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')")?;
+    settings_repo::set(&c, "device_id", "dev_old")?;
+    let old = special_day_repo::list(&c, true)?;
+    let todo = todo_repo::get(&c, "tdo_old")?;
+    migrate(&c)?;
+    migrate(&c)?;
+    assert_eq!(checked_version(&c)?, 14);
+    assert_eq!(special_day_repo::list(&c, true)?, old);
+    assert_eq!(todo_repo::get(&c, "tdo_old")?, todo);
+    assert_eq!(
+        settings_repo::get(&c, "device_id")?.as_deref(),
+        Some("dev_old")
+    );
+    let partial: i64 = c.query_row("SELECT count(*) FROM pragma_index_list('assistant_commits') WHERE [unique]=1 AND partial=1", [], |r| r.get(0))?;
+    assert_eq!(partial, 1);
+    Ok(())
+}
+
+#[test]
+fn g13_upgrade_keeps_history() -> rusqlite::Result<()> {
+    let c = Connection::open_in_memory()?;
+    for schema in [
+        SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
+        SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13,
+    ] {
+        c.execute_batch(schema)?;
+    }
+    c.execute_batch("PRAGMA user_version=13;
+ INSERT INTO todos(id,title,notes,planned_day,status,sort_order,created_at,updated_at) VALUES('tdo_old','原待办','','','open',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+ INSERT INTO assistant_sessions VALUES('s','旧',NULL,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z');
+ INSERT INTO assistant_messages VALUES('m','s','assistant',NULL,'消息','2026-01-01T00:00:00Z');
+ INSERT INTO assistant_drafts VALUES('d','s','m','navigate','{}','committed','[]','2026-01-01T00:00:00Z');
+ INSERT INTO assistant_commits VALUES('a','d','[]','[]','','2026-01-01T00:00:00Z',NULL,NULL);")?;
+    let old = todo_repo::get(&c, "tdo_old")?;
+    migrate(&c)?;
+    migrate(&c)?;
+    assert_eq!(checked_version(&c)?, 14);
+    assert_eq!(todo_repo::get(&c, "tdo_old")?, old);
+    assert_eq!(assistant_repo::session(&c, "s")?.unwrap().title, "旧");
+    let m = assistant_repo::messages(&c, "s", None)?;
+    assert_eq!(m[0].text, "消息");
+    assert!(m[0].results.is_empty());
+    assert!(assistant_repo::draft(&c, "d")?.is_none());
+    assert!(assistant_repo::commit(&c, "a")?.is_none());
     Ok(())
 }

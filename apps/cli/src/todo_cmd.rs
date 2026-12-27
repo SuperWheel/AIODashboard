@@ -229,40 +229,7 @@ pub enum TodoCmd {
     },
 }
 
-fn schedule_text(s: &Schedule, overdue: bool) -> String {
-    let point = |day: Option<&str>, clock: Option<&str>| {
-        let mut text = day.unwrap_or_default().to_owned();
-        if let Some(clock) = clock.filter(|_| !overdue) {
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            text.push_str(clock);
-        }
-        text
-    };
-    let start = s.start.as_ref().map(|a| {
-        let period = a.period.map(|p| match p {
-            DayPeriod::Morning => "上午",
-            DayPeriod::Afternoon => "下午",
-            DayPeriod::Evening => "晚上",
-        });
-        point(a.day.as_deref(), a.time.as_deref().or(period))
-    });
-    let end = s
-        .end
-        .as_ref()
-        .map(|b| point(b.day.as_deref(), b.time.as_deref()));
-    let mut text = match (start, end) {
-        (None, None) => "没有日期".into(),
-        (Some(a), None) => a,
-        (None, Some(b)) => format!("{b} 前"),
-        (Some(a), Some(b)) => format!("{a} 至 {b}"),
-    };
-    if s.all_day {
-        text.push_str(" 全天");
-    }
-    text
-}
+use dashboard_core::schedule::schedule_text;
 
 fn line(t: &Todo, schedule: &Schedule, overdue: Option<i64>) -> String {
     let mark = if t.status == TodoStatus::Done {

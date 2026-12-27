@@ -1,6 +1,7 @@
 import type { SpeechRecognizer, Transcript } from "../client";
 import { createAssistantController } from "../controller";
 import { createFakeClient } from "../fake/fakeClient";
+import { memoryStore, type FakeTodo } from "../fake/store";
 
 /** 停在某块画板的状态，用来与 docs/design 里的渲染图逐张对照 */
 export const BOARDS = {
@@ -14,6 +15,14 @@ export const BOARDS = {
   "swipe-edit": "上滑编辑高亮",
   GlassAgentVoiceSent: "发送后在想",
   GlassAgentHistory: "以前的会话",
+  GlassAgentCardList: "清单卡",
+  GlassAgentCardItem: "单项卡 · 新建",
+  GlassAgentCardEdit: "单项卡 · 修改",
+  GlassAgentCardJump: "跳转卡",
+  GlassAgentCardResult: "结果卡",
+  GlassAgentCardBlocked: "代办不了卡",
+  kept: "撤销时有没还原的",
+  "offline": "没连上",
 } as const;
 export type Board = keyof typeof BOARDS;
 
@@ -21,12 +30,30 @@ export type Board = keyof typeof BOARDS;
 export const BOARD_NOW = new Date(2026, 11, 26, 19, 24);
 
 const FIRST = "明天下午三点跟导师开会，开会前把开题报告改完，另外周五上午去体检";
+/** 五种卡片：依次说这几句 */
+const SAID: Partial<Record<Board, string[]>> = {
+  GlassAgentCardList: ["明天下午三点跟导师开会，体检改到周六上午，再记一下妈妈 31 号生日"],
+  GlassAgentCardItem: ["妈妈 12 月 31 号生日，提前一天提醒我"],
+  GlassAgentCardEdit: ["以后每周从周日开始，主题色换成湖蓝"],
+  GlassAgentCardJump: ["打开本月的统计", "带我去看开题报告那条", "我想自己填一个倒数日"],
+  GlassAgentCardResult: ["这周我完成了多少", "找一下跟体检有关的"],
+  GlassAgentCardBlocked: ["帮我把模型密钥换成新的"],
+  offline: ["断网了吗"],
+};
+const TODOS: FakeTodo[] = [
+  { id: "report", title: "改完开题报告", schedule: { start: null, end: { day: "2026-12-27", time: "15:00" }, all_day: false } },
+  { id: "exam", title: "去体检", schedule: { start: { day: "2027-01-01", time: null, period: "morning" }, end: null, all_day: false } },
+  { id: "exam-report", title: "取体检报告", schedule: { start: { day: "2027-01-05", time: null, period: null }, end: null, all_day: false } },
+];
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 
 export async function openBoard(board: Board) {
   let frozen = false;
+  const said = SAID[board];
+  const store = memoryStore(said || board === "kept" ? TODOS : []);
   const client = createFakeClient({
     now: () => BOARD_NOW,
+    store,
     delay: () => (frozen ? new Promise(() => {}) : Promise.resolve()),
   });
   let transcript: Transcript = { stable: "", partial: "" };
@@ -36,7 +63,7 @@ export async function openBoard(board: Board) {
       return { stop: async () => transcript.stable + transcript.partial, cancel() {} };
     },
   };
-  const controller = createAssistantController({ client, speech, onNavigate() {} });
+  const controller = createAssistantController({ client, speech, onOpen: () => true });
   const talk = async () => {
     controller.suggest(FIRST);
     await settle();
@@ -46,7 +73,28 @@ export async function openBoard(board: Board) {
     return messages[messages.length - 1].id;
   };
 
+  if (said) {
+    controller.open();
+    for (const text of said) {
+      controller.suggest(text);
+      await settle();
+      controller.open();
+    }
+    return { client, controller };
+  }
+
   switch (board) {
+    case "kept": {
+      controller.suggest("去体检改到周六上午，买牛奶，买面包");
+      await settle();
+      const id = card();
+      await controller.confirm(id);
+      // 确认之后又在别处改了这一条
+      const draft = controller.getState().messages.flatMap((m) => (m.role === "assistant" && m.draft?.draft.kind === "items" ? m.draft.draft.items : []));
+      await store.write({ ...draft[0], fields: [] });
+      await controller.undo(id);
+      break;
+    }
     case "GlassHome":
       break;
     case "GlassAgentOpen":

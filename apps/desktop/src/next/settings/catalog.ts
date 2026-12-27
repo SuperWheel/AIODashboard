@@ -47,10 +47,8 @@ export const THEMES: { key: Preferences["theme"]; name: string }[] = [
   { key: "system", name: "跟随系统" },
 ];
 
-export const ASSISTANT_HOSTS: { key: Preferences["assistant_host"]; name: string }[] = [
-  { key: "server", name: "同步服务器" },
-  { key: "device", name: "这台设备" },
-];
+/** 助手只会在本机运行。偏好里的 assistant_host 留着，等能在同步服务器上运行再用。 */
+export const ASSISTANT_RUNS_ON = "这台设备";
 
 export const WEEK_STARTS: { key: Preferences["week_start"]; name: string }[] = [
   { key: 0, name: "周一" },
@@ -131,7 +129,7 @@ export function buildCatalog(input: {
       key: "assistant_host",
       name: "助手在哪里运行",
       group: "assistant",
-      value: nameOf(ASSISTANT_HOSTS, p.assistant_host),
+      value: ASSISTANT_RUNS_ON,
       row: "assistant_host",
     },
     {

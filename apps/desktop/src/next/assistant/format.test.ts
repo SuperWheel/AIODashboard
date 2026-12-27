@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { AssistantPage, DraftItem, SessionSummary } from "./client";
+import type { Schedule } from "../api/types";
+import type { CardItem, SessionSummary } from "./client";
 import type { DraftState } from "./state";
 import {
   committedTitle,
+  confirmLabel,
   draftCounts,
-  formatDateTime,
   formatDay,
   formatDuration,
-  formatWhen,
+  formatSchedule,
   groupSessions,
-  pageName,
+  itemBefore,
+  itemRange,
   pickedItems,
   sessionTime,
 } from "./format";
@@ -37,20 +39,18 @@ describe("本地日期和时间", () => {
     const midnight = new Date(2027, 0, 1);
     expect(formatDay("2026-12-31", midnight)).toBe("昨天");
     expect(formatDay("2027-01-08", midnight)).toBe("1月8日");
-    expect(formatDateTime("2027-01-01T00:00", midnight)).toBe("今天 00:00");
-    expect(formatDateTime("2026-12-30T16:00", now)).toBe("明天 16:00");
   });
 
-  it("区分截止、指定时刻、时段和全天", () => {
-    const timed = { day: "2026-12-30", time: "15:00" };
-    expect(formatWhen({ ...timed, relation: "before" }, now)).toBe("明天 15:00 前");
-    expect(formatWhen({ ...timed, relation: "at" }, now)).toBe("明天 15:00");
-    expect(formatWhen(timed, now)).toBe("明天 15:00");
-    const day = "2027-01-01";
-    expect(formatWhen({ day, period: "morning" }, now)).toBe("周五上午");
-    expect(formatWhen({ day, period: "afternoon" }, now)).toBe("周五下午");
-    expect(formatWhen({ day, period: "evening" }, now)).toBe("周五晚上");
-    expect(formatWhen({ day }, now)).toBe("周五");
+  it("区分截止、指定时刻、起止、时段和全天", () => {
+    const day = "2026-12-30";
+    const text = (start: Schedule["start"], end: Schedule["end"], all_day = false) => formatSchedule({ start, end, all_day }, now);
+    expect(text(null, { day, time: "15:00" })).toBe("明天 15:00 前");
+    expect(text(null, { day, time: null })).toBe("明天截止");
+    expect(text({ day, time: "15:00", period: null }, null)).toBe("明天 15:00");
+    expect(text({ day, time: "15:00", period: null }, { day, time: "16:00" })).toBe("明天 15:00–16:00");
+    expect(text({ day, time: null, period: "evening" }, null)).toBe("明天晚上");
+    expect(text({ day, time: null, period: null }, null, true)).toBe("明天 全天");
+    expect(text(null, null)).toBe("没有日期");
   });
 
   it("时长跨午夜和跨年，省略为零的单位", () => {
@@ -62,47 +62,54 @@ describe("本地日期和时间", () => {
   });
 });
 
-describe("草稿摘要", () => {
-  const todo: DraftItem = {
-    item_id: "a", kind: "todo", op: "create", title: "去体检", when: null,
-  };
-  const event: DraftItem = {
-    item_id: "b", kind: "event", op: "create", title: "开会",
-    start: "2026-12-30T15:00", end: "2026-12-30T16:00",
-  };
-  const update: DraftItem = { ...event, item_id: "c", op: "update", target_id: "meeting" };
+describe("卡片摘要", () => {
+  const item = (item_id: string, object: string, verb: string, fields: CardItem["fields"] = []): CardItem =>
+    ({ item_id, action: "x", object, verb, title: item_id, target_id: null, fields });
+  const todo = item("a", "待办", "新建");
+  const special = item("b", "特殊日", "新建");
+  const change = item("c", "待办", "修改");
+  const setting = item("d", "设置", "修改");
 
-  it("新增按待办和日程计数，修改另计", () => {
-    const items = [event, todo, { ...todo, item_id: "d" }];
-    expect(draftCounts(items)).toBe("2 条待办 · 1 个日程");
-    expect(committedTitle(items)).toBe("已加入 2 条待办、1 个日程");
-    expect(draftCounts([...items, update])).toBe("2 条待办 · 1 个日程 · 改 1 条");
-    expect(committedTitle([...items, update])).toBe("已加入 2 条待办、1 个日程，改了 1 条");
-  });
-
-  it("没有新增、只有一类、没有选中时都不留分隔符", () => {
-    expect(draftCounts([update])).toBe("改 1 条");
-    expect(committedTitle([update])).toBe("已改 1 条");
-    expect(draftCounts([event])).toBe("1 个日程");
-    expect(committedTitle([todo])).toBe("已加入 1 条待办");
+  it("合计按动作计数，写入后按动作和对象说清楚", () => {
+    const items = [todo, special, change];
+    expect(draftCounts(items)).toBe("新建 2 · 修改 1");
+    expect(committedTitle(items)).toBe("已加入 1 条待办、1 个特殊日，已修改 1 条待办");
+    expect(committedTitle([setting])).toBe("已修改 1 项设置");
     expect(draftCounts([])).toBe("");
   });
 
-  it("按原顺序保留选中的条目，跳转没有条目", () => {
-    const state: DraftState = {
-      phase: "pending", excluded: [],
-      draft: { kind: "items", draft_id: "d", items: [event, todo, update] },
-    };
-    expect(pickedItems({ ...state, excluded: ["a"] })).toEqual([event, update]);
-    expect(pickedItems({ ...state, excluded: ["a", "b", "c"] })).toEqual([]);
-    expect(pickedItems({
-      phase: "pending", draft: { kind: "navigate", page: "stats", draft_id: "n" }, excluded: [],
-    })).toEqual([]);
+  it("主按钮说的就是要做的事", () => {
+    expect(confirmLabel([todo, change], false)).toBe("确认加入");
+    expect(confirmLabel([special], true)).toBe("确认新建");
+    expect(confirmLabel([change], false)).toBe("确认修改");
+    expect(confirmLabel([item("e", "待办", "完成")], false)).toBe("确认完成");
+    expect(confirmLabel([change, item("e", "待办", "完成")], false)).toBe("确认修改");
   });
 
-  it("五个跳转页面沿用底栏名称", () => {
-    const pages: AssistantPage[] = ["overview", "todo", "calendar", "stats", "settings"];
-    expect(pages.map(pageName)).toEqual(["总览", "待办", "日历", "统计", "设置"]);
+  it("起止都有钟点才按日程画，跨天也算得出时长", () => {
+    const with_schedule = (value: Schedule) =>
+      item("e", "待办", "新建", [{ key: "schedule", label: "时间", type: "schedule", value, text: "", before: null, before_text: null }]);
+    const start = { day: "2026-12-29", time: "23:00", period: null };
+    expect(itemRange(with_schedule({ start, end: { day: "2026-12-30", time: "00:30" }, all_day: false }), now))
+      .toEqual({ start: "今天 23:00", end: "明天 00:30", duration: "1 小时 30 分钟" });
+    expect(itemRange(with_schedule({ start, end: null, all_day: false }), now)).toBeNull();
+    expect(itemRange(todo, now)).toBeNull();
+  });
+
+  it("改了几处就把原来的都列出来，新建没有", () => {
+    const field = { key: "k", label: "l", type: "text", value: 1, text: "后", before: 0 } as const;
+    expect(itemBefore(item("e", "待办", "修改", [{ ...field, before_text: "周五上午" }, { ...field, before_text: null }, { ...field, before_text: "体检" }]), now))
+      .toBe("周五上午 · 体检");
+    expect(itemBefore(todo, now)).toBeNull();
+  });
+
+  it("去掉没勾选的和撤销不了的，跳转卡没有条目", () => {
+    const state: DraftState = {
+      phase: "pending", excluded: ["a"],
+      draft: { kind: "items", template: "list", draft_id: "d", items: [todo, special, change], settled_item_ids: ["c"] },
+    };
+    expect(pickedItems(state)).toEqual([special]);
+    expect(pickedItems({ phase: "pending", excluded: [], draft: { kind: "link", draft_id: "n", url: "aiolist://stats", label: "统计" } })).toEqual([]);
   });
 });
 

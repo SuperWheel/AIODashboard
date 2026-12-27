@@ -12,7 +12,9 @@
 .nxs-wheel { scroll-snap-type: y mandatory; overscroll-behavior: contain; }
 .nxs-wheel > * { scroll-snap-align: center; }
 
-.nxs-panel :is(input, textarea)::placeholder { color: #757c89; opacity: 1; font-weight: 400; }
+.nxs-panel :is(input, textarea)::placeholder,
+.nxs-field input::placeholder { color: #757c89; opacity: 1; font-weight: 400; }
 .nx .nxs-panel:focus-visible,
-.nxs-panel :is(input, textarea):focus-visible { outline: none; }
-.nxs-panel .nxs-field:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ac) 45%, #fff); }
+.nxs-panel :is(input, textarea):focus-visible,
+.nx .nxs-field input:focus-visible { outline: none; }
+.nxs-field:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ac) 45%, #fff); }

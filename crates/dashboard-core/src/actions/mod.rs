@@ -1,0 +1,536 @@
+//! 工具、命令行与确认流程共用动作清单。
+mod navigation;
+mod read;
+mod write;
+
+use crate::{
+    assistant_draft::TodoBrief, assistant_service, context_service::local_today, preferences,
+    sync_merge::Author, todo_service, CoreError, CoreResult,
+};
+pub use assistant_service::{Proposal, Proposed};
+use dashboard_domain::{Actor, CardItem, DraftPayload, ResultCard, UndoItem};
+use dashboard_storage::with_snapshot;
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{collections::HashMap, sync::LazyLock};
+
+#[derive(Debug, Clone)]
+pub struct Refs {
+    pub today: String,
+    pub enabled: bool,
+    codes: HashMap<String, String>,
+    next: usize,
+}
+pub fn new_refs(brief: &TodoBrief) -> Refs {
+    Refs {
+        today: brief.today.clone(),
+        enabled: brief.enabled,
+        codes: brief
+            .items
+            .iter()
+            .filter(|_| brief.enabled)
+            .map(|i| (i.code.clone(), i.id.clone()))
+            .collect(),
+        next: 1,
+    }
+}
+impl Refs {
+    pub(crate) fn code(&self, id: &str) -> Option<&str> {
+        self.codes
+            .iter()
+            .find(|(_, v)| v.as_str() == id)
+            .map(|(k, _)| k.as_str())
+    }
+    fn register(&mut self, id: &str) -> String {
+        if let Some(code) = self.code(id) {
+            return code.into();
+        }
+        let code = format!("s{}", self.next);
+        self.next += 1;
+        self.codes.insert(code.clone(), id.into());
+        code
+    }
+    pub(crate) fn enabled_now(&self, c: &Connection) -> CoreResult<bool> {
+        Ok(self.enabled && self.today == local_today() && assistant_service::include_todos(c)?)
+    }
+    fn resolve(&self, c: &Connection, target: &str) -> CoreResult<&str> {
+        if !self.enabled_now(c)? {
+            return Err(invalid("请开启附带近期待办并刷新清单"));
+        }
+        self.codes
+            .get(target)
+            .map(String::as_str)
+            .ok_or_else(|| invalid("target 只能用清单或查询返回的代号，如 t1、s1"))
+    }
+}
+
+fn invalid(s: impl Into<String>) -> CoreError {
+    CoreError::Validation(s.into())
+}
+fn decode<T: serde::de::DeserializeOwned>(v: &Value) -> CoreResult<T> {
+    serde_json::from_value(v.clone()).map_err(|e| invalid(format!("参数格式不正确：{e}")))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
+}
+
+#[derive(Debug)]
+pub struct QueryOutcome {
+    pub for_model: String,
+    pub card: ResultCard,
+}
+
+type Prepare = fn(&Connection, &str, Value) -> CoreResult<CardItem>;
+type Apply = fn(&Connection, &CardItem, Author<'_>) -> CoreResult<(Value, UndoItem)>;
+type Undo = fn(&Connection, &CardItem, &UndoItem, Author<'_>) -> CoreResult<Option<String>>;
+
+#[derive(Clone, Copy)]
+enum Handler {
+    Write(Prepare, Apply, Undo),
+    Read(fn(&Connection, &str, &Value) -> CoreResult<read::Results>),
+    Link(fn(&Connection, Option<&Refs>, &Value) -> CoreResult<DraftPayload>),
+    /// 标题、说明、地址、按钮文字
+    Blocked(&'static str, &'static str, &'static str, &'static str),
+}
+#[derive(Serialize)]
+pub struct Action {
+    pub name: String,
+    pub description: String,
+    pub parameters: Value,
+    pub category: &'static str,
+    #[serde(skip)]
+    handler: Handler,
+}
+fn object(properties: Value, required: &[&str]) -> Value {
+    json!({"type":"object","properties":properties,"required":required,"additionalProperties":false})
+}
+static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
+    use Handler::*;
+    let mut list = vec![];
+    let mut add =
+        |name: &str, description: &str, properties: Value, required: &[&str], handler: Handler| {
+            let category = match handler {
+                Write(..) => "write",
+                Read(_) => "read",
+                Link(_) => "link",
+                Blocked(..) => "sensitive",
+            };
+            list.push(Action {
+                name: name.into(),
+                description: description.into(),
+                parameters: object(properties, required),
+                category,
+                handler,
+            });
+        };
+    let text = json!({"type":"string","minLength":1});
+    let day = json!({"type":"string","format":"date"});
+    let scope = json!({"type":"string","enum":["week","month","year"]});
+    let kind = json!({"type":"string","enum":["birthday","anniversary","countdown"]});
+    let repeat = json!({"type":"string","enum":["yearly","none"]});
+    let time = json!({"type":["string","null"],"pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"});
+    let date = json!({"type":["string","null"],"format":"date"});
+    let period = json!({"enum":["morning","afternoon","evening",null]});
+    let mut start = object(json!({"day":date,"time":time,"period":period}), &[]);
+    let mut end = object(json!({"day":date,"time":time}), &[]);
+    start["type"] = json!(["object", "null"]);
+    end["type"] = start["type"].clone();
+    let mut schedule = object(
+        json!({"start":start,"end":end,"all_day":{"type":"boolean"}}),
+        &[],
+    );
+    schedule["type"] = json!(["object", "null"]);
+    let create = Write(write::todo, write::apply_todo, write::undo_todo);
+    add(
+        "todo.create",
+        "新建待办 {title, schedule?}",
+        json!({"title":text,"schedule":schedule}),
+        &["title"],
+        create,
+    );
+    add(
+        "todo.update",
+        "修改待办 {target, title?, schedule?}，省略不改，null 清除时间",
+        json!({"target":text,"title":text,"schedule":schedule}),
+        &["target"],
+        create,
+    );
+    add(
+        "todo.complete",
+        "完成待办 {target}，不能连带完成子任务",
+        json!({"target":text}),
+        &["target"],
+        create,
+    );
+    add(
+        "special_day.create",
+        "新建特殊日 {kind:birthday|anniversary|countdown, name, day, repeat?:yearly|none}",
+        json!({"kind":kind,"name":text,"day":day,"repeat":repeat}),
+        &["kind", "name", "day"],
+        Write(write::special, write::apply_special, write::undo_special),
+    );
+    let mut prefs = json!({});
+    for key in ["theme", "accent", "week_start", "late_reminder"] {
+        prefs[key] = json!({"enum":preferences::options(key)});
+    }
+    add(
+        "settings.update",
+        concat!(
+            "修改设置，至少一项 {theme?:light|dark|system, accent?:green|blue|amber|graphite, ",
+            "week_start?:0周一或6周日, late_reminder?:布尔}"
+        ),
+        prefs,
+        &[],
+        Write(write::settings, write::apply_settings, write::undo_settings),
+    );
+    add(
+        "open.page",
+        concat!(
+            "打开页面 {page:overview|todo|calendar|stats|days|settings}，",
+            "todo 可加 q 或 target，days 可加 target，calendar 可加 day，",
+            "stats 可加 scope:week|month|year，settings 可加 section:model|sync|appearance|data"
+        ),
+        json!({
+            "page":{"enum":["overview","todo","calendar","stats","days","settings"]},
+            "q":text,"target":text,"day":day,"scope":scope,
+            "section":{"enum":["model","sync","appearance","data"]}
+        }),
+        &["page"],
+        Link(navigation::page),
+    );
+    add(
+        "open.new",
+        concat!("打开新建面板不保存 {type:todo,title?,schedule?} 或 ",
+                "{type:special_day,kind?:birthday|anniversary|countdown,name?,day?,repeat?:yearly|none}"),
+        json!({
+            "type":{"enum":["todo","special_day"]},"title":text,"schedule":schedule,
+            "kind":kind,"name":text,"day":day,"repeat":repeat
+        }),
+        &["type"],
+        Link(navigation::new_panel),
+    );
+    add(
+        "stats.summary",
+        "统计摘要 {scope?:week|month|year}，默认本周",
+        json!({"scope":scope}),
+        &[],
+        Read(read::stats),
+    );
+    add(
+        "todo.search",
+        "搜未完成待办 {q:关键词}",
+        json!({"q":text}),
+        &["q"],
+        Read(read::search),
+    );
+    add(
+        "day.agenda",
+        "某天的待办和特殊日 {day:YYYY-MM-DD}",
+        json!({"day":day}),
+        &["day"],
+        Read(read::agenda),
+    );
+    add(
+        "special_day.upcoming",
+        "最近的特殊日 {}",
+        json!({}),
+        &[],
+        Read(read::upcoming),
+    );
+    add(
+        "model_key.manage",
+        "管理模型密钥 {}，只提示",
+        json!({}),
+        &[],
+        Blocked(
+            "密钥只能你自己填",
+            "请到模型服务页管理密钥，不要在对话中发送密钥。",
+            "aiolist://settings/model",
+            "模型服务",
+        ),
+    );
+    add(
+        "sync_account.manage",
+        "管理同步账号 {}，只提示",
+        json!({}),
+        &[],
+        Blocked(
+            "同步账号需要你本人管理",
+            "请到同步设置中查看或更改。",
+            "aiolist://settings/sync",
+            "同步",
+        ),
+    );
+    add(
+        "data.clear",
+        "清空或批量删除数据 {}，只提示",
+        json!({}),
+        &[],
+        Blocked(
+            "清空数据需要你本人操作",
+            "应用里还没有一键清空，可以到待办页自己删除。",
+            "aiolist://todo",
+            "待办",
+        ),
+    );
+    list
+});
+pub fn catalog() -> &'static [Action] {
+    &ACTIONS
+}
+
+fn find(name: &str) -> CoreResult<&'static Action> {
+    catalog()
+        .iter()
+        .find(|a| a.name == name)
+        .ok_or_else(|| invalid(format!("未知动作 {name}，请使用清单里的名称")))
+}
+
+impl Action {
+    fn check(&self, args: &Value) -> CoreResult<()> {
+        let map = args.as_object().ok_or_else(|| invalid("args 必须是对象"))?;
+        let props = &self.parameters["properties"];
+        if let Some(keys) = self.parameters["required"].as_array() {
+            for key in keys.iter().filter_map(Value::as_str) {
+                if !map.contains_key(key) {
+                    return Err(invalid(format!("{} 缺少参数 {key}", self.name)));
+                }
+            }
+        }
+        for (k, v) in map {
+            let rule = props
+                .get(k)
+                .ok_or_else(|| invalid(format!("{} 不接受参数 {k}", self.name)))?;
+            if let Some(values) = rule["enum"].as_array() {
+                if !values.contains(v) {
+                    return Err(invalid(format!("{k} 请从 {} 中选择", rule["enum"])));
+                }
+            }
+            if rule["type"] == "string" && v.as_str().is_none_or(|s| s.trim().is_empty()) {
+                return Err(invalid(format!("{k} 请传非空文字")));
+            }
+        }
+        Ok(())
+    }
+}
+
+const PROPOSE: &str = concat!(
+    "提出 1–30 个写入动作，或单个跳转或敏感动作。不能混合。say 可写卡片上方一句话。",
+    "仅用户明确要求打开时 direct=true。target 只用 t1、s1 等代号。日期 YYYY-MM-DD。",
+    r#"schedule 示例 {"start":{"day":"2026-12-31","time":"09:00"},"end":{"day":"2026-12-31","time":"10:00"}}"#,
+    "，没提到时间就不填 schedule，几点前、某天前只填 end，只说几点只填 start，start.time 可换 period:morning|afternoon|evening，全天加 all_day:true 且不填时刻。"
+);
+
+fn tool(query: bool) -> ToolSpec {
+    let (name, intro) = if query {
+        ("query", "查询用户已有的内容，返回代号供后续使用。新建、修改、打开页面用 propose。日期 YYYY-MM-DD。")
+    } else {
+        ("propose", PROPOSE)
+    };
+    let mut description = intro.to_owned();
+    let mut names = vec![];
+    for a in catalog()
+        .iter()
+        .filter(|a| matches!(a.handler, Handler::Read(_)) == query)
+    {
+        description.push_str(&format!("\n{} {}", a.name, a.description));
+        names.push(&a.name);
+    }
+    let call = object(
+        json!({"action":{"type":"string","enum":names},"args":{"type":"object"}}),
+        &["action", "args"],
+    );
+    let parameters = if query {
+        call
+    } else {
+        object(
+            json!({
+                "actions":{"type":"array","minItems":1,"maxItems":30,"items":call},
+                "say":{"type":"string"},"direct":{"type":"boolean"}
+            }),
+            &["actions"],
+        )
+    };
+    ToolSpec {
+        name: name.into(),
+        description,
+        parameters,
+    }
+}
+
+pub fn tool_specs() -> Vec<ToolSpec> {
+    vec![tool(true), tool(false)]
+}
+
+pub fn action_tool_specs() -> Vec<ToolSpec> {
+    let mut list = catalog()
+        .iter()
+        .map(|a| ToolSpec {
+            name: a.name.replace('.', "_"),
+            description: a.description.clone(),
+            parameters: a.parameters.clone(),
+        })
+        .collect::<Vec<_>>();
+    list.push(ToolSpec {
+        name: "say".into(),
+        description: "回复用户 {text}".into(),
+        parameters: object(json!({"text":{"type":"string"}}), &["text"]),
+    });
+    list
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Call {
+    action: String,
+    args: Value,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    actions: Vec<Call>,
+    say: Option<String>,
+    #[serde(default)]
+    direct: bool,
+}
+
+pub(crate) fn prepare(
+    c: &Connection,
+    refs: &Refs,
+    data: Value,
+) -> CoreResult<(DraftPayload, Option<String>, bool)> {
+    if !data.is_object()
+        || data["actions"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| !v.is_object()))
+    {
+        return Err(invalid("请传 {actions:[{action,args}]}"));
+    }
+    let Request {
+        actions,
+        say,
+        direct,
+    } = decode(&data)?;
+    let n = actions.len();
+    if !(1..=30).contains(&n) {
+        return Err(invalid("请提出 1–30 个动作"));
+    }
+    let mut items = vec![];
+    for Call { action, args } in actions {
+        let a = find(&action)?;
+        a.check(&args)?;
+        match a.handler {
+            Handler::Read(_) => return Err(invalid("查询动作请使用 query")),
+            Handler::Write(f, ..) => items.push(prepare_write(c, Some(refs), a, f, args)?),
+            _ if n != 1 => {
+                return Err(invalid(
+                    "跳转和敏感动作必须单独提出，混合时请只保留写入动作",
+                ))
+            }
+            Handler::Link(f) => return Ok((f(c, Some(refs), &args)?, say, direct)),
+            Handler::Blocked(title, reason, url, label) => {
+                return Ok((
+                    DraftPayload::Blocked {
+                        template: "blocked".into(),
+                        title: Some(title.into()),
+                        reason: reason.into(),
+                        url: url.into(),
+                        label: label.into(),
+                    },
+                    say,
+                    false,
+                ))
+            }
+        }
+    }
+    crate::assistant_draft::check_items(&items)?;
+    Ok((
+        DraftPayload::Items {
+            template: if n == 1 { "single" } else { "list" }.into(),
+            items,
+        },
+        say,
+        false,
+    ))
+}
+fn prepare_write(
+    c: &Connection,
+    refs: Option<&Refs>,
+    a: &Action,
+    f: Prepare,
+    mut args: Value,
+) -> CoreResult<CardItem> {
+    if let Some(target) = args["target"].as_str() {
+        let id = if let Some(r) = refs {
+            r.resolve(c, target)?.to_owned()
+        } else {
+            todo_service::get_todo(c, target)?.id
+        };
+        args["target"] = json!(id);
+    }
+    f(c, &a.name, args)
+}
+pub(crate) fn apply(
+    c: &Connection,
+    item: &CardItem,
+    author: Author<'_>,
+) -> CoreResult<(Value, UndoItem)> {
+    let a = find(&item.action)?;
+    a.check(&item.args)?;
+    match a.handler {
+        Handler::Write(_, f, _) => f(c, item, author),
+        _ => Err(invalid("只能确认写入动作")),
+    }
+}
+pub(crate) fn undo(
+    c: &Connection,
+    item: &CardItem,
+    record: &UndoItem,
+    author: Author<'_>,
+) -> CoreResult<Option<String>> {
+    match find(&item.action)?.handler {
+        Handler::Write(_, _, f) => f(c, item, record, author),
+        _ => Err(invalid("只能撤销写入动作")),
+    }
+}
+
+pub fn query(
+    c: &Connection,
+    refs: &mut Refs,
+    action: &str,
+    args: Value,
+) -> CoreResult<QueryOutcome> {
+    let a = find(action)?;
+    a.check(&args)?;
+    let Handler::Read(f) = a.handler else {
+        return Err(invalid("query 只能查询，其他动作请使用 propose"));
+    };
+    with_snapshot(c, |tx| {
+        let results = f(tx, &refs.today, &args)?;
+        let enabled = refs.enabled_now(tx)?;
+        Ok(results.finish(action, refs, enabled))
+    })
+}
+pub fn run(c: &Connection, name: &str, args: Value, actor: Actor) -> CoreResult<Value> {
+    let a = find(name)?;
+    a.check(&args)?;
+    match a.handler {
+        Handler::Write(f, ..) => todo_service::write(c, |tx| {
+            let item = prepare_write(tx, None, a, f, args)?;
+            Ok(apply(tx, &item, actor.into())?.0)
+        }),
+        Handler::Read(f) => {
+            with_snapshot(c, |tx| Ok(json!(f(tx, &local_today(), &args)?.card(name))))
+        }
+        Handler::Link(f) => match f(c, None, &args)? {
+            DraftPayload::Link { url, .. } => Ok(json!({"url":url})),
+            _ => Err(invalid("无法跳转")),
+        },
+        Handler::Blocked(title, ..) => Err(CoreError::PermissionDenied(title.into())),
+    }
+}

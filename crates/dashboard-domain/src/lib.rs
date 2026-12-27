@@ -9,6 +9,12 @@ use uuid::Uuid;
 
 /// ID 前缀，形如 `tsk_01h...`，便于人类与 AI 快速识别对象类型。
 pub mod id_prefix {
+    pub const ASSISTANT_SESSION: &str = "ase";
+    pub const ASSISTANT_MESSAGE: &str = "asm";
+    pub const ASSISTANT_DRAFT: &str = "adr";
+    pub const ASSISTANT_COMMIT: &str = "acm";
+    pub const ASSISTANT_RESULT: &str = "ars";
+    pub const ASSISTANT_ITEM: &str = "adi";
     pub const SPECIAL_DAY: &str = "spd";
     pub const TAG: &str = "tag";
     pub const TODO: &str = "tdo";
@@ -31,6 +37,8 @@ pub fn new_id(prefix: &str) -> String {
     format!("{}_{}", prefix, Uuid::now_v7())
 }
 
+mod assistant;
+pub use assistant::*;
 mod special_day;
 pub use special_day::*;
 mod todo;

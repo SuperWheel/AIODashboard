@@ -6,7 +6,7 @@ import { useBack } from "../shell/back";
 import { showNotice } from "../shell/Notice";
 import {
   APP_NAME,
-  ASSISTANT_HOSTS,
+  ASSISTANT_RUNS_ON,
   THEMES,
   WEEK_STARTS,
   buildCatalog,
@@ -26,7 +26,7 @@ import { describeSync, serverHost } from "./sync";
 import { SyncDialog } from "./SyncDialog";
 import type { Preferences, SettingsSource, SyncConfig, SyncStatus } from "./types";
 
-type OpenDialog = "server" | "token" | "assistant_host" | "week_start";
+type OpenDialog = "server" | "token" | "week_start";
 
 const TONE = { ok: "var(--ac)", bad: "var(--nx-late-box)", idle: "var(--nx-idle)" };
 
@@ -40,6 +40,10 @@ export interface SettingsPageProps {
   /** 立即同步成功后调用，其他页面据此重新读取 */
   onSynced?: () => void;
   modelSource: ModelServiceSource;
+  /** 变了就重新读设置：助手可能改过 */
+  refreshKey?: number;
+  /** 打开时跳到哪一行，「模型服务」直接打开子页。每次跳转传新的对象 */
+  focus?: { row?: RowKey } | null;
   /** 「模型服务」子页打开和关上时调用，外壳据此收起助手小球 */
   onSubpage?: (open: boolean) => void;
 }
@@ -49,6 +53,8 @@ export default function SettingsPage({
   onOpenClassic,
   onSynced,
   modelSource,
+  refreshKey = 0,
+  focus,
   onSubpage,
 }: SettingsPageProps) {
   const now = useClock();
@@ -86,6 +92,8 @@ export default function SettingsPage({
       live = false;
     };
   }, [source]);
+
+  useEffect(() => setPreferences(source.readPreferences()), [source, refreshKey]);
 
   const change = (patch: Partial<Preferences>) => {
     const next = { ...source.readPreferences(), ...patch };
@@ -160,6 +168,14 @@ export default function SettingsPage({
     const timer = window.setTimeout(() => setFlash(null), 1400);
     return () => window.clearTimeout(timer);
   }, [flash]);
+
+  useEffect(() => {
+    if (!focus) return;
+    const model = focus.row === "model_service";
+    setQuery("");
+    setModelFrom(model ? "model_service" : null);
+    if (!model && focus.row) setFlash(focus.row);
+  }, [focus]);
 
   const closeModel = useCallback(() => setModelFrom(null), []);
   useBack(searching, exitSearch);
@@ -300,13 +316,12 @@ export default function SettingsPage({
                   <RowValue>始终开启</RowValue>
                 </span>
               </Row>
-              <LinkRow
-                row="assistant_host"
-                name="助手在哪里运行"
-                value={nameOf(ASSISTANT_HOSTS, preferences.assistant_host)}
-                flash={flash}
-                onOpen={() => setDialog("assistant_host")}
-              />
+              {/* 在同步服务器上运行还没有做，先不给选 */}
+              <Row row="assistant_host" name="助手在哪里运行" flash={flash}>
+                <span className="mr-[6px] flex-none">
+                  <RowValue>{ASSISTANT_RUNS_ON}</RowValue>
+                </span>
+              </Row>
             </Group>
 
             <Group group="todo">
@@ -363,14 +378,6 @@ export default function SettingsPage({
         config={config}
         focus={dialog === "server" || dialog === "token" ? dialog : null}
         onSave={saveSync}
-        onClose={closeDialog}
-      />
-      <ChoiceDialog
-        open={dialog === "assistant_host"}
-        title="助手在哪里运行"
-        options={ASSISTANT_HOSTS}
-        value={preferences.assistant_host}
-        onChoose={(assistant_host) => change({ assistant_host })}
         onClose={closeDialog}
       />
       <ChoiceDialog

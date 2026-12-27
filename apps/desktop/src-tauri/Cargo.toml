@@ -26,7 +26,15 @@ uuid = { workspace = true }
 dashboard-domain = { workspace = true }
 dashboard-storage = { workspace = true }
 dashboard-core = { workspace = true }
+dashboard-assistant = { path = "../../../crates/dashboard-assistant" }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3.7"
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tempfile = "3"

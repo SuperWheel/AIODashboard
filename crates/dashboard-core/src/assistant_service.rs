@@ -1,0 +1,409 @@
+//! 助手本机会话、卡片确认与撤销。
+use crate::{
+    actions::{self, Refs},
+    assistant_draft::{self as rules, DateRow, Revision, TodoBrief},
+    context_service::local_today,
+    logical_day,
+    sync_merge::Author,
+    todo_service as todo, todo_view, CoreError, CoreResult,
+};
+use chrono::Utc;
+use dashboard_domain::{
+    id_prefix, new_id, Actor, AssistantCommit, AssistantDraft, AssistantMessage, AssistantSession,
+    AssistantSource, CommitResult, DraftPayload, DraftStatus, KeptItem, MessageRole, ResultCard,
+    SessionSummary, StoredSession, UndoResult,
+};
+use dashboard_storage::{
+    activity_repo, assistant_repo as repo, settings_repo, todo_repo, with_snapshot, with_tx,
+};
+use rusqlite::Connection;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+
+const INCLUDE_TODOS: &str = "assistant.include_todos";
+
+pub fn include_todos(c: &Connection) -> CoreResult<bool> {
+    Ok(settings_repo::get(c, INCLUDE_TODOS)?.is_none_or(|v| v == "true"))
+}
+
+pub fn set_include_todos(c: &Connection, enabled: bool) -> CoreResult<()> {
+    todo::write(c, |tx| {
+        if enabled != include_todos(tx)? {
+            settings_repo::set(tx, INCLUDE_TODOS, &enabled.to_string())?;
+            activity_repo::record(
+                tx,
+                Utc::now(),
+                Actor::User,
+                "assistant.include_todos",
+                "setting",
+                Some(INCLUDE_TODOS),
+                &json!({"enabled":enabled}),
+            )?;
+        }
+        Ok(())
+    })
+}
+
+pub fn date_table() -> CoreResult<Vec<DateRow>> {
+    rules::dates_from(&local_today())
+}
+
+pub fn todo_brief(c: &Connection) -> CoreResult<TodoBrief> {
+    brief_on(c, &local_today())
+}
+
+pub(crate) fn brief_on(c: &Connection, today: &str) -> CoreResult<TodoBrief> {
+    with_snapshot(c, |tx| {
+        let enabled = include_todos(tx)?;
+        let mut brief = TodoBrief {
+            today: today.into(),
+            enabled,
+            items: vec![],
+        };
+        if enabled {
+            let from = logical_day::add_days(today, -7)?;
+            let to = logical_day::add_days(today, 14)?;
+            let mut rows = Vec::new();
+            let candidates = todo_repo::candidates(tx, &from, &to, None)?;
+            for node in todo::family_nodes(tx, candidates)? {
+                let mut root = todo_view::project(&node, today)?;
+                rows.append(&mut root.children);
+                rows.push(root);
+            }
+            brief.items = rules::brief_items(rows, &from, &to);
+        }
+        Ok(brief)
+    })
+}
+
+fn session(c: &Connection, id: &str) -> CoreResult<AssistantSession> {
+    repo::session(c, id)?.ok_or_else(|| CoreError::NotFound(format!("会话 {id}")))
+}
+
+fn draft(c: &Connection, id: &str) -> CoreResult<AssistantDraft> {
+    repo::draft(c, id)?.ok_or_else(|| CoreError::NotFound(format!("草稿 {id}")))
+}
+
+pub fn start_turn(
+    c: &Connection,
+    session_id: Option<&str>,
+    text: &str,
+    source: AssistantSource,
+) -> CoreResult<AssistantMessage> {
+    if text.trim().is_empty() {
+        return Err(CoreError::Validation("消息不能为空".into()));
+    }
+    with_tx(c, |tx| {
+        let now = Utc::now();
+        let session_id = if let Some(id) = session_id {
+            session(tx, id)?;
+            repo::touch(tx, id, now)?;
+            id.to_owned()
+        } else {
+            let title = text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(30)
+                .collect();
+            let s = AssistantSession {
+                session_id: new_id(id_prefix::ASSISTANT_SESSION),
+                title,
+                engine_session_id: None,
+                created_at: now,
+                updated_at: now,
+            };
+            repo::insert_session(tx, &s)?;
+            s.session_id
+        };
+        let m = AssistantMessage {
+            message_id: new_id(id_prefix::ASSISTANT_MESSAGE),
+            session_id,
+            role: MessageRole::User,
+            source: Some(source),
+            results: vec![],
+            text: text.into(),
+            created_at: now,
+            draft: None,
+            commit: None,
+        };
+        repo::insert_message(tx, &m)?;
+        Ok(m)
+    })
+}
+
+/// 只能通过校验构造，不能从界面回传的 JSON 反序列化。
+#[derive(Debug)]
+pub struct ValidatedDraft(DraftPayload);
+
+impl ValidatedDraft {
+    pub fn payload(&self) -> &DraftPayload {
+        &self.0
+    }
+}
+
+fn stale(reason: &str) -> CoreError {
+    CoreError::Conflict(format!("{reason}，请让助手按现状重新提议"))
+}
+
+#[derive(Debug)]
+pub enum Proposal {
+    Card(ValidatedDraft),
+    Navigate { url: String, label: String },
+}
+#[derive(Debug)]
+pub struct Proposed {
+    pub proposal: Proposal,
+    pub say: Option<String>,
+}
+
+pub fn propose(c: &Connection, refs: &Refs, args: Value) -> CoreResult<Proposed> {
+    with_snapshot(c, |tx| {
+        let (payload, say, direct) = actions::prepare(tx, refs, args)?;
+        let proposal = match payload {
+            DraftPayload::Link { url, label, .. } if direct => Proposal::Navigate { url, label },
+            payload => Proposal::Card(ValidatedDraft(payload)),
+        };
+        Ok(Proposed { proposal, say })
+    })
+}
+
+pub fn save_reply(
+    c: &Connection,
+    user_message_id: &str,
+    text: &str,
+    draft: Option<ValidatedDraft>,
+    results: Vec<ResultCard>,
+) -> CoreResult<AssistantMessage> {
+    with_tx(c, |tx| {
+        let session_id = repo::latest_user_session(tx, user_message_id)?
+            .ok_or_else(|| CoreError::Conflict("这一轮已结束或已被替换".into()))?;
+        let now = Utc::now();
+        let mut m = AssistantMessage {
+            message_id: new_id(id_prefix::ASSISTANT_MESSAGE),
+            session_id,
+            role: MessageRole::Assistant,
+            source: None,
+            results,
+            text: text.into(),
+            created_at: now,
+            draft: None,
+            commit: None,
+        };
+        repo::insert_message(tx, &m)?;
+        if let Some(ValidatedDraft(payload)) = draft {
+            repo::supersede_pending(tx, &m.session_id, payload.kind())?;
+            let d = AssistantDraft {
+                draft_id: new_id(id_prefix::ASSISTANT_DRAFT),
+                session_id: m.session_id.clone(),
+                message_id: m.message_id.clone(),
+                payload,
+                status: DraftStatus::Pending,
+                settled_item_ids: vec![],
+                created_at: now,
+            };
+            repo::insert_draft(tx, &d)?;
+            m.draft = Some(d);
+        }
+        repo::touch(tx, &m.session_id, now)?;
+        Ok(m)
+    })
+}
+
+pub fn prepare_revision(
+    c: &Connection,
+    draft_id: &str,
+    item_ids: &[String],
+    refs: &Refs,
+) -> CoreResult<Revision> {
+    with_snapshot(c, |tx| {
+        let d = draft(tx, draft_id)?;
+        if d.status != DraftStatus::Pending {
+            return Err(CoreError::Conflict("草稿已不再等待确认".into()));
+        }
+        rules::revision(&d, item_ids, refs, refs.enabled_now(tx)?)
+    })
+}
+
+fn author(draft_id: &str) -> Author<'_> {
+    Author {
+        actor: Actor::Ai,
+        draft_id: Some(draft_id),
+    }
+}
+
+pub fn confirm(c: &Connection, draft_id: &str, item_ids: &[String]) -> CoreResult<CommitResult> {
+    todo::write(c, |tx| {
+        let mut d = draft(tx, draft_id)?;
+        let selected = rules::selected(&d, item_ids, false)?;
+        let item_ids: Vec<_> = selected.iter().map(|i| i.item_id.clone()).collect();
+        if d.status == DraftStatus::Committed {
+            return repo::active_commit(tx, draft_id)?
+                .filter(|a| a.item_ids == item_ids)
+                .ok_or_else(|| CoreError::Conflict("草稿已按其他勾选提交".into()));
+        }
+        if d.status != DraftStatus::Pending {
+            return Err(CoreError::Conflict("草稿已被替换".into()));
+        }
+        rules::check_items(d.payload.items())?;
+        if selected.iter().any(|i| i.target_id.is_some()) && !include_todos(tx)? {
+            return Err(stale("已关闭附带近期待办"));
+        }
+        let message = format!("已确认 {} 项。", selected.len());
+        let undo = selected
+            .into_iter()
+            .map(|item| Ok(actions::apply(tx, item, author(draft_id))?.1))
+            .collect::<CoreResult<_>>()?;
+        let now = Utc::now();
+        let commit = AssistantCommit {
+            result: CommitResult {
+                commit_id: new_id(id_prefix::ASSISTANT_COMMIT),
+                item_ids,
+                message,
+            },
+            draft_id: draft_id.into(),
+            undo,
+            created_at: now,
+            undone_at: None,
+            undo_result: None,
+        };
+        repo::insert_commit(tx, &commit)?;
+        d.status = DraftStatus::Committed;
+        repo::update_status(tx, &d)?;
+        repo::touch(tx, &d.session_id, now)?;
+        Ok(commit.result)
+    })
+}
+
+pub fn undo(c: &Connection, commit_id: &str) -> CoreResult<UndoResult> {
+    todo::write(c, |tx| {
+        let commit = repo::commit(tx, commit_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("提交 {commit_id}")))?;
+        if let Some(result) = commit.undo_result {
+            return Ok(result);
+        }
+        let mut d = draft(tx, &commit.draft_id)?;
+        let mut result = UndoResult::default();
+        for record in &commit.undo {
+            let item = d
+                .payload
+                .items()
+                .iter()
+                .find(|i| i.item_id == record.item_id)
+                .ok_or_else(|| CoreError::Conflict("提交与草稿不一致".into()))?;
+            if let Some(reason) = actions::undo(tx, item, record, author(&d.draft_id))? {
+                d.settled_item_ids.push(item.item_id.clone());
+                result.kept.push(KeptItem {
+                    item_id: item.item_id.clone(),
+                    title: item.title.clone(),
+                    reason,
+                });
+            }
+        }
+        let settled = matches!(&d.payload, DraftPayload::Items { items,.. }
+            if items.len() == d.settled_item_ids.len());
+        d.status = if settled || !repo::is_latest(tx, &d)? {
+            DraftStatus::Superseded
+        } else {
+            DraftStatus::Pending
+        };
+        let now = Utc::now();
+        repo::mark_undone(tx, commit_id, now, &result)?;
+        repo::update_status(tx, &d)?;
+        repo::touch(tx, &d.session_id, now)?;
+        Ok(result)
+    })
+}
+
+pub fn list_sessions(c: &Connection, limit: usize) -> CoreResult<Vec<SessionSummary>> {
+    if limit == 0 || limit > i64::MAX as usize {
+        return Err(CoreError::Validation("会话条数须为正整数".into()));
+    }
+    with_snapshot(c, |tx| {
+        repo::sessions(tx, limit)?
+            .into_iter()
+            .map(|s| {
+                let tags = rules::tags(&repo::cards(tx, &s.session_id)?);
+                Ok(SessionSummary {
+                    session_id: s.session_id,
+                    title: s.title,
+                    updated_at: s.updated_at,
+                    tags,
+                })
+            })
+            .collect()
+    })
+}
+
+pub fn load_session(c: &Connection, id: &str) -> CoreResult<StoredSession> {
+    with_snapshot(c, |tx| {
+        let s = session(tx, id)?;
+        let mut messages = repo::messages(tx, id, None)?;
+        let mut cards: HashMap<_, _> = repo::cards(tx, id)?
+            .into_iter()
+            .map(|(d, a)| (d.message_id.clone(), (d, a)))
+            .collect();
+        for m in &mut messages {
+            if let Some((d, commit)) = cards.remove(&m.message_id) {
+                m.draft = Some(d);
+                m.commit = commit;
+            }
+        }
+        Ok(StoredSession {
+            session_id: s.session_id,
+            title: s.title,
+            messages,
+        })
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct HistoryMessage {
+    pub role: MessageRole,
+    pub text: String,
+}
+
+pub fn recent_messages(c: &Connection, id: &str, limit: usize) -> CoreResult<Vec<HistoryMessage>> {
+    with_snapshot(c, |tx| {
+        session(tx, id)?;
+        Ok(repo::messages(tx, id, Some(limit))?
+            .into_iter()
+            .map(|m| HistoryMessage {
+                role: m.role,
+                text: m.text,
+            })
+            .collect())
+    })
+}
+
+fn remove(tx: &Connection, id: &str) -> CoreResult<()> {
+    repo::delete_session(tx, id)?;
+    activity_repo::record(
+        tx,
+        Utc::now(),
+        Actor::User,
+        "assistant.delete_session",
+        "assistant_session",
+        Some(id),
+        &json!({}),
+    )?;
+    Ok(())
+}
+
+pub fn delete_session(c: &Connection, id: &str) -> CoreResult<()> {
+    todo::write(c, |tx| {
+        session(tx, id)?;
+        remove(tx, id)
+    })
+}
+
+pub fn clear_sessions(c: &Connection) -> CoreResult<()> {
+    todo::write(c, |tx| {
+        for id in repo::session_ids(tx)? {
+            remove(tx, &id)?;
+        }
+        Ok(())
+    })
+}

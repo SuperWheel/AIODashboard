@@ -5,6 +5,7 @@ members = [
     "crates/dashboard-storage",
     "crates/dashboard-protocol",
     "crates/dashboard-core",
+    "crates/dashboard-assistant",
     "apps/cli",
     "apps/sync-server",
     "apps/desktop/src-tauri",

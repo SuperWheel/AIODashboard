@@ -19,19 +19,20 @@ const hits = (segments: { text: string; hit: boolean }[]) =>
 
 describe("搜索设置", () => {
   it("名称、分组、取值三处都算，名称命中的在前", () => {
-    expect(names("同步")).toEqual(["同步服务器", "立即同步", "状态", "访问令牌", "助手在哪里运行"]);
+    expect(names("同步")).toEqual(["同步服务器", "立即同步", "状态", "访问令牌"]);
     expect(names("0.0.4")).toEqual(["版本"]);
     expect(names("外观")).toEqual(["主题色", "明暗"]);
   });
 
   it("只标最靠前的那一处", () => {
-    const [server, now, status, , host] = searchSettings(items, "同步");
+    const [server, now, status] = searchSettings(items, "同步");
     expect([hits(server.name), hits(server.group)]).toEqual([["同步"], []]);
     expect(now.group).toEqual([{ text: "同步 · 状态", hit: false }]);
     expect([hits(status.name), hits(status.group)]).toEqual([[], ["同步"]]);
+    const [host] = searchSettings(items, "这台");
     expect(host.value).toEqual([
-      { text: "同步", hit: true },
-      { text: "服务器", hit: false },
+      { text: "这台", hit: true },
+      { text: "设备", hit: false },
     ]);
   });
 

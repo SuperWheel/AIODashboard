@@ -1,6 +1,7 @@
 import { memo } from "react";
+import { Plus } from "../home/icons";
 import type { TagFilter } from "../model/groups";
-import { GlideThumb } from "../motion";
+import { GlideThumb, Presence } from "../motion";
 import "./tagFilter.css";
 
 function Pill({
@@ -8,7 +9,8 @@ function Pill({
 }: {
   id: string;
   label: string;
-  count: number;
+  /** null = 还没读到 */
+  count: number | null;
   color?: string;
   active: boolean;
   onClick: () => void;
@@ -18,7 +20,7 @@ function Pill({
       type="button"
       data-press="button"
       data-thumb-key={id}
-      aria-label={`${label}，还有 ${count} 件`}
+      aria-label={count === null ? label : `${label}，还有 ${count} 件`}
       aria-pressed={active}
       onClick={onClick}
       className="flex h-[44px] flex-none items-center"
@@ -47,14 +49,20 @@ function Pill({
 }
 
 interface TagFilterProps {
-  all: number;
+  all: number | null;
   tags: TagFilter[];
   selected: string | null;
   onSelect: (tagId: string | null) => void;
+  /** 一个标签都没有时显示「添加标签」 */
+  canAdd: boolean;
+  adding: boolean;
+  onAdd: () => void;
 }
 
 /** 轮询返回新对象时，不让滑块把横向滚动位置拉回选中项。 */
-export default memo(function TagFilterBar({ all, tags, selected, onSelect }: TagFilterProps) {
+export default memo(function TagFilterBar({
+  all, tags, selected, onSelect, canAdd, adding, onAdd,
+}: TagFilterProps) {
   const fade = "linear-gradient(90deg, #000 84%, transparent)";
   return (
     <GlideThumb
@@ -77,9 +85,26 @@ export default memo(function TagFilterBar({ all, tags, selected, onSelect }: Tag
           onClick={() => onSelect(tag.id)}
         />
       ))}
+      <Presence
+        open={canAdd} appear as="button" type="button" data-press="button"
+        aria-label="添加标签"
+        aria-expanded={adding}
+        onClick={onAdd}
+        className="flex h-[44px] flex-none items-center"
+      >
+        <span
+          className={`box-border flex h-[38px] items-center gap-[5px] rounded-[19px] border-[1.5px] border-dashed pr-[14px] pl-[11px] text-[15px] leading-none font-semibold ${
+            adding ? "border-[var(--aci)] text-[var(--aci)]" : "border-[#b9c0ca] text-[#4a5262]"
+          }`}
+        >
+          <Plus size={16} />
+          添加标签
+        </span>
+      </Presence>
     </GlideThumb>
   );
 }, (a, b) => a.selected === b.selected && a.all === b.all && a.onSelect === b.onSelect &&
+  a.canAdd === b.canAdd && a.adding === b.adding && a.onAdd === b.onAdd &&
   a.tags.length === b.tags.length && a.tags.every(({ tag, open }, i) => {
     const next = b.tags[i];
     return next.open === open && next.tag.id === tag.id && next.tag.name === tag.name && next.tag.color === tag.color;

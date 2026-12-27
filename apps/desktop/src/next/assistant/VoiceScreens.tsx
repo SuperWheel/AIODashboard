@@ -260,7 +260,7 @@ export function ComposerVoiceScreen({ voice, width }: { voice: VoiceState; width
     <div className="as-fade pointer-events-none absolute inset-0">
       <div
         aria-hidden="true"
-        className="absolute inset-0 bg-[rgba(244,246,248,0.78)] backdrop-blur-[14px] backdrop-saturate-[1.2]"
+        className="absolute inset-x-0 top-0 bottom-[calc(-1*var(--as-lift))] bg-[rgba(244,246,248,0.78)] backdrop-blur-[14px] backdrop-saturate-[1.2]"
       />
       <Dictation voice={voice} bottom={136 + 64 * bulge} release={voice.release} />
       {bulge < 0.5 && (

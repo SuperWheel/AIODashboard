@@ -192,26 +192,32 @@ fn legacy_field(old: &mut todo_repo::LegacyFields, key: &str, v: &Value) -> Core
     Ok(())
 }
 
+pub(crate) fn todo_title(value: &str) -> CoreResult<String> {
+    let title = value.trim();
+    if !(1..=500).contains(&title.chars().count()) {
+        return Err(CoreError::Validation("待办标题须为 1–500 字符".into()));
+    }
+    Ok(title.into())
+}
+
+pub(crate) fn decode_schedule(v: &Value) -> CoreResult<Schedule> {
+    // serde 也能按字段顺序解数组，协议只接受对象。
+    if !v.is_object()
+        || ["start", "end"]
+            .iter()
+            .any(|key| v.get(key).is_some_and(|p| !p.is_null() && !p.is_object()))
+    {
+        return Err(invalid_field("schedule"));
+    }
+    decode(v)
+}
+
 fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResult<()> {
     match key {
-        "title" => {
-            let title = decode::<String>(v)?.trim().to_owned();
-            if !(1..=500).contains(&title.chars().count()) {
-                return Err(CoreError::Validation("待办标题须为 1–500 字符".into()));
-            }
-            t.title = title;
-        }
+        "title" => t.title = todo_title(&decode::<String>(v)?)?,
         "notes" => t.notes = decode(v)?,
         "schedule" => {
-            // serde 也能按字段顺序解数组，协议只接受对象。
-            if !v.is_object()
-                || ["start", "end"]
-                    .iter()
-                    .any(|key| v.get(key).is_some_and(|p| !p.is_null() && !p.is_object()))
-            {
-                return Err(invalid_field(key));
-            }
-            let s: Schedule = decode(v)?;
+            let s = decode_schedule(v)?;
             schedule::validate(&s, true)?;
             t.schedule = s;
         }
@@ -490,13 +496,28 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
     Ok(next)
 }
 
+#[derive(Clone)]
+pub(crate) struct Author<'a> {
+    pub actor: Actor,
+    pub draft_id: Option<&'a str>,
+}
+
+impl From<Actor> for Author<'_> {
+    fn from(actor: Actor) -> Self {
+        Self {
+            actor,
+            draft_id: None,
+        }
+    }
+}
+
 /// 仅从写事务内部调用。时钟上限由已提交及本事务内的日志共同确定。
-pub(crate) fn local_change(
+pub(crate) fn local_change<'a>(
     tx: &Connection,
     entity_type: &str,
     id: &str,
     patch: Value,
-    actor: Actor,
+    author: impl Into<Author<'a>>,
     action: &str,
 ) -> CoreResult<MergeState> {
     let device_id = settings_repo::get(tx, "device_id")?
@@ -521,15 +542,22 @@ pub(crate) fn local_change(
     if !sync_repo::append(tx, &op, "local")? {
         return Err(CoreError::Conflict("重复操作号".into()));
     }
-    log_activity(
-        tx,
-        now,
-        actor,
-        action,
-        entity_type,
-        Some(id),
-        &json!({"op_id":op.op_id}),
-    );
+    let Author { actor, draft_id } = author.into();
+    let mut detail = json!({"op_id":op.op_id});
+    if let Some(draft_id) = draft_id {
+        detail["draft_id"] = json!(draft_id);
+        dashboard_storage::activity_repo::record(
+            tx,
+            now,
+            actor,
+            action,
+            entity_type,
+            Some(id),
+            &detail,
+        )?;
+    } else {
+        log_activity(tx, now, actor, action, entity_type, Some(id), &detail);
+    }
     Ok(next)
 }
 

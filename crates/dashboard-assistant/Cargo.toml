@@ -1,0 +1,19 @@
+[package]
+name = "dashboard-assistant"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dashboard-core.workspace = true
+dashboard-domain.workspace = true
+rusqlite.workspace = true
+uuid.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+ureq = { version = "2.12", default-features = false, features = ["tls", "gzip"] }
+log = "0.4"
+sha2.workspace = true
+
+[dev-dependencies]
+dashboard-storage.workspace = true
