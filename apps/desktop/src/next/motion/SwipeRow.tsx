@@ -82,13 +82,6 @@ export function useSwipeDelete({ open, onOpenChange, onDelete, onOffset, disable
     if (!dragging.current) x.to(target);
   }, [target, x, disabled]);
 
-  // useDrag 在捕获阶段监听 blur，跨行按下产生的焦点切换会取消刚开始的拖动。
-  function onMouseDownCapture(event: MouseEvent<HTMLElement>) {
-    if (disabled || event.button !== 0 || document.activeElement === document.body) return;
-    if (!(event.target as Element).closest("input, textarea, select, [contenteditable], [data-no-drag], [data-mo-delete]")) {
-      event.preventDefault();
-    }
-  }
   function onClickCapture(event: MouseEvent<HTMLElement>) {
     if (!open || disabled || (event.target as Element).closest("[data-mo-delete]")) return;
     event.preventDefault();
@@ -110,7 +103,7 @@ export function useSwipeDelete({ open, onOpenChange, onDelete, onOffset, disable
   return {
     rowProps: {
       ref, "data-mo-swipe": "", tabIndex: disabled ? undefined : 0,
-      style: { touchAction: "pan-y" }, onMouseDownCapture, onClickCapture, onKeyDown,
+      style: { touchAction: "pan-y" }, onClickCapture, onKeyDown,
     },
     deleteProps: {
       type: "button" as const, "data-mo-delete": "", disabled: disabled || !open,
@@ -135,7 +128,7 @@ export type SwipeRowProps = ComponentPropsWithoutRef<"div"> & Omit<SwipeDeleteOp
 export function SwipeRow({
   open, onOpenChange, onDelete, disabled, radius = 14, plateClassName = "", plateStyle,
   label = "删除", fullLabel = "松手删除", behind, children, className = "", style,
-  onMouseDownCapture, onClickCapture, onKeyDown, ...props
+  onClickCapture, onKeyDown, ...props
 }: SwipeRowProps) {
   const reduced = useReducedMotion();
   const plate = useRef<HTMLDivElement>(null);
@@ -163,7 +156,6 @@ export function SwipeRow({
 
   return (
     <div {...rowProps} {...props} className={"mo-swipe " + className} style={{ ...rowProps.style, ...style }}
-      onMouseDownCapture={event => { onMouseDownCapture?.(event); rowProps.onMouseDownCapture(event); }}
       onClickCapture={event => {
         rowProps.onClickCapture(event);
         if (!event.isPropagationStopped()) onClickCapture?.(event);

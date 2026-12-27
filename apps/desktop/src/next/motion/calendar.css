@@ -1,0 +1,176 @@
+.mo-calendar {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
+.mo-calendar-card {
+  display: flex;
+  position: absolute;
+  inset: 0 0 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mo-calendar-fixed { flex: none; display: flow-root; }
+.mo-calendar-clip { position: relative; flex: 1; min-height: 0; overflow: clip; }
+.mo-calendar-compact, .mo-calendar-full { position: absolute; inset: 0 0 auto; }
+.mo-calendar-list {
+  position: absolute;
+  inset-inline: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  overflow-anchor: none;
+}
+.mo-calendar-footer { position: relative; min-height: 24px; }
+.mo-calendar-handle {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 52px;
+  height: 32px;
+  border-radius: 16px;
+  cursor: grab;
+}
+.mo-calendar-handle::before {
+  display: block;
+  content: "";
+  width: 36px;
+  height: 5px;
+  margin: auto;
+  border-radius: 3px;
+  background: rgb(20 24 33 / 0.18);
+}
+.mo-pager { overflow: clip; touch-action: pan-y; }
+.mo-pager-track { position: relative; }
+.mo-pager-center, .mo-pager-side { display: flow-root; width: 100%; }
+.mo-pager-side { position: absolute; top: 0; }
+
+.mo-pull { position: relative; overflow: clip; overflow-clip-margin: 0; }
+.mo-pull-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: none;
+  scrollbar-width: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.mo-pull-scroll::-webkit-scrollbar { display: none; }
+.mo-pull-track { display: flex; width: max-content; gap: 10px; }
+.mo-pull-track > * { flex: none; }
+.mo-pull-hint {
+  position: absolute;
+  inset-block: 0;
+  margin-block: auto;
+  width: 56px;
+  height: fit-content;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 7px;
+  color: var(--nx-ink-2, #4a5262);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+.mo-pull-hint:focus-visible {
+  right: 4px !important;
+  background: var(--nx-bg, white);
+  border-radius: 16px;
+}
+.mo-pull-arrow {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid rgb(255 255 255 / 0.85);
+  border-radius: 50%;
+  color: var(--aci, #04704e);
+  background: rgb(255 255 255 / 0.6);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
+  box-shadow: 0 6px 14px rgb(24 39 75 / 0.09);
+}
+.mo-pull-hint[data-armed] .mo-pull-arrow { color: white; background: var(--ac, #059669); }
+.mo-pull:not([data-reduced]) .mo-pull-arrow svg { transition: translate 140ms ease-out; }
+.mo-pull:not([data-reduced]) [data-armed] svg { translate: 3px; }
+
+.mo-sort {
+  display: grid;
+  position: relative;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.mo-sort-tile { position: relative; min-width: 0; border-radius: 24px; }
+.mo-sort-slot {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgb(255 255 255 / 0.28);
+  border: 1.5px dashed rgb(20 24 33 / 0.22);
+  border-radius: 24px;
+}
+
+/* 演示按 390px 画板留出两边各 22px，清单的阴影可以伸到页边。 */
+.mo-demo-calendar { padding: 12px 22px 16px; }
+.mo-demo-calendar .mo-calendar-list { inset-inline: -22px; padding: 18px 22px 24px; }
+.mo-demo-calendar .mo-calendar-card { padding: 8px; border-radius: 28px; }
+.mo-demo-weekdays, .mo-demo-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  column-gap: 2px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+}
+.mo-demo-weekdays {
+  padding: 6px 0 4px;
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 400;
+  color: var(--nx-ink-3);
+}
+.mo-demo-days button:focus-visible { outline-offset: -2px; border-radius: 12px; }
+.mo-demo-small { position: relative; grid-auto-rows: 48px; }
+.mo-demo-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  margin: auto;
+  width: min(38px, 100%);
+  height: 38px;
+  line-height: 1;
+  border-radius: 12px;
+  gap: 4px;
+}
+.mo-demo-day[data-today] { outline: 2px solid var(--aci); outline-offset: 2px; }
+.mo-demo-days [aria-pressed=true] .mo-demo-day {
+  color: white;
+  background: #1c806a !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3), 0 6px 14px rgb(24 39 75 / 0.12);
+}
+.mo-demo-large, .mo-demo-large .mo-pager-track, .mo-demo-large .mo-pager-side,
+.mo-demo-large .mo-pager-center, .mo-demo-large .mo-demo-days { height: 100%; }
+.mo-demo-large .mo-demo-day { width: min(34px, 100%); height: 26px; border-radius: 9px; }
+.mo-demo-large .mo-demo-day[data-today] { outline-offset: -2px; }
+.mo-demo-large button { display: flex; flex-direction: column; gap: 2px; overflow: hidden; padding-top: 2px; }
+.mo-demo-large button > * { flex: none; }
+.mo-demo-large button > .mo-demo-day { margin: 0 auto 2px; }
+.mo-demo-entry {
+  width: 100%;
+  line-height: 17px;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-inline: 2px;
+  border-radius: 5px;
+}
+.mo-demo-row { margin: -14px -22px -22px; }
+.mo-demo-row .mo-pull-track { padding: 14px 22px 22px; }
+.mo-demo-row .mo-pull-hint:not(:focus-visible) { margin-block: 14px 22px; }

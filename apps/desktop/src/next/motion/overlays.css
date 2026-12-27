@@ -139,3 +139,9 @@
   border-radius: 22px;
   pointer-events: none;
 }
+
+/* 容器只是程序聚焦的落点，焦点框留给里面的控件。写在 @layer 外才能盖过 tokens.css。 */
+.nx .mo-overlay .mo-sheet:focus,
+.nx .mo-overlay .mo-popup:focus {
+  outline: none;
+}

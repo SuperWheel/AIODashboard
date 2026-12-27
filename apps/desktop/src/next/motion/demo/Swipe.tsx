@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useLongPress } from "../../home/useLongPress";
-import { Collapse } from "../Collapse";
 import { FlipList } from "../FlipList";
+import { Popup } from "../Popup";
 import { SwipeRow } from "../SwipeRow";
-import { GlassCard } from "./bits";
+import { GlassCard, Glyph } from "./bits";
 import { DemoRow, examples, UnderCards, type DemoTask } from "./List";
 
 const tasks: DemoTask[] = [
@@ -17,19 +17,12 @@ const tasks: DemoTask[] = [
   { id: 13, title: "准备明天的早餐", tag: "生活", done: false },
 ];
 
-/** 用首页的长按处理器检验手势共存。例：<Content task={task} toggle={toggle} /> */
-function Content({ task, toggle }: { task: DemoTask; toggle(): void }) {
-  const [detail, setDetail] = useState(false);
-  const press = useLongPress(() => setDetail(true));
+/** 用首页的长按处理器检验手势共存。例：<Content task={task} toggle={toggle} onDetail={open} /> */
+function Content({ task, toggle, onDetail }: { task: DemoTask; toggle(): void; onDetail(): void }) {
+  const press = useLongPress(onDetail);
   return (
     <div {...press} className="select-none [-webkit-touch-callout:none]">
       <DemoRow task={task} toggle={toggle} />
-      <Collapse open={detail}>
-        <div className="flex items-center justify-between pr-3 pl-[50px] text-[14px] text-[var(--nx-ink-3)]">
-          {task.tag} · {task.done ? "已完成" : "未完成"}
-          <button className="h-11 px-2 font-semibold text-[var(--aci)]" onClick={() => setDetail(false)}>收起详情</button>
-        </div>
-      </Collapse>
     </div>
   );
 }
@@ -39,6 +32,8 @@ export default function Swipe() {
   const [rows, setRows] = useState(tasks);
   const [opened, setOpened] = useState<number>();
   const [confirm, setConfirm] = useState<number>();
+  const [detail, setDetail] = useState<DemoTask>();
+  // 取消和删除都先把这一行合上；真删时由 FlipList 收起高度。
   function close() {
     setConfirm(undefined);
     setOpened(undefined);
@@ -58,25 +53,32 @@ export default function Swipe() {
         </h2>
         <FlipList gap={8}>
           {rows.map(task => (
-            <div key={task.id}>
-              <SwipeRow open={opened === task.id} aria-label={task.title} role="group"
-                behind={task.id === 0 && <UnderCards />} className={task.id === 0 ? "mb-[9px]" : ""}
-                onOpenChange={value => { setOpened(value ? task.id : undefined); setConfirm(undefined); }}
-                onDelete={() => { setOpened(task.id); setConfirm(task.id); }}>
-                <Content task={task} toggle={() => setRows(rows.map(t => t.id === task.id ? { ...t, done: !t.done } : t))} />
-              </SwipeRow>
-              <Collapse open={confirm === task.id}>
-                <div role="group" aria-label="删除确认" className="flex items-center gap-2 pt-2 pl-3 text-[14px] font-semibold">
-                  <span role="status" className="flex-1">删除这条待办？</span>
-                  <button type="button" className="h-11 rounded-full bg-black/5 px-4" onClick={close}>取消</button>
-                  <button type="button" className="h-11 rounded-full bg-[#C64F3F] px-4 text-white"
-                    onClick={() => { setRows(rows.filter(t => t.id !== task.id)); close(); }}>删除</button>
-                </div>
-              </Collapse>
-            </div>
+            <SwipeRow key={task.id} open={opened === task.id} aria-label={task.title} role="group"
+              behind={task.id === 0 && <UnderCards />} className={task.id === 0 ? "mb-[9px]" : ""}
+              onOpenChange={value => setOpened(value ? task.id : undefined)}
+              onDelete={() => { setOpened(task.id); setConfirm(task.id); }}>
+              <Content task={task} onDetail={() => setDetail(task)}
+                toggle={() => setRows(rows.map(t => t.id === task.id ? { ...t, done: !t.done } : t))} />
+            </SwipeRow>
           ))}
         </FlipList>
       </GlassCard>
+      <Popup open={confirm !== undefined} onClose={close} variant="dialog" role="alertdialog" label="删除这条待办"
+        scrim="mo-sheet-scrim" className="nx-soft-glass w-[calc(100%-60px)] space-y-4 rounded-[28px] px-4 pt-6 pb-4 text-center font-semibold">
+        <span className="mx-auto grid size-12 place-items-center rounded-full bg-[#f9ebe9] text-[#b23a22]"><Glyph name="trash" /></span>
+        <h2 className="text-[19px]">删除这条待办？</h2>
+        <div className="grid grid-cols-2 gap-2.5">
+          <button type="button" className="h-12 rounded-full bg-white shadow-md" onClick={close}>取消</button>
+          <button type="button" className="rounded-full bg-[#c64f3f] text-white shadow-md"
+            onClick={() => { setRows(rows.filter(t => t.id !== confirm)); close(); }}>删除</button>
+        </div>
+      </Popup>
+      <Popup open={!!detail} onClose={() => setDetail(undefined)} variant="dialog" label="任务详情"
+        className="nx-soft-glass w-[calc(100%-32px)] space-y-4 rounded-[28px] px-5 pt-5 pb-5">
+        <h2 className="text-[20px] font-semibold">{detail?.title}</h2>
+        <p className="text-[14px] text-[var(--nx-ink-3)]">{detail?.tag} · {detail?.done ? "已完成" : "未完成"}</p>
+        <button type="button" className="nx-btn-quiet h-11 w-full rounded-full font-semibold" onClick={() => setDetail(undefined)}>关闭</button>
+      </Popup>
     </div>
   );
 }
