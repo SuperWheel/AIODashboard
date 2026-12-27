@@ -1,0 +1,741 @@
+use crate::{
+    engine::lock,
+    provider::{self, Providers, Target, LEVELS, OFFICIAL},
+    *,
+};
+use dashboard_core::{CoreError, CoreResult};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use ErrorCode::*;
+
+pub struct FileSettings(PathBuf);
+impl FileSettings {
+    pub fn new(dir: impl AsRef<Path>) -> Self {
+        Self(dir.as_ref().join("providers.json"))
+    }
+}
+fn storage_error() -> CoreError {
+    CoreError::Unavailable("助手设置读写失败".into())
+}
+impl SettingsStore for FileSettings {
+    fn load(&self) -> CoreResult<Settings> {
+        let bytes = match fs::read(&self.0) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
+            _ => return Err(storage_error()),
+        };
+        if let Ok(mut s) = serde_json::from_slice::<Settings>(&bytes) {
+            if s.validate().is_ok() {
+                return Ok(s);
+            }
+        }
+        let path = self.0.with_extension(format!(
+            "broken-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::rename(&self.0, path).map_err(|_| storage_error())?;
+        Ok(Settings::default())
+    }
+    fn save(&self, s: &Settings) -> CoreResult<()> {
+        fs::create_dir_all(self.0.parent().ok_or_else(storage_error)?)
+            .map_err(|_| storage_error())?;
+        process::atomic(
+            &self.0,
+            &serde_json::to_vec(s).map_err(|_| storage_error())?,
+        )
+        .map_err(|_| storage_error())
+    }
+}
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Failed {
+    ok: bool,
+    pub failure: ErrorCode,
+    pub http_status: Option<u16>,
+}
+impl From<ErrorCode> for Failed {
+    fn from(code: ErrorCode) -> Self {
+        Self {
+            ok: false,
+            failure: match code {
+                NoKey => KeyRejected,
+                Invalid => Incompatible,
+                _ => code,
+            },
+            http_status: None,
+        }
+    }
+}
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum ModelList {
+    Success { ok: bool, models: Vec<ModelOption> },
+    Failed(Failed),
+}
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum TestResult {
+    Success {
+        ok: bool,
+        tools_ok: bool,
+        thinking_levels: Option<Vec<ThinkingLevel>>,
+    },
+    Failed(Failed),
+}
+type Net<T> = Result<T, Failed>;
+fn list(result: Net<Vec<ModelOption>>) -> ModelList {
+    match result {
+        Ok(models) => ModelList::Success { ok: true, models },
+        Err(f) => ModelList::Failed(f),
+    }
+}
+
+const REQUEST: Duration = Duration::from_secs(20);
+const BATCH: Duration = Duration::from_secs(30);
+const LIMIT: u64 = 4 * 1024 * 1024;
+#[derive(Default)]
+struct Http {
+    #[cfg(debug_assertions)]
+    offline: bool,
+    #[cfg(test)]
+    local: Option<String>,
+}
+impl Http {
+    fn send(
+        &self,
+        t: &Target,
+        path: &str,
+        body: Option<&Value>,
+        timeout: Duration,
+        headers_only: bool,
+    ) -> Net<Value> {
+        #[cfg(debug_assertions)]
+        if self.offline {
+            return Err(Unreachable.into());
+        }
+        if timeout.is_zero() {
+            return Err(Timeout.into());
+        }
+        // ureq 2.12 的调试日志只遮盖 Authorization 和 Cookie。
+        if t.protocol == Some(ApiProtocol::AnthropicMessages)
+            && log::log_enabled!(target: "ureq::unit", log::Level::Debug)
+        {
+            return Err(Incompatible.into());
+        }
+        let url = format!("{}{path}", t.base_url);
+        #[cfg(test)]
+        let url = if let Some(base) = &self.local {
+            format!("{base}{path}")
+        } else {
+            url
+        };
+        // ureq 2 的请求超时不约束系统 DNS，而且连接超时独立计时。
+        let until = Instant::now() + timeout;
+        let builder = ureq::AgentBuilder::new()
+            .https_only(true)
+            .try_proxy_from_env(false)
+            .redirects(0)
+            .timeout_connect(timeout)
+            .resolver(move |addr: &str| {
+                use std::net::ToSocketAddrs;
+                let (tx, rx) = std::sync::mpsc::channel();
+                let host = addr.to_owned();
+                std::thread::spawn(move || {
+                    let _ = tx.send(host.to_socket_addrs().map(Iterator::collect));
+                });
+                rx.recv_timeout(until.saturating_duration_since(Instant::now()))
+                    .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
+            });
+        #[cfg(test)]
+        let builder = builder.https_only(self.local.is_none());
+        let mut req = builder
+            .build()
+            .request(if body.is_some() { "POST" } else { "GET" }, &url)
+            .timeout(timeout);
+        req = if t.protocol == Some(ApiProtocol::AnthropicMessages) {
+            req.set("x-api-key", t.key.expose())
+                .set("anthropic-version", "2023-06-01")
+        } else {
+            req.set("Authorization", &format!("Bearer {}", t.key.expose()))
+        };
+        let response = match if let Some(b) = body {
+            req.set("content-type", "application/json")
+                .send_string(&b.to_string())
+        } else {
+            req.call()
+        } {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => r,
+            Err(ureq::Error::Transport(e)) => {
+                let reason = e.to_string().to_lowercase();
+                return Err(if Instant::now() >= until
+                    || reason.contains("timed out")
+                    || reason.contains("timeout")
+                {
+                    Timeout
+                } else if reason.contains("certificat") || reason.contains("unknownissuer") {
+                    Certificate
+                } else {
+                    Unreachable
+                }
+                .into());
+            }
+        };
+        let status = response.status();
+        let fail = |failure| Failed {
+            ok: false,
+            failure,
+            http_status: Some(status),
+        };
+        if (300..400).contains(&status) {
+            return Err(fail(Redirected));
+        }
+        match status {
+            401 | 403 => return Err(fail(KeyRejected)),
+            402 => return Err(fail(NoQuota)),
+            408 | 504 => return Err(fail(Timeout)),
+            _ => {}
+        }
+        if headers_only && (200..300).contains(&status) {
+            return Ok(Value::Null);
+        }
+        let mut data = Vec::new();
+        let read = response
+            .into_reader()
+            .take(LIMIT + 1)
+            .read_to_end(&mut data);
+        if !(200..300).contains(&status) {
+            let text = String::from_utf8_lossy(&data).to_lowercase();
+            return Err(fail(match status {
+                _ if text.contains("insufficient_quota")
+                    || text.contains("insufficient balance")
+                    || text.contains("insufficient_balance")
+                    || text.contains("quota exceeded") =>
+                {
+                    NoQuota
+                }
+                429 => RateLimited,
+                500..=599 => ServerError,
+                404 if body.is_some() => ModelMissing,
+                _ if text.contains("model_not_found") => ModelMissing,
+                _ => Incompatible,
+            }));
+        }
+        read.map_err(|e| {
+            fail(if e.kind() == std::io::ErrorKind::TimedOut {
+                Timeout
+            } else {
+                Unreachable
+            })
+        })?;
+        if data.len() as u64 > LIMIT {
+            return Err(fail(Incompatible));
+        }
+        let value: Value = serde_json::from_slice(&data).map_err(|_| fail(Incompatible))?;
+        if !value["error"].is_null() {
+            return Err(fail(Incompatible));
+        }
+        Ok(value)
+    }
+    fn chat(
+        &self,
+        t: &Target,
+        model: &str,
+        effort: Option<&str>,
+        completion: bool,
+        check: bool,
+        until: Instant,
+    ) -> Net<Value> {
+        let anth = t.protocol == Some(ApiProtocol::AnthropicMessages);
+        let path = if anth {
+            "/v1/messages"
+        } else {
+            "/chat/completions"
+        };
+        let content = if check {
+            "Call the ping tool once."
+        } else {
+            "Hello"
+        };
+        let schema = json!({"type":"object","properties":{}});
+        let tool = if anth {
+            json!({"name":"ping","description":"Ping","input_schema":schema})
+        } else {
+            json!({"type":"function","function":{"name":"ping","description":"Ping","parameters":schema}})
+        };
+        let mut body = json!({"model":model,"messages":[{"role":"user","content":content}],"tools":[tool],"stream":!check});
+        body[if completion && !anth {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        }] = json!(if check { 2048 } else { 16 });
+        if let Some(level) = effort {
+            if anth {
+                body["thinking"] = json!({"type":"adaptive"});
+                body["output_config"] = json!({"effort":level})
+            } else if t.base_url == provider::OPENROUTER {
+                body["reasoning"] = json!({"effort":level})
+            } else {
+                body["reasoning_effort"] = json!(level)
+            }
+        }
+        self.send(
+            t,
+            path,
+            Some(&body),
+            until
+                .saturating_duration_since(Instant::now())
+                .min(if check { BATCH } else { REQUEST }),
+            !check,
+        )
+    }
+}
+fn parse_model(v: &Value, key: &str) -> Option<ModelOption> {
+    let id = v["id"].as_str()?.trim();
+    if id.is_empty() || id.contains(key) || id.chars().any(char::is_control) {
+        return None;
+    }
+    let mut model = ModelOption::new(id);
+    if let Some(name) = v["name"].as_str().filter(|s| !s.contains(key)) {
+        model.name = name.into()
+    }
+    let num = |paths: &[&str]| {
+        paths.iter().find_map(|p| {
+            u32::try_from(v.pointer(p)?.as_u64()?)
+                .ok()
+                .filter(|n| *n > 0)
+        })
+    };
+    model.context_window = num(&[
+        "/context_window",
+        "/context_length",
+        "/max_context_length",
+        "/max_input_tokens",
+        "/top_provider/context_length",
+    ]);
+    model.max_output = num(&[
+        "/max_output_tokens",
+        "/max_tokens",
+        "/top_provider/max_completion_tokens",
+    ]);
+    if v["tool_call"] == false {
+        model.tools_ok = Some(false)
+    }
+    for path in [
+        "/reasoning_levels",
+        "/supported_reasoning_levels",
+        "/reasoning/supported_efforts",
+        "/effort/supported_levels",
+        "/capabilities/effort",
+    ] {
+        let Some(levels) = v.pointer(path) else {
+            continue;
+        };
+        if levels.is_array() || levels.is_object() {
+            let known = LEVELS
+                .into_iter()
+                .filter(|l| {
+                    let k = json!(l);
+                    if let Some(a) = levels.as_array() {
+                        return a.iter().any(|v| *v == k || v["level"] == k);
+                    }
+                    let entry = &levels[k.as_str().unwrap_or_default()];
+                    *entry == true || entry["supported"] == true
+                })
+                .collect();
+            model.levels(Some(known));
+            return Some(model);
+        }
+    }
+    if v["supports_reasoning"] == false {
+        model.levels(Some(vec![]))
+    }
+    Some(model)
+}
+
+struct Batch<'a> {
+    http: &'a Http,
+    target: &'a Target,
+    until: Instant,
+    stop: Mutex<Option<Failed>>,
+    completion: AtomicBool,
+}
+impl<'a> Batch<'a> {
+    fn new(http: &'a Http, target: &'a Target) -> Self {
+        Self {
+            http,
+            target,
+            until: Instant::now() + BATCH,
+            stop: Mutex::default(),
+            completion: AtomicBool::new(target.completion_tokens),
+        }
+    }
+    fn attempt(&self, id: &str, level: Option<&str>, completion: bool) -> Net<bool> {
+        if let Some(err) = *lock(&self.stop) {
+            return Err(err);
+        }
+        match self
+            .http
+            .chat(self.target, id, level, completion, false, self.until)
+        {
+            Ok(_) => Ok(true),
+            Err(f) if matches!(f.http_status, Some(400 | 422)) && f.failure == Incompatible => {
+                Ok(false)
+            }
+            Err(f) => {
+                if matches!(
+                    f.failure,
+                    KeyRejected | NoQuota | RateLimited | Redirected | Certificate
+                ) {
+                    let mut stop = lock(&self.stop);
+                    if stop.is_none() || f.failure == KeyRejected {
+                        *stop = Some(f)
+                    }
+                }
+                Err(f)
+            }
+        }
+    }
+    fn probe(&self, m: &mut ModelOption) -> Net<()> {
+        let mut completion = self.completion.load(Ordering::Relaxed);
+        let mut accepted = self.attempt(&m.id, None, completion)?;
+        if !accepted && !completion && self.target.protocol == Some(ApiProtocol::OpenaiCompletions)
+        {
+            completion = true;
+            accepted = self.attempt(&m.id, None, true)?;
+            if accepted {
+                self.completion.store(true, Ordering::Relaxed)
+            }
+        }
+        if !accepted {
+            m.tools_ok = Some(false);
+            return Ok(());
+        }
+        if m.thinking_levels.is_some() || self.attempt(&m.id, Some("invalid"), completion)? {
+            return Ok(());
+        }
+        let mut levels = vec![];
+        for (level, name) in LEVELS.into_iter().zip(["low", "high", "max"]) {
+            if self.attempt(&m.id, Some(name), completion)? {
+                levels.push(level)
+            }
+        }
+        m.levels(Some(levels));
+        Ok(())
+    }
+    fn run(&self, models: Vec<ModelOption>) -> Net<Vec<ModelOption>> {
+        let next = AtomicUsize::new(0);
+        let slots: Vec<_> = models.into_iter().map(Mutex::new).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..slots.len().min(4) {
+                scope.spawn(|| {
+                    while lock(&self.stop).is_none() && Instant::now() < self.until {
+                        let Some(slot) = slots.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                            break;
+                        };
+                        let _ = self.probe(&mut lock(slot));
+                    }
+                });
+            }
+        });
+        if let Some(err) = *lock(&self.stop) {
+            let partial =
+                err.failure == NoQuota && slots.iter().any(|s| lock(s).thinking_levels.is_some());
+            if err.failure != RateLimited && !partial {
+                return Err(err);
+            }
+        }
+        Ok(slots.iter().map(|slot| lock(slot).clone()).collect())
+    }
+}
+#[derive(Default)]
+struct Discovery {
+    base: String,
+    api: Option<ApiProtocol>,
+    models: Vec<ModelOption>,
+    completion: bool,
+}
+impl Discovery {
+    fn matches(&self, t: &Target) -> bool {
+        self.base == t.base_url && self.api == t.protocol
+    }
+}
+pub struct ModelService {
+    providers: Providers,
+    pub(crate) engine: Arc<dyn Engine>,
+    http: Http,
+    discovery: Mutex<Discovery>,
+    checking: Mutex<()>,
+}
+impl ModelService {
+    #[cfg(debug_assertions)]
+    pub fn offline(mut self) -> Self {
+        self.http.offline = true;
+        self
+    }
+
+    pub fn new(
+        store: Arc<dyn SettingsStore>,
+        secrets: Arc<dyn SecretStore>,
+        audit: Arc<Audit>,
+        engine: Arc<dyn Engine>,
+    ) -> Self {
+        Self {
+            providers: Providers::new(store, secrets, audit),
+            engine,
+            http: Http::default(),
+            discovery: Mutex::default(),
+            checking: Mutex::default(),
+        }
+    }
+    pub fn assistant_settings_get(&self) -> ProviderResult<ModelSettings> {
+        self.providers.settings()
+    }
+    fn updated(&self, result: ProviderResult<ModelSettings>) -> ProviderResult<ModelSettings> {
+        let s = result?;
+        self.engine.shutdown();
+        Ok(s)
+    }
+    pub fn assistant_provider_use(
+        &self,
+        service_id: &str,
+        accept_notice: bool,
+    ) -> ProviderResult<ModelSettings> {
+        self.updated(self.providers.choose(service_id, accept_notice))
+    }
+    pub fn assistant_model_set(
+        &self,
+        service_id: &str,
+        model_id: &str,
+    ) -> ProviderResult<ModelSettings> {
+        self.updated(self.providers.model(service_id, model_id))
+    }
+    pub fn assistant_thinking_set(&self, level: ThinkingLevel) -> ProviderResult<ModelSettings> {
+        self.updated(self.providers.thinking(level))
+    }
+    pub fn assistant_key_set(&self, service_id: &str, key: &str) -> ProviderResult<ModelSettings> {
+        self.updated(self.providers.set_key(service_id, Some(key)))
+    }
+    pub fn assistant_key_clear(&self, service_id: &str) -> ProviderResult<ModelSettings> {
+        self.updated(self.providers.set_key(service_id, None))
+    }
+    pub fn assistant_key_hint(&self, service_id: &str) -> ProviderResult<Option<String>> {
+        self.providers.hint(service_id)
+    }
+    pub fn assistant_provider_save(&self, draft: ServiceDraft) -> ProviderResult<ModelSettings> {
+        let d = lock(&self.discovery);
+        self.updated(
+            self.providers
+                .save_with_tokens(draft, (&d.base, d.api, d.completion)),
+        )
+    }
+    pub fn assistant_provider_delete(&self, service_id: &str) -> ProviderResult<ModelSettings> {
+        self.updated(self.providers.delete(service_id))
+    }
+    pub fn assistant_provider_test(&self, probe: ServiceProbe) -> TestResult {
+        let test = || -> Net<()> {
+            if probe.service_id.as_deref() != Some(OFFICIAL) {
+                return Err(Incompatible.into());
+            }
+            let t = self.providers.probe(&probe)?;
+            let v = self.http.send(&t, "/user/balance", None, REQUEST, false)?;
+            match v["is_available"].as_bool() {
+                Some(true) => Ok(()),
+                Some(false) => Err(Failed {
+                    ok: false,
+                    failure: NoQuota,
+                    http_status: Some(200),
+                }),
+                None => Err(Incompatible.into()),
+            }
+        };
+        match test() {
+            Ok(()) => TestResult::Success {
+                ok: true,
+                tools_ok: true,
+                thinking_levels: Some(LEVELS.to_vec()),
+            },
+            Err(e) => TestResult::Failed(e),
+        }
+    }
+    pub fn assistant_models_list(&self, probe: ServiceProbe) -> ModelList {
+        list(self.models(&probe))
+    }
+    fn models(&self, probe: &ServiceProbe) -> Net<Vec<ModelOption>> {
+        if probe.service_id.as_deref() == Some(OFFICIAL) {
+            return Ok(provider::official_models());
+        }
+        let t = self.providers.probe(probe)?;
+        let path = match t.protocol {
+            Some(ApiProtocol::AnthropicMessages) => "/v1/models?limit=1000",
+            _ if t.base_url == provider::SILICONFLOW => "/models?sub_type=chat",
+            _ => "/models",
+        };
+        let response = self.http.send(&t, path, None, REQUEST, false)?;
+        let data = response["data"].as_array().ok_or(Incompatible)?;
+        let mut seen = HashSet::new();
+        let models: Vec<_> = data
+            .iter()
+            .filter_map(|v| parse_model(v, t.key.expose()))
+            .filter(|m| seen.insert(m.id.clone()))
+            .take(1000)
+            .collect();
+        if models.is_empty() {
+            return Err(Failed {
+                ok: false,
+                failure: Incompatible,
+                http_status: Some(200),
+            });
+        }
+        *lock(&self.discovery) = Discovery {
+            base: t.base_url,
+            api: t.protocol,
+            models: models.clone(),
+            completion: t.completion_tokens,
+        };
+        Ok(models)
+    }
+    pub fn assistant_models_probe(&self, probe: ServiceProbe, model_ids: Vec<String>) -> ModelList {
+        list(self.probe(&probe, model_ids))
+    }
+    fn probe(&self, probe: &ServiceProbe, ids: Vec<String>) -> Net<Vec<ModelOption>> {
+        let mut target = self.providers.probe(probe)?;
+        if target.protocol.is_none() || ids.is_empty() || ids.len() > 12 {
+            return Err(Incompatible.into());
+        }
+        let mut seen = HashSet::new();
+        let models = {
+            let d = lock(&self.discovery);
+            if d.matches(&target) {
+                target.completion_tokens |= d.completion
+            }
+            let mut models = vec![];
+            for id in ids {
+                if id.trim().is_empty()
+                    || id.contains(target.key.expose())
+                    || !seen.insert(id.clone())
+                {
+                    return Err(Incompatible.into());
+                }
+                models.push(
+                    d.models
+                        .iter()
+                        .find(|m| d.matches(&target) && m.id == id)
+                        .cloned()
+                        .unwrap_or_else(|| ModelOption::new(&id)),
+                )
+            }
+            models
+        };
+        let batch = Batch::new(&self.http, &target);
+        let result = batch.run(models)?;
+        let mut d = lock(&self.discovery);
+        if d.matches(&target) || d.base.is_empty() {
+            d.base = target.base_url.clone();
+            d.api = target.protocol;
+            d.completion = batch.completion.load(Ordering::Relaxed)
+        }
+        Ok(result)
+    }
+    pub fn assistant_model_check(
+        &self,
+        service_id: &str,
+        model_id: &str,
+    ) -> ProviderResult<ModelSettings> {
+        let _guard = lock(&self.checking);
+        let Some(launch) = self.providers.check_target(service_id, model_id)? else {
+            return self.providers.settings();
+        };
+        let mut m = launch.model.clone();
+        let batch = Batch::new(&self.http, &launch.target);
+        if m.thinking_levels.is_none() {
+            batch.probe(&mut m).map_err(|f| f.failure)?
+        }
+        let mut completion = batch.completion.load(Ordering::Relaxed);
+        if m.tools_ok == Some(false) {
+            return self
+                .providers
+                .checked(&launch, false, m.thinking_levels, completion);
+        }
+        let check = |field| {
+            self.http
+                .chat(&launch.target, model_id, None, field, true, batch.until)
+        };
+        let mut response = check(completion);
+        if matches!(
+            response,
+            Err(Failed {
+                http_status: Some(400 | 422),
+                failure: Incompatible,
+                ..
+            })
+        ) && !completion
+            && launch.target.protocol == Some(ApiProtocol::OpenaiCompletions)
+        {
+            response = check(true);
+            completion = response.is_ok();
+        }
+        let tools = match response {
+            Ok(v) => {
+                if launch.target.protocol == Some(ApiProtocol::AnthropicMessages) {
+                    v["content"]
+                        .as_array()
+                        .ok_or(Incompatible)?
+                        .iter()
+                        .any(|c| c["type"] == "tool_use" && c["name"] == "ping")
+                } else {
+                    let message = &v["choices"][0]["message"];
+                    if !message.is_object() {
+                        return Err(Incompatible);
+                    }
+                    message["tool_calls"]
+                        .as_array()
+                        .is_some_and(|a| a.iter().any(|c| c["function"]["name"] == "ping"))
+                }
+            }
+            Err(Failed {
+                http_status: Some(400 | 422),
+                failure: Incompatible,
+                ..
+            }) => false,
+            Err(f) => return Err(f.failure),
+        };
+        self.providers
+            .checked(&launch, tools, m.thinking_levels, completion)
+    }
+    pub fn launch_spec(&self, tools: Vec<ToolSpec>) -> ProviderResult<LaunchSpec> {
+        let launch = self.providers.launch()?;
+        let t = launch.target;
+        Ok(LaunchSpec {
+            service_id: t.service_id.ok_or(Invalid)?,
+            protocol: t.protocol,
+            base_url: t.base_url,
+            model: launch.model.id,
+            thinking: launch.thinking,
+            context_window: launch
+                .model
+                .context_window
+                .unwrap_or(if t.protocol.is_none() { 1048576 } else { 64000 }),
+            max_output: launch.model.max_output.unwrap_or(16000),
+            completion_tokens: t.completion_tokens,
+            key: t.key,
+            tools,
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod tests;

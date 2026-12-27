@@ -3,6 +3,8 @@
 //! 所有 Command 只做参数转换，业务全部委托 dashboard-core。
 //! 与 CLI 平级：GUI 创建的任务 = CLI 创建的任务。
 
+mod assistant_commands;
+mod assistant_host;
 pub mod plugin_cron;
 mod plugin_import;
 mod special_day_commands;
@@ -648,6 +650,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            app.manage(assistant_host::init(app)?);
             use tauri::{
                 menu::{Menu, MenuItem},
                 tray::{TrayIconBuilder, TrayIconEvent},
@@ -679,6 +682,33 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            assistant_commands::assistant_send,
+            assistant_commands::assistant_cancel,
+            assistant_commands::assistant_warm,
+            assistant_commands::assistant_confirm,
+            assistant_commands::assistant_undo,
+            assistant_commands::assistant_sessions,
+            assistant_commands::assistant_session_load,
+            assistant_commands::assistant_session_delete,
+            assistant_commands::assistant_sessions_clear,
+            assistant_commands::assistant_include_todos_get,
+            assistant_commands::assistant_include_todos_set,
+            assistant_commands::preferences_get,
+            assistant_commands::preferences_set,
+            assistant_commands::open_external,
+            assistant_commands::assistant_settings_get,
+            assistant_commands::assistant_provider_use,
+            assistant_commands::assistant_model_set,
+            assistant_commands::assistant_thinking_set,
+            assistant_commands::assistant_key_set,
+            assistant_commands::assistant_key_clear,
+            assistant_commands::assistant_key_hint,
+            assistant_commands::assistant_provider_save,
+            assistant_commands::assistant_provider_delete,
+            assistant_commands::assistant_provider_test,
+            assistant_commands::assistant_models_list,
+            assistant_commands::assistant_models_probe,
+            assistant_commands::assistant_model_check,
             get_today,
             special_day_commands::special_day_list,
             special_day_commands::special_day_home,

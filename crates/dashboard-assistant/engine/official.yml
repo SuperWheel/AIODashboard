@@ -1,0 +1,35 @@
+- id: tool-registry-native
+  config:
+    allow: !!js JSON.parse(process.env.AIO_ALLOW)
+- { id: tool-fs, disabled: true }
+- { id: persistent-bash, disabled: true }
+- { id: persistent-pwsh, disabled: true }
+- { id: terminal-bash, disabled: true }
+- { id: terminal-pwsh, disabled: true }
+- { id: pty, disabled: true }
+- { id: subprocess, disabled: true }
+- { id: jobs, disabled: true }
+- { id: sandbox-policy, disabled: true }
+- { id: sandbox, disabled: true }
+- { id: working-directory-context, disabled: true }
+- { id: working-directory, disabled: true }
+- { id: filesystem, disabled: true }
+- { id: attachment-local, disabled: true }
+- { id: image-offload, disabled: true }
+- { id: mcp-resources, disabled: true }
+- { id: session-log-deepseek, disabled: true }
+- { id: plugin-package-inventory-deepseek, disabled: true }
+- id: llm-deepseek
+  config:
+    apiKeyEnv: AIO_MODEL_KEY
+    defaultContextWindow: 1000000
+    models:
+      - { id: deepseek-flash, contextWindow: 1048576, inputModalities: [text] }
+      - { id: deepseek-v4-pro, contextWindow: 1048576, inputModalities: [text] }
+    retryPolicy: { mode: normal, maxRetries: 0 }
+- insert:
+    - { id: aio, name: './aio.mjs' }
+- id: sessions
+  config:
+    root: !!js process.env.AIO_SESSIONS
+    compression: none
