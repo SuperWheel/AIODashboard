@@ -1,26 +1,38 @@
 import { describe, expect, it } from "vitest";
+import { dragStage, stageHeights, stageLayout } from "../motion/calendarStage";
+import { originFor } from "../motion/overlay";
 import {
-  cardHeights, gridGeometry, overflowsLine, popoverBox, progressOf, ROW, visibleLines, workLevel,
+  FOOTER_HEIGHT, fullGrid, overflowsLine, POPOVER, popoverBox, ROW_HEIGHT, visibleLines, workLevel,
 } from "./layout";
 
 describe("卡片几何", () => {
   // 390×844：卡片顶边 120，底栏上沿 758
-  const heights = cardHeights(5, 638);
+  const sizes = {
+    weekIndex: 3, rowHeight: ROW_HEIGHT, monthHeight: ROW_HEIGHT * 5,
+    chromeHeight: 31 + FOOTER_HEIGHT + 9, fullHeight: fullGrid(5, 638).fullHeight,
+  };
 
   it("三档高度与画板一致", () => {
-    expect(heights).toEqual([110, 302, 638]);
-    expect(cardHeights(6, 200)[2]).toBeGreaterThan(cardHeights(6, 200)[1]);
+    expect(stageHeights(sizes)).toEqual([110, 302, 638]);
+    expect(stageHeights({ ...sizes, monthHeight: 4 * ROW_HEIGHT })[1]).toBe(254);
+    expect(fullGrid(6, 200).fullHeight).toBe(351);
   });
-  it("高度与进度互相对应", () => {
-    expect([80, 110, 206, 302, 470, 638, 700].map((h) => progressOf(h, heights)))
-      .toEqual([0, 0, 0.5, 1, 1.5, 2, 2]);
+  it("吸附范围内高度与进度互相对应，两端有阻尼", () => {
+    expect([110, 206, 302, 470, 638].map(h => dragStage(h, sizes, 1)))
+      .toEqual([0, 0.5, 1, 1.5, 2]);
+    expect(stageLayout(dragStage(80, sizes, 1), sizes).cardHeight).toBeGreaterThan(80);
+    expect(stageLayout(dragStage(700, sizes, 1), sizes).cardHeight).toBeLessThan(700);
   });
   it("单周只露出选中那一行，整月展开时行高铺满", () => {
-    expect(gridGeometry(110, 0, 5, 3)).toMatchObject({ view: ROW, row: ROW, shift: -144 });
-    expect(gridGeometry(302, 1, 5, 3)).toMatchObject({ view: 238, row: ROW, shift: 0 });
-    const full = gridGeometry(638, 2, 5, 3);
-    expect(full).toMatchObject({ view: 581, shift: 0 });
-    expect(full.row * 5 + 8).toBeCloseTo(full.view);
+    expect(stageLayout(0, sizes)).toMatchObject({ cardHeight: 110, monthOffset: -144 });
+    expect(stageLayout(1, sizes)).toMatchObject({ cardHeight: 302, monthOffset: 0 });
+    expect(ROW_HEIGHT - 2).toBe(46);
+    expect(sizes.monthHeight - 2).toBe(238);
+    const full = fullGrid(5, 638);
+    expect(full.height).toBe(581);
+    expect(full.row).toBeCloseTo(114.6);
+    expect(full.row * 5 + 8).toBeCloseTo(full.height);
+    expect(fullGrid(6, 638).row).toBeCloseTo(571 / 6);
   });
 });
 
@@ -48,7 +60,10 @@ describe("当天小卡片", () => {
     expect(popoverBox({ x: 289, y: 560 }, bounds)).toMatchObject({ left: 134, top: 396 });
   });
   it("四角都收在月历和底栏之间", () => {
-    expect(popoverBox({ x: 53, y: 170 }, bounds)).toEqual({ left: 26, top: 120, origin: "27px 50px" });
+    const box = popoverBox({ x: 53, y: 170 }, bounds);
+    expect(box).toEqual({ left: 26, top: 120 });
+    expect(originFor({ left: 31, top: 120, width: 44, height: 100 }, { ...box, ...POPOVER }))
+      .toBe("27px 50px");
     expect(popoverBox({ x: 337, y: 700 }, bounds)).toMatchObject({ left: 134, top: 396 });
   });
 });

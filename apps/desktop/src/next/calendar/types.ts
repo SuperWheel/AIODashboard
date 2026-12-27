@@ -1,8 +1,5 @@
 import type { TaskItem } from "../model/types";
 
-/** 卡片的三个停靠高度：0 单周、1 整月、2 整月展开 */
-export type Detent = 0 | 1 | 2;
-
 /** open 没做完，timed 有起止时间且没做完，late 延期，done 做完了 */
 export type EntryKind = "open" | "timed" | "late" | "done";
 

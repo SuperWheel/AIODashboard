@@ -1,4 +1,5 @@
 import { memo, type CSSProperties } from "react";
+import { Presence } from "../motion";
 import { dayTitle } from "./dates";
 import { overflowsLine, visibleLines, workLevel } from "./layout";
 import { KIND_LABEL } from "../days/text";
@@ -13,10 +14,8 @@ interface DayCellProps {
   inMonth: boolean;
   isToday: boolean;
   selected: boolean;
-  /** 单周视图里不显示的那些行 */
-  offRow: boolean;
   /** 整月展开时的行高，决定写几条 */
-  fullRow: number;
+  fullRow?: number;
   /** 整月展开时一条的可用文字宽度 */
   lineWidth: number;
   onPick: (day: string, cell: HTMLElement) => void;
@@ -54,7 +53,7 @@ function Dots({ open, specials, onJade }: { open: boolean; specials: DayView[]; 
 }
 
 export default memo(function DayCell({
-  day, info, specials = [], inMonth, isToday, selected, offRow, fullRow, lineWidth, onPick,
+  day, info, specials = [], inMonth, isToday, selected, fullRow, lineWidth, onPick,
 }: DayCellProps) {
   const number = Number(day.slice(8));
   const strong = isToday || selected;
@@ -65,11 +64,17 @@ export default memo(function DayCell({
       ? "var(--nx-ink)"
       : inMonth ? "var(--nx-ink-2)" : "var(--nx-ink-done)";
 
-  const lines = [
+  const lines = fullRow ? [
     ...specials.map(({ day: s }) => ({ id: s.id, label: s.name, kind: "special", color: s.color })),
     ...(info?.entries ?? []).map((e) => ({ ...e, color: undefined })),
-  ];
-  const { shown, more } = visibleLines(lines.length, fullRow);
+  ] : [];
+  const { shown, more } = visibleLines(lines.length, fullRow ?? 0);
+  const todayRing = isToday ? "inset 0 0 0 2px var(--aci)" : undefined;
+  const highlight = (
+    <Presence as="span" open={selected} preset="scale"
+      className="cal-jade cal-lift absolute inset-0 -z-10 rounded-[inherit]"
+      style={{ boxShadow: fullRow ? todayRing : undefined }} />
+  );
 
   return (
     <button
@@ -78,58 +83,60 @@ export default memo(function DayCell({
       aria-current={isToday ? "date" : undefined}
       aria-pressed={selected}
       onClick={(e) => onPick(day, e.currentTarget)}
-      className={`relative block min-h-0 min-w-0 border-0 bg-transparent p-0 ${offRow ? "cal-offrow" : ""}`}
+      data-press="icon"
+      className="relative block min-h-0 min-w-0 border-0 bg-transparent p-0"
     >
-      <span
-        aria-hidden="true"
-        className="cal-compact absolute inset-x-0 top-0 flex h-[46px] items-center justify-center"
-      >
-        <span className="flex" style={{ opacity: inMonth || selected ? undefined : 0.55 }}>
-          <span
-            className={`flex size-[38px] flex-col items-center justify-center gap-1 rounded-[12px] ${selected ? "cal-jade cal-lift" : level ? `cal-lv-${level}` : ""}`}
-            style={isToday ? { outline: "2px solid var(--aci)", outlineOffset: 2 } : undefined}
-          >
+      {!fullRow ? (
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-0 top-0 flex h-[46px] items-center justify-center"
+        >
+          <span className="flex" style={{ opacity: inMonth || selected ? undefined : 0.55 }}>
             <span
-              className={`nx-num text-[15px] leading-none ${strong ? "font-bold" : "font-semibold"}`}
-              style={{ color: numberColor }}
+              className={`relative isolate flex size-[38px] flex-col items-center justify-center gap-1 rounded-[12px] ${level ? `cal-lv-${level}` : ""}`}
+              style={isToday ? { outline: "2px solid var(--aci)", outlineOffset: 2 } : undefined}
             >
+              {highlight}
+              <span
+                className={`nx-num text-[15px] leading-none ${strong ? "font-bold" : "font-semibold"}`}
+                style={{ color: numberColor }}
+              >
+                {number}
+              </span>
+              <Dots open={(info?.open ?? 0) > 0} specials={specials} onJade={selected} />
+            </span>
+          </span>
+        </span>
+      ) : (
+        <span aria-hidden="true" className="absolute inset-0 overflow-hidden">
+          <span className="flex flex-col gap-[2px]" style={{ opacity: inMonth || selected ? undefined : 0.62 }}>
+            <span
+              className={`nx-num relative isolate mb-[2px] flex h-[26px] w-[34px] flex-none items-center justify-center self-center rounded-[9px] text-[16px] leading-none ${strong ? "font-bold" : "font-semibold"}`}
+              style={{
+                color: selected ? "#fff" : inMonth || isToday ? "var(--nx-ink)" : "var(--nx-ink-done)",
+                boxShadow: todayRing,
+              }}
+            >
+              {highlight}
               {number}
             </span>
-            <Dots open={(info?.open ?? 0) > 0} specials={specials} onJade={selected} />
+            {lines.slice(0, shown).map((line) => (
+              <span
+                key={line.id}
+                className={`cal-line cal-line-${line.kind} ${overflowsLine(line.label, lineWidth) ? "cal-line-fade" : ""}`}
+                style={line.color ? ({ "--c": line.color } as CSSProperties) : undefined}
+              >
+                {line.label}
+              </span>
+            ))}
+            {more > 0 && (
+              <span className="nx-num block h-[17px] flex-none text-center text-[10px] font-bold leading-[17px] text-[var(--nx-ink-3)]">
+                +{more}
+              </span>
+            )}
           </span>
         </span>
-      </span>
-
-      <span
-        aria-hidden="true"
-        className="cal-full absolute inset-0 overflow-hidden"
-      >
-        <span className="flex flex-col gap-[2px]" style={{ opacity: inMonth || selected ? undefined : 0.62 }}>
-          <span
-            className={`nx-num mb-[2px] flex h-[26px] w-[34px] flex-none items-center justify-center self-center rounded-[9px] text-[16px] leading-none ${strong ? "font-bold" : "font-semibold"} ${selected ? "cal-jade cal-lift" : ""}`}
-            style={{
-              color: selected ? "#fff" : inMonth || isToday ? "var(--nx-ink)" : "var(--nx-ink-done)",
-              boxShadow: isToday ? "inset 0 0 0 2px var(--aci)" : undefined,
-            }}
-          >
-            {number}
-          </span>
-          {lines.slice(0, shown).map((line) => (
-            <span
-              key={line.id}
-              className={`cal-line cal-line-${line.kind} ${overflowsLine(line.label, lineWidth) ? "cal-line-fade" : ""}`}
-              style={line.color ? ({ "--c": line.color } as CSSProperties) : undefined}
-            >
-              {line.label}
-            </span>
-          ))}
-          {more > 0 && (
-            <span className="nx-num block h-[17px] flex-none text-center text-[10px] font-bold leading-[17px] text-[var(--nx-ink-3)]">
-              +{more}
-            </span>
-          )}
-        </span>
-      </span>
+      )}
     </button>
   );
 });

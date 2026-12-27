@@ -1,4 +1,3 @@
-/* 日历页。--q 由月历卡片给出：0 = 整月或单周，1 = 整月展开；--p：0 = 单周，1 = 整月。 */
 .nx .cal-lv-1 { background: color-mix(in srgb, var(--ac) 11%, #fff); }
 .nx .cal-lv-2 { background: color-mix(in srgb, var(--ac) 23%, #fff); }
 .nx .cal-lv-3 { background: color-mix(in srgb, var(--ac) 37%, #fff); }
@@ -13,11 +12,6 @@
     0 6px 14px rgb(24 39 75 / 0.12),
     inset 0 1px 0 rgb(255 255 255 / 0.3);
 }
-
-/* 一格里叠着两种样子，拖动时交叉淡入淡出 */
-.nx .cal-compact { opacity: calc(1 - var(--q) * 2.4); }
-.nx .cal-full { opacity: calc(var(--q) * 1.8 - 0.4); }
-.nx .cal-offrow { opacity: var(--p); }
 
 .nx .cal-line {
   display: block;
@@ -46,21 +40,6 @@
   mask-image: linear-gradient(90deg, #000 72%, transparent);
 }
 
-/* 小卡片四周由浓到淡的毛玻璃 */
-.nx .cal-veil {
-  background: rgb(255 255 255 / 0.42);
-  -webkit-backdrop-filter: blur(14px) saturate(1.3);
-  backdrop-filter: blur(14px) saturate(1.3);
-  -webkit-mask-image:
-    linear-gradient(to right, transparent, #000 62px, #000 calc(100% - 62px), transparent),
-    linear-gradient(to bottom, transparent, #000 62px, #000 calc(100% - 62px), transparent);
-  mask-image:
-    linear-gradient(to right, transparent, #000 62px, #000 calc(100% - 62px), transparent),
-    linear-gradient(to bottom, transparent, #000 62px, #000 calc(100% - 62px), transparent);
-  -webkit-mask-composite: source-in;
-  mask-composite: intersect;
-}
-
 .nx .cal-pop,
 .nx .cal-menu {
   -webkit-backdrop-filter: blur(30px) saturate(1.5);
@@ -82,10 +61,24 @@
   mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .nx .cal-pop { animation: cal-grow 200ms ease-out; }
-  .nx .cal-menu { animation: cal-grow 160ms ease-out; transform-origin: 85% 0; }
+.nx .cal-list { inset-inline: -22px; padding: 18px 22px 24px; }
+.nx .cal-card .mo-calendar-footer { min-height: 0; height: var(--cal-footer); }
+/* 保留原手柄的点击顺序、热区和读屏提示。 */
+.nx .cal-card .mo-calendar-handle { display: none; }
+.nx .cal-handle { top: -5.5px; }
+.nx .cal-compact button { height: 46px; }
+.nx .cal-card[data-view="month"] :is(.mo-calendar-clip, .cal-compact) { overflow-clip-margin: 9px; }
+/* 单周滑到行数不同的月份，仍以当前页的选中行对齐，裁切交给外层。 */
+.nx .cal-card[data-view="week"] .cal-compact {
+  height: var(--cal-month) !important;
+  overflow: visible;
 }
-@keyframes cal-grow {
-  from { opacity: 0; transform: scale(0.7); }
+.nx .cal-card[data-view="full"] {
+  border-bottom-color: transparent;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
 }
+/* 整月展开的图例区只有 17px，负外边距不改变 SnapCalendar 测得的固定高度。 */
+.nx .cal-card[data-view="full"] .mo-calendar-footer { margin-top: -5px; }
+.nx .cal-card[data-view="full"] .cal-handle { top: -1.5px; }
+.nx .cal-card[data-view="full"] .cal-legend { visibility: hidden; }

@@ -35,6 +35,11 @@ export interface Cursor {
   selected: string;
 }
 
+function gridPage(cursor: Cursor, days: string[]) {
+  const weekIndex = Math.max(0, Math.floor(days.indexOf(cursor.selected) / 7));
+  return { cursor, days, weekIndex, weekKey: days[weekIndex * 7] };
+}
+
 /**
  * 左右滑一次之后看哪个月、选中哪天。
  * 单周换周，选中的日子跟着走到同一个星期几；另外两档换月，选中今天或 1 号，清单始终和眼前的月份对得上。
@@ -46,4 +51,22 @@ export function pageCursor(cursor: Cursor, byWeek: boolean, step: -1 | 1, today:
   }
   const month = addMonths(cursor.month, step);
   return { month, selected: monthOf(today) === month ? today : `${month}-01` };
+}
+
+/** 周视图也按三个月读数据，跨月时相邻两页可以共用同一张月历。 */
+export function calendarPages(cursor: Cursor, weekly: boolean, today: string, weekStart: WeekStart) {
+  const before = monthGrid(addMonths(cursor.month, -1), weekStart);
+  const days = monthGrid(cursor.month, weekStart);
+  const after = monthGrid(addMonths(cursor.month, 1), weekStart);
+  const neighbor = (step: -1 | 1) => {
+    const target = pageCursor(cursor, weekly, step, today);
+    return gridPage(target, target.month === cursor.month ? days : target.month < cursor.month ? before : after);
+  };
+  return {
+    current: gridPage(cursor, days),
+    prev: neighbor(-1),
+    next: neighbor(1),
+    from: before[0],
+    to: after[after.length - 1],
+  };
 }

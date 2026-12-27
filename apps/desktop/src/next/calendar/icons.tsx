@@ -23,7 +23,6 @@ function solid(shape: ReactNode) {
 
 export const Plus = line(<path d="M12 5v14M5 12h14" />, 2.2);
 export const PlusSmall = line(<path d="M12 5.500v13M5.500 12h13" />, 2.2);
-export const Tick = line(<path d="M5 12.500l4.500 4.500L19 7.500" />, 3.4);
 export const Search = line(<><circle cx="11" cy="11" r="6.500" /><path d="M16 16l4 4" /></>, 2);
 export const CalendarJump = line(
   <>

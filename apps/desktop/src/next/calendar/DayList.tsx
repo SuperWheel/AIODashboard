@@ -1,12 +1,13 @@
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import DayRow from "../days/DayRow";
 import type { DayView } from "../days/types";
-import GroupCard, { CountBadge, ProgressBadge } from "../home/GroupCard";
+import { CountBadge, ProgressBadge } from "../home/GroupCard";
 import TaskCard from "../home/TaskCard";
 import { useExpanded } from "../home/useExpanded";
 import { firstDay } from "../model/schedule";
 import { summarize } from "../model/tasks";
 import type { TaskItem } from "../model/types";
+import { FlipList, Presence, SwapView } from "../motion";
 import type { SwipeRows } from "../todo/useSwipeDelete";
 import { dayTitle } from "./dates";
 import { PlusSmall } from "./icons";
@@ -44,52 +45,79 @@ function useRows(actions: RowActions, today: string) {
   return { special, task };
 }
 
-function Rows({ children }: { children: ReactNode }) {
-  return <div className="flex flex-col gap-2 pt-2">{children}</div>;
+const card = "nx-glass flex flex-col rounded-[28px] p-[10px]";
+
+function Heading({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-9 items-center gap-2 pl-2">
+      <h2 className="m-0 text-[19px] leading-[1.2] font-bold">{title}</h2>
+      {children}
+    </div>
+  );
 }
 
 /** 选中那天的清单：特殊日、待办、虚线的「添加到这一天」。 */
-export function DayList({
-  day, today, state, specials, actions, onAdd, onRetry,
-}: {
+interface DayListProps {
   day: string;
+  direction: -1 | 0 | 1;
   today: string;
   state: PlanState;
   specials: DayView[];
   actions: RowActions;
   onAdd: (day: string) => void;
   onRetry: () => void;
-}) {
+}
+
+export function DayList(props: DayListProps) {
+  // 新一天读到之前先留着上一天，否则会先滑进一张空卡，条目再一条条撑开
+  const shown = useRef<DayListProps>();
+  if (props.state.plan || props.state.failed) shown.current = props;
+  return shown.current ? <Day {...shown.current} /> : null;
+}
+
+function Day({ day, direction, today, state, specials, actions, onAdd, onRetry }: DayListProps) {
   const row = useRows(actions, today);
+  const start = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = start.current?.parentElement;
+    if (list) list.scrollTop = 0;
+  }, [day]);
   const { plan, failed } = state;
   const { done, total } = summarize(plan?.tasks ?? []);
 
   return (
-    <GroupCard title={dayTitle(day)} badge={total > 0 && <ProgressBadge done={done} total={total} />}>
-      <Rows>
-        {specials.map(row.special)}
-        {plan?.tasks.map((task) => row.task(task, day))}
-        {failed && (
+    <div ref={start}>
+      <SwapView swapKey={day} direction={direction} axis="x" className={card}>
+        <Heading title={dayTitle(day)}>{total > 0 && <ProgressBadge done={done} total={total} />}</Heading>
+        <FlipList gap={8} className="pt-2">
+          {specials.map(row.special)}
+          {plan?.tasks.map((task) => row.task(task, day))}
+          {failed && (
+            <button
+              type="button"
+              key="retry"
+              data-press="row"
+              onClick={onRetry}
+              className="nx-btn-quiet h-[52px] w-full rounded-[14px] text-[15px]"
+            >
+              没能读出来，点一下重试
+            </button>
+          )}
           <button
             type="button"
-            onClick={onRetry}
-            className="nx-btn-quiet h-[52px] rounded-[14px] text-[15px]"
+            key="add"
+            data-press="row"
+            onClick={() => onAdd(day)}
+            className="box-border flex min-h-[52px] w-full items-center gap-[2px] rounded-[14px] border-[1.5px] border-dashed border-[rgb(20_24_33/0.18)] bg-transparent py-0 pl-1 pr-[14px] text-[15px] font-semibold text-[var(--nx-ink-2)]"
           >
-            没能读出来，点一下重试
+            <span className="flex size-11 flex-none items-center justify-center">
+              <PlusSmall size={20} />
+            </span>
+            <span>添加到这一天</span>
           </button>
-        )}
-        <button
-          type="button"
-          onClick={() => onAdd(day)}
-          className="box-border flex min-h-[52px] items-center gap-[2px] rounded-[14px] border-[1.5px] border-dashed border-[rgb(20_24_33/0.18)] bg-transparent py-0 pl-1 pr-[14px] text-[15px] font-semibold text-[var(--nx-ink-2)]"
-        >
-          <span className="flex size-11 flex-none items-center justify-center">
-            <PlusSmall size={20} />
-          </span>
-          <span>添加到这一天</span>
-        </button>
-      </Rows>
-    </GroupCard>
+        </FlipList>
+      </SwapView>
+    </div>
   );
 }
 
@@ -97,7 +125,7 @@ export function DayList({
 export function UpcomingList({
   tasks, specials, today, actions,
 }: {
-  tasks: TaskItem[];
+  tasks: TaskItem[] | null;
   specials: DayView[];
   today: string;
   actions: RowActions;
@@ -105,11 +133,12 @@ export function UpcomingList({
   const row = useRows(actions, today);
   const items = [
     ...specials.map((view) => ({ day: view.on, node: row.special(view) })),
-    ...tasks.map((task) => ({ day: firstDay(task.schedule) ?? "", node: row.task(task) })),
+    ...(tasks ?? []).map((task) => ({ day: firstDay(task.schedule) ?? "", node: row.task(task) })),
   ].sort((a, b) => a.day.localeCompare(b.day));
   return (
-    <GroupCard title="接下来" badge={tasks.length > 0 && <CountBadge count={tasks.length} />}>
-      <Rows>{items.map((item) => item.node)}</Rows>
-    </GroupCard>
+    <Presence as="section" open={tasks !== null && items.length > 0} preset="rise" className={`${card} mt-[18px]`}>
+      <Heading title="接下来">{!!tasks?.length && <CountBadge count={tasks.length} />}</Heading>
+      <FlipList gap={8} className="pt-2">{items.map((item) => item.node)}</FlipList>
+    </Presence>
   );
 }
