@@ -16,6 +16,9 @@ export type RowKey =
   | "token"
   | "accent"
   | "theme"
+  | "model_service"
+  | "model"
+  | "thinking"
   | "hold_to_talk"
   | "confirm"
   | "assistant_host"
@@ -70,8 +73,10 @@ export function buildCatalog(input: {
   tokenSet: boolean;
   version: string;
   classic: boolean;
+  /** 模型服务三行的取值 */
+  model?: { service: string; model: string; thinking: string };
 }): SettingItem[] {
-  const { preferences: p } = input;
+  const { preferences: p, model } = input;
   const items: SettingItem[] = [
     { key: "status", name: "状态", group: "sync", value: input.syncValue, row: "status" },
     { key: "sync_now", name: "立即同步", group: "sync", parent: "状态", value: "", row: "status" },
@@ -90,6 +95,21 @@ export function buildCatalog(input: {
       group: "appearance",
       value: nameOf(THEMES, p.theme),
       row: "theme",
+    },
+    {
+      key: "model_service",
+      name: "模型服务",
+      group: "assistant",
+      value: model?.service ?? "",
+      row: "model_service",
+    },
+    { key: "model", name: "模型", group: "assistant", value: model?.model ?? "", row: "model" },
+    {
+      key: "thinking",
+      name: "思考强度",
+      group: "assistant",
+      value: model?.thinking ?? "",
+      row: "thinking",
     },
     {
       key: "hold_to_talk",
