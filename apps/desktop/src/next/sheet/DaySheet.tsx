@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { KindIcon } from "../days/icons";
+import { Collapse } from "../motion";
 import { localDay } from "../model/day";
 import { ColorDots, ColorPalette } from "./ColorPicker";
 import {
@@ -11,7 +12,7 @@ import { DateWheels, TimeWheels } from "./pickers";
 import { repeatText } from "./schedule";
 import type { DayFormValue, DayKind, SheetCarry, SheetKind } from "./types";
 import {
-  Card, Choices, Divider, GrowingText, Pill, Reveal, Row, Sheet, TypeTabs, useAccordion, usePresence, ValueRow,
+  Card, Choices, Divider, GrowingText, Pill, Reveal, Row, Sheet, SheetContent, TypeTabs, useAccordion, useSheetValue, ValueRow,
 } from "./ui";
 
 export type DayPanel = "color" | "date" | "repeat" | "remind";
@@ -21,7 +22,7 @@ export interface DaySheetProps {
   /** edit 时标题写「编辑生日」，不显示那排类型 */
   mode?: "new" | "edit";
   open?: boolean;
-  enter?: boolean;
+  session?: number;
   initial?: Partial<Omit<DayFormValue, "kind">>;
   /** 新建时预填的日期；默认今天 */
   presetDate?: string;
@@ -45,15 +46,19 @@ const PLACEHOLDERS: Record<DayKind, string> = {
 };
 
 export function DaySheet(props: DaySheetProps) {
-  const open = props.open ?? true;
-  return usePresence(open, 220) ? <DayForm {...props} open={open} /> : null;
+  const title = `${props.mode === "edit" ? "编辑" : "新建"}${DAY_KIND_TEXT[props.kind]}`;
+  return (
+    <Sheet open={props.open} title={title} onClose={props.onClose}>
+      <DayForm key={props.session} {...props} title={title} />
+    </Sheet>
+  );
 }
 
-function DayForm(props: DaySheetProps & { open: boolean }) {
+export function DayForm(props: DaySheetProps & { title: string }) {
   const { kind, mode = "new", onSwitchType } = props;
   const [now] = useState(() => props.now ?? new Date());
   const today = localDay(now);
-  const [value, setValue] = useState<DayFormValue>(() => ({
+  const [value, setValue] = useSheetValue<DayFormValue>(() => ({
     ...defaultDayValue(kind, props.presetDate ?? today),
     ...props.initial,
     kind,
@@ -74,10 +79,8 @@ function DayForm(props: DaySheetProps & { open: boolean }) {
   };
 
   return (
-    <Sheet
-      title={`${mode === "edit" ? "编辑" : "新建"}${DAY_KIND_TEXT[kind]}`}
-      open={props.open}
-      enter={props.enter}
+    <SheetContent
+      title={props.title}
       canSave={Boolean(value.title.trim())}
       saving={props.saving}
       onSave={() => props.onSave({ ...value, title: value.title.trim(), notes: value.notes.trim() })}
@@ -173,15 +176,15 @@ function DayForm(props: DaySheetProps & { open: boolean }) {
               isOn={(n) => (n === null ? !value.remind : Boolean(value.remind?.days_before.includes(n)))}
               onPick={(n) => patch({ remind: n === null ? null : toggleRemindDay(value.remind, n) })}
             />
-            {value.remind && (
+            <Collapse open={!!value.remind}>
               <TimeWheels
-                value={value.remind.time}
+                value={value.remind?.time ?? null}
                 fallback="09:00"
                 onChange={(time) =>
                   setValue((v) => ({ ...v, remind: v.remind && { ...v.remind, time } }))
                 }
               />
-            )}
+            </Collapse>
           </Reveal>
         </Card>
       )}
@@ -199,6 +202,7 @@ function DayForm(props: DaySheetProps & { open: boolean }) {
       {mode === "edit" && props.onDelete && (
         <button
           type="button"
+          data-press="row"
           onClick={props.onDelete}
           className="box-border flex h-[52px] w-full flex-none items-center justify-center gap-[8px] rounded-[22px] border border-transparent bg-[#C64F3F] text-[16px] leading-none font-semibold text-white shadow-[0_6px_14px_rgb(24_39_75/0.12),inset_0_1px_0_rgb(255_255_255/0.3)]"
         >
@@ -206,6 +210,6 @@ function DayForm(props: DaySheetProps & { open: boolean }) {
           删除{DAY_KIND_TEXT[kind]}
         </button>
       )}
-    </Sheet>
+    </SheetContent>
   );
 }

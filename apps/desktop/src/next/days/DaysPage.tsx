@@ -1,21 +1,20 @@
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { EnterStagger, Presence, SortableGrid, SwapView } from "../motion";
 import { showNotice } from "../shell/Notice";
 import { dropHint, homeIds, MAX_HOME_COUNT, moveTo, pastIds, togglePick } from "./arrange";
 import DayCardDialog from "./DayCardDialog";
-import DayTile, { TILE_HEIGHT, type TileMark } from "./DayTile";
+import DayTile, { type TileMark } from "./DayTile";
 import "./days.css";
 import { Back, HomeCheck, Plus, Trash } from "./icons";
 import NewDayMenu from "./NewDayMenu";
 import type { DayKind } from "./types";
 import type { DaysModel } from "./useDays";
-import { useTileDrag } from "./useTileDrag";
-
-const COLUMNS = 2;
-const GAP = 10;
 
 export interface DaysPageProps {
   model: DaysModel;
   onBack(): void;
+  /** 外壳的返回手势用：和左上角按钮做同一件事 */
+  backRef?: MutableRefObject<(() => void) | undefined>;
   /** 「+」菜单选了类型 */
   onNewDay(kind: DayKind): void;
   /** 详情里点了编辑 */
@@ -34,49 +33,35 @@ const LIST: Mode = { kind: "list" };
 const ROUND = "nx-day-round flex size-[46px] flex-none items-center justify-center rounded-full p-0";
 const HINT = "m-0 text-[13px] leading-[1.4] text-[var(--nx-ink-3)]";
 
-function RoundButton({ label, onClick, children, ...rest }: {
-  label: string;
-  onClick(): void;
-  children: ReactNode;
-  "aria-haspopup"?: "menu";
-  "aria-expanded"?: boolean;
-}) {
-  return (
-    <button type="button" aria-label={label} className={ROUND} onClick={onClick} {...rest}>
-      {children}
-    </button>
-  );
-}
-
 /** 全部特殊日页：从总览进入的子页面，盖住底部导航栏。 */
-export default function DaysPage({ model, onBack, onNewDay, onEditDay, onConfirmDelete }: DaysPageProps) {
+export default function DaysPage({ model, onBack, backRef, onNewDay, onEditDay, onConfirmDelete }: DaysPageProps) {
   const [mode, setMode] = useState<Mode>(LIST);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menu, setMenu] = useState<HTMLButtonElement | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const scroller = useRef<HTMLDivElement>(null);
-  const grid = useRef<HTMLDivElement>(null);
+  const [liftedId, setLiftedId] = useState<string | null>(null);
+  const [target, setTarget] = useState(0);
   const confirming = useRef(false);
 
   const { all, picks } = model;
-  const ids = all.map((v) => v.day.id);
-  const drag = useTileDrag({
-    grid, scroller, ids,
-    columns: COLUMNS,
-    rowHeight: TILE_HEIGHT,
-    gap: GAP,
-    enabled: mode.kind === "list" && !menuOpen && openId === null,
-    onDrop: (id, target) => {
-      if (ids[target] !== id) model.reorder(moveTo(ids, id, target));
-    },
-  });
+  const byId = new Map(all.map((view) => [view.day.id, view]));
+  const ids = [...byId.keys()];
+  // 首批交给 EnterStagger，此后只有新增卡片播进场。
+  const [initialCount, setInitialCount] = useState<number>();
+  useEffect(() => {
+    if (model.status === "ready" && initialCount === undefined) setInitialCount(all.length);
+  }, [model.status, initialCount, all.length]);
 
-  // 拖动途中的顺序：小标和首页名次都按松手后的样子显示
-  const shown = drag ? moveTo(ids, drag.id, drag.target) : ids;
+  const shown = liftedId === null ? ids : moveTo(ids, liftedId, target);
   const past = pastIds(all);
   const home = homeIds(shown, picks, past);
-  const opened = all.find((v) => v.day.id === openId);
-  const closeMenu = useCallback(() => setMenuOpen(false), []);
-  const closeCard = useCallback(() => setOpenId(null), []);
+  const opened = openId === null ? null : byId.get(openId) ?? null;
+  const listing = mode.kind === "list";
+  const chosen = mode.kind === "delete" ? mode.ids : [];
+
+  const back = listing ? onBack : () => setMode(LIST);
+  useEffect(() => {
+    if (backRef) backRef.current = back;
+  });
 
   function markOf(id: string): TileMark {
     if (mode.kind === "delete") return { kind: "delete", checked: mode.ids.includes(id) };
@@ -120,8 +105,8 @@ export default function DaysPage({ model, onBack, onNewDay, onEditDay, onConfirm
   }
 
   const title = { list: "特殊日", pick: "首页显示", delete: "选择特殊日" }[mode.kind];
-  const listHint = drag
-    ? dropHint(drag.target, drag.id, ids, picks, past)
+  const listHint = liftedId !== null
+    ? dropHint(target, liftedId, ids, picks, past)
     : picks
       ? `选中的 ${home.length} 张显示在首页。长按卡片可以拖动排序。`
       : all.length > 3
@@ -129,87 +114,94 @@ export default function DaysPage({ model, onBack, onNewDay, onEditDay, onConfirm
         : "这些都会显示在首页。长按卡片可以拖动排序。";
 
   return (
-    <div className="nx absolute inset-0 z-30 overflow-hidden">
+    <div className="nx absolute inset-0 overflow-hidden">
       <div
-        ref={scroller}
         className={`nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain px-[22px] pt-[var(--nx-top)] ${mode.kind === "delete" ? "pb-[102px]" : "pb-[28px]"}`}
       >
         <header className="flex flex-none flex-col gap-[14px]">
           <div className="flex min-h-[46px] items-center gap-[10px]">
-            <RoundButton
-              label={mode.kind === "list" ? "返回总览" : "返回特殊日"}
-              onClick={mode.kind === "list" ? onBack : () => setMode(LIST)}
+            <button
+              type="button"
+              data-press="icon"
+              className={ROUND}
+              aria-label={listing ? "返回总览" : "返回特殊日"}
+              onClick={back}
             >
               <Back size={22} />
-            </RoundButton>
+            </button>
             <span className="flex-1" />
-            {mode.kind === "list" && (
-              <>
-                {all.length > 0 && (
-                  <>
-                    <RoundButton label="删除特殊日" onClick={() => setMode({ kind: "delete", ids: [] })}>
-                      <Trash size={22} />
-                    </RoundButton>
-                    <RoundButton
-                      label="选择显示在首页的卡片"
-                      onClick={() => setMode({ kind: "pick", ids: home })}
-                    >
-                      <HomeCheck size={22} />
-                    </RoundButton>
-                  </>
-                )}
-                <RoundButton
-                  label="新建特殊日"
-                  aria-haspopup="menu"
-                  aria-expanded={menuOpen}
-                  onClick={() => setMenuOpen(true)}
-                >
-                  <Plus size={22} />
-                </RoundButton>
-              </>
-            )}
-            {mode.kind === "pick" && (
-              <button
-                type="button"
-                className="nx-btn-primary h-[44px] flex-none rounded-[22px] px-[20px] text-[15px] leading-none font-semibold"
-                onClick={() => finishPick(mode.ids)}
+            <div className="grid items-center justify-items-end gap-x-[10px]">
+              <Presence
+                as="button" open={listing && all.length > 0} preset="scale"
+                type="button" data-press="icon" aria-label="删除特殊日"
+                className={`${ROUND} col-start-1 row-start-1`}
+                onClick={() => setMode({ kind: "delete", ids: [] })}
+              >
+                <Trash size={22} />
+              </Presence>
+              <Presence
+                as="button" open={listing && all.length > 0} preset="scale"
+                type="button" data-press="icon" aria-label="选择显示在首页的卡片"
+                className={`${ROUND} col-start-2 row-start-1`}
+                onClick={() => setMode({ kind: "pick", ids: home })}
+              >
+                <HomeCheck size={22} />
+              </Presence>
+              <Presence
+                as="button" open={listing} preset="scale"
+                type="button" data-press="icon" aria-label="新建特殊日"
+                className={`${ROUND} col-start-3 row-start-1`}
+                aria-haspopup="menu"
+                aria-expanded={menu !== null}
+                onClick={(e) => setMenu(e.currentTarget)}
+              >
+                <Plus size={22} />
+              </Presence>
+              <Presence
+                as="button" open={mode.kind === "pick"} preset="scale" type="button"
+                className="nx-btn-primary col-span-3 col-start-1 row-start-1 h-[44px] rounded-[22px] px-[20px] text-[15px] leading-none font-semibold"
+                onClick={() => mode.kind === "pick" && finishPick(mode.ids)}
               >
                 完成
-              </button>
-            )}
-            {mode.kind === "delete" && (
-              <button
-                type="button"
-                className="nx-day-round h-[46px] flex-none rounded-[23px] px-[18px] text-[15px] leading-none font-semibold"
+              </Presence>
+              <Presence
+                as="button" open={mode.kind === "delete"} preset="scale" type="button"
+                className="nx-day-round col-span-3 col-start-1 row-start-1 h-[46px] rounded-[23px] px-[18px] text-[15px] leading-none font-semibold"
                 onClick={() => setMode(LIST)}
               >
                 取消
-              </button>
-            )}
+              </Presence>
+            </div>
           </div>
-          <h1 className="m-0 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">{title}</h1>
+          <SwapView swapKey={mode.kind} axis="y" direction={0}>
+            <h1 className="m-0 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">{title}</h1>
+          </SwapView>
         </header>
 
-        {mode.kind === "pick" ? (
-          <div className="mx-[2px] -mt-[6px] flex flex-none items-center gap-[8px]">
-            <p className={`${HINT} flex-1`}>按点的先后顺序显示在首页。</p>
-            <span className="nx-num inline-flex h-[24px] flex-none items-center rounded-[12px] bg-[rgb(20_24_33/0.06)] px-[9px] text-[12px] font-bold text-[var(--nx-ink-2)]">
-              <span className="text-[var(--aci)]">{mode.ids.length}</span>
-              <span className="px-[2px] text-[var(--nx-ink-3)]">/</span>
-              {MAX_HOME_COUNT}
-            </span>
-          </div>
-        ) : (
-          <p className={`${HINT} mx-[2px] -mt-[6px] flex-none`} aria-live="polite">
-            {mode.kind === "delete"
-              ? "点选要删除的特殊日。"
-              : all.length > 0
-                ? listHint
-                : model.status === "ready"
-                  ? "还没有特殊日。点右上角的「+」记一个。"
-                  : model.status === "failed" ? "特殊日没有加载出来。" : ""}
-          </p>
-        )}
+        <div className="mx-[2px] -mt-[6px] flex-none" aria-live="polite">
+          <SwapView swapKey={mode.kind} axis="y" direction={0}>
+            {mode.kind === "pick" ? (
+              <div className="flex items-center gap-[8px]">
+                <p className={`${HINT} flex-1`}>按点的先后顺序显示在首页。</p>
+                <span className="nx-num inline-flex h-[24px] flex-none items-center rounded-[12px] bg-[rgb(20_24_33/0.06)] px-[9px] text-[12px] font-bold text-[var(--nx-ink-2)]">
+                  <span className="text-[var(--aci)]">{mode.ids.length}</span>
+                  <span className="px-[2px] text-[var(--nx-ink-3)]">/</span>
+                  {MAX_HOME_COUNT}
+                </span>
+              </div>
+            ) : (
+              <p className={HINT}>
+                {mode.kind === "delete"
+                  ? "点选要删除的特殊日。"
+                  : all.length > 0
+                    ? listHint
+                    : model.status === "ready"
+                      ? "还没有特殊日。点右上角的「+」记一个。"
+                      : model.status === "failed" ? "特殊日没有加载出来。" : ""}
+              </p>
+            )}
+          </SwapView>
+        </div>
         {model.status === "failed" && (
           <button
             type="button"
@@ -220,67 +212,61 @@ export default function DaysPage({ model, onBack, onNewDay, onEditDay, onConfirm
           </button>
         )}
 
-        <div ref={grid} className="relative grid flex-none grid-cols-2 gap-[10px]">
-          {all.map((view) => {
-            const { id } = view.day;
-            const lifted = drag?.id === id;
-            return (
-              <div
-                key={id}
-                className={lifted ? "absolute z-10" : "min-w-0"}
-                style={
-                  lifted
-                    ? { left: drag.x, top: drag.y, width: drag.width, transform: "rotate(2.4deg) scale(1.04)" }
-                    : { order: shown.indexOf(id) }
-                }
-              >
-                <DayTile view={view} mark={markOf(id)} lifted={lifted} onClick={() => clickTile(id)} />
-              </div>
-            );
-          })}
-          {drag && (
-            <div
-              aria-hidden="true"
-              className="box-border h-[132px] rounded-[24px] border-[1.5px] border-dashed border-[rgb(20_24_33/0.22)] bg-white/28"
-              style={{ order: drag.target }}
-            />
-          )}
-        </div>
+        <EnterStagger id="special-days" selector="[data-day-id]" ready={all.length > 0 && initialCount !== 0} className="flex-none">
+          <SortableGrid<string>
+            ids={ids}
+            columns={2}
+            gap={10}
+            disabled={!listing || !!menu || !!opened}
+            onLift={setLiftedId}
+            onHover={setTarget}
+            onReorder={model.reorder}
+            renderItem={(id, { lifted }) => (
+              <DayTile
+                view={byId.get(id)!}
+                mark={markOf(id)}
+                lifted={lifted}
+                appear={initialCount !== undefined}
+                onClick={() => clickTile(id)}
+              />
+            )}
+          />
+        </EnterStagger>
       </div>
 
-      {mode.kind === "delete" && mode.ids.length > 0 && (
+      <Presence
+        open={chosen.length > 0} preset="rise"
+        className="absolute inset-x-0 bottom-[max(34px,env(safe-area-inset-bottom))] mx-auto w-fit"
+      >
         <button
           type="button"
-          aria-label={`删除选中的 ${mode.ids.length} 个特殊日`}
-          className="absolute bottom-[max(34px,env(safe-area-inset-bottom))] left-1/2 box-border flex h-[52px] -translate-x-1/2 items-center gap-[8px] rounded-[26px] border border-transparent bg-[#c64f3f] pr-[24px] pl-[20px] text-[16px] leading-none font-semibold whitespace-nowrap text-white shadow-[0_6px_14px_rgb(24_39_75/0.12),inset_0_1px_0_rgb(255_255_255/0.3)]"
-          onClick={() => void removeChosen(mode.ids)}
+          aria-label={`删除选中的 ${chosen.length} 个特殊日`}
+          className="box-border flex h-[52px] items-center gap-[8px] rounded-[26px] border border-transparent bg-[#c64f3f] pr-[24px] pl-[20px] text-[16px] leading-none font-semibold whitespace-nowrap text-white shadow-[0_6px_14px_rgb(24_39_75/0.12),inset_0_1px_0_rgb(255_255_255/0.3)]"
+          onClick={() => void removeChosen(chosen)}
         >
           <Trash size={22} />
           <span>删除</span>
-          <span className="nx-num font-extrabold">{mode.ids.length}</span>
+          <span className="nx-num font-extrabold">{chosen.length}</span>
           <span>个</span>
         </button>
-      )}
+      </Presence>
 
-      {menuOpen && (
-        <NewDayMenu
-          onClose={closeMenu}
-          onPick={(kind) => {
-            setMenuOpen(false);
-            onNewDay(kind);
-          }}
-        />
-      )}
-      {opened && (
-        <DayCardDialog
-          view={opened}
-          onClose={closeCard}
-          onEdit={() => {
-            setOpenId(null);
-            onEditDay(opened.day.id);
-          }}
-        />
-      )}
+      <NewDayMenu
+        anchor={menu}
+        onClose={() => setMenu(null)}
+        onPick={(kind) => {
+          setMenu(null);
+          onNewDay(kind);
+        }}
+      />
+      <DayCardDialog
+        view={opened}
+        onClose={() => setOpenId(null)}
+        onEdit={() => {
+          setOpenId(null);
+          if (opened) onEditDay(opened.day.id);
+        }}
+      />
     </div>
   );
 }

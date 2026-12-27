@@ -10,7 +10,6 @@ import { useSwipeDelete } from "./useSwipeDelete";
 
 /**
  * 有任务卡片的页面共用的两样弹层：长按看详情、左滑删除前的确认。
- * layer 要放在滚动区域外面，和页面的 main 平级，才能盖住底栏。
  */
 export function useTaskLayer({
   source,
@@ -41,27 +40,24 @@ export function useTaskLayer({
 
   const layer = (
     <>
-      {detail && (
-        <TaskDetailDialog
-          task={detail}
-          today={today}
-          loadDetail={loadDetail}
-          loadImage={loadImage}
-          onToggleDone={toggleDone}
-          onEdit={onEditTodo && ((id) => {
-            closeDetail();
-            onEditTodo(id);
-          })}
-          onClose={closeDetail}
-        />
-      )}
-      {target && (
-        <ConfirmDialog
-          title={deleteQuestion([target])}
-          onConfirm={swipe.confirm}
-          onCancel={swipe.cancel}
-        />
-      )}
+      <TaskDetailDialog
+        task={detail ?? null}
+        today={today}
+        loadDetail={loadDetail}
+        loadImage={loadImage}
+        onToggleDone={toggleDone}
+        onEdit={onEditTodo && ((id) => {
+          closeDetail();
+          onEditTodo(id);
+        })}
+        onClose={closeDetail}
+      />
+      <ConfirmDialog
+        open={!!target}
+        title={target ? deleteQuestion([target]) : ""}
+        onConfirm={swipe.confirm}
+        onCancel={swipe.cancel}
+      />
     </>
   );
 

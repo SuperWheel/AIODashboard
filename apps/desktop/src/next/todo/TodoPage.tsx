@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TodoSource } from "../api/source";
-import GroupCard, { CountBadge, ProgressBadge } from "../home/GroupCard";
+import { CountBadge, GroupPresence, ProgressBadge } from "../home/GroupCard";
 import { Plus, Trash } from "../home/icons";
 import TaskCard from "../home/TaskCard";
 import { LoadFailed } from "../home/TodayCard";
 import { useClock } from "../home/useClock";
 import { useExpanded } from "../home/useExpanded";
+import { useTaskPositions } from "../home/useTaskPositions";
 import { localDay } from "../model/day";
 import { deleteQuestion } from "../model/deletion";
 import { groupTodos, tagFilters, tagGroups } from "../model/groups";
 import { summarize } from "../model/tasks";
 import type { DayLabel, TaskItem } from "../model/types";
+import { Collapse, EnterStagger, FlipList, Presence, SwapView } from "../motion";
 import ConfirmDialog from "./ConfirmDialog";
 import { DANGER } from "./danger";
 import PickRow from "./PickRow";
@@ -27,6 +29,49 @@ interface Section {
 }
 
 const roundButton = "nx-glass flex size-[46px] flex-none items-center justify-center rounded-full";
+
+function TodoHeader({ picking, empty, onSelect, onCancel, onNewTodo }: {
+  picking: boolean;
+  empty: boolean;
+  onSelect: () => void;
+  onCancel: () => void;
+  onNewTodo?: () => void;
+}) {
+  return (
+    <header className="relative flex min-h-[46px] flex-none items-center gap-[10px]">
+      <h1 className="m-0 min-w-0 flex-1 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">
+        <SwapView swapKey={picking ? "pick" : "todo"} axis="x" direction={0}>
+          {picking ? "选择待办" : "待办"}
+        </SwapView>
+      </h1>
+      <Presence
+        open={picking} preset="scale" as="button" type="button" data-press="button"
+        onClick={onCancel}
+        className={`nx-glass h-[46px] flex-none rounded-[23px] px-[18px] text-[15px] leading-none font-semibold ${picking ? "" : "absolute right-0"}`}
+      >
+        取消
+      </Presence>
+      <Presence
+        open={!picking} preset="scale" as="button" type="button" data-press="icon"
+        aria-label="删除待办"
+        disabled={empty}
+        onClick={onSelect}
+        className={`${roundButton} ${picking ? "absolute right-[56px]" : ""}`}
+      >
+        <Trash size={22} />
+      </Presence>
+      <Presence
+        open={!picking} preset="scale" as="button" type="button" data-press="icon"
+        aria-label="添加待办"
+        aria-disabled={!onNewTodo}
+        onClick={onNewTodo}
+        className={`${roundButton} ${picking ? "absolute right-0" : ""}`}
+      >
+        <Plus size={22} />
+      </Presence>
+    </header>
+  );
+}
 
 export default function TodoPage({
   source,
@@ -117,117 +162,104 @@ export default function TodoPage({
       { key: "undated", title: "没有日期", badge: open(groups.undated), tasks: groups.undated, dayLabel: "full" },
     ];
   }, [tasks, selected, today]);
-  const visible = sections.filter((s) => s.tasks.length > 0);
+  const groupedTasks = useMemo(() => sections.map(section => section.tasks), [sections]);
+  const groups = useTaskPositions(groupedTasks);
+  const empty = groups.every(rows => !rows.length);
+  const loaded = useRef(false);
+  useEffect(() => {
+    if (tasks) loaded.current = true;
+  }, [tasks]);
 
   return (
     <>
       <main className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain px-[22px] pt-[var(--nx-top)] pb-[calc(var(--nx-nav-h)+24px)]">
-        <header className="flex min-h-[46px] flex-none items-center gap-[10px]">
-          <h1 className="m-0 min-w-0 flex-1 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">
-            {picked ? "选择待办" : "待办"}
-          </h1>
-          {picked ? (
-            <button
-              type="button"
-              onClick={stopPicking}
-              className="nx-glass h-[46px] flex-none rounded-[23px] px-[18px] text-[15px] leading-none font-semibold"
-            >
-              取消
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                aria-label="删除待办"
-                disabled={visible.length === 0}
-                onClick={() => setPicked(new Set())}
-                className={roundButton}
-              >
-                <Trash size={22} />
-              </button>
-              <button
-                type="button"
-                aria-label="添加待办"
-                aria-disabled={!onNewTodo}
-                onClick={onNewTodo}
-                className={roundButton}
-              >
-                <Plus size={22} />
-              </button>
-            </>
-          )}
-        </header>
-        {!picked && filters.tags.length > 0 && (
+        <TodoHeader
+          picking={picking}
+          empty={empty}
+          onSelect={() => setPicked(new Set())}
+          onCancel={stopPicking}
+          onNewTodo={onNewTodo}
+        />
+        <Collapse open={!picking && filters.tags.length > 0}
+          className="-mx-[22px] -mb-[18px] flex-none" innerClassName="flow-root px-[22px] pb-[18px]">
           <TagFilterBar
             all={filters.all}
             tags={filters.tags}
             selected={selected?.id ?? null}
             onSelect={setSelectedId}
           />
-        )}
-        {visible.map((section) => (
-          <GroupCard key={section.key} title={section.title} badge={section.badge}>
-            <div className="flex flex-col gap-2 pt-2">
-              {section.tasks.map((task) =>
-                picked ? (
+        </Collapse>
+        <EnterStagger id="todo" ready={active && tasks !== null} className="contents" selector=":scope > .nx-glass">
+          {sections.map((section, index) => (
+            <GroupPresence
+              key={section.key}
+              open={groups[index].length > 0}
+              appear={loaded.current}
+              title={section.title}
+              badge={section.badge}
+            >
+              <FlipList gap={8} className="pt-2">
+                {groups[index].map((task) => (
                   <PickRow
                     key={task.id}
                     task={task}
                     today={today}
                     dayLabel={section.dayLabel}
                     hideTag={selected !== null}
-                    picked={picked.has(task.id)}
+                    picking={picking}
+                    picked={picked?.has(task.id) ?? false}
                     onToggle={togglePick}
-                  />
-                ) : (
-                  <TaskCard
-                    key={task.id}
-                    task={task}
-                    today={today}
-                    dayLabel={section.dayLabel}
-                    hideTag={selected !== null}
-                    expanded={expanded.has(task.id)}
-                    onToggleExpand={onToggleExpand}
-                    onToggleDone={list.toggleDone}
-                    onOpenDetail={openDetail}
-                    swipe={swipe}
-                    swipeOpen={swipeOpenId === task.id}
-                  />
-                ),
-              )}
-            </div>
-          </GroupCard>
-        ))}
-        {tasks && visible.length === 0 && (
-          <p className="m-0 px-1 text-[15px] leading-[1.6] text-[var(--nx-ink-3)]">
-            {selected ? `「${selected.name}」下面还没有待办。` : "还没有待办。"}
-          </p>
-        )}
-        {!tasks && list.failed && <LoadFailed onRetry={list.reload}>没有读到待办。</LoadFailed>}
+                  >
+                    <TaskCard
+                      task={task}
+                      today={today}
+                      dayLabel={section.dayLabel}
+                      hideTag={selected !== null}
+                      expanded={expanded.has(task.id)}
+                      onToggleExpand={onToggleExpand}
+                      onToggleDone={list.toggleDone}
+                      onOpenDetail={openDetail}
+                      swipe={swipe}
+                      swipeOpen={swipeOpenId === task.id}
+                    />
+                  </PickRow>
+                ))}
+              </FlipList>
+            </GroupPresence>
+          ))}
+        </EnterStagger>
+        <Presence open={!!tasks && empty} as="p"
+          className="m-0 px-1 text-[15px] leading-[1.6] text-[var(--nx-ink-3)]">
+          {selected ? `「${selected.name}」下面还没有待办。` : "还没有待办。"}
+        </Presence>
+        <Presence open={!tasks && list.failed}>
+          <LoadFailed onRetry={list.reload}>没有读到待办。</LoadFailed>
+        </Presence>
       </main>
-      {pickedTasks.length > 0 && (
+      <Presence open={pickedTasks.length > 0} preset="rise"
+        className="absolute bottom-[calc(var(--nx-nav-h)+18px)] left-1/2 z-10 -translate-x-1/2">
         <button
           type="button"
+          data-press="button"
           aria-label={`删除选中的 ${pickedTasks.length} 项`}
           onClick={() => setConfirming(true)}
-          className="absolute bottom-[calc(var(--nx-nav-h)+18px)] left-1/2 z-10 flex h-[52px] -translate-x-1/2 items-center gap-[8px] rounded-[26px] pr-[24px] pl-[20px] text-[16px] leading-none font-semibold whitespace-nowrap"
+          className="flex h-[52px] items-center gap-[8px] rounded-[26px] pr-[24px] pl-[20px] text-[16px] leading-none font-semibold whitespace-nowrap"
           style={DANGER}
         >
           <Trash size={22} />
           删除 <span className="nx-num font-extrabold">{pickedTasks.length}</span> 项
         </button>
-      )}
+      </Presence>
       {layer}
-      {confirming && pickedTasks.length > 0 && (
-        <ConfirmDialog
-          title={deleteQuestion(pickedTasks)}
-          onConfirm={() => {
-            list.remove(pickedTasks.map((t) => t.id));
-            stopPicking();
-          }}
-          onCancel={stopConfirm}
-        />
-      )}
+      <ConfirmDialog
+        open={confirming && pickedTasks.length > 0}
+        title={pickedTasks.length ? deleteQuestion(pickedTasks) : ""}
+        onConfirm={() => {
+          list.remove(pickedTasks.map((t) => t.id));
+          stopPicking();
+        }}
+        onCancel={stopConfirm}
+      />
     </>
   );
 }

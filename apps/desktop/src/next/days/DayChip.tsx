@@ -9,6 +9,7 @@ export default function DayChip({ view, onOpen }: { view: DayView; onOpen?(): vo
   return (
     <button
       type="button"
+      data-press="card"
       aria-label={viewLabel(view)}
       data-phase={view.phase}
       className="nx-day box-border flex w-full min-w-0 flex-col gap-[9px] rounded-[22px] pt-[12px] pr-[14px] pb-[12px] pl-[13px] text-left"

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ChevronTurn, SwapView, useReducedMotion } from "../motion";
 import { weekdayIndex } from "../model/day";
 import { clampedDay, dayParts, daysInMonth, monthCells, shiftMonth } from "./dates";
 import { DownIcon, NextIcon, PrevIcon } from "./icons";
@@ -21,6 +22,7 @@ export function Wheel({
   loop?: boolean;
   onChange(value: number): void;
 }) {
+  const reduced = useReducedMotion();
   const n = options.length;
   const copies = loop ? 9 : 1;
   const wanted = Math.max(options.indexOf(value ?? fallback), 0);
@@ -68,7 +70,7 @@ export function Wheel({
     if (i < 0 || i >= n * copies) return;
     if (i === atRef.current) {
       if (value === null) onChange(options[mod(i, n)]);
-    } else list.current?.scrollTo({ top: i * ITEM, behavior: "smooth" });
+    } else list.current?.scrollTo({ top: i * ITEM, behavior: reduced ? "instant" : "smooth" });
   };
 
   return (
@@ -78,6 +80,7 @@ export function Wheel({
       </span>
       <div
         ref={list}
+        data-no-drag
         role="spinbutton"
         aria-label={label}
         aria-valuenow={value ?? undefined}
@@ -223,7 +226,7 @@ export function DatePanel({
   return (
     <div className={wheels ? "pt-[2px]" : "px-[8px] pt-[2px] pb-[8px]"}>
       <div className={`flex items-center ${wheels ? "px-[8px]" : ""}`}>
-        <button type="button" aria-label="上个月" className={`${arrow} ${wheels ? "invisible" : ""}`} onClick={() => setMonth(shiftMonth(month, -1))}>
+        <button type="button" data-press="icon" aria-label="上个月" className={`${arrow} ${wheels ? "invisible" : ""}`} onClick={() => setMonth(shiftMonth(month, -1))}>
           <PrevIcon size={20} />
         </button>
         <button
@@ -234,19 +237,21 @@ export function DatePanel({
           className={`nx-num flex h-[44px] flex-1 items-center justify-center gap-[4px] text-[16px] font-bold ${wheels ? "text-[var(--aci)]" : ""}`}
         >
           {month.replace("-", "/")}
-          <span className={`flex transition-transform duration-200 ${wheels ? "rotate-180" : ""}`}>
+          <ChevronTurn open={wheels}>
             <DownIcon size={16} />
-          </span>
+          </ChevronTurn>
         </button>
-        <button type="button" aria-label="下个月" className={`${arrow} ${wheels ? "invisible" : ""}`} onClick={() => setMonth(shiftMonth(month, 1))}>
+        <button type="button" data-press="icon" aria-label="下个月" className={`${arrow} ${wheels ? "invisible" : ""}`} onClick={() => setMonth(shiftMonth(month, 1))}>
           <NextIcon size={20} />
         </button>
       </div>
-      {wheels ? (
-        <DateWheels value={value} fallback={value ?? fallback} years={[year - 5, year + 10]} onChange={onChange} />
-      ) : (
-        <MiniCalendar month={month} value={value} today={today} onPick={onChange} />
-      )}
+      <SwapView swapKey={wheels ? "wheels" : month} axis="x" direction={0}>
+        {wheels ? (
+          <DateWheels value={value} fallback={value ?? fallback} years={[year - 5, year + 10]} onChange={onChange} />
+        ) : (
+          <MiniCalendar month={month} value={value} today={today} onPick={onChange} />
+        )}
+      </SwapView>
     </div>
   );
 }

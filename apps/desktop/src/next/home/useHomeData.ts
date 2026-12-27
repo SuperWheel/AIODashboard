@@ -25,7 +25,7 @@ export function useHomeData(
   weekStart: WeekStart,
 ): TaskList & { heatmap: HeatmapModel } {
   const list = useTaskList(loadToday, source, today, active, refreshKey);
-  const [counts, setCounts] = useState<TodoHeatmap["days"]>([]);
+  const [counts, setCounts] = useState<TodoHeatmap["days"] | null>(null);
 
   const latest = useRef(source);
   latest.current = source;
@@ -39,6 +39,7 @@ export function useHomeData(
         if (alive.current) setCounts(days);
       } catch (e) {
         console.error("[next] 读取热力图失败", e);
+        if (alive.current) setCounts(current => current ?? []);
       }
     }),
   );
@@ -51,8 +52,9 @@ export function useHomeData(
   }, []);
   usePoll(loadHeat, HEAT_POLL_MS, active, [source, today, refreshKey, list.writes]);
 
-  const heatmap = useMemo(
-    () => buildHeatmap(counts, today, HEATMAP_WEEKS, weekStart),
+  // 空网格保留高度，首次读取结束后再让 StaggerCells 播放。
+  const heatmap = useMemo<HeatmapModel>(
+    () => counts === null ? { cells: [], total: 0, streak: 0 } : buildHeatmap(counts, today, HEATMAP_WEEKS, weekStart),
     [counts, today, weekStart],
   );
   return { ...list, heatmap };

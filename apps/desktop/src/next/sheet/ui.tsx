@@ -1,127 +1,101 @@
 import {
-  useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject,
+  createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
+  type ReactNode, type RefObject, type SetStateAction,
 } from "react";
+import { BottomSheet, ChevronTurn, Collapse, SwitchKnob, useReducedMotion } from "../motion";
 import "./sheet.css";
 import { ClearIcon, CloseIcon, NextIcon, SaveIcon } from "./icons";
 import type { SheetKind } from "./types";
 
-/** 关掉之后多留一会儿，让收起的过渡放完再卸下。 */
-export function usePresence(open: boolean, ms: number): boolean {
-  const [mounted, setMounted] = useState(open);
-  if (open && !mounted) setMounted(true);
-  useEffect(() => {
-    if (open || !mounted) return;
-    const timer = setTimeout(() => setMounted(false), ms);
-    return () => clearTimeout(timer);
-  }, [open, mounted, ms]);
-  return open || mounted;
+const MarkEdited = createContext(() => {});
+
+// 选择器、开关和滚轮也会改值，不能只靠输入事件判断有没有草稿。
+export function useSheetValue<T>(initial: () => T) {
+  const markEdited = useContext(MarkEdited);
+  const [value, setValue] = useState(initial);
+  const update = useCallback((next: SetStateAction<T>) => {
+    markEdited();
+    setValue(next);
+  }, [markEdited]);
+  return [value, update] as const;
 }
 
-const FOCUSABLE = 'button:not([disabled]), input:not([type="file"]), textarea, [tabindex="0"]';
-
-/**
- * 面板骨架：背后压暗，浅灰底面板从底部升起，左上关闭、右上保存，下面的内容自己滚动。
- * 要放在 `.nx` 容器里、`position: relative` 的手机屏内。
- */
-export function Sheet({
-  title,
-  open = true,
-  enter = true,
-  canSave,
-  saving = false,
-  onSave,
-  onClose,
-  children,
-}: {
-  title: string;
+export function Sheet({ open = true, title, onClose, children }: {
   open?: boolean;
-  /** 切换类型时传 false：面板已经在了，不再升一次 */
-  enter?: boolean;
+  title: string;
+  onClose(): void;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const [touched, setTouched] = useState(false);
+  const markEdited = useCallback(() => setTouched(true), []);
+  if (!open && touched) setTouched(false);
+
+  // 禁止误触遮罩和下拉丢稿时，BottomSheet 也会禁掉 Esc。仅恢复本面板内原有的 Esc。
+  useEffect(() => {
+    if (!open || !touched) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || !(event.target instanceof Node)) return;
+      if (document.getElementById(id)?.contains(event.target)) onClose();
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  }, [open, touched, id, onClose]);
+
+  return (
+    <BottomSheet
+      id={id}
+      label={title}
+      open={open}
+      onClose={onClose}
+      dismissible={!touched}
+      zIndex={45}
+      className="nxs-panel box-border flex flex-col overflow-hidden px-[14px] pt-[8px] text-[var(--nx-ink)]"
+      style={{ top: "max(54px, calc(env(safe-area-inset-top) + 10px))" }}
+      onChangeCapture={markEdited}
+    >
+      <MarkEdited.Provider value={markEdited}>{children}</MarkEdited.Provider>
+    </BottomSheet>
+  );
+}
+
+export function SheetContent({ title, canSave, saving, onSave, onClose, children }: {
+  title: string;
   canSave: boolean;
   saving?: boolean;
   onSave(): void;
   onClose(): void;
   children: ReactNode;
 }) {
-  const panel = useRef<HTMLElement>(null);
-
-  useLayoutEffect(() => {
-    const previous = document.activeElement;
-    panel.current?.focus({ preventScroll: true });
-    return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
-    };
-  }, []);
-
-  const onKeyDown = (event: React.KeyboardEvent) => {
-    // 输入法选词时的 Esc 只关候选框
-    if (event.nativeEvent.isComposing) return;
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      onClose();
-    } else if (event.key === "Tab") {
-      const items = [...panel.current!.querySelectorAll<HTMLElement>(FOCUSABLE)];
-      const edge = event.shiftKey ? items[0] : items[items.length - 1];
-      if (document.activeElement === edge || (event.shiftKey && document.activeElement === panel.current)) {
-        event.preventDefault();
-        (event.shiftKey ? items[items.length - 1] : items[0]).focus();
-      }
-    }
-  };
-
   const round = "flex size-[44px] flex-none items-center justify-center rounded-full bg-white";
   return (
-    <div
-      className="nxs-root absolute inset-0 z-[45] overflow-hidden"
-      data-state={open ? "in" : "out"}
-      data-enter={enter}
-    >
-      <div
-        aria-hidden="true"
-        className="nxs-scrim absolute inset-0 bg-[rgb(28_36_46/0.26)] backdrop-blur-[8px]"
-      />
-      <section
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        onKeyDown={onKeyDown}
-        className="nxs-panel absolute inset-x-0 bottom-0 box-border flex flex-col overflow-hidden rounded-t-[32px] border border-b-0 border-white/90 px-[14px] pt-[8px] text-[var(--nx-ink)] outline-none"
-        style={{
-          top: "max(54px, calc(env(safe-area-inset-top) + 10px))",
-          background: "linear-gradient(180deg, rgb(241 244 246 / 0.95) 0%, rgb(235 239 242 / 0.96) 100%)",
-          WebkitBackdropFilter: "blur(34px) saturate(1.4)",
-          backdropFilter: "blur(34px) saturate(1.4)",
-          boxShadow: "0 -20px 56px rgb(16 24 40 / 0.22), inset 0 1px 0 #fff",
-        }}
-      >
-        <div aria-hidden="true" className="flex h-[8px] flex-none justify-center">
-          <span className="h-[5px] w-[36px] rounded-[3px] bg-[rgb(20_24_33/0.18)]" />
-        </div>
-        <header className="mt-[12px] flex flex-none items-center gap-[10px]">
-          <button type="button" aria-label="关闭" onClick={onClose} className={round}>
-            <CloseIcon size={20} />
-          </button>
-          <h2 className="m-0 flex-1 text-center text-[18px] leading-[1.2] font-bold">{title}</h2>
-          <button
-            type="button"
-            aria-label="保存"
-            disabled={!canSave || saving}
-            onClick={onSave}
-            className={`${round} text-[var(--aci)] disabled:cursor-default disabled:text-[#A9AFBA]`}
-          >
-            <SaveIcon size={22} />
-          </button>
-        </header>
-        <div
-          className="nxs-body nx-scroll -mx-[14px] flex min-h-0 flex-1 flex-col gap-[12px] overflow-y-auto overscroll-contain px-[14px] pt-[12px]"
-          style={{ paddingBottom: "calc(24px + env(safe-area-inset-bottom))" }}
+    <>
+      <div aria-hidden="true" className="flex h-[8px] flex-none touch-pan-x justify-center">
+        <span className="h-[5px] w-[36px] rounded-[3px] bg-[rgb(20_24_33/0.18)]" />
+      </div>
+      <header className="mt-[12px] flex flex-none touch-pan-x items-center gap-[10px]">
+        <button type="button" data-press="icon" aria-label="关闭" onClick={onClose} className={round}>
+          <CloseIcon size={20} />
+        </button>
+        <h2 className="m-0 flex-1 text-center text-[18px] leading-[1.2] font-bold">{title}</h2>
+        <button
+          type="button"
+          data-press="icon"
+          aria-label="保存"
+          disabled={!canSave || saving}
+          onClick={onSave}
+          className={`${round} text-[var(--aci)] disabled:cursor-default disabled:text-[#A9AFBA]`}
         >
-          {children}
-        </div>
-      </section>
-    </div>
+          <SaveIcon size={22} />
+        </button>
+      </header>
+      <div
+        className="nxs-body nx-scroll -mx-[14px] flex min-h-0 flex-1 flex-col gap-[12px] overflow-y-auto overscroll-contain px-[14px] pt-[12px]"
+        style={{ paddingBottom: "calc(24px + env(safe-area-inset-bottom))" }}
+      >
+        {children}
+      </div>
+    </>
   );
 }
 
@@ -143,7 +117,11 @@ export function TypeTabs({ value, onChange }: { value: SheetKind; onChange(kind:
             type="button"
             role="tab"
             aria-selected={active}
-            onClick={() => !active && onChange(kind)}
+            onClick={(event) => {
+              if (active) return;
+              event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+              onChange(kind);
+            }}
             className={`h-[42px] flex-1 rounded-[21px] text-[15px] ${
               active
                 ? "bg-[color-mix(in_srgb,var(--ac)_62%,#4A5A66)] font-bold text-white shadow-[0_6px_14px_rgb(24_39_75/0.14)]"
@@ -192,6 +170,7 @@ export function ValueRow({
   return (
     <button
       type="button"
+      data-press="row"
       aria-expanded={open}
       onClick={onClick}
       className={`box-border flex w-full flex-none items-center gap-[8px] pr-[14px] pl-[18px] text-left -outline-offset-2! ${tall ? "min-h-[56px]" : "min-h-[52px]"}`}
@@ -200,12 +179,9 @@ export function ValueRow({
       <span className={`min-w-0 truncate text-[15px] leading-[1.3] ${open ? "text-[var(--aci)]" : "text-[var(--nx-ink-2)]"}`}>
         {value}
       </span>
-      <span
-        aria-hidden="true"
-        className={`-mr-[2px] flex text-[var(--nx-ink-3)] transition-transform duration-200 ${open ? "rotate-90" : ""}`}
-      >
+      <ChevronTurn open={open} style={{ rotate: open ? "90deg" : undefined }} className="-mr-[2px] text-[var(--nx-ink-3)]">
         <NextIcon size={18} />
-      </span>
+      </ChevronTurn>
     </button>
   );
 }
@@ -263,6 +239,7 @@ export function ClearButton({ label, onClick }: { label: string; onClick(): void
   return (
     <button
       type="button"
+      data-press="icon"
       aria-label={label}
       onClick={onClick}
       className="-mr-[6px] flex h-[36px] w-[32px] flex-none items-center justify-center text-[var(--nx-ink-3)]"
@@ -280,37 +257,35 @@ export function Switch({ label, checked, onChange }: { label: string; checked: b
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={`relative mr-[2px] h-[30px] w-[50px] flex-none rounded-[15px] transition-colors duration-200 ${checked ? "bg-[color-mix(in_srgb,var(--ac)_62%,#4A5A66)]" : "bg-[#DDE1E7]"}`}
+      className="mr-[2px] flex flex-none rounded-[15px]"
     >
-      <span
-        className={`absolute top-[3px] left-[3px] size-[24px] rounded-full bg-white shadow-[0_2px_5px_rgb(24_39_75/0.22)] transition-transform duration-200 ${checked ? "translate-x-[20px]" : ""}`}
-      />
+      <SwitchKnob on={checked} style={checked ? { backgroundColor: "color-mix(in srgb, var(--ac) 62%, #4A5A66)" } : undefined} />
     </button>
   );
 }
 
-// React 18 的类型里还没有 inert
-const INERT = { inert: "" };
-
-/** 展开在某一行下面的内容：上面一条细线，后面还有行时下面也有一条。 */
 export function Reveal({ open, last, children }: { open: boolean; last?: boolean; children: ReactNode }) {
-  const mounted = usePresence(open, 180);
   const box = useRef<HTMLDivElement>(null);
-  // 展开后超出屏幕底部时，把它滚进来
+  const reduced = useReducedMotion();
   useEffect(() => {
-    if (!open) return;
-    const timer = setTimeout(() => box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 230);
-    return () => clearTimeout(timer);
-  }, [open]);
-  if (!mounted) return null;
+    const el = box.current;
+    if (!open || !el) return;
+    // 等展开完成再滚动，途中切到别的行就取消。
+    let active = true;
+    const moving = el.closest(".mo-collapse")?.getAnimations() ?? [];
+    void Promise.allSettled(moving.map((animation) => animation.finished)).then(() => {
+      if (active) el.scrollIntoView({ block: "nearest", behavior: reduced ? "instant" : "smooth" });
+    });
+    return () => { active = false; };
+  }, [open, reduced]);
   return (
-    <div ref={box} className="nxs-reveal flex-none scroll-my-[16px]" data-state={open ? "in" : "out"} {...(!open && INERT)}>
-      <div>
+    <Collapse open={open} className="flex-none">
+      <div ref={box} className="scroll-my-[16px]">
         <Divider />
         {children}
         {!last && <Divider />}
       </div>
-    </div>
+    </Collapse>
   );
 }
 

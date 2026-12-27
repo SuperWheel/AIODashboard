@@ -28,7 +28,6 @@ function glyph(shape: ReactNode, weight = 2.2) {
 
 export const Check = glyph(<path d="M5 12.5l4.5 4.5L19 7.5" />, 3.2);
 export const ChevronDown = glyph(<path d="M6 9l6 6 6-6" />, 2.4);
-export const ChevronUp = glyph(<path d="M6 15l6-6 6 6" />, 2.4);
 export const ChevronRight = glyph(<path d="M9 6l6 6-6 6" />);
 export const Pencil = glyph(
   <>

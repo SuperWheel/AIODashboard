@@ -1,6 +1,6 @@
 import "@fontsource-variable/manrope";
 import "./tokens.css";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { AppSources } from "./api/sources";
 import { CalendarPage } from "./calendar";
 import { DayCardDialog, daysOn, DaysPage, DaysStrip, useDays, type DayView } from "./days";
@@ -8,14 +8,17 @@ import { isMobileUserAgent, switchShell } from "./entry";
 import HomePage from "./home/HomePage";
 import { useClock } from "./home/useClock";
 import { localDay } from "./model/day";
+import { MotionRoot, PageStack, PageSwitch } from "./motion";
 import { SettingsPage, applyAccent, readPreferences } from "./settings";
 import BottomNav from "./shell/BottomNav";
 import Notice from "./shell/Notice";
-import type { PageKey } from "./shell/pages";
+import { PAGES, type PageKey } from "./shell/pages";
 import type { AssistantSlot } from "./shell/slots";
 import { dayDeleteQuestion, useSheets } from "./shell/useSheets";
 import { StatsPage } from "./stats";
 import TodoPage from "./todo/TodoPage";
+
+const order = PAGES.map(({ key }) => key);
 
 // 放在首次渲染之前，换过主题色的人启动时不会先闪一下绿色
 applyAccent();
@@ -61,77 +64,97 @@ export default function NextApp({
     if (day) sheets.editDay(day);
   };
 
+  // 左边缘右滑和子页自己的返回按钮做同一件事：正在选择时先退出选择
+  const daysBack = useRef<() => void>();
+
+  function renderPage(key: PageKey) {
+    switch (key) {
+      case "home":
+        return (
+          <HomePage
+            source={sources.todo}
+            active={page === "home"}
+            refreshKey={refreshKey}
+            weekStart={weekStart}
+            onOpenTodo={onOpenTodo}
+            onEditTodo={sheets.editTodo}
+            daysStrip={
+              days.status !== "loading" && (
+                <DaysStrip days={days.home} onOpenDay={openDay} onOpenAll={() => setAllDays(true)} />
+              )
+            }
+          />
+        );
+      case "todo":
+        return (
+          <TodoPage
+            source={sources.todo}
+            active={page === "todo"}
+            refreshKey={refreshKey}
+            onNewTodo={sheets.newTodo}
+            onEditTodo={sheets.editTodo}
+            onPicking={setPicking}
+          />
+        );
+      case "calendar":
+        return (
+          <CalendarPage
+            source={sources.todo}
+            specials={specials}
+            weekStart={weekStart}
+            refreshKey={refreshKey}
+            onNewEvent={sheets.newEvent}
+            onEditTodo={sheets.editTodo}
+            onOpenSpecial={openSpecial}
+          />
+        );
+      case "stats":
+        return (
+          <StatsPage source={sources.stats} weekStart={weekStart} refreshKey={refreshKey} />
+        );
+      case "settings":
+        return (
+          <SettingsPage
+            source={sources.settings}
+            modelSource={sources.model}
+            onSubpage={setModelOpen}
+            onOpenClassic={openClassic}
+            onSynced={onDataChanged}
+          />
+        );
+    }
+  }
+
   return (
-    <div className="nx relative mx-auto h-dvh w-full max-w-[480px] overflow-hidden">
-      {/* 总览和待办一直挂着：切走再回来保留滚动位置和展开状态，也不会闪空白 */}
-      <div hidden={page !== "home"}>
-        <HomePage
-          source={sources.todo}
-          active={page === "home"}
-          refreshKey={refreshKey}
-          weekStart={weekStart}
-          onOpenTodo={onOpenTodo}
-          onEditTodo={sheets.editTodo}
-          daysStrip={
-            days.status !== "loading" && (
-              <DaysStrip days={days.home} onOpenDay={openDay} onOpenAll={() => setAllDays(true)} />
-            )
-          }
-        />
-      </div>
-      <div hidden={page !== "todo"}>
-        <TodoPage
-          source={sources.todo}
-          active={page === "todo"}
-          refreshKey={refreshKey}
-          onNewTodo={sheets.newTodo}
-          onEditTodo={sheets.editTodo}
-          onPicking={setPicking}
-        />
-      </div>
-      {page === "calendar" && (
-        <CalendarPage
-          source={sources.todo}
-          specials={specials}
-          weekStart={weekStart}
-          refreshKey={refreshKey}
-          onNewEvent={sheets.newEvent}
-          onEditTodo={sheets.editTodo}
-          onOpenSpecial={openSpecial}
-        />
-      )}
-      {page === "stats" && (
-        <StatsPage source={sources.stats} weekStart={weekStart} refreshKey={refreshKey} />
-      )}
-      {page === "settings" && (
-        <SettingsPage
-          source={sources.settings}
-          modelSource={sources.model}
-          onSubpage={setModelOpen}
-          onOpenClassic={openClassic}
-          onSynced={onDataChanged}
-        />
-      )}
-      <BottomNav page={page} onNavigate={setPage} />
-      {allDays && (
+    <MotionRoot data-next-shell className="nx relative mx-auto h-dvh w-full max-w-[480px] overflow-hidden">
+      <PageStack
+        className="nx z-30"
+        open={allDays}
+        onBack={() => daysBack.current?.()}
+        base={
+          <>
+            <PageSwitch page={page} order={order} keepAlive={["home"]} render={renderPage} />
+            <BottomNav page={page} onNavigate={setPage} />
+          </>
+        }
+      >
         <DaysPage
           model={days}
+          backRef={daysBack}
           onBack={() => setAllDays(false)}
           onNewDay={sheets.newDay}
           onEditDay={editDay}
           onConfirmDelete={(ids) => sheets.confirm(dayDeleteQuestion(ids.length))}
         />
-      )}
-      {cardView && (
-        <DayCardDialog
-          view={cardView}
-          onClose={closeCard}
-          onEdit={() => {
-            closeCard();
-            editDay(cardView.day.id);
-          }}
-        />
-      )}
+      </PageStack>
+      <DayCardDialog
+        view={cardView ?? null}
+        onClose={closeCard}
+        onEdit={() => {
+          closeCard();
+          if (cardView) editDay(cardView.day.id);
+        }}
+      />
       {sheets.layer}
       {assistant?.({
         page,
@@ -140,6 +163,6 @@ export default function NextApp({
         orb: !allDays && !modelOpen && !sheets.open && !(page === "todo" && picking),
       })}
       <Notice />
-    </div>
+    </MotionRoot>
   );
 }

@@ -3,6 +3,7 @@ import { useState } from "react";
 import ReactDOM from "react-dom/client";
 import "../../styles.css";
 import "../tokens.css";
+import { MotionRoot } from "../motion";
 import { CreateSheet } from "./CreateSheet";
 import { DaySheet } from "./DaySheet";
 import { SAMPLE_BOARDS, SAMPLE_NOW, SAMPLE_TAGS, createSampleTag, type SampleBoard } from "./samples";
@@ -24,8 +25,7 @@ function BoardSheet({
   onLog(text: string): void;
   onCarry(kind: SheetKind, carry: SheetCarry): void;
 }) {
-  // ?bare 用来截图对照，不放升起的过渡
-  const shared = { open, onClose, now: SAMPLE_NOW, enter: !location.search.includes("bare") };
+  const shared = { open, onClose, now: SAMPLE_NOW };
   if (board.form === "day") {
     return (
       <DaySheet
@@ -79,7 +79,7 @@ function Demo() {
   };
 
   const phone = (
-    <div className="nx relative h-[844px] w-[390px] overflow-hidden" data-phone>
+    <MotionRoot className="nx relative h-[844px] w-[390px] overflow-hidden" data-phone reduced={query.has("bare") || undefined}>
       <div className="flex h-full flex-col items-center justify-center gap-[12px]">
         <button type="button" onClick={() => show(null, live)} className="nx-btn-quiet h-[44px] rounded-[22px] px-[18px] font-semibold">
           再打开一次
@@ -109,7 +109,7 @@ function Demo() {
           onCarry={(kind, from) => show(null, kind, from)}
         />
       )}
-    </div>
+    </MotionRoot>
   );
   if (query.has("bare")) return phone;
   return (

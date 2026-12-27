@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
-import { DaySheet } from "./DaySheet";
-import { TodoSheet, type TodoSheetProps } from "./TodoSheet";
+import { useState } from "react";
+import { SwapView } from "../motion";
+import { DAY_KIND_TEXT } from "./days";
+import { Sheet } from "./ui";
+import { DayForm } from "./DaySheet";
+import { TodoForm, type TodoSheetProps } from "./TodoSheet";
 import type { DayFormValue, SheetCarry, SheetKind, TodoFormValue } from "./types";
 
 /**
@@ -8,49 +11,59 @@ import type { DayFormValue, SheetCarry, SheetKind, TodoFormValue } from "./types
  * 单独用 TodoSheet、DaySheet 也可以，这里只是把切换接好。
  */
 export function CreateSheet({
-  open = true, kind: first = "event", presetDate, initial, onSaveTodo, onSaveDay, ...rest
+  open = true, session, kind: first = "event", presetDate, initial, onSaveTodo, onSaveDay, ...rest
 }: {
   open?: boolean;
+  session?: number;
   /** 打开时先选中哪一种 */
   kind?: SheetKind;
   presetDate?: string;
-  /** 带进来的名称、备注、日期；传了就不再放升起的过渡（从别的面板切过来） */
+  /** 带进来的名称、备注、日期 */
   initial?: SheetCarry;
   onSaveTodo(value: TodoFormValue): void;
   onSaveDay(value: DayFormValue): void;
 } & Pick<TodoSheetProps, "tags" | "onCreateTag" | "onClose" | "hideRepeat" | "hideRemind" | "saving" | "now">) {
-  const [kind, setKind] = useState(first);
-  const [carry, setCarry] = useState<SheetCarry | null>(initial ?? null);
-  // 日程自己的那天单独记着：从生日切回来时不要带上出生年份
-  const [eventDay, setEventDay] = useState<string | null>(null);
-  // 关掉就回到最初，下次打开从头来
-  useEffect(() => {
-    if (open) return;
-    const timer = setTimeout(() => {
-      setKind(first);
-      setCarry(null);
-      setEventDay(null);
-    }, 240);
-    return () => clearTimeout(timer);
-  }, [open, first]);
+  const [choice, setChoice] = useState<{
+    kind: SheetKind;
+    carry: SheetCarry;
+    eventDay: string | null;
+    session?: number;
+    turn: number;
+  } | null>(null);
+  if (choice && (!open || choice.session !== session)) setChoice(null);
+  const kind = choice?.kind ?? first;
+  const carry = choice?.carry ?? initial;
 
   // hideRepeat 只管日程：特殊日的「每年」后端是支持的
   const { tags, onCreateTag, hideRepeat, ...shared } = rest;
+  const title = kind === "event" ? "新建日程" : `新建${DAY_KIND_TEXT[kind]}`;
   const common = {
     ...shared,
-    open,
-    enter: !carry,
-    presetDate: (kind === "event" ? eventDay : carry?.day) ?? presetDate,
+    title,
+    presetDate: (kind === "event" ? choice?.eventDay : carry?.day) ?? presetDate,
     initial: carry ? { title: carry.title, notes: carry.notes } : undefined,
     onSwitchType(next: SheetKind, from: SheetCarry) {
-      if (kind === "event") setEventDay(from.day);
-      setCarry(from);
-      setKind(next);
+      // 从生日切回来时不要带上出生年份。
+      const eventDay = kind === "event" ? from.day : choice?.eventDay ?? null;
+      setChoice({ kind: next, carry: from, eventDay, session, turn: (choice?.turn ?? 0) + 1 });
     },
   };
-  return kind === "event" ? (
-    <TodoSheet {...common} mode="event" hideRepeat={hideRepeat} tags={tags} onCreateTag={onCreateTag} onSave={onSaveTodo} />
-  ) : (
-    <DaySheet key={kind} {...common} kind={kind} onSave={onSaveDay} />
+  return (
+    <Sheet open={open} title={title} onClose={shared.onClose}>
+      <SwapView
+        key={session}
+        swapKey={choice?.turn ?? 0}
+        axis="x"
+        direction={0}
+        className="h-full flex-col"
+        style={{ display: "flex" }}
+      >
+        {kind === "event" ? (
+          <TodoForm {...common} mode="event" hideRepeat={hideRepeat} tags={tags} onCreateTag={onCreateTag} onSave={onSaveTodo} />
+        ) : (
+          <DayForm {...common} kind={kind} onSave={onSaveDay} />
+        )}
+      </SwapView>
+    </Sheet>
   );
 }

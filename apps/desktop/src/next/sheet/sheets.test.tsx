@@ -1,9 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CreateSheet } from "./CreateSheet";
 import { DaySheet } from "./DaySheet";
 import { SAMPLE_BOARDS, SAMPLE_NOW, SAMPLE_TAGS } from "./samples";
 import { TodoSheet } from "./TodoSheet";
+
+// 静态渲染不执行浏览器布局副作用。
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  return { ...react, useLayoutEffect: react.useEffect };
+});
 
 const noop = () => {};
 const base = { onSave: noop, onClose: noop, now: SAMPLE_NOW };
@@ -86,4 +92,38 @@ it("CreateSheet 按类型打开对应的表单，关着时什么都不画", () =
   expect(create({})).toContain("新建日程");
   expect(create({ kind: "countdown", initial: { title: "答辩", notes: "", day: "2027-03-15" } })).toContain("2027/03/15");
   expect(create({ open: false })).toBe("");
+});
+
+it("三种面板共用一层底部弹层，关闭后没有可操作的控件", () => {
+  for (const name of ["GlassTodoEdit", "GlassEventBirthday"]) {
+    const html = board(name);
+    expect(html.match(/role="dialog"/g)).toHaveLength(1);
+    expect(html).toContain("z-index:45");
+    expect(html).toContain("mo-sheet-scrim");
+    expect(html).toContain("mo-sheet nxs-panel");
+    expect(board(name, { open: false })).toBe("");
+  }
+  const html = renderToStaticMarkup(
+    <CreateSheet {...base} tags={[]} onSaveTodo={noop} onSaveDay={noop} kind="anniversary" />,
+  );
+  expect(html.match(/role="dialog"/g)).toHaveLength(1);
+  expect(html).toContain("mo-swap-layer");
+  expect(html).toContain('aria-label="新建纪念日"');
+  expect(html.match(/role="tab"/g)).toHaveLength(4);
+});
+
+it("展开选择器、日期清除和附件列表保留操作入口", () => {
+  const time = board("GlassEventTime");
+  expect(time).toContain("mo-collapse");
+  expect(time).toContain("mo-switch");
+  expect(time).toMatch(/mo-presence[^>]*><button[^>]*aria-label="清空开始"/);
+  expect(time.match(/role="spinbutton"/g)).toHaveLength(2);
+  expect(board("GlassTodoNew")).not.toContain("清空开始");
+  const images = board("GlassTodoEdit", { initialPanel: "image" });
+  expect(images.match(/aria-label="删除图片：/g)).toHaveLength(2);
+  expect(images).toContain('aria-label="再加图片"');
+  const links = board("GlassTodoEdit", { initialPanel: "link" });
+  expect(links).toContain('aria-label="删除链接：第 6 章讲义"');
+  expect(links).toContain('aria-label="链接地址"');
+  expect(board("GlassTodoNewDate")).toContain('aria-label="删除子任务：带上开题报告初稿"');
 });

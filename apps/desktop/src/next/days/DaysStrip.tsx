@@ -1,10 +1,8 @@
-import { useRef } from "react";
+import { PullRow } from "../motion";
 import "./days.css";
 import DayChip from "./DayChip";
-import { opensAll, pullOffset } from "./gesture";
 import { Arrow, KindIcon } from "./icons";
 import type { DayView } from "./types";
-import { usePullToOpen } from "./usePullToOpen";
 
 export interface DaysStripProps {
   /** 首页要显示的几张，已排好顺序（useDays 的 home） */
@@ -18,15 +16,12 @@ export interface DaysStripProps {
  * 左右各伸出页面边距 22px，上下伸出 16 / 44px 给投影留位置，所以直接放进总览的纵向列表里即可。
  */
 export default function DaysStrip({ days, onOpenDay, onOpenAll }: DaysStripProps) {
-  const scroller = useRef<HTMLElement>(null);
-  const pull = usePullToOpen(scroller, onOpenAll);
-  const ready = opensAll(pull);
-
   if (days.length === 0) {
     return (
       <section aria-label="特殊日" className="flex-none">
         <button
           type="button"
+          data-press="card"
           className="nx-day flex h-[62px] w-full items-center gap-[10px] rounded-[22px] px-[14px] text-left"
           onClick={onOpenAll}
         >
@@ -43,45 +38,32 @@ export default function DaysStrip({ days, onOpenDay, onOpenAll }: DaysStripProps
   }
 
   return (
-    <section
-      ref={scroller}
-      aria-label="最近的特殊日"
-      className="nx-scroll relative mx-[-22px] mt-[-16px] mb-[-44px] flex-none overflow-x-auto overscroll-x-none"
-    >
-      {/* 外层撑出滚动范围，内层才跟手位移：位移写在外层会改变可滚动的宽度 */}
-      <div className="w-max px-[22px] pt-[16px] pb-[44px]">
-        <div
-          className="flex gap-[10px]"
-          style={{
-            transform: pull > 0 ? `translateX(${-pullOffset(pull)}px)` : undefined,
-            transition: pull > 0 ? undefined : "transform 220ms ease-out",
-          }}
-        >
-          {days.map((view) => (
-            <div key={view.day.id} className="w-[158px] flex-none">
-              <DayChip view={view} onOpen={() => onOpenDay(view.day.id)} />
-            </div>
+    <section aria-label="最近的特殊日" className="nx-day-strip mx-[-22px] mt-[-16px] mb-[-44px] flex-none">
+      <PullRow onPullEnd={onOpenAll} threshold={64} renderHint={() => null} className="px-[22px] pt-[16px] pb-[44px]">
+        {days.map((view) => (
+          <div key={view.day.id} className="w-[158px]">
+            <DayChip view={view} onOpen={() => onOpenDay(view.day.id)} />
+          </div>
+        ))}
+        <button type="button" data-press="icon" className="w-[84px] text-[var(--nx-ink-2)]" onClick={onOpenAll}>
+          {[false, true].map((ready) => (
+            <span key={String(ready)} data-ready={ready} className="flex flex-col items-center gap-[8px]">
+              <span className="sr-only">{ready ? "松手，查看全部特殊日" : "继续拉，查看全部特殊日"}</span>
+              <span
+                aria-hidden="true"
+                className={`flex size-[40px] items-center justify-center rounded-full ${ready ? "nx-btn-primary" : "nx-day-round text-[var(--aci)]!"}`}
+              >
+                <Arrow size={20} />
+              </span>
+              <span aria-hidden="true" className="text-center text-[12px] leading-[1.35] font-semibold">
+                {ready ? "松手" : "继续拉"}
+                <br />
+                查看全部
+              </span>
+            </span>
           ))}
-          <button
-            type="button"
-            aria-label={ready ? "松手，查看全部特殊日" : "继续拉，查看全部特殊日"}
-            className="flex w-[84px] flex-none flex-col items-center justify-center gap-[8px] text-[var(--nx-ink-2)]"
-            onClick={onOpenAll}
-          >
-            <span
-              aria-hidden="true"
-              className={`flex size-[40px] items-center justify-center rounded-full ${ready ? "nx-btn-primary" : "nx-day-round text-[var(--aci)]!"}`}
-            >
-              <Arrow size={20} />
-            </span>
-            <span className="text-center text-[12px] leading-[1.35] font-semibold">
-              {ready ? "松手" : "继续拉"}
-              <br />
-              查看全部
-            </span>
-          </button>
-        </div>
-      </div>
+        </button>
+      </PullRow>
     </section>
   );
 }

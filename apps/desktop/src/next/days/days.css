@@ -17,6 +17,13 @@
   user-select: none;
 }
 
+/* 入口跟着横排滚动，只借用 PullRow 的松手状态，避免出现第二个按钮。 */
+.nx-day-strip .mo-pull-hint,
+.nx-day-strip:has(.mo-pull-hint[data-armed]) [data-ready="false"],
+.nx-day-strip:not(:has(.mo-pull-hint[data-armed])) [data-ready="true"] {
+  display: none;
+}
+
 .nx .nx-day-icon {
   color: var(--day);
 }
@@ -98,7 +105,6 @@
   background: color-mix(in srgb, var(--day) 30%, #fff);
   border: 1px solid rgb(255 255 255 / 0.8);
   box-shadow: 0 16px 36px rgb(24 39 75 / 0.12);
-  transform: rotate(-3.4deg);
 }
 .nx .nx-day-cover {
   color: #fff;

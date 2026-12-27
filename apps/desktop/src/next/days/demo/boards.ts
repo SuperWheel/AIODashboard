@@ -1,3 +1,5 @@
+import { LONG_PRESS_MS } from "../../motion";
+
 /** 停在某块画板的状态：打开哪个页面、哪一天，再像用户一样点几下。 */
 export interface Board {
   name: string;
@@ -25,7 +27,7 @@ export const BOARDS: Record<string, Board> = {
     name: "拉到最右",
     screen: "home",
     async play(phone) {
-      phone.querySelector('[aria-label="最近的特殊日"]')!.scrollLeft = 999;
+      phone.querySelector('[aria-label="最近的特殊日"] .mo-pull-scroll')!.scrollLeft = 999;
     },
   },
   GlassDaysAll: { name: "全部特殊日", screen: "all" },
@@ -35,13 +37,23 @@ export const BOARDS: Record<string, Board> = {
     screen: "all",
     async play(phone) {
       const tile = phone.querySelector('[data-day-id="spring"]')!;
+      await Promise.allSettled(tile.getAnimations().map((animation) => animation.finished));
       const from = tile.getBoundingClientRect();
       const fire = (type: string, target: EventTarget, x: number, y: number) =>
         target.dispatchEvent(new PointerEvent(type, {
           bubbles: true, isPrimary: true, pointerId: 7, pointerType: "touch", clientX: x, clientY: y,
         }));
-      fire("pointerdown", tile, from.left + 80, from.top + 60);
-      await wait(460);
+      // 合成指针不能被浏览器捕获，只在这块静态画板上跳过它。
+      const grid = tile.closest<HTMLElement>(".mo-sort")!;
+      const capture = grid.setPointerCapture;
+      grid.setPointerCapture = (id) => { if (id !== 7) capture.call(grid, id); };
+      try {
+        fire("pointerdown", tile, from.left + 80, from.top + 60);
+        await wait(LONG_PRESS_MS);
+        await frame();
+      } finally {
+        grid.setPointerCapture = capture;
+      }
       // 画板里的卡片比第 2 格偏左 14、偏上 16
       fire("pointermove", window, from.left + 80 - 14, from.top + 60 - 142 - 16);
     },

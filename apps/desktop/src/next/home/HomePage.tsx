@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from "react";
 import type { TodoSource } from "../api/source";
 import { localDay, type WeekStart } from "../model/day";
 import { summarize } from "../model/tasks";
+import { EnterStagger } from "../motion";
 import { useTaskLayer } from "../todo/useTaskLayer";
 import Hero from "./Hero";
 import TodayCard from "./TodayCard";
@@ -38,19 +39,26 @@ export default function HomePage({
     <>
       <main className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain px-[22px] pb-[calc(var(--nx-nav-h)+24px)] pt-[var(--nx-top)]">
         <Hero now={now} summary={summary} heatmap={heatmap} />
-        {daysStrip}
-        <TodayCard
-          tasks={tasks}
-          today={today}
-          summary={summary}
-          failed={list.failed}
-          onRetry={list.reload}
-          onOpenTodo={onOpenTodo}
-          onToggleDone={list.toggleDone}
-          onOpenDetail={openDetail}
-          swipe={swipe}
-          swipeOpenId={swipeOpenId}
-        />
+        <EnterStagger
+          id="home"
+          ready={active && tasks !== null}
+          className="contents"
+          selector=".nx-day, .nx-day-round, :scope > .nx-glass"
+        >
+          {daysStrip}
+          <TodayCard
+            tasks={tasks}
+            today={today}
+            summary={summary}
+            failed={list.failed}
+            onRetry={list.reload}
+            onOpenTodo={onOpenTodo}
+            onToggleDone={list.toggleDone}
+            onOpenDetail={openDetail}
+            swipe={swipe}
+            swipeOpenId={swipeOpenId}
+          />
+        </EnterStagger>
       </main>
       {layer}
     </>

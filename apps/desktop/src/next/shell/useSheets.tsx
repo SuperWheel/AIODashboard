@@ -33,15 +33,12 @@ export function useSheets(
   { todo, days }: Pick<AppSources, "todo" | "days">,
   onSaved: () => void,
 ) {
-  // 关闭有收起过渡，内容要留到放完，所以「开着的是哪一次」和内容分开存
   const [sheet, setSheet] = useState<{ seq: number; content: Content } | null>(null);
-  const [openSeq, setOpenSeq] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const seq = useRef(0);
   const show = useCallback((content: Content) => {
     seq.current += 1;
     setSheet({ seq: seq.current, content });
-    setOpenSeq(seq.current);
     setSaving(false);
   }, []);
 
@@ -118,14 +115,16 @@ export function useSheets(
   }, [todo, loadTags, dropPreviews, show]);
 
   const layer = useMemo(() => {
-    const close = (which: number) => setOpenSeq((now) => (now === which ? null : now));
+    const which = sheet?.seq;
+    const content = sheet?.content;
+    const close = () => setSheet((now) => (now?.seq === which ? null : now));
     /** 写入失败时面板留着，填的内容不丢 */
-    const write = async (which: number, run: () => Promise<number | void>, sorry: string) => {
+    const write = async (run: () => Promise<number | void>, sorry: string) => {
       setSaving(true);
       try {
         const failed = await run();
         if (failed) partly(failed);
-        close(which);
+        close();
         onSaved();
       } catch (e) {
         console.error("[next] 保存失败", e);
@@ -135,89 +134,61 @@ export function useSheets(
       }
     };
 
-    const form = () => {
-      if (!sheet) return null;
-      const { seq: which, content } = sheet;
-      const save = (run: () => Promise<number | void>) => void write(which, run, "没能保存，请再试一次");
-      const shared = {
-        open: openSeq === which,
-        saving,
-        now: currentTime(),
-        onClose: () => close(which),
-      };
-      const todoProps = { ...shared, tags, onCreateTag, hideRepeat: true };
-      const saveNew = (value: TodoFormValue) => save(() => createTodo(todo, value));
-      const saveNewDay = (value: DayFormValue) => save(() => days.create(toDayInput(value)));
-      const askDelete = async (title: string, run: () => Promise<unknown>) => {
-        if (await confirm(title)) {
-          void write(which, async () => void (await run()), "没能删除，请再试一次");
-        }
-      };
-
-      switch (content.kind) {
-        case "newTodo":
-          return <TodoSheet key={which} {...todoProps} mode="new" onSave={saveNew} />;
-        case "create":
-          return (
-            <CreateSheet
-              key={which}
-              {...todoProps}
-              presetDate={content.date}
-              onSaveTodo={saveNew}
-              onSaveDay={saveNewDay}
-            />
-          );
-        case "editTodo": {
-          const { id, before, subtask } = content;
-          return (
-            <TodoSheet
-              key={which}
-              {...todoProps}
-              mode="edit"
-              initial={before}
-              subtask={subtask}
-              onSave={(value) => save(() => saveTodo(todo, id, before, value))}
-              onDelete={() => void askDelete(content.question, () => todo.setDeleted(id, true))}
-            />
-          );
-        }
-        case "newDay":
-          return <DaySheet key={which} {...shared} kind={content.day} onSave={saveNewDay} />;
-        case "editDay": {
-          const { day } = content;
-          return (
-            <DaySheet
-              key={which}
-              {...shared}
-              kind={day.kind}
-              mode="edit"
-              initial={toDayForm(day)}
-              onSave={(value) => save(async () => {
-                const patch = dayChanges(day, value);
-                if (Object.keys(patch).length > 0) await days.edit(day.id, patch);
-              })}
-              onDelete={() => void askDelete(dayDeleteQuestion(1), () => days.remove([day.id]))}
-            />
-          );
-        }
+    const save = (run: () => Promise<number | void>) => void write(run, "没能保存，请再试一次");
+    const askDelete = async (title: string, run: () => Promise<unknown>) => {
+      if (await confirm(title)) {
+        void write(async () => void (await run()), "没能删除，请再试一次");
       }
     };
+    const shared = { session: which, saving, now: currentTime(), onClose: close };
+    const todoProps = { ...shared, tags, onCreateTag, hideRepeat: true };
+    const saveNew = (value: TodoFormValue) => save(() => createTodo(todo, value));
+    const saveNewDay = (value: DayFormValue) => save(() => days.create(toDayInput(value)));
+    const edit = content?.kind === "editTodo" ? content : null;
+    const day = content?.kind === "editDay" ? content.day : null;
+    const dayKind = content?.kind === "newDay" ? content.day : day?.kind;
 
     return (
       <>
-        {form()}
-        {question && (
-          <ConfirmDialog
-            title={question.title}
-            onConfirm={() => question.answer(true)}
-            onCancel={() => question.answer(false)}
-          />
-        )}
+        <TodoSheet
+          {...todoProps}
+          open={content?.kind === "newTodo" || !!edit}
+          mode={edit ? "edit" : "new"}
+          initial={edit?.before}
+          subtask={edit?.subtask}
+          onSave={edit ? (value) => save(() => saveTodo(todo, edit.id, edit.before, value)) : saveNew}
+          onDelete={edit ? () => void askDelete(edit.question, () => todo.setDeleted(edit.id, true)) : undefined}
+        />
+        <CreateSheet
+          {...todoProps}
+          open={content?.kind === "create"}
+          presetDate={content?.kind === "create" ? content.date : undefined}
+          onSaveTodo={saveNew}
+          onSaveDay={saveNewDay}
+        />
+        <DaySheet
+          {...shared}
+          open={!!dayKind}
+          kind={dayKind ?? "birthday"}
+          mode={day ? "edit" : "new"}
+          initial={day ? toDayForm(day) : undefined}
+          onSave={day ? (value) => save(async () => {
+            const patch = dayChanges(day, value);
+            if (Object.keys(patch).length > 0) await days.edit(day.id, patch);
+          }) : saveNewDay}
+          onDelete={day ? () => void askDelete(dayDeleteQuestion(1), () => days.remove([day.id])) : undefined}
+        />
+        <ConfirmDialog
+          open={!!question}
+          title={question?.title ?? ""}
+          onConfirm={() => question?.answer(true)}
+          onCancel={() => question?.answer(false)}
+        />
       </>
     );
-  }, [sheet, openSeq, saving, tags, question, todo, days, onCreateTag, confirm, onSaved]);
+  }, [sheet, saving, tags, question, todo, days, onCreateTag, confirm, onSaved]);
 
-  return { open: openSeq !== null, newTodo, newEvent, editTodo, newDay, editDay, confirm, layer };
+  return { open: sheet !== null, newTodo, newEvent, editTodo, newDay, editDay, confirm, layer };
 }
 
 /** 没读出来的图片不挡着打开面板，只是没有预览。 */

@@ -10,6 +10,7 @@ export default function DayRow({ view, onOpen }: { view: DayView; onOpen?(id: st
   return (
     <button
       type="button"
+      data-press="row"
       data-phase={view.phase}
       className="nx-day-row box-border flex min-h-[66px] w-full items-center gap-[2px] rounded-[14px] py-[9px] pr-[14px] pl-[4px] text-left"
       style={tint(view)}

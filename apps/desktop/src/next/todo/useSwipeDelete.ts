@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 /** 传给每张卡片的回调，引用固定，不会让 memo 过的卡片重画。 */
 export interface SwipeRows {
@@ -16,8 +16,22 @@ export function useSwipeDelete(onDelete: (id: string) => void) {
     // 新打开的一张先到、旧的那张后合上时，不能把新的也关掉
     setOpenId((current) => (open ? id : current === id ? null : current));
   }, []);
-  const rows = useMemo<SwipeRows>(() => ({ onOpenChange, onRequestDelete: setTargetId }), [onOpenChange]);
+  const rows = useMemo<SwipeRows>(() => ({
+    onOpenChange,
+    onRequestDelete(id) {
+      setOpenId(id);
+      setTargetId(id);
+    },
+  }), [onOpenChange]);
   const close = useCallback(() => setOpenId(null), []);
+  useEffect(() => {
+    if (openId === null || targetId !== null) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Element && !event.target.closest("[data-swipe-open]")) close();
+    };
+    window.addEventListener("pointerdown", outside, true);
+    return () => window.removeEventListener("pointerdown", outside, true);
+  }, [openId, targetId, close]);
   const cancel = useCallback(() => {
     setTargetId(null);
     setOpenId(null);

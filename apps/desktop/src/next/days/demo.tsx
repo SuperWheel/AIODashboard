@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import "../../styles.css";
 import "../tokens.css";
+import { MotionRoot, PageStack, Popup } from "../motion";
 import Notice from "../shell/Notice";
 import { BOARDS, type Board } from "./demo/boards";
 import Spec from "./demo/Spec";
@@ -30,7 +31,7 @@ function Phone({ empty = false, board, today, note }: {
   const [screen, setScreen] = useState(board?.screen ?? "home");
   const [openId, setOpenId] = useState<string | null>(null);
   const [ask, setAsk] = useState<{ count: number; answer(yes: boolean): void } | null>(null);
-  const opened = model.all.find((v) => v.day.id === openId);
+  const opened = model.all.find((v) => v.day.id === openId) ?? null;
 
   const ready = model.status === "ready";
   const played = useRef(false);
@@ -40,61 +41,61 @@ function Phone({ empty = false, board, today, note }: {
     void board?.play?.(phone.current!);
   }, [ready, board]);
 
+  const home = screen === "spec" ? <Spec /> : (
+    <main className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto px-[22px] pt-[56px] pb-[110px]">
+      {/* 总览的其他部分归别的会话，这里只占出同样的高度 */}
+      <div className="h-[273.5px] flex-none">
+        <div className="text-[15px] font-semibold text-[var(--nx-ink-2)]">12月26日 · 星期六</div>
+        <div className="nx-num text-[66px] leading-[1.2] font-extrabold">19:24</div>
+        <div className="mt-[10px] h-[150px] rounded-[16px] bg-white/40" />
+      </div>
+      {ready && <DaysStrip days={model.home} onOpenDay={setOpenId} onOpenAll={() => setScreen("all")} />}
+      <div className="nx-glass h-[620px] flex-none rounded-[28px] p-[18px] text-[19px] font-bold">今天</div>
+    </main>
+  );
+
   return (
-    <div ref={phone} className="nx relative h-full w-full overflow-hidden" data-phone>
-      {screen === "spec" && <Spec />}
-      {screen !== "spec" && (
-        <main {...(screen === "all" ? { inert: "" } : {})} className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto px-[22px] pt-[56px] pb-[110px]">
-          {/* 总览的其他部分归别的会话，这里只占出同样的高度 */}
-          <div className="h-[273.5px] flex-none">
-            <div className="text-[15px] font-semibold text-[var(--nx-ink-2)]">12月26日 · 星期六</div>
-            <div className="nx-num text-[66px] leading-[1.2] font-extrabold">19:24</div>
-            <div className="mt-[10px] h-[150px] rounded-[16px] bg-white/40" />
-          </div>
-          {ready && <DaysStrip days={model.home} onOpenDay={setOpenId} onOpenAll={() => setScreen("all")} />}
-          <div className="nx-glass h-[620px] flex-none rounded-[28px] p-[18px] text-[19px] font-bold">今天</div>
-        </main>
-      )}
-      {screen === "all" && (
-        <DaysPage
-          model={model}
-          onBack={() => setScreen("home")}
-          onNewDay={(kind) => note(`onNewDay("${kind}")`)}
-          onEditDay={(id) => note(`onEditDay("${id}")`)}
-          onConfirmDelete={(ids) => {
-            note(`onConfirmDelete(${JSON.stringify(ids)})`);
-            return new Promise((resolve) => setAsk({
-              count: ids.length,
-              answer: (yes) => {
-                setAsk(null);
-                resolve(yes);
-              },
-            }));
-          }}
-        />
-      )}
-      {opened && (
+    <div ref={phone} className="h-full w-full" data-phone>
+      <MotionRoot className="nx relative h-full w-full overflow-hidden">
+        <PageStack className="nx" base={home} open={screen === "all"} onBack={() => setScreen("home")}>
+          <DaysPage
+            model={model}
+            onBack={() => setScreen("home")}
+            onNewDay={(kind) => note(`onNewDay("${kind}")`)}
+            onEditDay={(id) => note(`onEditDay("${id}")`)}
+            onConfirmDelete={(ids) => {
+              note(`onConfirmDelete(${JSON.stringify(ids)})`);
+              return new Promise((resolve) => setAsk({
+                count: ids.length,
+                answer: (yes) => {
+                  setAsk(null);
+                  resolve(yes);
+                },
+              }));
+            }}
+          />
+        </PageStack>
         <DayCardDialog
           view={opened}
           onClose={() => setOpenId(null)}
           onEdit={() => {
             setOpenId(null);
-            note(`onEditDay("${opened.day.id}")`);
+            if (opened) note(`onEditDay("${opened.day.id}")`);
           }}
         />
-      )}
-      {ask && (
-        <div className="nx-scrim absolute inset-0 z-50 flex items-center justify-center">
-          <div role="alertdialog" aria-label="确认删除" className="nx-soft-glass flex w-[280px] flex-col gap-[16px] rounded-[24px] p-[20px]">
-            <p className="m-0 text-center text-[16px]">占位确认窗：删除 {ask.count} 个特殊日？</p>
-            <div className="flex gap-[10px]">
-              <button type="button" className="nx-btn-quiet h-[44px] flex-1 rounded-[22px]" onClick={() => ask.answer(false)}>取消</button>
-              <button type="button" className="h-[44px] flex-1 rounded-[22px] bg-[#c64f3f] text-white" onClick={() => ask.answer(true)}>删除</button>
-            </div>
+        <Popup
+          open={!!ask} variant="dialog" role="alertdialog" label="确认删除" zIndex={46}
+          onClose={() => ask?.answer(false)}
+          className="nx-soft-glass flex w-[280px] flex-col gap-[16px] rounded-[24px] p-[20px]"
+        >
+          <p className="m-0 text-center text-[16px]">占位确认窗：删除 {ask?.count} 个特殊日？</p>
+          <div className="flex gap-[10px]">
+            <button type="button" className="nx-btn-quiet h-[44px] flex-1 rounded-[22px]" onClick={() => ask?.answer(false)}>取消</button>
+            <button type="button" className="h-[44px] flex-1 rounded-[22px] bg-[#c64f3f] text-white" onClick={() => ask?.answer(true)}>删除</button>
           </div>
-        </div>
-      )}
-      <Notice />
+        </Popup>
+        <Notice />
+      </MotionRoot>
     </div>
   );
 }

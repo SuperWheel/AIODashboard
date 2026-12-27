@@ -1,10 +1,10 @@
 import { memo, type ReactNode } from "react";
 import { childProgress, taskChips } from "../model/tasks";
 import type { DayLabel, TaskItem } from "../model/types";
+import { ChevronTurn, Collapse, DoneFade, FlipList } from "../motion";
 import SwipeToDelete from "../todo/SwipeToDelete";
 import type { SwipeRows } from "../todo/useSwipeDelete";
 import Checkbox from "./Checkbox";
-import { ChevronDown, ChevronUp } from "./icons";
 import TaskChips from "./TaskChips";
 import { useLongPress } from "./useLongPress";
 
@@ -30,7 +30,7 @@ interface TaskCardProps {
 const backShadow = "inset 0 0 0 1px rgb(20 24 33 / 0.1), 0 1px 2px rgb(20 24 33 / 0.04)";
 const line = "inset 0 0 0 1px var(--nx-line)";
 // 半透明白叠在大卡片上的等效色：叠卡的正面必须不透明，否则会透出底卡的边线
-const doneOpaque = "bg-[#fcfdfd]";
+const doneOpaque = "#fcfdfd";
 const doneLine = "inset 0 0 0 1px rgb(20 24 33 / 0.045)";
 
 /** 收起的父任务下面叠着的两张底卡 */
@@ -72,7 +72,10 @@ function TaskRow({ task, sub, chips, onToggleDone, onOpenDetail, children }: Row
     : `min-h-[66px] py-[9px] pl-[4px] text-[16px] ${children ? "pr-[4px]" : "pr-[14px]"}`;
 
   return (
-    <div
+    <DoneFade
+      done={task.done}
+      data-press={sub ? "row" : "card"}
+      data-no-drag={sub || undefined}
       {...press}
       className={`flex items-center gap-[2px] select-none [-webkit-touch-callout:none] ${size}`}
     >
@@ -85,6 +88,7 @@ function TaskRow({ task, sub, chips, onToggleDone, onOpenDetail, children }: Row
       />
       <div
         role="button"
+        data-press={sub ? "row" : "card"}
         tabIndex={0}
         className="flex min-w-0 flex-1 flex-col gap-[5px]"
         onKeyDown={(event) => {
@@ -104,7 +108,7 @@ function TaskRow({ task, sub, chips, onToggleDone, onOpenDetail, children }: Row
         {chips}
       </div>
       {children}
-    </div>
+    </DoneFade>
   );
 }
 
@@ -113,13 +117,12 @@ export default memo(function TaskCard({
   swipe, swipeOpen = false,
 }: TaskCardProps) {
   const { done, total } = childProgress(task);
-  const Chevron = expanded ? ChevronUp : ChevronDown;
   const stacked = total > 0 && !expanded;
-  const background = !task.done ? "bg-white" : stacked ? doneOpaque : "bg-white/50";
+  const backgroundColor = !task.done ? "white" : stacked ? doneOpaque : "rgb(255 255 255 / 0.5)";
   const border = task.done ? doneLine : line;
   const frame = {
-    className: `rounded-[14px] ${background} ${expanded && total > 0 ? "pb-[8px]" : ""}`,
-    style: { boxShadow: stacked && !task.done ? `${border}, 0 2px 5px rgb(20 24 33 / 0.06)` : border },
+    className: "rounded-[14px]",
+    style: { backgroundColor, boxShadow: stacked && !task.done ? `${border}, 0 2px 5px rgb(20 24 33 / 0.06)` : border },
   };
   const backdrop = stacked && <Stack done={task.done} />;
 
@@ -134,6 +137,7 @@ export default memo(function TaskCard({
         {total > 0 && (
           <button
             type="button"
+            data-press="icon"
             aria-expanded={expanded}
             aria-label={`${expanded ? "收起" : "展开"}子任务，已完成 ${done} 个，共 ${total} 个`}
             className={`flex h-[44px] flex-none items-center gap-[3px] pr-[6px] pl-[8px] ${task.done ? "text-[var(--nx-ink-done-2)]" : "text-[var(--nx-ink-3)]"}`}
@@ -145,29 +149,31 @@ export default memo(function TaskCard({
             <span className="nx-num text-[13px] leading-none font-bold">
               <span className={task.done ? undefined : "text-[var(--aci)]"}>{done}</span>/{total}
             </span>
-            <Chevron size={18} />
+            <ChevronTurn open={expanded} />
           </button>
         )}
       </TaskRow>
-      {expanded && total > 0 && (
+      {total > 0 && (
         // 36px 让子任务的勾选框和父任务标题的第一个字左对齐
-        <div className="ml-[36px] flex flex-col">
-          {task.children.map((child) => (
-            <TaskRow
-              key={child.id}
-              task={child}
-              sub
-              onToggleDone={onToggleDone}
-              onOpenDetail={onOpenDetail}
-            />
-          ))}
-        </div>
+        <Collapse open={expanded} innerClassName="pl-[36px] pb-2">
+          <FlipList>
+            {task.children.map((child) => (
+              <TaskRow
+                key={child.id}
+                task={child}
+                sub
+                onToggleDone={onToggleDone}
+                onOpenDetail={onOpenDetail}
+              />
+            ))}
+          </FlipList>
+        </Collapse>
       )}
     </>
   );
 
   return (
-    <div className={stacked ? "mb-[9px]" : undefined}>
+    <div className={stacked ? "pb-[9px]" : undefined}>
       {swipe ? (
         <SwipeToDelete
           open={swipeOpen}

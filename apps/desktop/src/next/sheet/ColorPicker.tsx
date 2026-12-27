@@ -23,12 +23,12 @@ export function ColorDots({
       {DAY_COLORS.map((color) => {
         const on = !custom && color.value === value;
         return (
-          <button key={color.value} type="button" aria-label={color.name} aria-pressed={on} onClick={() => onPick(color.value)} className={cell}>
+          <button key={color.value} type="button" data-press="icon" aria-label={color.name} aria-pressed={on} onClick={() => onPick(color.value)} className={cell}>
             <span className="size-[24px] rounded-full" style={{ background: color.value, boxShadow: on ? ring : undefined }} />
           </button>
         );
       })}
-      <button type="button" aria-label="色盘：自己调颜色" aria-pressed={custom} aria-expanded={picking} onClick={onTogglePalette} className={cell}>
+      <button type="button" data-press="icon" aria-label="色盘：自己调颜色" aria-pressed={custom} aria-expanded={picking} onClick={onTogglePalette} className={cell}>
         <span
           className="flex size-[24px] items-center justify-center rounded-full"
           style={{
@@ -82,6 +82,7 @@ export function ColorPalette({
       <div
         ref={square}
         role="slider"
+        data-no-drag
         aria-label="深浅和鲜艳度"
         aria-valuenow={Math.round(hsv.s * 100)}
         aria-valuetext={`鲜艳度 ${Math.round(hsv.s * 100)}%，亮度 ${Math.round(hsv.v * 100)}%`}
@@ -101,6 +102,7 @@ export function ColorPalette({
       <div
         ref={bar}
         role="slider"
+        data-no-drag
         aria-label="色相"
         aria-valuemin={0}
         aria-valuemax={360}

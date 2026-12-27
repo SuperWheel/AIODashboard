@@ -55,3 +55,15 @@ it("拖动时说明会放到第几个、是不是首页那几张", () => {
   // 手动选过之后，拖动不影响首页
   expect(dropHint(0, "d", order, ["b"], new Set())).toBe("松手放到第 1 个。");
 });
+
+it("拖动预览的首页角标和提示都跳过已过期卡片，手动选择时保留原名次", () => {
+  const order = ["a", "b", "c", "d", "e"];
+  const past = new Set(["a"]);
+  const shown = moveTo(order, "e", 2);
+  expect(homeIds(shown, null, past)).toEqual(["b", "e", "c"]);
+  expect(dropHint(2, "e", order, null, past)).toBe("松手放到第 3 个，它会成为首页的第 2 张。");
+  const picks = ["e", "a"];
+  expect(homeIds(shown, picks, past)).toEqual(picks);
+  expect(dropHint(2, "e", order, picks, past)).toBe("松手放到第 3 个，它会成为首页的第 1 张。");
+  expect(order).toEqual(["a", "b", "c", "d", "e"]);
+});

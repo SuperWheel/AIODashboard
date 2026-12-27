@@ -1,10 +1,9 @@
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties } from "react";
+import { CheckDraw, Presence } from "../motion";
 import { tint } from "./color";
-import { Check, HomeMark, KindIcon } from "./icons";
+import { HomeMark, KindIcon } from "./icons";
 import { figure, tileDate, viewLabel } from "./text";
 import type { DayView } from "./types";
-
-export const TILE_HEIGHT = 132;
 
 /** 右上角的小标：首页第几张 / 选首页卡片的序号 / 选要删除的勾 */
 export type TileMark =
@@ -13,35 +12,41 @@ export type TileMark =
   | { kind: "delete"; checked: boolean }
   | null;
 
-const EMPTY_RING = (
-  <span
-    aria-hidden="true"
-    className="box-border size-[24px] flex-none rounded-full border-[1.8px] border-[var(--nx-box)] bg-white/70"
-  />
-);
-
-function Mark({ mark }: { mark: TileMark }): ReactNode {
-  if (!mark) return null;
-  if (mark.kind === "home") {
-    return (
-      <span
-        aria-hidden="true"
-        className="nx-num inline-flex h-[20px] flex-none items-center gap-[3px] rounded-[10px] bg-[rgb(20_24_33/0.06)] pr-[7px] pl-[6px] text-[11px] leading-none font-bold text-[var(--nx-ink-2)]"
+function Mark({ mark }: { mark: TileMark }) {
+  const pick = mark?.kind === "pick" ? mark.place : null;
+  const checked = mark?.kind === "delete" && mark.checked;
+  return (
+    <span aria-hidden="true" className="grid flex-none items-center justify-items-end empty:hidden">
+      <Presence
+        as="span"
+        open={mark?.kind === "home"}
+        preset="scale"
+        className="nx-num col-start-1 row-start-1 inline-flex h-[20px] items-center gap-[3px] rounded-[10px] bg-[rgb(20_24_33/0.06)] pr-[7px] pl-[6px] text-[11px] leading-none font-bold text-[var(--nx-ink-2)]"
       >
         <HomeMark size={11} />
-        {mark.place}
-      </span>
-    );
-  }
-  const on = mark.kind === "pick" ? mark.place !== null : mark.checked;
-  if (!on) return EMPTY_RING;
-  return (
-    <span
-      aria-hidden="true"
-      className="nx-num flex size-[24px] flex-none items-center justify-center rounded-full text-[13px] leading-none font-extrabold text-white shadow-[0_4px_10px_rgb(24_39_75/0.16)]"
-      style={{ background: mark.kind === "pick" ? "color-mix(in srgb, var(--ac) 62%, #4a5a66)" : "#c64f3f" }}
-    >
-      {mark.kind === "pick" ? mark.place : <Check size={14} />}
+        {mark?.kind === "home" && mark.place}
+      </Presence>
+      <Presence as="span" open={mark?.kind === "pick"} preset="scale" className="col-start-1 row-start-1 grid">
+        <span className="col-start-1 row-start-1 box-border size-[24px] rounded-full border-[1.8px] border-[var(--nx-box)] bg-white/70" />
+        <Presence
+          as="span"
+          open={pick !== null}
+          preset="scale"
+          className="nx-num col-start-1 row-start-1 flex size-[24px] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--ac)_62%,#4a5a66)] text-[13px] leading-none font-extrabold text-white shadow-[0_4px_10px_rgb(24_39_75/0.16)]"
+        >
+          {pick}
+        </Presence>
+      </Presence>
+      <Presence as="span" open={mark?.kind === "delete"} preset="scale" className="col-start-1 row-start-1 flex">
+        <CheckDraw
+          checked={checked}
+          size="detail"
+          round
+          tone="danger"
+          className={checked ? "shadow-[0_4px_10px_rgb(24_39_75/0.16)]" : ""}
+          style={{ borderWidth: 1.8, ...(!checked && { borderColor: "var(--nx-box)", backgroundColor: "rgb(255 255 255 / 0.7)" }) }}
+        />
+      </Presence>
     </span>
   );
 }
@@ -54,11 +59,11 @@ function markLabel(mark: TileMark): string {
 }
 
 /** 全部特殊日页里的卡片。 */
-export default function DayTile({ view, mark = null, lifted = false, style, onClick }: {
+export default function DayTile({ view, mark = null, lifted = false, appear, onClick }: {
   view: DayView;
   mark?: TileMark;
   lifted?: boolean;
-  style?: CSSProperties;
+  appear: boolean;
   onClick?(): void;
 }) {
   const { big, unit, word } = figure(view, true);
@@ -68,7 +73,12 @@ export default function DayTile({ view, mark = null, lifted = false, style, onCl
     ? { "--nx-pick": "color-mix(in srgb, #c64f3f 70%, #fff)" } as CSSProperties
     : undefined;
   return (
-    <button
+    <Presence
+      as="button"
+      open
+      appear={appear}
+      preset="rise"
+      data-press="card"
       type="button"
       data-day-id={view.day.id}
       data-phase={view.phase}
@@ -77,7 +87,7 @@ export default function DayTile({ view, mark = null, lifted = false, style, onCl
       aria-pressed={choosing ? Boolean(picked) : undefined}
       aria-label={viewLabel(view) + markLabel(mark)}
       className="nx-day relative box-border flex h-[132px] w-full min-w-0 flex-col overflow-hidden rounded-[24px] py-[13px] pr-[13px] pl-[14px] text-left"
-      style={{ ...tint(view), ...pickColor, ...style }}
+      style={{ ...tint(view), ...pickColor }}
       onClick={onClick}
     >
       <span
@@ -102,6 +112,6 @@ export default function DayTile({ view, mark = null, lifted = false, style, onCl
         <span className="min-w-0 text-[13px] leading-none font-semibold whitespace-nowrap text-[var(--nx-ink-2)]">{unit}</span>
       </span>
       <span className="nx-num relative mt-[7px] text-[12px] leading-none text-[var(--nx-ink-3)]">{tileDate(view)}</span>
-    </button>
+    </Presence>
   );
 }

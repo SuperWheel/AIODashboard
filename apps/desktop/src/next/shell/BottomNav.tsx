@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { NavIconMotion } from "../motion";
 import { PAGES, type PageKey } from "./pages";
 
 /** 五个实心字形图标，path 与画板一致。 */
@@ -62,6 +63,7 @@ export default function BottomNav({
         return (
           <button
             key={key}
+            data-press="icon"
             type="button"
             aria-label={label}
             aria-current={active ? "page" : undefined}
@@ -69,9 +71,11 @@ export default function BottomNav({
             className="flex h-[58px] flex-1 items-center justify-center rounded-2xl"
             style={{ color: active ? "var(--ac)" : "var(--nx-idle)" }}
           >
-            <svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="currentColor">
-              {GLYPHS[key]}
-            </svg>
+            <NavIconMotion active={active}>
+              <svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="currentColor">
+                {GLYPHS[key]}
+              </svg>
+            </NavIconMotion>
           </button>
         );
       })}

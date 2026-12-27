@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { localDay, localTime } from "../model/day";
+import { FlipList, Presence } from "../motion";
 import { nextHour } from "./dates";
 import { PlusIcon, TrashIcon } from "./icons";
 import { DatePanel, TimeWheels } from "./pickers";
@@ -9,7 +10,7 @@ import type {
 } from "./types";
 import {
   AddPill, Card, Choices, ChoicePill, ClearButton, Divider, GrowingText, LineField, Pill, Reveal, Row,
-  Sheet, Switch, TypeTabs, useAccordion, usePresence, ValueRow,
+  Sheet, SheetContent, Switch, TypeTabs, useAccordion, useSheetValue, ValueRow,
 } from "./ui";
 import { EMPTY_TODO, linkText, LOCATION_MAX, normalizeUrl, TAG_NAME_MAX } from "./value";
 
@@ -17,8 +18,8 @@ export interface TodoSheetProps {
   mode: TodoSheetMode;
   /** 默认 true；改成 false 时放完收起过渡再卸下，表单内容随之清空 */
   open?: boolean;
-  /** 切换类型时传 false，面板不再升一次 */
-  enter?: boolean;
+  /** 同类面板退场途中再次打开时，重置表单。 */
+  session?: number;
   /** 编辑时是原来的内容；新建时可以带一部分预填 */
   initial?: Partial<TodoFormValue>;
   /** event：开始预填成这一天的下一个整点、一小时；new：只预填开始日期 */
@@ -52,8 +53,12 @@ export type TodoPanel =
 const TITLES: Record<TodoSheetMode, string> = { new: "新建待办", edit: "编辑待办", event: "新建日程" };
 
 export function TodoSheet(props: TodoSheetProps) {
-  const open = props.open ?? true;
-  return usePresence(open, 220) ? <TodoForm {...props} open={open} /> : null;
+  const title = props.mode === "edit" && props.subtask ? "编辑子任务" : TITLES[props.mode];
+  return (
+    <Sheet open={props.open} title={title} onClose={props.onClose}>
+      <TodoForm key={props.session} {...props} title={title} />
+    </Sheet>
+  );
 }
 
 function initialValue({ mode, initial, presetDate }: TodoSheetProps, now: Date): TodoFormValue {
@@ -70,14 +75,14 @@ function initialValue({ mode, initial, presetDate }: TodoSheetProps, now: Date):
   return { ...value, schedule: { start: { day: presetDate, time: null, period: null }, end: null, all_day: false } };
 }
 
-function TodoForm(props: TodoSheetProps & { open: boolean }) {
+export function TodoForm(props: TodoSheetProps & { title: string }) {
   const { mode, onSwitchType, subtask } = props;
   const [now] = useState(() => props.now ?? new Date());
   const today = localDay(now);
   const ctx: when.ScheduleContext = { today, child: subtask };
 
-  const [value, setValue] = useState(() => initialValue(props, now));
-  const [draft, setDraft] = useState(() => when.draftOf(value.schedule));
+  const [value, setValue] = useSheetValue(() => initialValue(props, now));
+  const [draft, setDraft] = useSheetValue(() => when.draftOf(value.schedule));
   const [newChild, setNewChild] = useState("");
   const [newLink, setNewLink] = useState("");
   const [linkError, setLinkError] = useState(false);
@@ -141,10 +146,8 @@ function TodoForm(props: TodoSheetProps & { open: boolean }) {
   };
 
   return (
-    <Sheet
-      title={mode === "edit" && subtask ? "编辑子任务" : TITLES[mode]}
-      open={props.open}
-      enter={props.enter}
+    <SheetContent
+      title={props.title}
       canSave={Boolean(value.title.trim()) && !problem}
       saving={props.saving}
       onSave={save}
@@ -367,6 +370,7 @@ function TodoForm(props: TodoSheetProps & { open: boolean }) {
       {mode === "edit" && props.onDelete && (
         <button
           type="button"
+          data-press="row"
           onClick={props.onDelete}
           className="box-border flex h-[52px] w-full flex-none items-center justify-center gap-[8px] rounded-[22px] border border-transparent bg-[#C64F3F] text-[16px] leading-none font-semibold text-white shadow-[0_6px_14px_rgb(24_39_75/0.12),inset_0_1px_0_rgb(255_255_255/0.3)]"
         >
@@ -374,7 +378,7 @@ function TodoForm(props: TodoSheetProps & { open: boolean }) {
           {subtask ? "删除子任务" : "删除待办"}
         </button>
       )}
-    </Sheet>
+    </SheetContent>
   );
 }
 
@@ -404,18 +408,31 @@ function WhenRow({
       >
         {day ? when.dayPillText(day, today) : "日期"}
       </Pill>
-      {!allDay && (
+      <Presence as="span" open={!allDay} preset="scale" className="flex flex-none">
         <Pill placeholder={!time} open={open === "time"} label={`${label}时间：${time ?? "没填"}`} onClick={onTime}>
           {time ?? "时间"}
         </Pill>
-      )}
-      {filled ? (
-        <ClearButton label={`清空${label}`} onClick={onClear} />
-      ) : (
-        spacer && <span aria-hidden="true" className="w-[26px] flex-none" />
-      )}
+      </Presence>
+      <span className={`w-[26px] flex-none ${spacer ? "" : "empty:hidden"}`}>
+        <Presence as="span" open={filled} preset="scale" className="flex">
+          <ClearButton label={`清空${label}`} onClick={onClear} />
+        </Presence>
+      </span>
     </Row>
   );
+}
+
+// 新增项保存前没有 id。改名时把原来的标识交给新对象，输入框不丢焦点。
+function useDraftKey() {
+  const keys = useRef(new WeakMap<object, number>());
+  const next = useRef(0);
+  return (item: SheetChild | SheetImage, renamed?: SheetChild) => {
+    if (item.id) return item.id;
+    const key = keys.current.get(item) ?? ++next.current;
+    keys.current.set(item, key);
+    if (renamed) keys.current.set(renamed, key);
+    return `draft-${key}`;
+  };
 }
 
 function Subtasks({
@@ -426,6 +443,7 @@ function Subtasks({
   pending: string;
   onPending(text: string): void;
 }) {
+  const keyFor = useDraftKey();
   const add = () => {
     const title = pending.trim();
     if (title) onChange([...items, { id: null, title }]);
@@ -433,20 +451,26 @@ function Subtasks({
   };
   return (
     <Card>
-      {items.map((item, i) => (
-        <div key={item.id ?? `new-${i}`} className="flex min-h-[46px] items-center gap-[12px] pr-[14px] pl-[20px]">
-          <span aria-hidden="true" className="box-border size-[18px] flex-none rounded-[6px] border-2 border-[var(--nx-box)] bg-white" />
-          <input
-            aria-label={`子任务 ${i + 1}`}
-            value={item.title}
-            enterKeyHint="done"
-            onChange={(e) => onChange(items.map((it, j) => (j === i ? { ...it, title: e.target.value } : it)))}
-            onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
-            className="h-[46px] min-w-0 flex-1 bg-transparent text-[15px] leading-[1.35] text-ellipsis"
-          />
-          <ClearButton label={`删除子任务：${item.title}`} onClick={() => onChange(items.filter((_, j) => j !== i))} />
-        </div>
-      ))}
+      <FlipList>
+        {items.map((item, i) => (
+          <div key={keyFor(item)} className="flex min-h-[46px] items-center gap-[12px] pr-[14px] pl-[20px]">
+            <span aria-hidden="true" className="box-border size-[18px] flex-none rounded-[6px] border-2 border-[var(--nx-box)] bg-white" />
+            <input
+              aria-label={`子任务 ${i + 1}`}
+              value={item.title}
+              enterKeyHint="done"
+              onChange={(e) => {
+                const renamed = { ...item, title: e.target.value };
+                keyFor(item, renamed);
+                onChange(items.map((it, j) => (j === i ? renamed : it)));
+              }}
+              onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
+              className="h-[46px] min-w-0 flex-1 bg-transparent text-[15px] leading-[1.35] text-ellipsis"
+            />
+            <ClearButton label={`删除子任务：${item.title}`} onClick={() => onChange(items.filter((_, j) => j !== i))} />
+          </div>
+        ))}
+      </FlipList>
       {items.length > 0 && <Divider />}
       <label className="flex min-h-[52px] items-center gap-[12px] pr-[18px] pl-[20px]">
         <span aria-hidden="true" className="flex flex-none text-[var(--nx-ink-3)]">
@@ -591,6 +615,7 @@ function TagRow({
               <button
                 key={c}
                 type="button"
+                data-press="icon"
                 aria-label={`颜色 ${i + 1}`}
                 aria-pressed={c === color}
                 onClick={() => setPicked(c)}
@@ -626,6 +651,7 @@ function AttachmentRows({
   onAddLink(): void;
 }) {
   const files = useRef<HTMLInputElement>(null);
+  const keyFor = useDraftKey();
   const { links, images } = value;
   const pickImages = () => files.current?.click();
   return (
@@ -661,7 +687,7 @@ function AttachmentRows({
         />
       </Row>
       <Reveal open={panel === "link"} last>
-        <div className="flex flex-col gap-[4px] px-[14px] py-[12px]">
+        <FlipList gap={4} className="px-[14px] py-[12px]">
           {links.map((link, i) => (
             <div key={link.id ?? link.url} className="flex h-[36px] items-center gap-[8px] pl-[4px]">
               <span className="min-w-0 flex-1 truncate text-[15px]" title={link.url}>{linkText(link.url, link.title)}</span>
@@ -669,6 +695,7 @@ function AttachmentRows({
             </div>
           ))}
           <LineField
+            key="link-input"
             label="链接地址"
             placeholder="粘贴链接"
             inputMode="url"
@@ -680,24 +707,26 @@ function AttachmentRows({
             disabled={!newLink.trim()}
           />
           {linkError && (
-            <p role="alert" className="m-0 pt-[4px] pl-[4px] text-[13px] text-[var(--nx-late)]">这不像一个网页链接</p>
+            <p key="link-error" role="alert" className="m-0 pt-[4px] pl-[4px] text-[13px] text-[var(--nx-late)]">这不像一个网页链接</p>
           )}
-        </div>
+        </FlipList>
       </Reveal>
       <Reveal open={panel === "image" && images.length > 0} last>
-        <div className="flex flex-wrap gap-[10px] px-[18px] py-[14px]">
+        <FlipList gap={10} className="flex-wrap px-[18px] py-[14px]" style={{ flexDirection: "row" }}>
           {images.map((image, i) => (
-            <Thumb key={image.id ?? `${image.title}-${i}`} image={image} onRemove={() => patch({ images: images.filter((_, j) => j !== i) })} />
+            <Thumb key={keyFor(image)} image={image} onRemove={() => patch({ images: images.filter((_, j) => j !== i) })} />
           ))}
           <button
             type="button"
+            key="image-picker"
+            data-press="icon"
             aria-label="再加图片"
             onClick={pickImages}
             className="box-border flex size-[68px] items-center justify-center rounded-[14px] border-[1.5px] border-dashed border-[#C3C9D2] text-[var(--nx-ink-3)]"
           >
             <PlusIcon size={20} />
           </button>
-        </div>
+        </FlipList>
       </Reveal>
     </>
   );
@@ -715,7 +744,7 @@ function Thumb({ image, onRemove }: { image: SheetImage; onRemove(): void }) {
     return () => URL.revokeObjectURL(made);
   }, [image.file, image.preview]);
   return (
-    <span className="relative size-[68px]">
+    <span className="relative block size-[68px]">
       {url ? (
         <img src={url} alt={image.title} className="size-full rounded-[14px] object-cover" />
       ) : (
@@ -725,6 +754,7 @@ function Thumb({ image, onRemove }: { image: SheetImage; onRemove(): void }) {
       )}
       <button
         type="button"
+        data-press="icon"
         aria-label={`删除图片：${image.title}`}
         onClick={onRemove}
         className="absolute -top-[14px] -right-[14px] flex size-[36px] items-center justify-center"

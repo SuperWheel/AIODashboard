@@ -84,7 +84,6 @@ export const HomeCheck = line(
   </>,
   2,
 );
-export const Check = line(<path d="M5 12.500l4.500 4.500L19 7.500" />, 3);
 export const Arrow = line(<path d="M5.500 12h13M13 6.500l5.500 5.500-5.500 5.500" />, 2.3);
 export const Close = line(<path d="M6.500 6.500l11 11M17.500 6.500l-11 11" />, 2.4);
 export const Pencil = line(

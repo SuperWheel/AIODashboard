@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Presence } from "../motion";
 
 const badge =
   "nx-num box-border inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-[11px] px-[7px] text-[12px] font-bold";
@@ -33,20 +34,23 @@ export function ProgressBadge({ done, total }: { done: number; total: number }) 
   );
 }
 
-/** 白玻璃大卡片：一行标题，下面放内容。 */
-export default function GroupCard({
-  title,
-  badge: count,
-  action,
-  children,
-}: {
+interface GroupCardProps {
   title: ReactNode;
   badge?: ReactNode;
   action?: ReactNode;
   children?: ReactNode;
-}) {
+}
+
+/** 白玻璃大卡片：一行标题，下面放内容。 */
+export default function GroupCard(props: GroupCardProps) {
+  return <GroupPresence open {...props} />;
+}
+
+export function GroupPresence({
+  open, appear, title, badge: count, action, children,
+}: GroupCardProps & { open: boolean; appear?: boolean }) {
   return (
-    <section className="nx-glass flex flex-none flex-col rounded-[28px] p-[10px]">
+    <Presence as="section" open={open} appear={appear} className="nx-glass flex flex-none flex-col rounded-[28px] p-[10px]">
       <div className="flex min-h-9 items-center gap-2 pl-2">
         <h2 className="m-0 text-[19px] leading-[1.2] font-bold">{title}</h2>
         {count}
@@ -54,6 +58,6 @@ export default function GroupCard({
         {action}
       </div>
       {children}
-    </section>
+    </Presence>
   );
 }
