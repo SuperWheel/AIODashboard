@@ -4,7 +4,7 @@ use crate::{
     todo_view::{self, TodoNode, TodoView},
     CoreError, CoreResult,
 };
-use chrono::{DateTime, Months, NaiveTime, Timelike, Utc};
+use chrono::{DateTime, Datelike, Months, NaiveTime, Timelike, Utc};
 use dashboard_domain::{Tag, TodoStatus};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -18,6 +18,14 @@ pub enum StatsScope {
     Week,
     Month,
     Year,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeekStart {
+    #[default]
+    Monday,
+    Sunday,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -146,10 +154,25 @@ pub struct Streak {
     pub to: String,
 }
 
+fn week_range(day: &str, start: WeekStart) -> CoreResult<(String, String)> {
+    match start {
+        WeekStart::Monday => logical_day::week_range(day),
+        WeekStart::Sunday => {
+            let offset = logical_day::parse_day(day)?
+                .weekday()
+                .num_days_from_sunday();
+            let from = logical_day::add_days(day, -i64::from(offset))?;
+            let to = logical_day::add_days(&from, 6)?;
+            Ok((from, to))
+        }
+    }
+}
+
 pub(crate) fn period(
     scope: StatsScope,
     rolling: bool,
     anchor: Option<&str>,
+    week_start: Option<WeekStart>,
     today: &str,
 ) -> CoreResult<(String, String)> {
     if rolling && anchor.is_some() {
@@ -172,7 +195,7 @@ pub(crate) fn period(
         (from, today.into())
     } else {
         match scope {
-            StatsScope::Week => logical_day::week_range(day)?,
+            StatsScope::Week => week_range(day, week_start.unwrap_or_default())?,
             StatsScope::Month => logical_day::month_range(day)?,
             StatsScope::Year => logical_day::year_range(day)?,
         }

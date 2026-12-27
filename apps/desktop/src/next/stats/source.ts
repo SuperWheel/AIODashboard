@@ -1,0 +1,119 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { TodoView } from "../api/types";
+import { weekdayIndex } from "../model/day";
+import { firstDay } from "../model/schedule";
+import type {
+  BandStat,
+  DayBand,
+  DayStat,
+  DoneItem,
+  PendingItem,
+  StatsPeriod,
+  StatsReport,
+  StatsSource,
+} from "./types";
+
+/** 后端的 StatsReport（变更包 014），只列用到的字段。 */
+interface ReportRecord {
+  from: string;
+  to: string;
+  today: string;
+  done_count: number;
+  on_time_count: number;
+  open_count: number;
+  active_days: number;
+  /** 这段时间不含今天时为 null */
+  current_streak: number | null;
+  longest_streak: number;
+  /** 周、月逐日，年逐月 */
+  series: { key: string; done_count: number; on_time_count: number; is_future: boolean }[];
+  day_heatmap: { day: string; done_count: number; is_future: boolean }[];
+  tags: { tag_id: string | null; name: string; color: string; done_count: number }[];
+  open_items: TodoView[];
+  words: { word: string; count: number }[];
+}
+
+interface CompletedRecord extends DoneItem {
+  band: DayBand;
+  /** 已按父任务补上，和 tags 的归类一致 */
+  tag_id: string | null;
+  on_time: boolean;
+}
+
+const SUNDAY = 6;
+
+function reportArgs({ key, scope, from }: StatsPeriod) {
+  if (key === "rolling") return { scope, rolling: true };
+  if (scope !== "week") return { scope, anchor: from };
+  return { scope, anchor: from, weekStart: weekdayIndex(from) === SUNDAY ? "sunday" : "monday" };
+}
+
+const completed = (from: string, to: string) =>
+  invoke<CompletedRecord[]>("stats_completed", { from, to });
+
+function toBands(items: CompletedRecord[]): BandStat[] {
+  const cells = new Map<string, BandStat>();
+  for (const item of items) {
+    const key = `${item.completed_day} ${item.band}`;
+    const cell = cells.get(key) ?? { day: item.completed_day, band: item.band, items: [] };
+    cell.items.push(item);
+    cells.set(key, cell);
+  }
+  return [...cells.values()];
+}
+
+/** 全年逐日只给件数，按时的件数从明细里数。 */
+function toYearDays(cells: ReportRecord["day_heatmap"], items: CompletedRecord[]): DayStat[] {
+  const onTime = new Map<string, number>();
+  for (const { completed_day, on_time } of items) {
+    if (on_time) onTime.set(completed_day, (onTime.get(completed_day) ?? 0) + 1);
+  }
+  return cells
+    .filter((cell) => !cell.is_future)
+    .map(({ day, done_count }) => ({ day, done_count, on_time_count: onTime.get(day) ?? 0 }));
+}
+
+function toPending({ id, title, overdue_days, effective }: TodoView): PendingItem {
+  return {
+    id,
+    title,
+    late_days: overdue_days,
+    day: firstDay(effective),
+    time: effective.start?.time ?? effective.end?.time ?? null,
+  };
+}
+
+export const tauriStatsSource: StatsSource = {
+  async report(period): Promise<StatsReport> {
+    const record = await invoke<ReportRecord>("stats_report", reportArgs(period));
+    const until = record.to < record.today ? record.to : record.today;
+    const items = await completed(record.from, until);
+    const reached = record.series.filter((point) => !point.is_future);
+    const yearly = period.scope === "year";
+    return {
+      done_count: record.done_count,
+      on_time_count: record.on_time_count,
+      open_count: record.open_count,
+      active_days: record.active_days,
+      current_streak: record.current_streak ?? 0,
+      longest_streak: record.longest_streak,
+      days: yearly
+        ? toYearDays(record.day_heatmap, items)
+        : reached.map(({ key, done_count, on_time_count }) => ({ day: key, done_count, on_time_count })),
+      months: yearly
+        ? reached.map(({ key, done_count, on_time_count }) => ({ month: key, done_count, on_time_count }))
+        : [],
+      bands: period.scope === "week" ? toBands(items) : [],
+      words: record.words.map(({ word, count }) => ({ text: word, count })),
+      tags: record.tags.map(({ tag_id, name, color, done_count }) => ({
+        id: tag_id,
+        tag: tag_id === null ? null : name,
+        color,
+        done_count,
+        recent: items.filter((item) => item.tag_id === tag_id).slice(0, 2),
+      })),
+      pending: record.open_items.map(toPending),
+    };
+  },
+  dayItems: (day) => completed(day, day),
+};

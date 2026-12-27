@@ -1,0 +1,84 @@
+.nx .cal-lv-1 { background: color-mix(in srgb, var(--ac) 11%, #fff); }
+.nx .cal-lv-2 { background: color-mix(in srgb, var(--ac) 23%, #fff); }
+.nx .cal-lv-3 { background: color-mix(in srgb, var(--ac) 37%, #fff); }
+.nx .cal-lv-4 { background: color-mix(in srgb, var(--ac) 53%, #fff); }
+
+.nx .cal-jade {
+  color: #fff;
+  background: color-mix(in srgb, var(--ac) 62%, #4a5a66);
+}
+.nx .cal-lift {
+  box-shadow:
+    0 6px 14px rgb(24 39 75 / 0.12),
+    inset 0 1px 0 rgb(255 255 255 / 0.3);
+}
+
+.nx .cal-line {
+  display: block;
+  height: 17px;
+  flex: none;
+  padding: 0 2px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 17px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.nx .cal-line-open { color: var(--aci); background: color-mix(in srgb, var(--ac) 14%, #fff); }
+.nx .cal-line-timed { color: #fff; background: color-mix(in srgb, var(--ac) 62%, #4a5a66); }
+.nx .cal-line-late { color: var(--nx-late); background: color-mix(in srgb, var(--nx-late-box) 13%, #fff); }
+.nx .cal-line-done { color: var(--nx-ink-3); background: rgb(20 24 33 / 0.055); }
+.nx .cal-line-special {
+  font-weight: 700;
+  color: color-mix(in srgb, var(--c) 74%, #141821);
+  background: color-mix(in srgb, var(--c) 16%, #fff);
+}
+.nx .cal-line-fade {
+  -webkit-mask-image: linear-gradient(90deg, #000 72%, transparent);
+  mask-image: linear-gradient(90deg, #000 72%, transparent);
+}
+
+.nx .cal-pop,
+.nx .cal-menu {
+  -webkit-backdrop-filter: blur(30px) saturate(1.5);
+  backdrop-filter: blur(30px) saturate(1.5);
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow:
+    0 18px 44px rgb(24 39 75 / 0.16),
+    0 2px 6px rgb(24 39 75 / 0.06),
+    inset 0 1px 0 #fff;
+}
+.nx .cal-pop {
+  background: linear-gradient(168deg, rgb(255 255 255 / 0.9) 0%, rgb(255 255 255 / 0.62) 46%, rgb(255 255 255 / 0.8) 100%);
+}
+.nx .cal-menu {
+  background: linear-gradient(168deg, rgb(255 255 255 / 0.92) 0%, rgb(255 255 255 / 0.7) 44%, rgb(255 255 255 / 0.84) 100%);
+}
+.nx .cal-pop-list {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent);
+}
+
+.nx .cal-list { inset-inline: -22px; padding: 18px 22px 24px; }
+.nx .cal-card .mo-calendar-footer { min-height: 0; height: var(--cal-footer); }
+/* 保留原手柄的点击顺序、热区和读屏提示。 */
+.nx .cal-card .mo-calendar-handle { display: none; }
+.nx .cal-handle { top: -5.5px; }
+.nx .cal-compact button { height: 46px; }
+.nx .cal-card[data-view="month"] :is(.mo-calendar-clip, .cal-compact) { overflow-clip-margin: 9px; }
+/* 单周滑到行数不同的月份，仍以当前页的选中行对齐，裁切交给外层。 */
+.nx .cal-card[data-view="week"] .cal-compact {
+  height: var(--cal-month) !important;
+  overflow: visible;
+}
+.nx .cal-card[data-view="full"] {
+  border-bottom-color: transparent;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+/* 整月展开的图例区只有 17px，负外边距不改变 SnapCalendar 测得的固定高度。 */
+.nx .cal-card[data-view="full"] .mo-calendar-footer { margin-top: -5px; }
+.nx .cal-card[data-view="full"] .cal-handle { top: -1.5px; }
+.nx .cal-card[data-view="full"] .cal-legend { visibility: hidden; }

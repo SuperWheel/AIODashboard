@@ -2,6 +2,10 @@
  * 手机端「液态玻璃」令牌与公共材质，数值取自 GlassHome / GlassTaskDetail 画板。
  * 全部挂在 .nx 下，不影响经典界面；深色模式还没有设计，这里固定浅色。
  */
+html:has([data-next-shell]) {
+  overscroll-behavior: none;
+}
+
 .nx {
   --ac: #059669;
   --aci: #04704e;

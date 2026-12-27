@@ -1,13 +1,22 @@
-/** 总览页的视图模型：组件只认这里的类型，不直接碰线上类型。 */
+import type { Schedule } from "../api/types";
+
+export interface TaskTag {
+  id: string;
+  name: string;
+  color: string;
+}
+
+/** 总览、待办页的视图模型：组件只认这里的类型，不直接碰线上类型。 */
 export interface TaskItem {
   id: string;
   title: string;
   notes: string;
   done: boolean;
-  /** 逻辑日 YYYY-MM-DD */
-  day: string;
-  /** 已经拼好的文字：「20:00」「15:00 前」「上午」；没有时间为 null */
-  time: string | null;
+  /** 实际生效的时间安排；start 与 end 都为 null = 没有日期 */
+  schedule: Schedule;
+  /** 完成那天的逻辑日；没完成，或刚勾选还没重新读取时为 null */
+  completedDay: string | null;
+  tag: TaskTag | null;
   /** 0 = 没延期 */
   overdueDays: number;
   linkCount: number;
@@ -20,11 +29,16 @@ export interface TaskItem {
   children: TaskItem[];
 }
 
-/** 卡片副文字的一段。time 与 overdue 有各自的颜色和字重。 */
-export interface SubtitlePart {
-  kind: "time" | "meta" | "overdue";
-  text: string;
-}
+/**
+ * 胶囊里的日期怎么写：
+ * today = 在「今天」的卡片里，今天的只写时间；full = 总是写日期；completed = 写完成那天。
+ */
+export type DayLabel = "today" | "full" | "completed";
+
+/** 卡片标题下面的一枚胶囊。 */
+export type TaskChip =
+  | { kind: "overdue" | "time" | "meta"; text: string }
+  | { kind: "tag"; text: string; color: string };
 
 export type HeatLevel = 0 | 1 | 2 | 3 | 4;
 
@@ -38,7 +52,7 @@ export interface HeatCell {
 }
 
 export interface HeatmapModel {
-  /** 按列（周一到周日）展开，长度 = weeks × 7 */
+  /** 按列（每周第一天起）展开，长度 = weeks × 7 */
   cells: HeatCell[];
   total: number;
   streak: number;

@@ -1,0 +1,48 @@
+.mo-page {
+  position: absolute;
+  inset: 0;
+}
+
+.mo-page[hidden] {
+  display: none;
+}
+
+:where(.mo-stack-child) {
+  background: var(--nx-bg, #f5f6f8);
+  box-shadow: -8px 0 28px rgb(24 39 75 / 12%);
+}
+
+.mo-stack-child[data-back] {
+  touch-action: pan-y;
+}
+
+.mo-stack-child.mo-dragging {
+  translate: var(--mo-front-x);
+}
+
+.mo-stack-base[data-covered]:not(.mo-stack-drag) {
+  visibility: hidden;
+}
+
+.mo-stack-base.mo-stack-drag {
+  translate: var(--mo-back-x);
+  opacity: var(--mo-back-alpha);
+}
+
+.mo-swap {
+  position: relative;
+  display: flow-root;
+}
+
+:where(.mo-swap-layer) {
+  display: flow-root;
+}
+
+.mo-swap-layer[data-leaving] {
+  position: absolute;
+  inset: 0 0 auto;
+}
+
+[data-mo-wait] {
+  visibility: hidden;
+}

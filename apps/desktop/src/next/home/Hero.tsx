@@ -26,39 +26,16 @@ export default function Hero({
 }) {
   return (
     <header className="flex flex-none flex-col gap-[18px]">
-      <div className="flex items-start justify-between">
-        {/* 侧边栏里放什么还没定，先只有按钮 */}
-        <button
-          type="button"
-          aria-label="打开侧边栏"
-          aria-disabled="true"
-          title="侧边栏还没设计好"
-          className="nx-glass flex size-[46px] flex-none items-center justify-center rounded-full"
-        >
-          <svg
-            aria-hidden="true"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-          >
-            <path d="M4.500 7h15M4.500 12h15M4.500 17h15" />
-          </svg>
-        </button>
-        <div className="flex flex-col items-end gap-1.5 text-right">
-          <span className="text-[15px] font-semibold leading-[1.3] text-[var(--nx-ink-2)]">
-            {formatDateLine(now)}
-          </span>
-          <h1 className="nx-num m-0 -mr-[3px] text-[66px] font-bold leading-none tracking-[-2.5px]">
-            {localTime(now)}
-          </h1>
-          <span className="text-[15px] leading-[1.4] text-[var(--nx-ink-2)]">
-            <Summary summary={summary} />
-          </span>
-        </div>
+      <div className="flex flex-col items-start gap-1.5">
+        <span className="text-[15px] font-semibold leading-[1.3] text-[var(--nx-ink-2)]">
+          {formatDateLine(now)}
+        </span>
+        <h1 className="nx-num m-0 -ml-[3px] text-[66px] font-bold leading-none tracking-[-2.5px]">
+          {localTime(now)}
+        </h1>
+        <span className="text-[15px] leading-[1.4] text-[var(--nx-ink-2)]">
+          <Summary summary={summary} />
+        </span>
       </div>
       <Heatmap model={heatmap} />
     </header>

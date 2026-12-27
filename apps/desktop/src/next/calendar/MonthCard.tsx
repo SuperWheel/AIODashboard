@@ -1,0 +1,163 @@
+import { memo, type CSSProperties, type ReactNode } from "react";
+import type { DayView } from "../days/types";
+import { formatShortDay, monthOf, weekdayOrder, type WeekStart } from "../model/day";
+import { SnapCalendar, SwipePager, type CalendarView } from "../motion";
+import DayCell from "./DayCell";
+import { type calendarPages, WEEKDAYS } from "./dates";
+import { FOOTER_HEIGHT, fullGrid, ROW_HEIGHT } from "./layout";
+import type { CalendarDay } from "./types";
+
+type Page = ReturnType<typeof calendarPages>["current"];
+interface GridProps {
+  today: string;
+  days: ReadonlyMap<string, CalendarDay>;
+  specials: ReadonlyMap<string, DayView[]>;
+  space: number;
+  width: number;
+  onPick: (day: string, cell: HTMLElement) => void;
+}
+
+const Grid = memo(function Grid({
+  page, full, weekly, today, days, specials, space, width, onPick,
+}: GridProps & { page: Page; full: boolean; weekly: boolean }) {
+  const rows = page.days.length / 7;
+  const expanded = fullGrid(rows, space);
+  // 内边距和边框两侧各 9，列间 6 个 2px，条目左右内边距各 2
+  const lineWidth = (width - 18 - 12) / 7 - 4;
+  return (
+    <div
+      className="relative grid grid-cols-7 gap-x-[2px]"
+      style={full
+        ? { height: expanded.height, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`, rowGap: 2 }
+        : {
+            gridAutoRows: ROW_HEIGHT,
+            top: weekly ? `calc(var(--cal-focus) - ${page.weekIndex * ROW_HEIGHT}px)` : undefined,
+          }}
+    >
+      {page.days.map(day => (
+        <DayCell
+          key={day}
+          day={day}
+          info={days.get(day)}
+          specials={specials.get(day)}
+          inMonth={monthOf(day) === page.cursor.month}
+          isToday={day === today}
+          selected={day === page.cursor.selected}
+          fullRow={full ? expanded.row : undefined}
+          lineWidth={lineWidth}
+          onPick={onPick}
+        />
+      ))}
+    </div>
+  );
+});
+
+function Legend() {
+  return (
+    <>
+      <span className="flex items-center gap-1">
+        <span>事少</span>
+        {[1, 2, 3, 4].map((level) => (
+          <span key={level} className={`cal-lv-${level} size-[10px] rounded-[3.5px]`} />
+        ))}
+        <span>多</span>
+      </span>
+      <span className="flex-1" />
+      <span className="flex items-center gap-[5px]">
+        <span className="size-1 rounded-full bg-[var(--nx-ink)]" />
+        还没做完
+      </span>
+      <span className="ml-[10px] flex items-center gap-[5px]">
+        <span className="flex">
+          <span className="size-[5px] rounded-full bg-[#C4588F]" />
+          <span className="-ml-[1.5px] size-[5px] rounded-full bg-[#C08424]" />
+        </span>
+        特殊日
+      </span>
+    </>
+  );
+}
+
+const labels = { week: "单周", month: "整月", full: "整月展开" };
+const nextView = { week: "month", month: "full", full: "week" } as const;
+
+export default function MonthCard({
+  current, prev, next, weekStart, view, onViewChange, direction, onPrev, onNext, children, ...grid
+}: GridProps & {
+  current: Page;
+  prev: Page;
+  next: Page;
+  weekStart: WeekStart;
+  view: CalendarView;
+  onViewChange: (view: CalendarView) => void;
+  direction?: -1 | 1;
+  onPrev: () => void;
+  onNext: () => void;
+  children: ReactNode;
+}) {
+  const weekly = view === "week";
+  const { weekIndex, weekKey, days, cursor: { month } } = current;
+  const label = weekly
+    ? `${formatShortDay(weekKey)}到${formatShortDay(days[weekIndex * 7 + 6])}这一周`
+    : `${Number(month.slice(0, 4))} 年 ${Number(month.slice(5))} 月，${labels[view]}`;
+  const pager = (full: boolean) => {
+    const page = (value: Page) => <Grid {...grid} page={value} full={full} weekly={weekly} />;
+    return (
+      <SwipePager
+        className={full ? "cal-expanded" : "cal-compact"}
+        pageKey={weekly ? weekKey : month}
+        prev={page(prev)} current={page(current)} next={page(next)}
+        direction={direction} onPrev={onPrev} onNext={onNext} gap={18}
+      />
+    );
+  };
+
+  return (
+    <SnapCalendar
+      role="region"
+      aria-label={label}
+      className="nx-glass cal-card rounded-[28px] p-2"
+      bodyClassName="nx-scroll cal-list"
+      style={{
+        "--cal-focus": `${weekIndex * ROW_HEIGHT}px`,
+        "--cal-month": `${days.length / 7 * ROW_HEIGHT}px`,
+        "--cal-footer": `${FOOTER_HEIGHT}px`,
+      } as CSSProperties}
+      view={view}
+      onViewChange={onViewChange}
+      rowHeight={ROW_HEIGHT}
+      fullHeight={fullGrid(days.length / 7, grid.space).fullHeight}
+      weekIndex={weekIndex}
+      header={
+        <div aria-hidden="true" className="grid grid-cols-7 gap-[2px] pb-1 pt-1.5 text-center text-[12px] leading-none text-[var(--nx-ink-3)]">
+          {weekdayOrder(weekStart).map(i => <span key={i}>{WEEKDAYS[i]}</span>)}
+        </div>
+      }
+      month={pager(false)}
+      full={pager(true)}
+      footer={
+        <>
+          <div aria-hidden="true" className="cal-legend absolute inset-x-0 bottom-0 flex h-6 items-center px-1.5 pt-[2px] text-[11px] leading-none text-[var(--nx-ink-3)]">
+            <Legend />
+          </div>
+          <button
+            type="button"
+            aria-label={`现在是${labels[view]}，按下切换；上下方向键收起或展开`}
+            onKeyDown={event => {
+              if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+              event.preventDefault();
+              if (event.key === "ArrowDown") onViewChange(weekly ? "month" : "full");
+              else onViewChange(view === "full" ? "month" : "week");
+            }}
+            onClick={() => onViewChange(nextView[view])}
+            className="cal-handle absolute left-1/2 -ml-[34px] h-[34px] w-[68px] cursor-grab border-0 bg-transparent p-0"
+          >
+            <span className="mx-auto block h-[5px] w-9 rounded-[3px] bg-[rgb(20_24_33/0.18)]" />
+          </button>
+        </>
+      }
+    >
+      {children}
+    </SnapCalendar>
+  );
+}

@@ -1,0 +1,56 @@
+// 单周同样保留末行的 2px 行距，图例向上补回这 2px。
+export const ROW_HEIGHT = 46 + 2;
+export const FOOTER_HEIGHT = 24 - 2;
+const CARD_TOP = 31;
+const CARD_BOTTOM = 9;
+const FOOT_FULL = 17;
+
+export function fullGrid(rows: number, space: number) {
+  const month = CARD_TOP + rows * ROW_HEIGHT + FOOTER_HEIGHT + CARD_BOTTOM;
+  const fullHeight = Math.max(space, month + 1);
+  const height = fullHeight - CARD_TOP - FOOT_FULL - CARD_BOTTOM;
+  return { fullHeight, height, row: (height - (rows - 1) * 2) / rows };
+}
+
+export type WorkLevel = 0 | 1 | 2 | 3 | 4;
+
+/**
+ * 格子底色的档位：当天有几条，做完没做完都算，4 条以上同一档。
+ * 总览热力图数的是完成了几件，分档不同，不要混用。
+ */
+export function workLevel(total: number): WorkLevel {
+  return Math.max(0, Math.min(4, total)) as WorkLevel;
+}
+
+const NUMBER_BLOCK = 28;
+const LINE = 17 + 2;
+
+/** 整月展开的一格里写几条、剩几条写成「+N」。最多三条；行高不够时让位给「+N」。 */
+export function visibleLines(count: number, rowHeight: number): { shown: number; more: number } {
+  const slots = Math.max(1, Math.floor((rowHeight - NUMBER_BLOCK) / LINE));
+  if (count <= Math.min(3, slots)) return { shown: count, more: 0 };
+  const shown = Math.min(3, Math.max(0, slots - 1));
+  return { shown, more: count - shown };
+}
+
+/** 10px 粗体下的估算宽度：汉字一个字宽，其余约六成。 */
+export function overflowsLine(label: string, width: number): boolean {
+  let total = 0;
+  for (const char of label) total += /[\u2e80-\uffef]/.test(char) ? 10 : 6;
+  return total > width;
+}
+
+export const POPOVER = { width: 230, height: 300, veil: 62 };
+const POPOVER_MARGIN = 26;
+
+/** 当天小卡片的位置：以被点的格子为中心，再收进月历和底栏之间。 */
+export function popoverBox(
+  cell: { x: number; y: number },
+  bounds: { width: number; top: number; bottom: number },
+) {
+  const { width, height, veil } = POPOVER;
+  const within = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
+  const left = within(cell.x - width / 2, POPOVER_MARGIN, bounds.width - width - POPOVER_MARGIN);
+  const top = within(cell.y - height / 2, bounds.top, Math.max(bounds.top, bounds.bottom - veil - height));
+  return { left, top };
+}

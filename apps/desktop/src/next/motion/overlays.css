@@ -1,0 +1,147 @@
+@layer components {
+  .mo-overlay,
+  .mo-scrim {
+    position: absolute;
+    inset: 0;
+  }
+
+  .mo-overlay {
+    pointer-events: none;
+    overflow: clip;
+  }
+
+  .mo-scrim,
+  .mo-sheet,
+  .mo-popup {
+    position: absolute;
+    pointer-events: auto;
+  }
+
+  .mo-scrim {
+    touch-action: none;
+  }
+
+  .mo-sheet-scrim {
+    background: rgb(28 36 46 / 0.26);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+
+  .mo-sheet,
+  .mo-sheet-tail {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 0;
+    background: linear-gradient(180deg, rgb(241 244 246 / 0.95), rgb(235 239 242 / 0.96));
+    -webkit-backdrop-filter: blur(34px) saturate(1.4);
+    backdrop-filter: blur(34px) saturate(1.4);
+  }
+
+  .mo-sheet {
+    max-height: 100%;
+    border: 1px solid rgb(255 255 255 / 0.9);
+    border-bottom: none;
+    border-radius: 32px 32px 0 0;
+    box-shadow: 0 -20px 56px rgb(16 24 40 / 0.22), inset 0 1px 0 #fff;
+    overscroll-behavior: contain;
+  }
+
+  .mo-popup {
+    width: max-content;
+    max-width: calc(100% - 16px);
+    max-height: calc(100% - 16px);
+    overscroll-behavior: contain;
+  }
+
+  .mo-cell {
+    width: 230px;
+    height: 300px;
+    border-radius: 26px;
+  }
+
+  .mo-halo,
+  .mo-liner {
+    position: absolute;
+    pointer-events: none;
+  }
+
+  .mo-halo {
+    --mo-mask: linear-gradient(to right, transparent, #000 var(--mo-halo), #000 calc(100% - var(--mo-halo)), transparent),
+      linear-gradient(to bottom, transparent, #000 var(--mo-halo), #000 calc(100% - var(--mo-halo)), transparent);
+    border-radius: calc(var(--mo-halo) + 26px);
+    background: rgb(255 255 255 / 0.42);
+    -webkit-backdrop-filter: blur(14px) saturate(1.3);
+    backdrop-filter: blur(14px) saturate(1.3);
+    -webkit-mask-image: var(--mo-mask);
+    mask-image: var(--mo-mask);
+    -webkit-mask-composite: source-in;
+    mask-composite: intersect;
+  }
+}
+
+.mo-sheet-form section {
+  background: white;
+  border-radius: 22px;
+  padding-inline: 18px;
+}
+
+.mo-form-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 52px;
+  font-weight: 600;
+}
+
+.mo-value {
+  border-radius: 18px;
+  background: #eff1f4;
+  padding: 7px 12px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--nx-ink-2);
+}
+
+.mo-value:is([aria-expanded="true"], [aria-pressed="true"]) {
+  background: #daefea;
+  color: var(--aci);
+}
+
+.mo-small-glass {
+  background: linear-gradient(168deg, rgb(255 255 255 / 0.92), rgb(255 255 255 / 0.7) 44%, rgb(255 255 255 / 0.84));
+  -webkit-backdrop-filter: blur(30px) saturate(1.5);
+  backdrop-filter: blur(30px) saturate(1.5);
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow: 0 18px 44px rgb(24 39 75 / 0.16), 0 2px 6px rgb(24 39 75 / 0.06), inset 0 1px 0 white;
+}
+
+.mo-greeting {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 292px;
+  padding: 18px 24px;
+  overflow: hidden;
+  color: white;
+  background:
+    radial-gradient(circle at 58% 10%, white 3px, transparent 4px),
+    radial-gradient(circle at 73% 19%, transparent 3px, #ffffffa8 4px 5px, transparent 6px),
+    radial-gradient(circle at 75% 47%, white 2px, transparent 3px),
+    linear-gradient(156deg, #de9dbd, #c4588f 45%, #954673);
+}
+
+.mo-greeting::after {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border: 1px solid rgb(255 255 255 / 0.36);
+  border-radius: 22px;
+  pointer-events: none;
+}
+
+/* 容器只是程序聚焦的落点，焦点框留给里面的控件。写在 @layer 外才能盖过 tokens.css。 */
+.nx .mo-overlay .mo-sheet:focus,
+.nx .mo-overlay .mo-popup:focus {
+  outline: none;
+}

@@ -1,0 +1,14 @@
+.mo-glide .nx-tag-thumb {
+  background: none;
+  box-shadow: none;
+}
+
+/* 点击区高 44，胶囊高 38。 */
+.nx-tag-thumb::before {
+  content: "";
+  position: absolute;
+  inset: 3px 0;
+  border-radius: 19px;
+  background: color-mix(in srgb, var(--ac) 62%, #4a5a66);
+  box-shadow: 0 6px 14px rgb(24 39 75 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.3);
+}

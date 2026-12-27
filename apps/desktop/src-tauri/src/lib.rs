@@ -656,7 +656,7 @@ pub fn run() {
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
             let mut builder = TrayIconBuilder::with_id("main-tray")
-                .tooltip("AIODashboard")
+                .tooltip("AIOlist")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -713,6 +713,7 @@ pub fn run() {
             todo_commands::todo_set_deleted_many,
             todo_commands::todo_attach_link,
             todo_commands::todo_attach_image,
+            todo_commands::todo_attach_image_bytes,
             todo_commands::todo_detach,
             todo_commands::todo_reorder_attachment,
             todo_commands::todo_read_image,

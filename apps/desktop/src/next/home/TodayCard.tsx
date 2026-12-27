@@ -1,100 +1,121 @@
-import { useCallback, useState } from "react";
+import { useMemo, useState } from "react";
+import { foldTasks } from "../model/groups";
 import type { TaskItem } from "../model/types";
+import { ChevronTurn, FlipList, FoldMore, Presence } from "../motion";
+import type { SwipeRows } from "../todo/useSwipeDelete";
+import GroupCard, { ProgressBadge } from "./GroupCard";
+import { ChevronDown, ChevronRight } from "./icons";
 import TaskCard from "./TaskCard";
+import { useExpanded } from "./useExpanded";
+import { useTaskPositions } from "./useTaskPositions";
 
 export default function TodayCard({
   tasks,
+  today,
   summary,
   failed,
   onRetry,
   onOpenTodo,
   onToggleDone,
   onOpenDetail,
+  swipe,
+  swipeOpenId,
 }: {
   tasks: TaskItem[] | null;
+  today: string;
   summary: { total: number; done: number } | null;
   failed: boolean;
   onRetry: () => void;
   onOpenTodo: () => void;
   onToggleDone: (id: string, done: boolean) => void;
   onOpenDetail: (task: TaskItem) => void;
+  swipe: SwipeRows;
+  swipeOpenId: string | null;
 }) {
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const onToggleExpand = useCallback((id: string) => {
-    setExpanded((cur) => {
-      const next = new Set(cur);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-  }, []);
+  const [expanded, onToggleExpand] = useExpanded();
+  const [showAll, setShowAll] = useState(false);
+  const groups = useMemo(() => {
+    const all = tasks ?? [];
+    const { shown } = foldTasks(all);
+    return [shown, all.slice(shown.length)];
+  }, [tasks]);
+  const [shown, rest] = useTaskPositions(groups);
+
+  const card = (task: TaskItem) => (
+    <TaskCard
+      key={task.id}
+      task={task}
+      today={today}
+      expanded={expanded.has(task.id)}
+      onToggleExpand={onToggleExpand}
+      onToggleDone={onToggleDone}
+      onOpenDetail={onOpenDetail}
+      swipe={swipe}
+      swipeOpen={swipeOpenId === task.id}
+    />
+  );
 
   return (
-    <section className="nx-glass flex flex-none flex-col rounded-[28px] p-[10px]">
-      <div className="flex min-h-9 items-center gap-2 pl-2">
-        <h2 className="m-0 text-[19px] font-bold leading-[1.2]">今天</h2>
-        {summary && summary.total > 0 && (
-          <span
-            aria-label={`已完成 ${summary.done} 件，共 ${summary.total} 件`}
-            className="nx-num box-border inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-[11px] bg-[rgb(20_24_33/0.06)] px-[7px] text-[12px] font-bold"
-          >
-            <span className="text-[var(--aci)]">{summary.done}</span>
-            <span className="px-px text-[var(--nx-ink-3)]">/</span>
-            {summary.total}
-          </span>
-        )}
-        <span className="flex-1" />
+    <GroupCard
+      title="今天"
+      badge={summary && summary.total > 0 && (
+        <ProgressBadge done={summary.done} total={summary.total} />
+      )}
+      action={
         <button
           type="button"
+          data-press="icon"
           aria-label="查看今天的全部待办"
           onClick={onOpenTodo}
           className="-my-1 flex size-11 flex-none items-center justify-center text-[var(--nx-ink-3)]"
         >
-          <svg
-            aria-hidden="true"
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M9 6l6 6-6 6" />
-          </svg>
+          <ChevronRight size={20} />
         </button>
-      </div>
-      {tasks && tasks.length > 0 && (
-        <div className="flex flex-col gap-2 pt-2">
-          {tasks.map((task) => (
-            <TaskCard
-              key={task.id}
-              task={task}
-              expanded={expanded.has(task.id)}
-              onToggleExpand={onToggleExpand}
-              onToggleDone={onToggleDone}
-              onOpenDetail={onOpenDetail}
-            />
-          ))}
-        </div>
+      }
+    >
+      {tasks && (
+        <FlipList gap={8} className="[&:not(:empty)]:pt-2">{shown.map(card)}</FlipList>
       )}
-      {tasks?.length === 0 && (
-        <p className="m-0 px-2 pb-3 pt-2 text-[15px] leading-[1.6] text-[var(--nx-ink-3)]">
-          今天还没有待办。
-        </p>
+      {rest.length > 0 && (
+        <FoldMore
+          className="mt-2"
+          expanded={showAll}
+          onToggle={() => setShowAll(!showAll)}
+          hiddenCount={rest.length}
+          renderPill={(open, count) => (
+            <span className="mo-fold-pill">
+              <span className="sr-only">
+                {open ? `收起，只显示前 ${shown.length} 项` : `展示更多，还有 ${count} 项`}
+              </span>
+              <span className="mo-fold-labels" aria-hidden="true">
+                <span aria-hidden={open}>展示更多<span className="mo-fold-count nx-num">{count}</span></span>
+                <span aria-hidden={!open}>收起</span>
+              </span>
+              <ChevronTurn open={open}><ChevronDown size={16} /></ChevronTurn>
+            </span>
+          )}
+        >
+          <FlipList gap={8}>{rest.map(card)}</FlipList>
+        </FoldMore>
       )}
-      {!tasks && failed && (
-        <div className="flex items-center gap-1 px-2 pb-2 pt-1 text-[15px] text-[var(--nx-ink-3)]">
-          <span>没有读到今天的待办。</span>
-          <button
-            type="button"
-            onClick={onRetry}
-            className="h-11 px-2 font-semibold text-[var(--aci)]"
-          >
-            重试
-          </button>
-        </div>
-      )}
-    </section>
+      <Presence open={tasks?.length === 0} as="p"
+        className="m-0 px-2 pt-2 pb-3 text-[15px] leading-[1.6] text-[var(--nx-ink-3)]">
+        今天还没有待办。
+      </Presence>
+      <Presence open={!tasks && failed}>
+        <LoadFailed onRetry={onRetry}>没有读到今天的待办。</LoadFailed>
+      </Presence>
+    </GroupCard>
+  );
+}
+
+export function LoadFailed({ onRetry, children }: { onRetry: () => void; children: string }) {
+  return (
+    <div className="flex items-center gap-1 px-2 pt-1 pb-2 text-[15px] text-[var(--nx-ink-3)]">
+      <span>{children}</span>
+      <button type="button" data-press="button" onClick={onRetry} className="h-11 px-2 font-semibold text-[var(--aci)]">
+        重试
+      </button>
+    </div>
   );
 }

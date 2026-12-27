@@ -2,7 +2,7 @@
 use crate::{todo_cmd, util, Out};
 use clap::Subcommand;
 use dashboard_core::{
-    stats_service::{self as service, StatsReport, StatsScope},
+    stats_service::{self as service, StatsReport, StatsScope, WeekStart},
     CoreResult,
 };
 use serde_json::json;
@@ -19,6 +19,9 @@ pub enum StatsCmd {
         /// 查询该日期所在的周、月或年，缺省为今天
         #[arg(long, value_name = "YYYY-MM-DD")]
         anchor: Option<String>,
+        /// 自然周的起始日，缺省为 monday
+        #[arg(long, value_name = "monday|sunday", value_parser = parse_week_start)]
+        week_start: Option<WeekStart>,
     },
     /// 按完成日查看明细，含起止日，最多 366 天
     Completed {
@@ -35,6 +38,14 @@ fn parse_scope(value: &str) -> Result<StatsScope, &'static str> {
         "month" => Ok(StatsScope::Month),
         "year" => Ok(StatsScope::Year),
         _ => Err("范围应为 week、month 或 year"),
+    }
+}
+
+fn parse_week_start(value: &str) -> Result<WeekStart, &'static str> {
+    match value {
+        "monday" => Ok(WeekStart::Monday),
+        "sunday" => Ok(WeekStart::Sunday),
+        _ => Err("周起始日应为 monday 或 sunday"),
     }
 }
 
@@ -88,8 +99,9 @@ pub(super) fn run(cmd: StatsCmd) -> CoreResult<Out> {
             scope,
             rolling,
             anchor,
+            week_start,
         } => {
-            let report = service::report(&conn, scope, rolling, anchor.as_deref())?;
+            let report = service::report(&conn, scope, rolling, anchor.as_deref(), week_start)?;
             Out {
                 text: report_text(&report),
                 data: json!(report),

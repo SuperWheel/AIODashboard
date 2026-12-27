@@ -1,17 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { TodoAttachment, TodoDetail } from "../api/types";
 import { formatCreatedDay } from "../model/day";
 import { linkHost, whenLabel } from "../model/tasks";
 import type { TaskItem } from "../model/types";
+import { Popup } from "../motion";
 import Checkbox from "./Checkbox";
 import { ChevronRight, Clock, Close, ImageIcon, Link, Pencil } from "./icons";
 
 interface TaskDetailDialogProps {
-  task: TaskItem;
+  task: TaskItem | null;
   today: string;
   loadDetail: (id: string) => Promise<TodoDetail>;
   loadImage: (sha256: string) => Promise<Uint8Array>;
   onToggleDone: (id: string, done: boolean) => void;
+  /** 不传时「编辑」按钮不可用 */
+  onEdit?: (id: string) => void;
   onClose: () => void;
 }
 
@@ -40,6 +43,7 @@ function LinkRow({ url, title }: { url: string; title: string | null }) {
   return (
     <a
       href={url}
+      data-press="row"
       target="_blank"
       rel="noreferrer noopener"
       className="nx-soft-chip flex min-h-[60px] items-center gap-[12px] rounded-[18px] py-[10px] pr-[8px] pl-[12px] text-inherit no-underline"
@@ -186,127 +190,92 @@ function Attachments({ id, loadDetail, loadImage }: AttachmentsProps) {
 }
 
 export default function TaskDetailDialog({
-  task, today, loadDetail, loadImage, onToggleDone, onClose,
+  task, today, loadDetail, loadImage, onToggleDone, onEdit, onClose,
 }: TaskDetailDialogProps) {
-  const panel = useRef<HTMLElement>(null);
-  const scrim = useRef<HTMLDivElement>(null);
-  const pressedScrim = useRef(false);
-  const when = whenLabel(task, today);
-  const created = formatCreatedDay(task.createdAt);
-
-  useLayoutEffect(() => {
-    const previous = document.activeElement;
-    panel.current?.focus({ preventScroll: true });
-    const animation = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ? undefined
-      : scrim.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
-    return () => {
-      animation?.cancel();
-      if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
-    };
-  }, []);
-
-  useLayoutEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      const dialog = panel.current;
-      if (!dialog) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      } else if (event.key === "Tab") {
-        // 重试按钮或附件可能刚被移除，每次都按当前内容找焦点。
-        event.preventDefault();
-        const controls = Array.from(dialog.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]"));
-        const index = controls.findIndex((control) => control === document.activeElement);
-        const next = event.shiftKey
-          ? controls[index - 1] ?? controls[controls.length - 1]
-          : controls[index + 1] ?? controls[0];
-        (next ?? dialog).focus();
-      }
-    }
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [onClose]);
+  const when = task && whenLabel(task, today);
+  const created = task && formatCreatedDay(task.createdAt);
 
   return (
-    <div
-      ref={scrim}
-      className="nx-scrim absolute inset-0 z-40 flex items-center justify-center p-[16px]"
-      onPointerDown={(event) => {
-        pressedScrim.current = event.target === event.currentTarget && event.button === 0;
-      }}
-      onPointerCancel={() => { pressedScrim.current = false; }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget && pressedScrim.current) onClose();
-        pressedScrim.current = false;
-      }}
+    <Popup
+      open={task !== null}
+      onClose={onClose}
+      label="任务详情"
+      variant="dialog"
+      zIndex={40}
+      className="nx-soft-glass flex max-h-[calc(100%-32px)] w-[calc(100%-32px)] min-w-0 flex-col overflow-hidden rounded-[28px] pt-[12px]"
       onContextMenu={(event) => {
         if (!(event.target instanceof Element && event.target.closest("a"))) event.preventDefault();
       }}
     >
-      <section
-        ref={panel}
-        role="dialog"
-        aria-modal="true"
-        aria-label="任务详情"
-        tabIndex={-1}
-        className="nx-soft-glass flex max-h-full min-w-0 flex-1 flex-col overflow-hidden rounded-[28px] pt-[12px]"
-        style={{ outline: "none" }}
-      >
-        <div className="mx-[12px] flex flex-none items-center justify-between">
-          <button
-            type="button"
-            aria-disabled="true"
-            title="编辑界面还没设计好"
-            className="nx-btn-primary flex h-[44px] flex-none items-center gap-[6px] rounded-[22px] pr-[16px] pl-[14px] text-[15px] font-semibold"
-          >
-            <Pencil size={16} />
-            <span>编辑</span>
-          </button>
-          <button
-            type="button"
-            aria-label="关闭"
-            className="nx-btn-quiet flex size-[44px] flex-none items-center justify-center rounded-full p-0"
-            onClick={onClose}
-          >
-            <Close size={18} />
-          </button>
-        </div>
-        <div key={task.id} className="nx-scroll min-h-0 overflow-y-auto overscroll-contain">
-          <div className="flex flex-col gap-[16px] px-[16px] pt-[16px] pb-[18px]">
-            <div className="-ml-[10px] flex items-start gap-[2px]">
-              <Checkbox
-                size="detail"
-                done={task.done}
-                late={task.overdueDays > 0}
-                label={task.title}
-                onToggle={(done) => onToggleDone(task.id, done)}
-              />
-              <h2 className="m-0 min-w-0 flex-1 text-[21px] leading-[1.4] font-bold [overflow-wrap:anywhere]">
-                {task.title}
-              </h2>
-            </div>
-            {when && (
-              <div className="flex flex-wrap gap-[8px]">
-                <span className="nx-soft-chip inline-flex h-[32px] items-center gap-[6px] rounded-[16px] pr-[12px] pl-[10px] text-[13px] leading-none font-semibold text-[var(--nx-ink-body)]">
-                  <Clock size={15} />
-                  <span className="nx-num">{when}</span>
-                </span>
-              </div>
-            )}
-            {task.notes.trim() && (
-              <p className="m-0 text-[15px] leading-[1.6] whitespace-pre-wrap text-[var(--nx-ink-body)] [overflow-wrap:anywhere]">
-                {task.notes}
-              </p>
-            )}
-            <Attachments id={task.id} loadDetail={loadDetail} loadImage={loadImage} />
-            {created && (
-              <p className="m-0 text-[12px] leading-[1.3] text-[var(--nx-ink-3)]">创建于 {created}</p>
-            )}
+      {task && (
+        <>
+          <div className="mx-[12px] flex flex-none items-center justify-between">
+            <button
+              type="button"
+              aria-disabled={!onEdit}
+              onClick={() => onEdit?.(task.id)}
+              className="nx-btn-primary flex h-[44px] flex-none items-center gap-[6px] rounded-[22px] pr-[16px] pl-[14px] text-[15px] font-semibold"
+            >
+              <Pencil size={16} />
+              <span>编辑</span>
+            </button>
+            <button
+              type="button"
+              aria-label="关闭"
+              data-press="icon"
+              className="nx-btn-quiet flex size-[44px] flex-none items-center justify-center rounded-full p-0"
+              onClick={onClose}
+            >
+              <Close size={18} />
+            </button>
           </div>
-        </div>
-      </section>
-    </div>
+          <div key={task.id} className="nx-scroll min-h-0 overflow-y-auto overscroll-contain">
+            <div className="flex flex-col gap-[16px] px-[16px] pt-[16px] pb-[18px]">
+              <div className="-ml-[10px] flex items-start gap-[2px]">
+                <Checkbox
+                  size="detail"
+                  done={task.done}
+                  late={task.overdueDays > 0}
+                  label={task.title}
+                  onToggle={(done) => onToggleDone(task.id, done)}
+                />
+                <h2 className="m-0 min-w-0 flex-1 text-[21px] leading-[1.4] font-bold [overflow-wrap:anywhere]">
+                  {task.title}
+                </h2>
+              </div>
+              {(when || task.tag) && (
+                <div className="flex flex-wrap gap-[8px]">
+                  {when && (
+                    <span className="nx-soft-chip inline-flex h-[32px] items-center gap-[6px] rounded-[16px] pr-[12px] pl-[10px] text-[13px] leading-none font-semibold text-[var(--nx-ink-body)]">
+                      <Clock size={15} />
+                      <span className="nx-num">{when}</span>
+                    </span>
+                  )}
+                  {task.tag && (
+                    <span className="nx-soft-chip inline-flex h-[32px] items-center gap-[7px] rounded-[16px] pr-[12px] pl-[11px] text-[13px] leading-none font-semibold text-[var(--nx-ink-body)]">
+                      <span
+                        aria-hidden="true"
+                        className="size-[8px] rounded-full"
+                        style={{ background: task.tag.color }}
+                      />
+                      {task.tag.name}
+                    </span>
+                  )}
+                </div>
+              )}
+              {task.notes.trim() && (
+                <p className="m-0 text-[15px] leading-[1.6] whitespace-pre-wrap text-[var(--nx-ink-body)] [overflow-wrap:anywhere]">
+                  {task.notes}
+                </p>
+              )}
+              <Attachments id={task.id} loadDetail={loadDetail} loadImage={loadImage} />
+              {created && (
+                <p className="m-0 text-[12px] leading-[1.3] text-[var(--nx-ink-3)]">创建于 {created}</p>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </Popup>
   );
 }

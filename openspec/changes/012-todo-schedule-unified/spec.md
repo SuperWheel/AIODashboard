@@ -59,9 +59,10 @@ interface Tag {
 | `todo_calendar` | `{ from, to }` | `DayAgenda[]` | **新增** |
 | `todo_range` | `{ from?, to? }` | `TodoView[]` | **新增**，核心里已有，待办页「接下来」用 |
 | `todo_undated` | — | `TodoView[]` | **新增** |
+| `todo_attach_image_bytes` | `{ id: string, bytes: number[], title?: string }` | `TodoAttachment` | **新增**，直接传图片字节 |
 | `tag_list` / `tag_create` / `tag_edit` / `tag_set_deleted` | — / `{ name, color }` / `{ id, patch: { name?, color?, sortOrder? } }` / `{ id, deleted }` | `Tag[]` / `Tag` | **新增** |
 
-`todo_set_parent`、`todo_set_done`、`todo_set_deleted`、`todo_heatmap`、附件与同步命令不变。
+`todo_set_parent`、`todo_set_done`、`todo_set_deleted`、`todo_heatmap`、已有附件与同步命令不变。
 
 ### 旧字段对照
 
@@ -137,6 +138,7 @@ interface Tag {
 - **要求**：`todo_edit` 可以在一次调用里改标题、备注、时间安排、地点、提醒、标签、排序；同一事务，任一项不合法则全部不写。没变的字段不产生变更。
 - **要求**：`todo_create` 可带 `children`（只含标题的子任务列表），与父任务同一事务创建。
 - **要求**：附件和已有子任务沿用单独的命令。
+- **要求**：`todo_attach_image_bytes` 与路径版 `todo_attach_image` 共用图片校验、SHA-256 去重、活动记录和快照刷新，超过 10 MiB 的图片在写盘前拒绝。
 - **验收**：core 测试覆盖部分非法时整体回滚、未变字段无变更记录、连同子任务创建失败时不留下父任务。
 
 ## MODIFIED

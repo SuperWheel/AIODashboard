@@ -28,6 +28,18 @@ export function weekdayIndex(day: string): number {
   return (calendarDate(day).getUTCDay() + 6) % 7;
 }
 
+/** 每周第一天：0 是周一，6 是周日，和 weekdayIndex 同一套编号。 */
+export type WeekStart = 0 | 6;
+
+/** 从每周第一天算起，这一天排在第几列。 */
+export function weekColumn(day: string, weekStart: WeekStart): number {
+  return (weekdayIndex(day) - weekStart + 7) % 7;
+}
+
+export function weekdayOrder(weekStart: WeekStart): number[] {
+  return Array.from({ length: 7 }, (_, i) => (i + weekStart) % 7);
+}
+
 export function monthOf(day: string): string {
   return day.slice(0, 7);
 }
@@ -35,6 +47,10 @@ export function monthOf(day: string): string {
 export function formatDateLine(now: Date): string {
   const day = localDay(now);
   return `${formatShortDay(day)} · 星期${weekdays[weekdayIndex(day)]}`;
+}
+
+export function formatWeekday(day: string): string {
+  return `周${weekdays[weekdayIndex(day)]}`;
 }
 
 export function formatShortDay(day: string): string {

@@ -1,58 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { TodoSource } from "../api/source";
-import type { DayAgenda, TodoHeatmap } from "../api/types";
+import type { TodoHeatmap } from "../api/types";
+import type { WeekStart } from "../model/day";
 import { buildHeatmap, HEATMAP_WEEKS } from "../model/heatmap";
-import {
-  applyDone,
-  buildTodayTasks,
-  countAttachments,
-  type AttachmentCounts,
-} from "../model/tasks";
-import type { HeatmapModel, TaskItem } from "../model/types";
-import { showNotice } from "../shell/Notice";
+import { buildTodayTasks } from "../model/tasks";
+import type { HeatmapModel } from "../model/types";
 import { singleFlight } from "./singleFlight";
 import { usePoll } from "./usePoll";
+import { loadTags, useTaskList, type TaskList, type TaskPage } from "./useTaskList";
 
-const AGENDA_POLL_MS = 4000;
 /** 热力图变化慢，不跟着日程一起轮询 */
 const HEAT_POLL_MS = 60_000;
 
-/** 后端已带附件数量，只有缺的时候（示例数据）才逐条查详情。 */
-async function loadAttachmentCounts(
-  source: TodoSource,
-  agenda: DayAgenda,
-): Promise<Map<string, AttachmentCounts>> {
-  const missing = [
-    ...agenda.carried, ...agenda.planned, ...agenda.child_due, ...agenda.completed_earlier,
-  ].filter(
-    (v) => v.link_count === undefined || v.image_count === undefined,
-  );
-  const entries = await Promise.all(
-    missing.map(async (v) => {
-      try {
-        return [v.id, countAttachments((await source.show(v.id)).attachments)] as const;
-      } catch {
-        // 单条查不到（例如刚被删除）只是少一段副文字，不影响整页
-        return null;
-      }
-    }),
-  );
-  return new Map(entries.filter((e) => e !== null));
-}
-
-export interface HomeData {
-  /** null = 还没读到过 */
-  tasks: TaskItem[] | null;
-  heatmap: HeatmapModel;
-  failed: boolean;
-  reload: () => void;
-  toggleDone: (id: string, done: boolean) => void;
-}
-
-/** 还没被服务端数据确认的勾选。settled = 写入已成功，等下一次读取来接手。 */
-interface PendingDone {
-  done: boolean;
-  settled: boolean;
+async function loadToday(source: TodoSource, today: string): Promise<TaskPage> {
+  const [agenda, tags] = await Promise.all([source.dayAgenda(today), loadTags(source)]);
+  return { tasks: buildTodayTasks(agenda, tags), tags };
 }
 
 export function useHomeData(
@@ -60,52 +22,27 @@ export function useHomeData(
   today: string,
   active: boolean,
   refreshKey: number,
-): HomeData {
-  // 服务端数据和本地勾选分两层放：写入失败时撤掉勾选即可，延期天数这类信息不会丢
-  const [loaded, setLoaded] = useState<{ day: string; tasks: TaskItem[] } | null>(null);
-  const [pending, setPending] = useState<ReadonlyMap<string, PendingDone>>(new Map());
-  const [counts, setCounts] = useState<TodoHeatmap["days"]>([]);
-  const [failed, setFailed] = useState(false);
+  weekStart: WeekStart,
+): TaskList & { heatmap: HeatmapModel } {
+  const list = useTaskList(loadToday, source, today, active, refreshKey);
+  const [counts, setCounts] = useState<TodoHeatmap["days"] | null>(null);
 
-  // 读取可能在换日或卸载之后才轮到，必须用当时的日期，而不是发起时的
-  const current = useRef({ source, today, pending });
-  current.current = { source, today, pending };
+  const latest = useRef(source);
+  latest.current = source;
   const alive = useRef(false);
-
-  const [loadAgenda] = useState(() =>
-    singleFlight(async () => {
-      if (!alive.current) return;
-      const { source: from, today: day, pending: before } = current.current;
-      try {
-        const agenda = await from.dayAgenda(day);
-        const attachments = await loadAttachmentCounts(from, agenda);
-        if (!alive.current) return;
-        setLoaded({ day, tasks: buildTodayTasks(agenda, attachments) });
-        setFailed(false);
-        // 只撤掉读取开始前就写成功的勾选；同一条之后又点过的是新对象，保留
-        setPending((now) => {
-          const next = new Map([...now].filter(([id, p]) => !(p.settled && before.get(id) === p)));
-          return next.size === now.size ? now : next;
-        });
-      } catch (e) {
-        console.error("[next] 读取今天的待办失败", e);
-        if (alive.current) setFailed(true);
-      }
-    }),
-  );
-
   const [loadHeat] = useState(() =>
     singleFlight(async () => {
       if (!alive.current) return;
       try {
-        const { days } = await current.current.source.heatmap(HEATMAP_WEEKS);
+        // 后端从周一起算。每周从周日开始时第一列会早一天，所以多要一周
+        const { days } = await latest.current.heatmap(HEATMAP_WEEKS + 1);
         if (alive.current) setCounts(days);
       } catch (e) {
         console.error("[next] 读取热力图失败", e);
+        if (alive.current) setCounts(current => current ?? []);
       }
     }),
   );
-
   // 必须排在 usePoll 之前：首次读取要看到 alive = true
   useEffect(() => {
     alive.current = true;
@@ -113,62 +50,12 @@ export function useHomeData(
       alive.current = false;
     };
   }, []);
+  usePoll(loadHeat, HEAT_POLL_MS, active, [source, today, refreshKey, list.writes]);
 
-  usePoll(loadAgenda, AGENDA_POLL_MS, active, [source, today, refreshKey]);
-  usePoll(loadHeat, HEAT_POLL_MS, active, [source, today, refreshKey]);
-
-  // 写成功的勾选进入 state 之后再读，读取才知道可以撤掉哪些
-  const settledCount = [...pending.values()].filter((p) => p.settled).length;
-  useEffect(() => {
-    if (settledCount === 0) return;
-    loadAgenda(true);
-    loadHeat(true);
-  }, [settledCount, loadAgenda, loadHeat]);
-
-  // 写入排队执行：连续点「完成、取消」时，最后落库的一定是最后一次点的
-  const writes = useRef<Promise<void>>(Promise.resolve());
-  const toggleDone = useCallback(
-    (id: string, done: boolean) => {
-      const mine: PendingDone = { done, settled: false };
-      setPending((now) => new Map(now).set(id, mine));
-      const finish = (ok: boolean) =>
-        setPending((now) => {
-          if (now.get(id) !== mine) return now;
-          const next = new Map(now);
-          if (ok) next.set(id, { done, settled: true });
-          else next.delete(id);
-          return next;
-        });
-      writes.current = writes.current.then(async () => {
-        try {
-          await source.setDone(id, done);
-          finish(true);
-        } catch (e) {
-          console.error("[next] 更新待办失败", e);
-          finish(false);
-          showNotice(done ? "没能标记完成，已恢复原样" : "没能取消完成，已恢复原样");
-          loadAgenda(true);
-        }
-      });
-    },
-    [source, loadAgenda],
+  // 空网格保留高度，首次读取结束后再让 StaggerCells 播放。
+  const heatmap = useMemo<HeatmapModel>(
+    () => counts === null ? { cells: [], total: 0, streak: 0 } : buildHeatmap(counts, today, HEATMAP_WEEKS, weekStart),
+    [counts, today, weekStart],
   );
-
-  const tasks = useMemo(() => {
-    // 跨过零点后，昨天的列表不能冒充今天的
-    if (loaded?.day !== today) return null;
-    return [...pending].reduce((list, [id, p]) => applyDone(list, id, p.done), loaded.tasks);
-  }, [loaded, pending, today]);
-  const heatmap = useMemo(() => buildHeatmap(counts, today), [counts, today]);
-
-  return {
-    tasks,
-    heatmap,
-    failed,
-    reload: () => {
-      loadAgenda(true);
-      loadHeat(true);
-    },
-    toggleDone,
-  };
+  return { ...list, heatmap };
 }

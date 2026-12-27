@@ -1,0 +1,241 @@
+.mo-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+.mo-collapse:not([data-open]) {
+  grid-template-rows: 0fr;
+}
+.mo-collapse[data-moving]:not([data-open]) {
+  opacity: 0;
+}
+.mo-collapse-inner {
+  min-height: 0;
+  min-width: 0;
+}
+.mo-collapse:is([data-moving], :not([data-open])) > .mo-collapse-inner {
+  overflow: hidden;
+}
+
+:where(.mo-done[data-done="true"]) {
+  color: var(--nx-ink-done);
+}
+:where(.mo-done-ease, .mo-done-ease *) {
+  transition: color 200ms ease-out, background-color 200ms ease-out, border-color 200ms ease-out,
+    box-shadow 200ms ease-out, opacity 200ms ease-out;
+}
+
+@property --mo-fold-alpha {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.mo-fold {
+  margin-bottom: -4px;
+}
+.mo-fold-window {
+  --mo-fold-alpha: 0;
+  position: relative;
+  margin-bottom: -28px;
+}
+.mo-fold-rows {
+  display: flow-root;
+}
+.mo-fold-window[data-expanded] {
+  --mo-fold-alpha: 1;
+  margin-bottom: 6px;
+}
+.mo-fold-window:is([data-moving], :not([data-expanded])) {
+  overflow: hidden;
+  border-radius: 14px 14px 0 0;
+  --mo-fold-mask: linear-gradient(180deg, #000, rgb(0 0 0 / calc(.55 + .45 * var(--mo-fold-alpha))) 38%, rgb(0 0 0 / var(--mo-fold-alpha)));
+  -webkit-mask-image: var(--mo-fold-mask);
+  mask-image: var(--mo-fold-mask);
+}
+.mo-fold-window::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  -webkit-mask-image: linear-gradient(transparent, #000 55%);
+  mask-image: linear-gradient(transparent, #000 55%);
+  opacity: calc(1 - var(--mo-fold-alpha));
+}
+.mo-fold-window[data-expanded]:not([data-moving]):not(.mo-fold-fallback)::after { content: none; }
+.mo-fold-window.mo-fold-fallback {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.mo-fold-fallback::after {
+  transition: opacity 260ms cubic-bezier(.2, .8, .2, 1);
+  background: linear-gradient(transparent, rgb(250 251 252 / .94));
+}
+.mo-fold-toggle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 44px;
+  margin: auto;
+}
+.mo-fold-pill, .mo-fold-labels > span, .mo-fold-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.mo-fold-pill {
+  height: 34px;
+  padding: 0 10px 0 14px;
+  border-radius: 17px;
+  background: rgb(255 255 255 / .78);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+  border: 1px solid rgb(255 255 255 / .95);
+  box-shadow: 0 4px 14px rgb(24 39 75 / .1), 0 1px 2px rgb(24 39 75 / .05);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  color: #2e3542;
+}
+.mo-fold-labels {
+  display: grid;
+  max-width: 110px;
+  overflow: hidden;
+  transition: max-width 200ms ease-out;
+}
+.mo-fold-toggle[aria-expanded="true"] .mo-fold-labels { max-width: 26px; }
+.mo-fold-labels > span {
+  grid-area: 1/1;
+  min-width: 0;
+  white-space: nowrap;
+  transition: opacity 180ms ease-out;
+}
+.mo-fold-labels > span[aria-hidden="true"] { opacity: 0; }
+.mo-fold-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgb(20 24 33 / .07);
+  font-size: 11px;
+  font-weight: 700;
+  color: #4a5262;
+}
+.mo-fold[data-instant] > .mo-fold-window::after,
+.mo-fold[data-instant] .mo-fold-labels,
+.mo-fold[data-instant] .mo-fold-labels > span { transition: none; }
+
+.mo-flip-item {
+  flex: none;
+  min-width: 0;
+}
+.mo-flip-body { display: flow-root; }
+
+.mo-swipe {
+  position: relative;
+  min-width: 0;
+}
+.mo-swipe-behind {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.mo-swipe-plate {
+  position: relative;
+  background: white;
+  box-shadow: inset 0 0 0 1px rgb(20 24 33 / .07);
+}
+.mo-swipe-plate[data-shifted] {
+  margin-right: var(--mo-offset);
+  overflow: hidden;
+}
+.mo-swipe-plate[data-shifted] > .mo-swipe-mask {
+  position: relative;
+  -webkit-mask-image: var(--mo-swipe-mask);
+  mask-image: var(--mo-swipe-mask);
+}
+.mo-swipe-plate[data-shifted] > .mo-swipe-mask > .mo-swipe-content {
+  width: calc(100% + var(--mo-offset));
+  transform: translateX(calc(-1 * var(--mo-offset)));
+}
+.mo-swipe-plate[data-masked] > .mo-swipe-mask::after {
+  content: "";
+  position: absolute;
+  inset: 0 60% 0 0;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+  -webkit-mask-image: linear-gradient(90deg, #000, transparent);
+  mask-image: linear-gradient(90deg, #000, transparent);
+}
+.mo-swipe-delete {
+  position: absolute;
+  inset-block: 0;
+  margin-block: auto;
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+  padding-right: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  background: #c64f3f;
+  border: 1px solid transparent;
+  border-radius: 24px;
+  color: white;
+  box-shadow: 0 6px 14px rgb(24 39 75 / .12), inset 0 1px 0 rgb(255 255 255 / .3);
+  font-size: 15px;
+  line-height: 1;
+  font-weight: 600;
+}
+.mo-swipe-delete:disabled { pointer-events: none; }
+.mo-swipe-delete > svg { flex: none; }
+.mo-swipe-delete > span { visibility: hidden; }
+.mo-swipe.mo-dragging > .mo-swipe-delete[data-full] { padding-right: 18px; }
+.mo-swipe.mo-dragging > .mo-swipe-delete[data-full] > span { visibility: visible; }
+.mo-swipe.mo-dragging > .mo-swipe-delete[data-full]:not([data-instant]) > span {
+  animation: mo-delete-pop 160ms ease-out;
+}
+@keyframes mo-delete-pop {
+  from { scale: .92; opacity: 0; }
+  68% { scale: 1.025; }
+  to { scale: 1; opacity: 1; }
+}
+
+.mo-list-demo-front {
+  position: relative;
+  background: white;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--nx-line);
+}
+.mo-list-demo-front[data-done="true"] {
+  background: rgb(255 255 255 / .5);
+  box-shadow: inset 0 0 0 1px rgb(20 24 33 / .045);
+}
+.mo-list-demo-front[data-stack="true"] {
+  background: white;
+  box-shadow: inset 0 0 0 1px var(--nx-line), 0 2px 5px rgb(20 24 33 / .06);
+}
+.mo-list-demo-stack > span {
+  position: absolute;
+  top: 18px;
+  bottom: 0;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px rgb(20 24 33 / .1), 0 1px 2px rgb(20 24 33 / .04);
+}
+.mo-list-demo-meta, .mo-list-demo-late {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 22px;
+  border-radius: 11px;
+  background: rgb(20 24 33 / .04);
+  color: var(--nx-ink-3);
+  padding: 0 8px;
+}
+.mo-list-demo-late { order: -1; background: #fbeae6; color: var(--nx-late); }
+.mo-list-demo-row[data-done="true"] > div > div:last-child > span {
+  color: var(--nx-ink-done-2);
+  opacity: .76;
+}

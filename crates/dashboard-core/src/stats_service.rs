@@ -7,15 +7,16 @@ use chrono::Local;
 use dashboard_storage::{todo_repo, with_snapshot};
 use rusqlite::Connection;
 
-pub use crate::stats::{CompletedItem, StatsReport, StatsScope};
+pub use crate::stats::{CompletedItem, StatsReport, StatsScope, WeekStart};
 
 pub fn report(
     conn: &Connection,
     scope: StatsScope,
     rolling: bool,
     anchor: Option<&str>,
+    week_start: Option<WeekStart>,
 ) -> CoreResult<StatsReport> {
-    report_on(conn, scope, rolling, anchor, &local_today())
+    report_on(conn, scope, rolling, anchor, week_start, &local_today())
 }
 
 pub(crate) fn report_on(
@@ -23,9 +24,10 @@ pub(crate) fn report_on(
     scope: StatsScope,
     rolling: bool,
     anchor: Option<&str>,
+    week_start: Option<WeekStart>,
     today: &str,
 ) -> CoreResult<StatsReport> {
-    let (from, to) = stats::period(scope, rolling, anchor, today)?;
+    let (from, to) = stats::period(scope, rolling, anchor, week_start, today)?;
     let entries = read(conn, &from, &to, today, true)?;
     stats::summarize(scope, rolling, from, to, today, entries)
 }

@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { DayAgenda, TodoAttachment, TodoView } from "../api/types";
+import type { DayAgenda, Schedule, Tag, TodoView } from "../api/types";
+import { NO_SCHEDULE } from "./schedule";
 import type { TaskItem } from "./types";
 import {
+  applyDeleted,
   applyDone,
   buildTodayTasks,
   childProgress,
-  countAttachments,
+  findTask,
   linkHost,
   openFirst,
-  subtitleParts,
   summarize,
+  taskChips,
   toTaskItem,
   whenLabel,
 } from "./tasks";
@@ -17,9 +19,16 @@ import {
 const today = "2026-12-26";
 const created = "2026-12-24T12:30:00Z";
 
+const at = (day: string, time: string | null = null): Schedule => ({
+  start: { day, time, period: null }, end: null, all_day: false,
+});
+
+/** 只写 schedule 时，生效的就是它。 */
 function view(id: string, fields: Partial<TodoView> = {}): TodoView {
+  const schedule = fields.schedule ?? at(today);
   return {
-    id, title: id, notes: "备注", planned_day: today, status: "open",
+    id, title: id, notes: "备注", schedule, effective: schedule, effective_from: "self",
+    location: "", remind_minutes: null, remind_at: null, tag_id: null, parent_id: null, status: "open",
     completed_at: null, completed_day: null, sort_order: 0,
     created_at: created, updated_at: created, deleted_at: null,
     is_overdue: false, overdue_days: 0, carried_forward: false,
@@ -39,48 +48,28 @@ function task(fields: Partial<TaskItem> = {}): TaskItem {
 const ids = (tasks: TaskItem[]) => tasks.map((item) => item.id);
 
 describe("线上字段映射", () => {
-  it("分别统计有效链接和图片", () => {
-    const link: TodoAttachment = {
-      id: "1", todo_id: "a", kind: "link", url: "https://example.org", title: null,
-      blob_sha256: null, mime: null, size_bytes: null, width: null, height: null,
-      sort_order: 0, created_at: created, deleted_at: null,
-    };
-    expect(countAttachments([
-      link,
-      { ...link, id: "2", kind: "image" },
-      { ...link, id: "3", kind: "image" },
-      { ...link, id: "4", deleted_at: created },
-      { ...link, id: "5", kind: "image", deleted_at: created },
-    ])).toEqual({ links: 1, images: 2 });
-  });
-
-  it("数量优先使用实查结果，包含零值，再回退到线上字段和零", () => {
-    const item = view("a", { link_count: 4, image_count: 1 });
-    expect(toTaskItem(item, { links: 0, images: 2 })).toMatchObject({ linkCount: 0, imageCount: 2 });
-    expect(toTaskItem(item)).toMatchObject({ linkCount: 4, imageCount: 1 });
+  it("附件数量缺省为零，时间用生效的那一份", () => {
+    expect(toTaskItem(view("a", { link_count: 4, image_count: 1 })))
+      .toMatchObject({ linkCount: 4, imageCount: 1 });
+    expect(toTaskItem(view("a", { effective: at("2026-12-28") })).schedule).toEqual(at("2026-12-28"));
     expect(toTaskItem(view("a"))).toEqual({
-      id: "a", title: "a", day: today, done: false, notes: "备注", time: null,
+      id: "a", title: "a", done: false, notes: "备注", schedule: at(today), completedDay: null, tag: null,
       createdAt: created, linkCount: 0, imageCount: 0, overdueDays: 0, children: [],
     });
   });
 
-  it.each([
-    ["00:00", "00:00"], ["23:59:59", "23:59"], ["01:02:03", "01:02"],
-    ["24:00", null], ["23:60", null], ["12:30:60", null], ["9:03", null],
-    ["09:3", null], ["08:00:1", null], ["12:00Z", null], [" 12:00", null],
-  ])("校验计划时间 %s", (input, expected) => {
-    expect(toTaskItem(view("a", { time: { kind: "at", value: input } })).time).toBe(expected);
-  });
-
-  it.each([
-    [{ kind: "at", value: "20:00:30" }, "20:00"],
-    [{ kind: "before", value: "15:00" }, "15:00 前"],
-    [{ kind: "before", value: "24:01" }, null],
-    [{ kind: "period", value: "morning" }, "上午"],
-    [{ kind: "period", value: "afternoon" }, "下午"],
-    [{ kind: "period", value: "evening" }, "晚上"],
-  ] as const)("三种时间写法 %j", (time, expected) => {
-    expect(toTaskItem(view("a", { time })).time).toBe(expected);
+  it("标签按编号对上，已删除或没到的按没有标签处理", () => {
+    const tag = (id: string, deleted: string | null = null): Tag => ({
+      id, name: `名${id}`, color: "#4C97D8", sort_order: 0,
+      created_at: created, updated_at: created, deleted_at: deleted,
+    });
+    const tags = [tag("t1"), tag("t2", created)];
+    expect(toTaskItem(view("a", { tag_id: "t1" }), tags).tag)
+      .toEqual({ id: "t1", name: "名t1", color: "#4C97D8" });
+    expect(toTaskItem(view("a", { tag_id: "t2" }), tags).tag).toBeNull();
+    expect(toTaskItem(view("a", { tag_id: "t3" }), tags).tag).toBeNull();
+    expect(toTaskItem(view("p", { children: [view("c", { tag_id: "t1" })] }), tags).children[0].tag?.id)
+      .toBe("t1");
   });
 
   it("只有未完成且已延期才显示延期天数", () => {
@@ -120,18 +109,13 @@ describe("今日任务", () => {
     expect(tasks[0].title).toBe("b");
   });
 
-  it("父任务出现在后面时仍去掉独立子卡，父子分别按 id 查附件", () => {
+  it("父任务出现在后面时仍去掉独立子卡", () => {
     const child = view("c", { parent_id: "p" });
     const tasks = buildTodayTasks(agenda({
       carried: [child], planned: [view("p", { children: [child] })],
-    }), new Map([
-      ["p", { links: 1, images: 0 }],
-      ["c", { links: 0, images: 2 }],
-    ]));
+    }));
     expect(ids(tasks)).toEqual(["p"]);
-    expect(tasks[0].linkCount).toBe(1);
     expect(ids(tasks[0].children)).toEqual(["c"]);
-    expect(tasks[0].children[0].imageCount).toBe(2);
   });
 
   it("父任务缺席或没有 children 字段时保留独立卡", () => {
@@ -152,9 +136,9 @@ describe("今日任务", () => {
 
 describe("子任务今天到期的父任务", () => {
   const child = (id: string, fields: Partial<TodoView> = {}) =>
-    view(id, { parent_id: "p", day_inherited: false, ...fields });
+    view(id, { parent_id: "p", ...fields });
   const parent = (children: TodoView[]) => view("p", {
-    planned_day: "2026-12-30", time: { kind: "at", value: "20:00" }, children,
+    schedule: at("2026-12-30", "20:00"), children,
   });
 
   it("排在今天之后、早先完成的之前，写明父任务的日期", () => {
@@ -163,22 +147,41 @@ describe("子任务今天到期的父任务", () => {
       completed_earlier: [view("z", { status: "done" })],
     }));
     expect(ids(tasks)).toEqual(["a", "p", "z"]);
-    expect(subtitleParts(tasks[1])[0].text).toMatch(/30.*20:00$/);
+    expect(taskChips(tasks[1], today)[0].text).toBe("12月30日 周三 20:00");
   });
 
   it("只看今天到期的子任务，都做完就计入完成，勾选后立即变化", () => {
     const tasks = buildTodayTasks(agenda({ child_due: [parent([
       child("today"),
-      child("late", { planned_day: "2026-12-24", is_overdue: true }),
-      child("caught", { planned_day: "2026-12-24", status: "done", completed_day: today }),
-      child("future", { planned_day: "2026-12-29" }),
-      child("follows", { planned_day: "2026-12-30", day_inherited: true }),
+      child("late", { schedule: at("2026-12-24"), is_overdue: true }),
+      child("caught", { schedule: at("2026-12-24"), status: "done", completed_day: today }),
+      child("future", { schedule: at("2026-12-29") }),
+      child("follows", { schedule: NO_SCHEDULE, effective: at("2026-12-30", "20:00") }),
     ])] }));
     expect(tasks[0].dueToday).toEqual(["today", "late", "caught"]);
     expect(summarize(tasks)).toEqual({ total: 1, done: 0, remaining: 1 });
     const after = applyDone(applyDone(tasks, "today", true), "late", true);
     expect(after[0].done).toBe(false);
     expect(summarize(after)).toEqual({ total: 1, done: 1, remaining: 0 });
+  });
+});
+
+describe("子任务自己的日期", () => {
+  it("只有自己日期的子任务算今天到期，跨天的按包含当天算", () => {
+    const child = (id: string, schedule: Schedule, fields: Partial<TodoView> = {}) =>
+      view(id, { parent_id: "p", schedule, ...fields });
+    const tasks = buildTodayTasks(agenda({ child_due: [view("p", {
+      schedule: NO_SCHEDULE,
+      children: [
+        child("follows", NO_SCHEDULE),
+        child("spans", {
+          start: { day: "2026-12-25", time: null, period: null },
+          end: { day: "2026-12-28", time: null }, all_day: true,
+        }),
+        child("later", at("2026-12-29")),
+      ],
+    })] }));
+    expect(tasks[0].dueToday).toEqual(["spans"]);
   });
 });
 
@@ -216,33 +219,61 @@ describe("乐观更新", () => {
   });
 });
 
+describe("查找和删除", () => {
+  const child = task({ id: "c" });
+  const parent = task({ id: "p", children: [child, task({ id: "d" })] });
+  const other = task({ id: "b" });
+
+  it("按编号找到父任务或子任务", () => {
+    expect(findTask([parent, other], "b")).toBe(other);
+    expect(findTask([parent, other], "c")).toBe(child);
+    expect(findTask([parent], "x")).toBeNull();
+  });
+
+  it("删掉一条或几条，没动到的复用原对象", () => {
+    const tasks = [parent, other];
+    expect(applyDeleted(tasks, new Set())).toBe(tasks);
+    expect(ids(applyDeleted(tasks, new Set(["p"])))).toEqual(["b"]);
+    const next = applyDeleted(tasks, new Set(["c"]));
+    expect(ids(next[0].children)).toEqual(["d"]);
+    expect(next[1]).toBe(other);
+  });
+});
+
 describe("卡片与详情文字", () => {
-  it("时间在前，链接和图片依次排列", () => {
-    expect(subtitleParts(task({ time: "20:00", linkCount: 1, imageCount: 2 }))).toEqual([
-      { kind: "time", text: "20:00" }, { kind: "meta", text: "链接 1" }, { kind: "meta", text: "图片 2" },
+  const tag = { id: "t", name: "学习", color: "#4C97D8" };
+
+  it("胶囊顺序固定：时间、标签、链接、图片", () => {
+    expect(taskChips(task({ schedule: at(today, "20:00"), tag, linkCount: 1, imageCount: 2 }), today)).toEqual([
+      { kind: "time", text: "20:00" }, { kind: "tag", text: "学习", color: "#4C97D8" },
+      { kind: "meta", text: "链接 1" }, { kind: "meta", text: "图片 2" },
     ]);
   });
 
-  it("延期隐藏时间，放在附件后面", () => {
-    expect(subtitleParts(task({ time: "20:00", overdueDays: 2, linkCount: 1 }))).toEqual([
-      { kind: "meta", text: "链接 1" }, { kind: "overdue", text: "延期 2 天" },
-    ]);
-    expect(subtitleParts(task({ overdueDays: 1 }))).toEqual([{ kind: "overdue", text: "延期 1 天" }]);
+  it("延期只写天数，也排在最前", () => {
+    const late = task({ schedule: at("2026-12-24", "20:00"), overdueDays: 2, tag, linkCount: 1 });
+    expect(taskChips(late, today).map((c) => c.text)).toEqual(["延期 2 天", "学习", "链接 1"]);
+    expect(taskChips(late, today, { hideTag: true }).map((c) => c.text)).toEqual(["延期 2 天", "链接 1"]);
   });
 
-  it("不保留零数量或空白占位", () => {
-    expect(subtitleParts(task())).toEqual([]);
-    expect(subtitleParts(task({ imageCount: 1 }))).toEqual([{ kind: "meta", text: "图片 1" }]);
-    expect(subtitleParts(task({ time: "00:00" }))).toEqual([{ kind: "time", text: "00:00" }]);
+  it("没有内容就没有胶囊", () => {
+    expect(taskChips(task(), today)).toEqual([]);
   });
 
-  it("详情优先显示相对日期，延期显示原计划日期且省略时间", () => {
-    expect(whenLabel(task({ time: "20:00" }), today)).toBe("今天 20:00");
-    expect(whenLabel(task({ day: "2026-12-27", time: "09:00" }), today)).toBe("明天 09:00");
-    expect(whenLabel(task({ day: "2026-12-25" }), today)).toBe("昨天");
-    expect(whenLabel(task({ day: "2026-12-24" }), today)).toBe("12月24日");
-    expect(whenLabel(task({ day: "2026-12-24", time: "10:00", overdueDays: 2 }), today))
-      .toBe("12月24日 · 延期 2 天");
+  it("已完成列表写完成那天，刚勾选的算今天", () => {
+    const done = task({ schedule: at("2026-12-20", "09:00"), done: true, completedDay: "2026-12-25" });
+    expect(taskChips(done, today, { dayLabel: "completed" })[0].text).toBe("昨天");
+    expect(taskChips({ ...done, completedDay: null }, today, { dayLabel: "completed" })[0].text).toBe("今天");
+  });
+
+  it("详情写相对日期，延期写原计划日期且省略时间，没有日期时为空", () => {
+    const when = (schedule: Schedule, overdueDays = 0) => whenLabel(task({ schedule, overdueDays }), today);
+    expect(when(at(today, "20:00"))).toBe("今天 20:00");
+    expect(when(at("2026-12-27", "09:00"))).toBe("明天 09:00");
+    expect(when(at("2026-12-25"))).toBe("昨天");
+    expect(when(at("2026-12-24"))).toBe("12月24日");
+    expect(when(at("2026-12-24", "10:00"), 2)).toBe("12月24日 · 延期 2 天");
+    expect(when({ start: null, end: null, all_day: false })).toBe("");
   });
 
   it("提取主机名，去掉 www. 并保留无法解析的原串", () => {

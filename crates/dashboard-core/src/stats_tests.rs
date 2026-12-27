@@ -2,7 +2,7 @@ use crate::{
     fixtures, list_activity,
     logical_day::{add_days, parse_day},
     special_day_service::{self, CreateSpecialDayInput},
-    stats::{self, DayBand::*, StatsReport, StatsScope::*},
+    stats::{self, DayBand::*, StatsReport, StatsScope::*, WeekStart},
     stats_service::{completed_on, report_on},
     tag_service,
     todo_service::*,
@@ -77,7 +77,7 @@ fn save(c: &Connection, t: &Todo) {
 }
 
 fn week(c: &Connection) -> StatsReport {
-    report_on(c, Week, false, None, TODAY).unwrap()
+    report_on(c, Week, false, None, None, TODAY).unwrap()
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn t1_periods_and_validation() {
         (Month, false, Some("2025-01-31"), now, "2025-01-31"),
     ] {
         assert_eq!(
-            stats::period(scope, rolling, anchor, now).unwrap(),
+            stats::period(scope, rolling, anchor, None, now).unwrap(),
             (from.into(), to.into())
         );
     }
@@ -104,7 +104,46 @@ fn t1_periods_and_validation() {
         (Year, true, now),
         (Week, false, "2024-1-1"),
     ] {
-        assert!(stats::period(s, r, Some(a), now).is_err());
+        assert!(stats::period(s, r, Some(a), None, now).is_err());
+    }
+}
+
+#[test]
+fn sunday_week_includes_anchor_across_year_and_rejects_future_start() {
+    let now = "2025-01-01";
+    let sunday = Some(WeekStart::Sunday);
+    for anchor in [Some("2024-12-29"), Some(now), Some("2025-01-04"), None] {
+        assert_eq!(
+            stats::period(Week, false, anchor, sunday, now).unwrap(),
+            ("2024-12-29".into(), "2025-01-04".into())
+        );
+    }
+    assert!(stats::period(Week, false, Some("2025-01-05"), sunday, now).is_err());
+}
+
+#[test]
+fn sunday_week_keeps_monday_based_weekday_numbers() {
+    let c = db();
+    save(&c, &done("sunday", "2026-02-01", 12));
+    let r = report_on(&c, Week, false, None, Some(WeekStart::Sunday), TODAY).unwrap();
+    assert_eq!(r.series[0].key, "2026-02-01");
+    assert_eq!(r.series[0].done_count, 1);
+    assert_eq!(r.busiest_weekday, Some(7));
+}
+
+#[test]
+fn week_start_ignored_outside_calendar_weeks() {
+    for (scope, rolling) in [
+        (Month, false),
+        (Year, false),
+        (Week, true),
+        (Month, true),
+        (Year, true),
+    ] {
+        assert_eq!(
+            stats::period(scope, rolling, None, Some(WeekStart::Sunday), TODAY).unwrap(),
+            stats::period(scope, rolling, None, None, TODAY).unwrap()
+        );
     }
 }
 
@@ -197,7 +236,7 @@ fn t3_open_roots_in_period_and_carry() {
         titles(week(&c)),
         ["older", "overlap", "early", "today", "later"]
     );
-    let past = report_on(&c, Week, false, Some(&day(-1)), TODAY).unwrap();
+    let past = report_on(&c, Week, false, Some(&day(-1)), None, TODAY).unwrap();
     assert_eq!(past.current_streak, None);
     assert_eq!(titles(past), ["overlap"]);
 }
@@ -244,7 +283,7 @@ fn t4_design_counts_and_seeded_totals() {
     }
     for s in [Week, Month, Year] {
         for rolling in [false, true] {
-            let r = report_on(&c, s, rolling, None, TODAY).unwrap();
+            let r = report_on(&c, s, rolling, None, None, TODAY).unwrap();
             let n = r.done_count;
             assert_eq!(r.open_items.len(), r.open_count);
             assert_eq!(r.planned_count, n + r.open_count);
@@ -276,15 +315,15 @@ fn t5_series_and_elapsed_averages() {
         .iter()
         .all(|d| d.is_future && d.done_count == 0));
     assert_eq!(r.busiest_weekday, Some(1));
-    let r = report_on(&c, Month, false, None, TODAY).unwrap();
+    let r = report_on(&c, Month, false, None, None, TODAY).unwrap();
     assert_eq!((r.series.len(), r.average_done), (28, 1.5));
-    let r = report_on(&c, Year, false, None, TODAY).unwrap();
+    let r = report_on(&c, Year, false, None, None, TODAY).unwrap();
     assert_eq!((r.series.len(), r.average_done), (12, 2.5));
     assert_eq!((&*r.series[0].key, r.series[0].done_count), ("2026-01", 2));
     assert!(!r.series[1].is_future && r.series[2].is_future);
     assert_eq!(r.weekday_average.len(), 7);
     assert_eq!(r.weekday_average[0].average, 1.);
-    let r = report_on(&c, Month, true, None, TODAY).unwrap();
+    let r = report_on(&c, Month, true, None, None, TODAY).unwrap();
     assert_eq!(r.average_done, 0.2);
 }
 
@@ -324,7 +363,7 @@ fn t7_daily_levels_home_heatmap_and_streaks() {
         }
     }
     let h = heatmap_on(&c, 2, TODAY).unwrap();
-    let r = report_on(&c, Week, true, None, TODAY).unwrap();
+    let r = report_on(&c, Week, true, None, None, TODAY).unwrap();
     assert_eq!(r.current_streak, Some(h.streak_days));
     assert_eq!((h.streak_days, r.longest_streak), (8, 6));
     for d in &r.day_heatmap {
@@ -434,7 +473,7 @@ fn t10_empty_and_recent_records() {
     for i in [-5, -4, -1, 0] {
         save(&c, &done(&i.to_string(), &day(i), 11));
     }
-    let r = report_on(&c, Year, false, None, TODAY).unwrap();
+    let r = report_on(&c, Year, false, None, None, TODAY).unwrap();
     assert_eq!(
         json!(r.records),
         json!({"best_day":{"day":TODAY,"done_count":1},"best_month":{"month":"2026-02","done_count":2},"longest_streak":{"days":2,"from":day(-1),"to":TODAY}})
@@ -674,7 +713,7 @@ fn report_year_10k() {
     }
     tx.commit().unwrap();
     let start = std::time::Instant::now();
-    let r = report_on(&c, Year, false, None, "2026-12-31").unwrap();
+    let r = report_on(&c, Year, false, None, None, "2026-12-31").unwrap();
     eprintln!("全年 10000 条（含 5000 子任务） {:?}", start.elapsed());
     assert_eq!(
         (r.done_count, r.tags[0].done_count, r.active_days),

@@ -333,6 +333,26 @@ fn remote_batch_replay_observes_clock() {
 }
 
 #[test]
+fn image_bytes_reject_invalid_and_oversized_without_writes() {
+    let c = db();
+    let dir = tempfile::tempdir().unwrap();
+    let t = create(&c, &input("a"), Actor::Cli).unwrap();
+    let attach = |bytes: &[u8]| attach_image_bytes(&c, &t.id, dir.path(), bytes, None, Actor::Cli);
+    assert!(matches!(
+        attach(b"not an image"),
+        Err(CoreError::Validation(_))
+    ));
+    let oversized = vec![0; blob_store::MAX_BYTES as usize + 1];
+    assert!(matches!(
+        attach(&oversized),
+        Err(CoreError::Validation(msg)) if msg == "单张图片不能超过 10 MB"
+    ));
+    assert!(attachment_repo::list(&c, &t.id).unwrap().is_empty());
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+    assert_eq!(list_activity(&c, 10, None).unwrap().len(), 1);
+}
+
+#[test]
 fn attachments_validate_deduplicate_and_replay_out_of_order() {
     let c = db();
     let dir = tempfile::tempdir().unwrap();
@@ -357,17 +377,18 @@ fn attachments_validate_deduplicate_and_replay_out_of_order() {
     assert!(blob_store::inspect(&bytes).is_err());
     assert!(blob_store::inspect(b"GIF").is_err());
     assert!(blob_store::inspect(b"not an image").is_err());
+    let first = attach_image_bytes(&c, &t.id, dir.path(), gif, Some("gif"), Actor::Cli).unwrap();
+    assert_eq!(first.meta.title.as_deref(), Some("gif"));
+    let hash = first.meta.blob_sha256.as_ref().unwrap();
+    assert_eq!(blob_store::read(dir.path(), hash).unwrap(), gif);
     let file = dir.path().join("test.gif");
     std::fs::write(&file, gif).unwrap();
-    let first = attach_image(&c, &t.id, dir.path(), &file, None, Actor::Cli).unwrap();
     let second = attach_image(&c, &t.id, dir.path(), &file, None, Actor::Cli).unwrap();
     assert_eq!(first.meta.blob_sha256, second.meta.blob_sha256);
     let view = show(&c, &t.id).unwrap().view;
     assert_eq!((view.link_count, view.image_count), (2, 2));
     assert_eq!(first.meta.mime.as_deref(), Some("image/gif"));
     assert_eq!((first.meta.width, first.meta.height), (Some(1), Some(1)));
-    let hash = first.meta.blob_sha256.as_ref().unwrap();
-    assert_eq!(blob_store::read(dir.path(), hash).unwrap(), gif);
     assert!(blob_store::read(dir.path(), "../../").is_err());
     assert_eq!(
         dir.path()

@@ -1,10 +1,14 @@
-import { addDays, weekdayIndex } from "./day";
+import { addDays, weekColumn, type WeekStart } from "./day";
 import type { HeatCell, HeatLevel, HeatmapModel } from "./types";
 
 export const HEATMAP_WEEKS = 20;
 
-export function heatmapRange(today: string, weeks = HEATMAP_WEEKS): { from: string; to: string } {
-  const from = addDays(today, -weekdayIndex(today) - (weeks - 1) * 7);
+export function heatmapRange(
+  today: string,
+  weeks = HEATMAP_WEEKS,
+  weekStart: WeekStart = 0,
+): { from: string; to: string } {
+  const from = addDays(today, -weekColumn(today, weekStart) - (weeks - 1) * 7);
   return { from, to: today };
 }
 
@@ -20,8 +24,9 @@ export function buildHeatmap(
   counts: { day: string; done_count: number }[],
   today: string,
   weeks = HEATMAP_WEEKS,
+  weekStart: WeekStart = 0,
 ): HeatmapModel {
-  const { from } = heatmapRange(today, weeks);
+  const { from } = heatmapRange(today, weeks, weekStart);
   const byDay = new Map(counts.map(({ day, done_count }) => [day, done_count]));
   const cells: HeatCell[] = [];
   let total = 0;
