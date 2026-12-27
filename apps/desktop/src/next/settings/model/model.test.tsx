@@ -18,13 +18,15 @@ import {
   modelsToProbe,
   outsideModels,
   shortAddress,
+  uniqueName,
   visibleModels,
   withLevels,
 } from "./logic";
-import { createSampleModelSource, maskKey } from "./sample";
+import { createSampleModelSource, maskKey, type SampleCatalog } from "./sample";
 import ServiceSheet from "./ServiceSheet";
 import type {
   ModelOption,
+  ModelService,
   ModelServiceSource,
   ServiceDraft,
   ServiceProbe,
@@ -40,19 +42,25 @@ const model = (id: string, levels: ThinkingLevel[] | null = ["low", "high", "max
   manual: false,
   levels_by_user: false,
   tools_ok: null,
+  context_window: null,
+  max_output: null,
 });
 const ids = (models: ModelOption[]) => models.map((m) => m.id);
 const draft: ServiceDraft = {
   service_id: null,
   name: "测试服务",
   base_url: "https://api.example.org/v1",
+  protocol: "openai-completions",
+  preset: null,
   key: FAKE_KEY,
   models: [model("example-lite", [])],
   model: "example-lite",
 };
 const probe: ServiceProbe = {
   service_id: null,
+  preset: null,
   base_url: draft.base_url,
+  protocol: "openai-completions",
   key: FAKE_KEY,
   model: null,
 };
@@ -66,11 +74,18 @@ describe("地址和密钥的检查", () => {
     expect(checkAddress("llm.example.com:8443")).toEqual({
       ok: true, value: "https://llm.example.com:8443",
     });
-    expect(checkAddress("https://llm.example.com/v1/chat/completions/")).toEqual({
+    expect(checkAddress("https://llm.example.com/v1/chat/completions/", "openai-completions")).toEqual({
       ok: true, value: "https://llm.example.com/v1",
     });
     for (const bad of ["http://llm.example.com", "ftp://a.example", "https://", "", "有 空格"]) {
       expect(checkAddress(bad).ok, bad).toBe(false);
+    }
+  });
+
+  it("Anthropic 的地址不含 /v1", () => {
+    for (const typed of ["", "/", "/v1", "/v1/", "/v1/messages"]) {
+      const checked = checkAddress(`https://a.example.com/proxy${typed}`, "anthropic-messages");
+      expect(checked, typed).toEqual({ ok: true, value: "https://a.example.com/proxy" });
     }
   });
 
@@ -342,6 +357,19 @@ describe("两步获取和检查", () => {
     ]);
   });
 
+  it("换了协议，检查过的工具结果作废，密钥和同意还在", async () => {
+    const source = make();
+    await source.chooseService("custom-1", true);
+    const before = (await source.checkModel("custom-1", "gateway-reasoner")).services[1];
+    expect(before.model?.tools_ok).toBe(true);
+    const { services } = await source.saveService({
+      ...draft, service_id: "custom-1", key: null, base_url: before.base_url,
+      protocol: "anthropic-messages", models: before.models, model: "gateway-reasoner",
+    });
+    expect(services[1]).toMatchObject({ key_saved: true, notice_accepted: true, protocol: "anthropic-messages" });
+    expect([services[1].model?.tools_ok, services[1].models[2].tools_ok]).toEqual([null, null]);
+  });
+
   it("检查的结果记在清单和当前模型上", async () => {
     const source = make();
     await source.chooseModel("custom-1", "gateway-fast");
@@ -369,13 +397,19 @@ describe("填密钥的面板", () => {
 });
 
 describe("第三方服务的面板", () => {
-  const render = async (edit: boolean) => {
+  const render = async (edit: boolean, catalog?: SampleCatalog, change?: Partial<ModelService>) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const source = make();
-    const { services } = await source.load();
-    const service = edit ? services[1] : null;
+    const source = createSampleModelSource(0, catalog);
+    const settings = await source.load();
+    const service = edit ? { ...settings.services[1], ...change } : null;
     const html = renderToStaticMarkup(
-      <ServiceSheet source={source} service={service} apply={(r) => r} onClose={() => {}} />,
+      <ServiceSheet
+        source={source}
+        settings={settings}
+        service={service}
+        apply={(r) => r}
+        onClose={() => {}}
+      />,
     );
     vi.restoreAllMocks();
     return html;
@@ -385,7 +419,7 @@ describe("第三方服务的面板", () => {
 
   it("新加时什么都没填：不能获取，也不能保存，没有单独的测试连接", async () => {
     const html = await render(false);
-    expect(button(html, "获取模型配置")).toMatch(/disabled=""/);
+    expect(button(html, "获取可用模型")).toMatch(/disabled=""/);
     expect(button(html, 'aria-label="保存"')).toMatch(/disabled=""/);
     expect(html).toContain("手动添加模型");
     expect(html).not.toContain("测试连接");
@@ -394,9 +428,55 @@ describe("第三方服务的面板", () => {
   it("编辑时列出保存过的清单，可以重新获取和直接保存", async () => {
     const html = await render(true);
     expect(html.match(/role="listitem"/g)).toHaveLength(4);
-    expect(html).toMatch(/保留 (<!-- -->)?4(<!-- -->)? 个/);
+    expect(html).toMatch(/4(<!-- -->)? 个/);
+    expect(html).not.toContain("添加方式");
     expect(button(html, "重新获取")).not.toMatch(/disabled=""/);
     expect(button(html, 'aria-label="保存"')).not.toMatch(/disabled=""/);
     expect(html).toContain("删除这个服务");
+  });
+
+  const one = [{ id: "openai-completions", name: "OpenAI Chat Completions", example: "https://" }];
+  const preset = { id: "p", name: "示例服务商", base_url: "https://llm.example.com/v1", protocol: "openai-completions", key_url: null };
+
+  it("有预置服务商时先显示那一页，名单展开，不要求填名称和地址", async () => {
+    const html = await render(false);
+    expect(html).toMatch(/aria-selected="true"[^>]*>常用服务商/);
+    expect(html.match(/role="radio"/g)).toHaveLength(5);
+    expect(html).not.toContain("接口地址");
+    expect(html).not.toContain(">名称<");
+  });
+
+  it("名单为空时没有两页切换，直接是自定义接口", async () => {
+    const html = await render(false, { protocols: one, presets: [] });
+    expect(html).not.toContain("常用服务商");
+    expect(html).toContain("接口地址");
+  });
+
+  it("协议只有一项时不可点，有几项时可以展开", async () => {
+    expect(button(await render(false, { protocols: one, presets: [] }), "接口协议")).toBe("");
+    const two = [...one, { id: "other", name: "Other", example: "https://" }];
+    expect(button(await render(false, { protocols: two, presets: [] }), "接口协议")).toContain(
+      'aria-expanded="false"',
+    );
+  });
+
+  it("编辑常用服务商：能改名，不能换成别家，名单里没有这家了就当自定义接口", async () => {
+    const html = await render(true, { protocols: one, presets: [preset] }, { preset: "p" });
+    expect(html).toContain(">名称<");
+    expect(html).toContain("示例服务商");
+    expect(html).not.toContain("接口地址");
+    expect(button(html, "服务商")).toBe("");
+    expect(button(html, 'aria-label="保存"')).not.toMatch(/disabled=""/);
+    const gone = await render(true, { protocols: one, presets: [] }, { preset: "p" });
+    expect(gone).toContain("接口地址");
+  });
+
+  it("同一家加两次，名字后面加数字；协议和服务商跟着保存", async () => {
+    const source = make();
+    const added = { ...draft, name: "硅基流动", preset: "siliconflow", protocol: "anthropic-messages" };
+    const { services } = await source.saveService(added);
+    expect(services[2]).toMatchObject({ preset: "siliconflow", protocol: "anthropic-messages" });
+    expect(uniqueName("硅基流动", services)).toBe("硅基流动 2");
+    expect(uniqueName("别家", services)).toBe("别家");
   });
 });

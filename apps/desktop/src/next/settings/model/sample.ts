@@ -5,6 +5,8 @@ import type {
   ModelService,
   ModelServiceSource,
   ModelSettings,
+  ProtocolOption,
+  ServicePreset,
   ServiceProbe,
   ThinkingLevel,
 } from "./types";
@@ -24,6 +26,8 @@ const model = (id: string, levels: ThinkingLevel[] | null, name = id): ModelOpti
   manual: false,
   levels_by_user: false,
   tools_ok: null,
+  context_window: null,
+  max_output: null,
 });
 const ALL: ThinkingLevel[] = ["low", "high", "max"];
 
@@ -40,13 +44,41 @@ const GATEWAY = [
   model("text-embedding-v2", []),
 ];
 
-const initial = (): ModelSettings => ({
+export interface SampleCatalog {
+  protocols: ProtocolOption[];
+  presets: ServicePreset[];
+}
+/** 名单照 011 design 决策 8。拿密钥的网页是占位。 */
+const CATALOG: SampleCatalog = {
+  protocols: [
+    { id: "openai-completions", name: "OpenAI Chat Completions", example: "https://…/v1" },
+    { id: "anthropic-messages", name: "Anthropic Messages", example: "https://…，不含 /v1" },
+  ],
+  presets: [
+    ["openrouter", "OpenRouter", "https://openrouter.ai/api/v1"],
+    ["siliconflow", "硅基流动", "https://api.siliconflow.cn/v1"],
+    ["bailian", "阿里云百炼（北京）", "https://dashscope.aliyuncs.com/compatible-mode/v1"],
+    ["ark", "火山方舟", "https://ark.cn-beijing.volces.com/api/v3"],
+    ["kimi", "Kimi", "https://api.moonshot.cn/v1"],
+  ].map(([id, name, base_url]) => ({
+    id,
+    name,
+    base_url,
+    protocol: "openai-completions",
+    key_url: `https://${id}.example.com/keys`,
+  })),
+};
+
+const initial = (catalog: SampleCatalog): ModelSettings => ({
+  ...catalog,
   services: [
     {
       id: "official",
       official: true,
       name: "DeepSeek 官方",
       base_url: "https://api.deepseek.com",
+      protocol: null,
+      preset: null,
       key_saved: true,
       key_hint: `sk-${DOTS}3f9a`,
       model: OFFICIAL[0],
@@ -58,6 +90,8 @@ const initial = (): ModelSettings => ({
       official: false,
       name: "公司网关",
       base_url: "https://llm.example.com/v1",
+      protocol: catalog.protocols[0].id,
+      preset: null,
       key_saved: true,
       key_hint: `sk-${DOTS}7c2e`,
       model: GATEWAY[2],
@@ -87,8 +121,8 @@ const FAILING_HOSTS: Record<string, Omit<Failed, "ok">> = {
  * 试探的结果：名字带 vision 的服务不检查强度参数，仍然未知；编号能被 5 整除的不能对话；其余三档或两档。
  * 选中 gateway-fast 时检查出不会调用工具。
  */
-export function createSampleModelSource(delay = 700): ModelServiceSource {
-  let settings = initial();
+export function createSampleModelSource(delay = 700, catalog = CATALOG): ModelServiceSource {
+  let settings = initial(catalog);
   let nextId = 2;
 
   const find = (id: string) => {
@@ -150,12 +184,14 @@ export function createSampleModelSource(delay = 700): ModelServiceSource {
     setKey: async (id, key) => patch(id, { key_saved: true, key_hint: maskKey(key) }),
     clearKey: async (id) => patch(id, { key_saved: false, key_hint: null }),
     saveService: async (draft) => {
-      const { service_id, name, base_url, key, models } = draft;
+      const { service_id, name, base_url, protocol, preset, key, models } = draft;
       const chosen = models.find((m) => m.id === draft.model);
       if (!chosen) throw new Error("至少要留一个模型");
       const fields = {
         name,
         base_url,
+        protocol,
+        preset,
         models,
         model: chosen,
         ...(key ? { key_saved: true, key_hint: maskKey(key) } : {}),
@@ -164,6 +200,11 @@ export function createSampleModelSource(delay = 700): ModelServiceSource {
         const service = find(service_id);
         if (service.official) throw new Error("官方服务的地址不能改");
         const same = new URL(base_url).origin === new URL(service.base_url).origin;
+        // 换了接法，以前检查的工具结果就不算数了
+        if (base_url !== service.base_url || protocol !== service.protocol) {
+          fields.models = models.map((m) => ({ ...m, tools_ok: null }));
+          fields.model = { ...chosen, tools_ok: null };
+        }
         if (!key && !(same && service.key_saved)) throw new Error("换了地址，要重新填密钥");
         return patch(service_id, {
           ...fields,

@@ -202,9 +202,10 @@ export default function ModelPage({
       {edited?.official && (
         <KeySheet source={source} service={edited} apply={apply} onClose={closeSheet} />
       )}
-      {(editing === "new" || (edited && !edited.official)) && (
+      {settings && (editing === "new" || (edited && !edited.official)) && (
         <ServiceSheet
           source={source}
+          settings={settings}
           service={edited}
           openModel={openModel}
           apply={apply}

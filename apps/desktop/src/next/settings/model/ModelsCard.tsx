@@ -14,10 +14,8 @@ export interface ManualDraft {
   levels: Levels;
 }
 
-/** 四行半：露出半行，看得出下面还有。 */
-const LIST_HEIGHT = 243;
-/** 多到一个个点 × 太慢时，给一个全部移除。 */
-const CLEAR_AT = 10;
+/** 三行半：露出半行，看得出下面还有。 */
+const LIST_HEIGHT = 189;
 
 /** 展开后有一截在外面时滚进来，不用再自己找。 */
 function useReveal<T extends HTMLElement>(open: boolean) {
@@ -161,6 +159,8 @@ export default function ModelsCard({
   models,
   missing,
   probing,
+  fetchButton,
+  status,
   empty,
   startOpen,
   manual,
@@ -174,6 +174,10 @@ export default function ModelsCard({
   missing: Set<string>;
   /** 正在试探强度的那些 id */
   probing: string[];
+  /** 标题右边的「获取可用模型」 */
+  fetchButton: ReactNode;
+  /** 获取没成功时标题下面的一句 */
+  status: ReactNode;
   /** 清单为空时写什么 */
   empty: ReactNode;
   /** 打开面板时直接展开哪个模型的档位 */
@@ -198,22 +202,18 @@ export default function ModelsCard({
 
   return (
     <FieldCard>
-      <div className="box-border flex min-h-[44px] items-center gap-[12px] pt-[4px] pr-[14px] pl-[18px] text-[13px] leading-[1.2] text-[var(--nx-ink-3)]">
-        <h3 className="m-0 flex-1 text-[13px] font-semibold">模型</h3>
-        {models.length > 0 && <span className="nx-num">保留 {models.length} 个</span>}
-        {models.length > CLEAR_AT && (
-          <button
-            type="button"
-            onClick={() => onChange([])}
-            className="relative font-semibold text-[var(--aci)] after:absolute after:-inset-x-[8px] after:-inset-y-[14px]"
-          >
-            全部移除
-          </button>
-        )}
+      <div className="box-border flex min-h-[52px] flex-none items-center gap-[8px] pt-[2px] pr-[12px] pl-[18px]">
+        <h3 className="m-0 text-[16px] leading-[1.2] font-semibold">模型</h3>
+        <span className="nx-num flex-1 text-[13px] leading-[1.2] text-[var(--nx-ink-3)]">
+          {models.length > 0 && `${models.length} 个`}
+        </span>
+        {fetchButton}
       </div>
+      {status}
+      {models.length > 0 && <FieldLine />}
 
       {models.length === 0 ? (
-        <p className="m-0 px-[18px] pt-[4px] pb-[16px] text-[14px] leading-[1.5] text-[var(--nx-ink-3)]">
+        <p className="m-0 px-[18px] pb-[14px] text-[14px] leading-[1.5] text-[var(--nx-ink-3)]">
           {empty}
         </p>
       ) : (

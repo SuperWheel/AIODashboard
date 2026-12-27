@@ -34,8 +34,14 @@ export function failureText({ failure, http_status }: Failed): string {
 
 export type Checked = { ok: true; value: string } | { ok: false; error: string };
 
-/** 没写协议的按 https 补上，末尾误带的 /chat/completions 去掉；带账号、参数的不收，免得密钥混进地址里。 */
-export function checkAddress(text: string): Checked {
+/** 从文档里抄地址时常多带的一截。Anthropic 的地址不含 /v1，带上会变成 /v1/v1/messages。 */
+const EXTRA_PATH: Record<string, RegExp> = {
+  "openai-completions": /\/chat\/completions\/*$/,
+  "anthropic-messages": /(\/v1)?(\/messages)?\/*$/,
+};
+
+/** 没写 https:// 的补上，按接口协议去掉误带的路径；带账号、参数的不收，免得密钥混进地址里。 */
+export function checkAddress(text: string, protocol = ""): Checked {
   const typed = text.trim();
   if (!typed) return { ok: false, error: "先填接口地址" };
   let url: URL;
@@ -48,7 +54,8 @@ export function checkAddress(text: string): Checked {
   if (url.username || url.password || url.search || url.hash) {
     return { ok: false, error: "地址里不要带账号、? 或 #" };
   }
-  return { ok: true, value: url.href.replace(/(\/chat\/completions)?\/*$/, "") };
+  const href = url.href.replace(EXTRA_PATH[protocol] ?? "", "");
+  return { ok: true, value: href.replace(/\/+$/, "") };
 }
 
 /** 密钥要放进请求头，只能是不带空格的英文字符。 */
@@ -112,6 +119,14 @@ export function describeModel(settings: ModelSettings | null) {
   };
 }
 
+/** 同一家加了两把密钥时名字会撞上，后面加个数字分得清。 */
+export function uniqueName(name: string, services: ModelService[]): string {
+  const taken = new Set(services.map((s) => s.name));
+  let candidate = name;
+  for (let n = 2; taken.has(candidate); n++) candidate = `${name} ${n}`;
+  return candidate;
+}
+
 /** 用户自己填的模型名。 */
 export function checkModelName(text: string, models: ModelOption[]): Checked {
   const typed = text.trim();
@@ -137,6 +152,8 @@ export function manualModel(
     manual: true,
     levels_by_user: false,
     tools_ok: null,
+    context_window: null,
+    max_output: null,
   };
   return withLevels(blank, levels);
 }
