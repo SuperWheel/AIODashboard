@@ -1,0 +1,121 @@
+/*
+ * 特殊日的卡片材质，数值取自 GlassDays / GlassDaysAll / GlassDayCard 画板。
+ * --day 是这个特殊日自己的颜色，由 color.ts 的 tint() 写在行内。
+ */
+.nx .nx-day {
+  color: var(--nx-ink);
+  background: rgb(255 255 255 / 0.6);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
+  border: 1px solid rgb(255 255 255 / 0.85);
+  box-shadow:
+    0 10px 30px rgb(24 39 75 / 0.07),
+    0 1px 2px rgb(24 39 75 / 0.04);
+  /* 长按是拖动，不要弹系统菜单、不要选中文字 */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.nx .nx-day-icon {
+  color: var(--day);
+}
+.nx .nx-day-strong {
+  color: color-mix(in srgb, var(--day) 74%, #141821);
+}
+
+/* 当天：描边加浅底 */
+.nx .nx-day[data-phase="today"] {
+  background: linear-gradient(160deg, color-mix(in srgb, var(--day) 17%, #fff), rgb(255 255 255 / 0.72));
+  border: 1.5px solid color-mix(in srgb, var(--day) 62%, #fff);
+}
+.nx .nx-day[data-phase="today"] .nx-day-big {
+  color: color-mix(in srgb, var(--day) 74%, #141821);
+}
+
+/* 已经过了：字变淡，图标的褪色在 color.ts */
+.nx .nx-day[data-phase="past"],
+.nx .nx-day[data-phase="past"] .nx-day-big {
+  color: var(--nx-ink-done);
+}
+
+/* 选首页卡片、选要删除的卡片 */
+.nx .nx-day[data-picked] {
+  outline: 2px solid var(--nx-pick, var(--aci));
+  outline-offset: -2px;
+}
+
+/* 拎起来的卡片 */
+.nx .nx-day[data-lifted] {
+  background: rgb(255 255 255 / 0.9);
+  border-color: #fff;
+  box-shadow:
+    0 26px 50px rgb(24 39 75 / 0.22),
+    0 4px 10px rgb(24 39 75 / 0.08);
+}
+
+.nx .nx-day-round {
+  color: var(--nx-ink);
+  background: rgb(255 255 255 / 0.58);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
+  border: 1px solid rgb(255 255 255 / 0.85);
+  box-shadow:
+    0 10px 30px rgb(24 39 75 / 0.07),
+    0 1px 2px rgb(24 39 75 / 0.04);
+}
+
+.nx .nx-day-menu {
+  background: linear-gradient(
+    168deg,
+    rgb(255 255 255 / 0.92) 0%,
+    rgb(255 255 255 / 0.7) 44%,
+    rgb(255 255 255 / 0.84) 100%
+  );
+  -webkit-backdrop-filter: blur(30px) saturate(1.5);
+  backdrop-filter: blur(30px) saturate(1.5);
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow:
+    0 18px 44px rgb(24 39 75 / 0.16),
+    0 2px 6px rgb(24 39 75 / 0.06),
+    inset 0 1px 0 #fff;
+}
+
+.nx .nx-day-row {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px rgb(20 24 33 / 0.07);
+}
+.nx .nx-day-row[data-phase="today"] {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--day) 13%, #fff), #fff 70%);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--day) 55%, #fff);
+}
+
+/* 贺卡 */
+.nx .nx-day-serif {
+  font-family: "Songti SC", "Noto Serif SC", "Source Han Serif SC", serif;
+}
+.nx .nx-day-lining {
+  background: color-mix(in srgb, var(--day) 30%, #fff);
+  border: 1px solid rgb(255 255 255 / 0.8);
+  box-shadow: 0 16px 36px rgb(24 39 75 / 0.12);
+  transform: rotate(-3.4deg);
+}
+.nx .nx-day-cover {
+  color: #fff;
+  background:
+    radial-gradient(110% 70% at 4% 0%, rgb(255 255 255 / 0.3), rgb(255 255 255 / 0) 62%),
+    linear-gradient(
+      172deg,
+      color-mix(in srgb, var(--day) 80%, #fff) 0%,
+      var(--day) 46%,
+      color-mix(in srgb, var(--day) 72%, #1d2230) 100%
+    );
+}
+.nx .nx-day-cover-chip {
+  color: #fff;
+  background: rgb(255 255 255 / 0.22);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.4);
+  border: 1px solid rgb(255 255 255 / 0.5);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45);
+}
