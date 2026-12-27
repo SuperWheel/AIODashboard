@@ -24,6 +24,7 @@ import {
   type PluginHostOptions,
 } from "./plugins/loader";
 import type { PluginInfo } from "./plugins/types";
+import { switchShell } from "./next/entry";
 
 export default function App() {
   const [view, setView] = useState<string>("today");
@@ -132,6 +133,12 @@ export default function App() {
           pluginsRef={pluginsRef}
         />
       ),
+    });
+    registry.registerCommand({
+      owner: "core",
+      id: "core.open-next-shell",
+      title: "打开新界面",
+      handler: () => switchShell("next"),
     });
     registryRef.current = registry;
   }

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 
 pub mod activity_repo;
+pub mod attachment_repo;
 pub mod completion_repo;
 pub mod inbox_repo;
 pub mod library_repo;
@@ -15,8 +16,13 @@ pub mod note_repo;
 pub mod period_repo;
 pub mod plugin_repo;
 pub mod project_repo;
+pub mod settings_repo;
+pub mod sync_repo;
+#[cfg(feature = "sync-server")]
+pub mod sync_server;
 pub mod task_repo;
 mod timeutil;
+pub mod todo_repo;
 
 /// 解析数据库文件路径：
 /// 1. 环境变量 `DASHBOARD_DB_PATH`
@@ -35,6 +41,55 @@ pub fn default_db_path() -> PathBuf {
         .join("dashboard.db")
 }
 
+/// 调用方指定应用数据目录。数据库与 blobs 目录共享这一根目录。
+pub fn open_in_dir(dir: &Path) -> rusqlite::Result<Connection> {
+    open(&dir.join("dashboard.db"))
+}
+
+pub fn default_data_dir() -> PathBuf {
+    default_db_path()
+        .parent()
+        .unwrap_or(Path::new("."))
+        .to_owned()
+}
+
+/// 先获取写锁再读现有状态，避免多个客户端同时从同一个旧时钟生成变更。
+pub fn with_tx<T, E: From<rusqlite::Error>>(
+    conn: &Connection,
+    f: impl FnOnce(&Connection) -> Result<T, E>,
+) -> Result<T, E> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let result = f(&tx)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+/// 让多条查询看到同一时刻的数据。已在事务中时直接复用。
+pub fn with_snapshot<T, E: From<rusqlite::Error>>(
+    conn: &Connection,
+    f: impl FnOnce(&Connection) -> Result<T, E>,
+) -> Result<T, E> {
+    if !conn.is_autocommit() {
+        return f(conn);
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Deferred)?;
+    let result = f(&tx)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+const MAX_VERSION: i64 = 10;
+
+fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version > MAX_VERSION {
+        return Err(rusqlite::Error::ToSqlConversionFailure(
+            format!("数据库版本 {version} 高于程序支持的上限 {MAX_VERSION}，请升级程序").into(),
+        ));
+    }
+    Ok(version)
+}
+
 /// 打开数据库并启用 WAL，保证 GUI / CLI / 后台任务并发读写。
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if let Some(parent) = path.parent() {
@@ -42,6 +97,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         let _ = std::fs::create_dir_all(parent);
     }
     let conn = Connection::open(path)?;
+    checked_version(&conn)?;
     let _: String = conn.query_row("PRAGMA journal_mode=WAL;", [], |r| r.get(0))?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -57,7 +113,7 @@ pub fn open_default() -> rusqlite::Result<Connection> {
 
 /// 对已打开的连接执行迁移（公开给内存库 / 测试场景使用）。
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let version = checked_version(conn)?;
     if version < 1 {
         conn.execute_batch(SCHEMA_V1)?;
         conn.pragma_update(None, "user_version", 1)?;
@@ -99,8 +155,76 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     if version < 8 {
         conn.execute_batch(SCHEMA_V8)?;
     }
+    if version < 9 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 9 {
+                tx.execute_batch(SCHEMA_V9)?;
+                settings_repo::set(
+                    tx,
+                    "device_id",
+                    &dashboard_domain::new_id(dashboard_domain::id_prefix::DEVICE),
+                )?;
+                tx.pragma_update(None, "user_version", 9)?;
+            }
+            Ok(())
+        })?;
+    }
+    if version < 10 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 10 {
+                tx.execute_batch(SCHEMA_V10)?;
+                tx.pragma_update(None, "user_version", 10)?;
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+/// V10 只加列：待办的时间、父任务，以及「日期跟随父任务」标记。
+/// 父任务可以晚到，不设外键。
+const SCHEMA_V10: &str = r#"
+ALTER TABLE todos ADD COLUMN time_kind TEXT CHECK(time_kind IN ('at','before','period'));
+ALTER TABLE todos ADD COLUMN time_value TEXT;
+ALTER TABLE todos ADD COLUMN parent_id TEXT;
+ALTER TABLE todos ADD COLUMN day_inherited INTEGER NOT NULL DEFAULT 0 CHECK(day_inherited IN (0,1));
+CREATE INDEX idx_todos_parent ON todos(parent_id);
+"#;
+
+const SCHEMA_V9: &str = r#"
+CREATE TABLE todos (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, notes TEXT NOT NULL,
+    planned_day TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('open','done')),
+    completed_at TEXT, completed_day TEXT, sort_order REAL NOT NULL,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+);
+CREATE INDEX idx_todos_day ON todos(planned_day);
+CREATE INDEX idx_todos_status_day ON todos(status,planned_day);
+CREATE INDEX idx_todos_completed ON todos(completed_day);
+
+-- 附件与待办可以乱序到达，不级联删除。
+CREATE TABLE todo_attachments (
+    id TEXT PRIMARY KEY, todo_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('link','image')),
+    url TEXT, title TEXT, blob_sha256 TEXT, mime TEXT, size_bytes INTEGER, width INTEGER, height INTEGER,
+    sort_order REAL NOT NULL, created_at TEXT NOT NULL, deleted_at TEXT
+);
+CREATE INDEX idx_attachments_todo ON todo_attachments(todo_id);
+
+CREATE TABLE sync_ops (
+    op_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, hlc TEXT NOT NULL,
+    entity_type TEXT NOT NULL, entity_id TEXT NOT NULL, patch TEXT NOT NULL,
+    origin TEXT NOT NULL CHECK(origin IN ('local','remote')), server_seq INTEGER, created_at TEXT NOT NULL
+);
+CREATE INDEX idx_ops_seq ON sync_ops(server_seq);
+CREATE INDEX idx_ops_origin_seq ON sync_ops(origin,server_seq);
+CREATE INDEX idx_ops_entity ON sync_ops(entity_id);
+CREATE INDEX idx_ops_hlc ON sync_ops(hlc);
+CREATE TABLE sync_field_clock (
+    entity_id TEXT NOT NULL, field TEXT NOT NULL, hlc TEXT NOT NULL,
+    PRIMARY KEY(entity_id,field)
+);
+CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+"#;
 
 const SCHEMA_V8: &str = r#"
 BEGIN;
@@ -385,7 +509,7 @@ mod tests {
         let v: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(v, 8);
+        assert_eq!(v, 10);
         // 回填后：同档内按 created_at 递增、1024 步进、互不相同
         let mut stmt = conn
             .prepare("SELECT id, sort_order FROM tasks ORDER BY sort_order ASC")
@@ -405,3 +529,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod todo_tests;

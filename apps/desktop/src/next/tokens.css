@@ -1,0 +1,133 @@
+/*
+ * 手机端「液态玻璃」令牌与公共材质，数值取自 GlassHome / GlassTaskDetail 画板。
+ * 全部挂在 .nx 下，不影响经典界面；深色模式还没有设计，这里固定浅色。
+ */
+.nx {
+  --ac: #059669;
+  --aci: #04704e;
+  --nx-ink: #141821;
+  --nx-ink-2: #4a5262;
+  --nx-ink-3: #646b78;
+  --nx-ink-body: #3a4150;
+  --nx-ink-done: #6f7682;
+  --nx-ink-done-2: #7a818d;
+  --nx-idle: #a3a9b5;
+  --nx-box: #b9bfca;
+  --nx-late: #b23a22;
+  --nx-late-box: #d2553b;
+  --nx-bg: #f5f6f8;
+  --nx-bg-top: #dcf0ea;
+  --nx-line: rgb(20 24 33 / 0.07);
+  --nx-heat-0: rgb(255 255 255 / 0.72);
+  --nx-heat-1: color-mix(in srgb, var(--ac) 24%, #fff);
+  --nx-heat-2: color-mix(in srgb, var(--ac) 48%, #fff);
+  --nx-heat-3: color-mix(in srgb, var(--ac) 74%, #fff);
+  --nx-heat-4: var(--ac);
+  --nx-nav-h: max(86px, calc(62px + env(safe-area-inset-bottom)));
+  --nx-top: max(56px, calc(12px + env(safe-area-inset-top)));
+
+  color: var(--nx-ink);
+  color-scheme: light;
+  font-family: "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  background:
+    radial-gradient(70% 34% at 92% 0%, rgb(5 150 105 / 0.154) 0%, transparent 100%),
+    radial-gradient(60% 30% at 0% 12%, rgb(56 152 236 / 0.098) 0%, transparent 100%),
+    linear-gradient(180deg, var(--nx-bg-top) 0%, var(--nx-bg) 56%);
+}
+
+.nx button {
+  cursor: pointer;
+}
+
+.nx :focus-visible {
+  outline: 2px solid var(--aci);
+  outline-offset: 2px;
+}
+
+/* 数字用 Manrope，等宽数字 */
+.nx .nx-num {
+  font-family: "Manrope Variable", "PingFang SC", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.nx .nx-scroll {
+  scrollbar-width: none;
+}
+.nx .nx-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* 白玻璃：大卡片、圆形按钮 */
+.nx .nx-glass {
+  background: rgb(255 255 255 / 0.6);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  backdrop-filter: blur(22px) saturate(1.5);
+  border: 1px solid rgb(255 255 255 / 0.85);
+  box-shadow:
+    0 10px 30px rgb(24 39 75 / 0.07),
+    0 1px 2px rgb(24 39 75 / 0.04);
+}
+
+/* 柔光玻璃：弹层类卡片 */
+.nx .nx-soft-glass {
+  background: linear-gradient(
+    168deg,
+    rgb(255 255 255 / 0.84) 0%,
+    rgb(255 255 255 / 0.52) 44%,
+    rgb(255 255 255 / 0.66) 100%
+  );
+  -webkit-backdrop-filter: blur(34px) saturate(1.8);
+  backdrop-filter: blur(34px) saturate(1.8);
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow:
+    0 24px 60px rgb(24 39 75 / 0.16),
+    0 2px 6px rgb(24 39 75 / 0.06),
+    inset 0 1px 0 #fff,
+    inset 0 28px 44px rgb(255 255 255 / 0.5),
+    inset 0 -22px 36px rgb(255 255 255 / 0.34);
+}
+
+/* 柔光玻璃里的小块：时间标签、链接行 */
+.nx .nx-soft-chip {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.82), rgb(255 255 255 / 0.46));
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow:
+    0 6px 16px rgb(24 39 75 / 0.07),
+    inset 0 1px 0 #fff;
+}
+
+/* 弹层背后的遮罩 */
+.nx .nx-scrim {
+  background: rgb(226 232 236 / 0.3);
+  -webkit-backdrop-filter: blur(10px) saturate(1.2);
+  backdrop-filter: blur(10px) saturate(1.2);
+}
+
+/* 主按钮：偏灰偏青的青玉色，不带彩色投影 */
+.nx .nx-btn-primary {
+  color: #fff;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ac) 62%, #4a5a66),
+    color-mix(in srgb, var(--ac) 58%, #3a4852)
+  );
+  border: 1px solid rgb(255 255 255 / 0.3);
+  box-shadow:
+    0 6px 14px rgb(24 39 75 / 0.12),
+    0 1px 2px rgb(24 39 75 / 0.06),
+    inset 0 1px 0 rgb(255 255 255 / 0.3);
+}
+
+/* 次要按钮：灰底柔光玻璃 */
+.nx .nx-btn-quiet {
+  color: var(--nx-ink);
+  background: linear-gradient(180deg, rgb(112 122 138 / 0.13), rgb(112 122 138 / 0.24));
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+  border: 1px solid rgb(255 255 255 / 0.75);
+  box-shadow:
+    0 6px 14px rgb(24 39 75 / 0.08),
+    0 1px 2px rgb(24 39 75 / 0.04),
+    inset 0 1px 0 rgb(255 255 255 / 0.85),
+    inset 0 -7px 12px rgb(255 255 255 / 0.28);
+}

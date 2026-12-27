@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="aio.spike" android:versionCode="1" android:versionName="1">
+<uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36"/>
+<uses-permission android:name="android.permission.INTERNET"/>
+<application android:label="助手真机测试" android:extractNativeLibs="true" android:allowBackup="false" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+<activity android:name="aio.spike.Main" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize"
+ android:configChanges="orientation|screenSize|keyboardHidden|uiMode|screenLayout|smallestScreenSize">
+<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>

@@ -5,6 +5,7 @@
 
 pub mod plugin_cron;
 mod plugin_import;
+mod todo_commands;
 
 use dashboard_core as core;
 use dashboard_domain::{Actor, Note, Project, Task};
@@ -677,6 +678,27 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_today,
+            todo_commands::todo_day_agenda,
+            todo_commands::todo_month_summary,
+            todo_commands::todo_heatmap,
+            todo_commands::todo_show,
+            todo_commands::todo_create,
+            todo_commands::todo_create_batch,
+            todo_commands::todo_edit,
+            todo_commands::todo_set_time,
+            todo_commands::todo_set_parent,
+            todo_commands::todo_set_done,
+            todo_commands::todo_move,
+            todo_commands::todo_set_deleted,
+            todo_commands::todo_attach_link,
+            todo_commands::todo_attach_image,
+            todo_commands::todo_detach,
+            todo_commands::todo_reorder_attachment,
+            todo_commands::todo_read_image,
+            todo_commands::sync_config_get,
+            todo_commands::sync_config_set,
+            todo_commands::sync_status,
+            todo_commands::sync_run,
             task_wall_views,
             list_tasks,
             list_archived_tasks,
