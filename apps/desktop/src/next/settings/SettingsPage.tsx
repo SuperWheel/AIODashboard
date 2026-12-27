@@ -39,6 +39,10 @@ export interface SettingsPageProps {
   /** 立即同步成功后调用，其他页面据此重新读取 */
   onSynced?: () => void;
   modelSource: ModelServiceSource;
+  /** 变了就重新读设置：助手可能改过 */
+  refreshKey?: number;
+  /** 打开时跳到哪一行，「模型服务」直接打开子页。每次跳转传新的对象 */
+  focus?: { row?: RowKey } | null;
   /** 「模型服务」子页打开和关上时调用，外壳据此收起助手小球 */
   onSubpage?: (open: boolean) => void;
 }
@@ -48,6 +52,8 @@ export default function SettingsPage({
   onOpenClassic,
   onSynced,
   modelSource,
+  refreshKey = 0,
+  focus,
   onSubpage,
 }: SettingsPageProps) {
   const now = useClock();
@@ -85,6 +91,8 @@ export default function SettingsPage({
       live = false;
     };
   }, [source]);
+
+  useEffect(() => setPreferences(source.readPreferences()), [source, refreshKey]);
 
   const change = (patch: Partial<Preferences>) => {
     const next = { ...source.readPreferences(), ...patch };
@@ -159,6 +167,14 @@ export default function SettingsPage({
     const timer = window.setTimeout(() => setFlash(null), 1400);
     return () => window.clearTimeout(timer);
   }, [flash]);
+
+  useEffect(() => {
+    if (!focus) return;
+    const model = focus.row === "model_service";
+    setQuery("");
+    setModelFrom(model ? "model_service" : null);
+    if (!model && focus.row) setFlash(focus.row);
+  }, [focus]);
 
   const closeModel = useCallback(() => setModelFrom(null), []);
   const subpage = useRef(onSubpage);

@@ -28,6 +28,8 @@ export interface CalendarPageProps {
   weekStart: WeekStart;
   /** 变了就重新读取，助手或新建面板写入之后用 */
   refreshKey?: number;
+  /** 从别处跳过来时停在哪一天。每次跳转传新的对象 */
+  focus?: { day?: string } | null;
   /** 「添加日程」和「添加到这一天」，开始日期预填成 date */
   onNewEvent: (date: string) => void;
   /** 任务详情里点「编辑」 */
@@ -65,12 +67,15 @@ function useMetrics() {
 }
 
 export default function CalendarPage({
-  source, specials, weekStart, refreshKey = 0,
+  source, specials, weekStart, refreshKey = 0, focus,
   onNewEvent, onEditTodo, onOpenSpecial, onMore,
 }: CalendarPageProps) {
   const today = localDay(useClock());
   const [{ cursor, direction }, setPage] = useState<{ cursor: Cursor; direction?: -1 | 1 }>(
-    () => ({ cursor: { month: monthOf(today), selected: today } }),
+    () => {
+      const selected = focus?.day ?? today;
+      return { cursor: { month: monthOf(selected), selected } };
+    },
   );
   const [view, setView] = useState<CalendarView>("month");
   const [opened, setOpened] = useState<{ day: string; cell: HTMLElement; x: number; y: number } | null>(null);
@@ -88,6 +93,17 @@ export default function CalendarPage({
       direction: (target.month !== cursor.month ? target.month > cursor.month : target.selected > cursor.selected) ? 1 : -1,
     }));
   }, []);
+  const arrived = useRef(focus);
+  useEffect(() => {
+    // 刚打开页面时已经停在那一天了
+    if (arrived.current === focus) return;
+    arrived.current = focus;
+    if (!focus?.day) return;
+    setOpened(null);
+    // 整月视图里没有当天清单，看不出跳到了哪一天
+    setView((now) => (now === "full" ? "month" : now));
+    navigate({ month: monthOf(focus.day), selected: focus.day });
+  }, [focus, navigate]);
   const { current, prev, next, from, to } = useMemo(
     () => calendarPages(cursor, weekly, today, weekStart),
     [cursor, weekly, today, weekStart],
