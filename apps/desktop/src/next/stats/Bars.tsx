@@ -1,0 +1,89 @@
+import { topIndex } from "./describe";
+import { WEEKDAYS, weekdayOrder, type WeekStart } from "./periods";
+
+/** 完成情况：一整条连起来的分段条，下面三列。 */
+export function OutcomeBar({
+  onTime,
+  late,
+  open,
+}: {
+  onTime: number;
+  late: number;
+  open: number;
+}) {
+  const parts = [
+    { label: "按时完成", count: onTime, color: "var(--ac)" },
+    { label: "顺延完成", count: late, color: "color-mix(in srgb, var(--ac) 36%, #fff)" },
+    { label: "未完成", count: open, color: "var(--nx-late-box)" },
+  ];
+  return (
+    <>
+      <div
+        aria-hidden="true"
+        className="flex h-[12px] overflow-hidden rounded-[6px] bg-[rgb(20_24_33/0.05)]"
+      >
+        {parts.map((p) => (
+          <span key={p.label} style={{ flex: `${p.count} 0 0`, background: p.color }} />
+        ))}
+      </div>
+      <div className="flex">
+        {parts.map((p) => (
+          <div key={p.label} className="flex min-w-0 flex-1 flex-col gap-[7px]">
+            <span className="flex items-center gap-[6px] text-[13px] leading-none text-[var(--nx-ink-3)]">
+              <span
+                aria-hidden="true"
+                className="size-[8px] flex-none rounded-full"
+                style={{ background: p.color }}
+              />
+              {p.label}
+            </span>
+            <span className="nx-num pl-[14px] text-[22px] leading-none font-bold tracking-[-0.3px]">
+              {p.count}
+              <span className="ml-[2px] text-[12px] font-semibold tracking-normal text-[var(--nx-ink-2)]">
+                件
+              </span>
+            </span>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** 最高的柱子画多高 */
+const BAR_MAX = 84;
+
+export function WeekdayBars({ averages, weekStart }: { averages: number[]; weekStart: WeekStart }) {
+  const top = topIndex(averages);
+  const max = Math.max(...averages);
+  return (
+    <div
+      role="img"
+      aria-label={`按星期平均每天完成的件数：${averages.map((n, i) => `周${WEEKDAYS[i]} ${n.toFixed(1)}`).join("，")}`}
+      className="flex h-[122px] items-end"
+    >
+      {weekdayOrder(weekStart).map((i) => (
+        <div key={i} className="flex min-w-0 flex-1 flex-col items-center gap-[6px]">
+          <span className="nx-num text-[11px] leading-none font-bold">{averages[i].toFixed(1)}</span>
+          <span
+            className="w-[24px] rounded-[9px_9px_4px_4px]"
+            style={{
+              height: max > 0 ? Math.max(2, (averages[i] / max) * BAR_MAX) : 2,
+              background:
+                i === top
+                  ? "color-mix(in srgb, var(--ac) 62%, #4a5a66)"
+                  : "color-mix(in srgb, var(--ac) 52%, #fff)",
+            }}
+          />
+          <span
+            className={`nx-num mt-[2px] text-[12px] leading-none ${
+              i === top ? "font-bold text-[var(--aci)]" : "text-[var(--nx-ink-3)]"
+            }`}
+          >
+            {WEEKDAYS[i]}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}

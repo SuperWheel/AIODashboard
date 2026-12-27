@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useClock } from "../home/useClock";
+import { showNotice } from "../shell/Notice";
+import {
+  APP_NAME,
+  ASSISTANT_HOSTS,
+  THEMES,
+  WEEK_STARTS,
+  buildCatalog,
+  nameOf,
+  type RowKey,
+} from "./catalog";
+import { ChoiceDialog } from "./Dialog";
+import { ACCENTS, applyAccent } from "./preferences";
+import { Group, LinkRow, Row, RowValue, Segments, Swatches, Switch } from "./rows";
+import { SearchBox, SearchResults } from "./Search";
+import { searchSettings } from "./match";
+import { describeSync, serverHost } from "./sync";
+import { SyncDialog } from "./SyncDialog";
+import type { Preferences, SettingsSource, SyncConfig, SyncStatus } from "./types";
+
+type OpenDialog = "server" | "token" | "assistant_host" | "week_start";
+
+const TONE = { ok: "var(--ac)", bad: "var(--nx-late-box)", idle: "var(--nx-idle)" };
+
+const messageOf = (reason: unknown, fallback: string) =>
+  typeof reason === "string" && reason ? reason : fallback;
+
+export interface SettingsPageProps {
+  source: SettingsSource;
+  /** 桌面上才给，点了切回经典界面 */
+  onOpenClassic?: () => void;
+  /** 立即同步成功后调用，其他页面据此重新读取 */
+  onSynced?: () => void;
+}
+
+export default function SettingsPage({ source, onOpenClassic, onSynced }: SettingsPageProps) {
+  const now = useClock();
+  const [preferences, setPreferences] = useState(() => source.readPreferences());
+  const [config, setConfig] = useState<SyncConfig | null>(null);
+  const [status, setStatus] = useState<SyncStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [version, setVersion] = useState("");
+  const [query, setQuery] = useState("");
+  const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  const [flash, setFlash] = useState<RowKey | null>(null);
+  const page = useRef<HTMLElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let live = true;
+    Promise.all([source.syncConfig(), source.syncStatus()]).then(
+      ([nextConfig, nextStatus]) => {
+        if (!live) return;
+        setConfig(nextConfig);
+        setStatus(nextStatus);
+      },
+      (reason) => live && showNotice(messageOf(reason, "同步设置没读出来")),
+    );
+    source.version().then(
+      (text) => live && setVersion(text),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [source]);
+
+  const change = (patch: Partial<Preferences>) => {
+    const next = { ...source.readPreferences(), ...patch };
+    setPreferences(next);
+    source.savePreferences(next);
+    if (patch.accent) applyAccent(patch.accent);
+    if (patch.theme && patch.theme !== "light") showNotice("深色还没做好，先记下你的选择");
+  };
+
+  const syncNow = async () => {
+    setSyncing(true);
+    try {
+      setStatus(await source.syncNow());
+      onSynced?.();
+    } catch (reason) {
+      showNotice(messageOf(reason, "同步没有成功"));
+      // 失败原因也写在状态里，重新读一次
+      await source.syncStatus().then(setStatus, () => {});
+    }
+    setSyncing(false);
+  };
+
+  const saveSync = async (url: string, token: string) => {
+    setConfig(await source.saveSyncConfig(url, token));
+    await source.syncStatus().then(setStatus, () => {});
+  };
+
+  const exportData = async () => {
+    if (!source.exportData) return showNotice("导出还没做好");
+    try {
+      await source.exportData();
+      showNotice("已导出");
+    } catch (reason) {
+      showNotice(messageOf(reason, "没有导出成功"));
+    }
+  };
+
+  const sync = describeSync(config, status, now.getTime());
+  const server = config ? serverHost(config.url) : "";
+  const classic = onOpenClassic !== undefined;
+  const items = useMemo(
+    () =>
+      buildCatalog({
+        preferences,
+        accentName: nameOf(ACCENTS, preferences.accent),
+        syncValue: sync.value,
+        server,
+        tokenSet: config?.token_set ?? false,
+        version,
+        classic,
+      }),
+    [preferences, sync.value, server, config, version, classic],
+  );
+  const searching = query.trim() !== "";
+  const hits = useMemo(() => searchSettings(items, query), [items, query]);
+
+  const exitSearch = useCallback(() => {
+    setQuery("");
+    input.current?.blur();
+  }, []);
+  const jump = (row: RowKey) => {
+    exitSearch();
+    setFlash(row);
+  };
+  useEffect(() => {
+    if (!flash) return;
+    page.current
+      ?.querySelector(`[data-setting="${flash}"]`)
+      ?.scrollIntoView({ block: "center" });
+    const timer = window.setTimeout(() => setFlash(null), 1400);
+    return () => window.clearTimeout(timer);
+  }, [flash]);
+
+  const closeDialog = useCallback(() => setDialog(null), []);
+  const openSync = (which: "server" | "token") => config && setDialog(which);
+
+  return (
+    <>
+      <main
+        ref={page}
+        className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain px-[22px] pt-[var(--nx-top)] pb-[calc(var(--nx-nav-h)+24px)]"
+      >
+        <header className="flex min-h-[46px] flex-none items-center">
+          <h1 className="m-0 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">设置</h1>
+        </header>
+        <SearchBox query={query} inputRef={input} onChange={setQuery} onExit={exitSearch} />
+        {searching ? (
+          <SearchResults query={query} hits={hits} onJump={jump} />
+        ) : (
+          <>
+            <Group group="sync">
+              <Row
+                row="status"
+                name="状态"
+                flash={flash}
+                detail={
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="mr-[6px] mb-[2px] inline-block size-[6px] rounded-full align-middle"
+                      style={{ background: TONE[sync.tone] }}
+                    />
+                    {sync.detail}
+                  </>
+                }
+              >
+                <button
+                  type="button"
+                  disabled={!sync.ready || syncing}
+                  onClick={() => void syncNow()}
+                  className="h-[40px] flex-none rounded-[22px] bg-[color-mix(in_srgb,var(--ac)_13%,#fff)] px-[16px] text-[14px] font-bold text-[var(--aci)] disabled:cursor-default disabled:opacity-55"
+                >
+                  {syncing ? "正在同步" : "立即同步"}
+                </button>
+              </Row>
+              <LinkRow
+                row="server"
+                name="同步服务器"
+                value={server}
+                flash={flash}
+                onOpen={() => openSync("server")}
+              />
+              <LinkRow
+                row="token"
+                name="访问令牌"
+                value={config ? (config.token_set ? "已保存" : "未设置") : ""}
+                flash={flash}
+                onOpen={() => openSync("token")}
+              />
+            </Group>
+
+            <Group group="appearance">
+              <Row row="accent" name="主题色" flash={flash}>
+                <Swatches
+                  label="主题色"
+                  options={ACCENTS}
+                  value={preferences.accent}
+                  onChange={(accent) => change({ accent })}
+                />
+              </Row>
+              <Row row="theme" name="明暗" flash={flash}>
+                <Segments
+                  label="明暗"
+                  options={THEMES}
+                  value={preferences.theme}
+                  onChange={(theme) => change({ theme })}
+                />
+              </Row>
+            </Group>
+
+            <Group group="assistant">
+              <Row row="hold_to_talk" name="长按小球说话" flash={flash}>
+                <Switch
+                  label="长按小球说话"
+                  on={preferences.hold_to_talk}
+                  onChange={(hold_to_talk) => change({ hold_to_talk })}
+                />
+              </Row>
+              <Row row="confirm" name="动手前先让我确认" flash={flash}>
+                <span className="mr-[6px] flex-none">
+                  <RowValue>始终开启</RowValue>
+                </span>
+              </Row>
+              <LinkRow
+                row="assistant_host"
+                name="助手在哪里运行"
+                value={nameOf(ASSISTANT_HOSTS, preferences.assistant_host)}
+                flash={flash}
+                onOpen={() => setDialog("assistant_host")}
+              />
+            </Group>
+
+            <Group group="todo">
+              <LinkRow
+                row="week_start"
+                name="每周第一天"
+                value={nameOf(WEEK_STARTS, preferences.week_start)}
+                flash={flash}
+                onOpen={() => setDialog("week_start")}
+              />
+              <Row
+                row="late_reminder"
+                name="顺延提醒"
+                detail="有顺延的待办时，早上提醒一次"
+                flash={flash}
+              >
+                <Switch
+                  label="顺延提醒"
+                  on={preferences.late_reminder}
+                  onChange={(late_reminder) => change({ late_reminder })}
+                />
+              </Row>
+            </Group>
+
+            <Group group="about">
+              <Row row="app" name="应用" flash={flash}>
+                <span className="mr-[6px] flex-none">
+                  <RowValue wide>{APP_NAME}</RowValue>
+                </span>
+              </Row>
+              <Row row="version" name="版本" flash={flash}>
+                <span className="mr-[6px] flex-none">
+                  <RowValue>{version}</RowValue>
+                </span>
+              </Row>
+              <LinkRow
+                row="export"
+                name="导出我的数据"
+                flash={flash}
+                onOpen={() => void exportData()}
+              />
+              {onOpenClassic && (
+                <LinkRow row="classic" name="回到经典界面" flash={flash} onOpen={onOpenClassic} />
+              )}
+            </Group>
+          </>
+        )}
+      </main>
+
+      {config && (dialog === "server" || dialog === "token") && (
+        <SyncDialog config={config} focus={dialog} onSave={saveSync} onClose={closeDialog} />
+      )}
+      {dialog === "assistant_host" && (
+        <ChoiceDialog
+          title="助手在哪里运行"
+          options={ASSISTANT_HOSTS}
+          value={preferences.assistant_host}
+          onChoose={(assistant_host) => change({ assistant_host })}
+          onClose={closeDialog}
+        />
+      )}
+      {dialog === "week_start" && (
+        <ChoiceDialog
+          title="每周第一天"
+          options={WEEK_STARTS}
+          value={preferences.week_start}
+          onChoose={(week_start) => change({ week_start })}
+          onClose={closeDialog}
+        />
+      )}
+    </>
+  );
+}
