@@ -19,7 +19,7 @@ use crate::{
     logical_day,
     schedule::{self, validate_day},
     snapshot,
-    sync_merge::{local_change, ATTACHMENT, TODO},
+    sync_merge::{local_change, Author, ATTACHMENT, TODO},
     tag_service, task_service,
     todo_view::{self, DayAgenda, DayCounts, TodoHeatmap, TodoNode, TodoView},
     CoreError, CoreResult,
@@ -123,7 +123,7 @@ fn lookup(conn: &Connection, input: &str) -> CoreResult<Todo> {
 }
 
 /// 生效的父任务，可能已删除。规则见 [`todo_view::is_child_of`]。
-fn parent_of(conn: &Connection, t: &Todo) -> CoreResult<Option<Todo>> {
+pub(crate) fn parent_of(conn: &Connection, t: &Todo) -> CoreResult<Option<Todo>> {
     let Some(id) = &t.parent_id else {
         return Ok(None);
     };
@@ -429,7 +429,13 @@ pub fn list_range(
     Ok(rows)
 }
 
-fn change(tx: &Connection, id: &str, patch: Value, actor: Actor, action: &str) -> CoreResult<Todo> {
+fn change<'a>(
+    tx: &Connection,
+    id: &str,
+    patch: Value,
+    actor: impl Into<Author<'a>>,
+    action: &str,
+) -> CoreResult<Todo> {
     local_change(tx, TODO, id, patch, actor, action)?
         .todo
         .ok_or_else(|| CoreError::NotFound(id.into()))
@@ -451,7 +457,7 @@ fn completion(at: Option<(DateTime<Utc>, &str)>) -> Value {
     json!({"completion":{"status":status,"completed_at":at.map(|v| v.0),"completed_day":at.map(|v| v.1)}})
 }
 
-fn reopen(tx: &Connection, id: &str, actor: Actor) -> CoreResult<Todo> {
+fn reopen<'a>(tx: &Connection, id: &str, actor: impl Into<Author<'a>>) -> CoreResult<Todo> {
     change(tx, id, completion(None), actor, "todo.reopen")
 }
 
@@ -465,7 +471,11 @@ fn check_limit(tx: &Connection, t: &Todo) -> CoreResult<()> {
 }
 
 /// 新增、移入、重开或恢复了未完成的子任务时，已完成的父任务改回未完成。
-fn reopen_done_parent(tx: &Connection, child: &Todo, actor: Actor) -> CoreResult<()> {
+fn reopen_done_parent<'a>(
+    tx: &Connection,
+    child: &Todo,
+    actor: impl Into<Author<'a>>,
+) -> CoreResult<()> {
     if child.status == TodoStatus::Open {
         if let Some(p) = parent_of(tx, child)?.filter(|p| p.status == TodoStatus::Done) {
             reopen(tx, &p.id, actor)?;
@@ -474,7 +484,11 @@ fn reopen_done_parent(tx: &Connection, child: &Todo, actor: Actor) -> CoreResult
     Ok(())
 }
 
-fn insert(tx: &Connection, input: &CreateTodoInput, actor: Actor) -> CoreResult<Todo> {
+pub(crate) fn insert(
+    tx: &Connection,
+    input: &CreateTodoInput,
+    actor: Author<'_>,
+) -> CoreResult<Todo> {
     let parent = input
         .parent_id
         .as_deref()
@@ -521,7 +535,7 @@ fn insert(tx: &Connection, input: &CreateTodoInput, actor: Actor) -> CoreResult<
 }
 
 pub fn create(conn: &Connection, input: &CreateTodoInput, actor: Actor) -> CoreResult<Todo> {
-    write(conn, |tx| insert(tx, input, actor))
+    write(conn, |tx| insert(tx, input, actor.into()))
 }
 
 pub fn create_batch(
@@ -532,7 +546,7 @@ pub fn create_batch(
     write(conn, |tx| {
         inputs
             .iter()
-            .map(|i| insert(tx, i, actor.clone()))
+            .map(|i| insert(tx, i, actor.clone().into()))
             .collect()
     })
 }
@@ -602,15 +616,15 @@ pub fn edit(conn: &Connection, id: &str, input: &EditTodo, actor: Actor) -> Core
                 patch["schedule"] = json!(value);
             }
         }
-        save_edit(tx, t, patch, actor, "todo.edit")
+        save_edit(tx, t, patch, actor.into(), "todo.edit")
     })
 }
 
-fn save_edit(
+pub(crate) fn save_edit(
     tx: &Connection,
     t: Todo,
     patch: Value,
-    actor: Actor,
+    actor: Author<'_>,
     action: &str,
 ) -> CoreResult<Todo> {
     if patch == json!({}) {
@@ -708,16 +722,23 @@ pub fn move_todo(conn: &Connection, id: &str, day: Option<&str>, actor: Actor) -
         if s == t.schedule {
             return display_tag(tx, t);
         }
-        save_edit(tx, t, json!({"schedule":s}), actor, "todo.move")
+        save_edit(tx, t, json!({"schedule":s}), actor.into(), "todo.move")
     })
 }
 
 /// 删除父任务只写父任务一条变更，子任务的可见性由父任务推出。
 pub fn set_deleted(conn: &Connection, id: &str, deleted: bool, actor: Actor) -> CoreResult<Todo> {
-    write(conn, |tx| delete_one(tx, lookup(tx, id)?, deleted, actor))
+    write(conn, |tx| {
+        delete_one(tx, lookup(tx, id)?, deleted, actor.into())
+    })
 }
 
-fn delete_one(tx: &Connection, t: Todo, deleted: bool, actor: Actor) -> CoreResult<Todo> {
+pub(crate) fn delete_one(
+    tx: &Connection,
+    t: Todo,
+    deleted: bool,
+    actor: Author<'_>,
+) -> CoreResult<Todo> {
     if parent_of(tx, &t)?.is_some_and(|p| p.deleted_at.is_some()) {
         return Err(if deleted {
             CoreError::NotFound(format!("todo {}", t.id))
@@ -767,15 +788,15 @@ pub fn set_deleted_many(
         selected
             .into_iter()
             .filter(|t| t.parent_id.as_ref().is_none_or(|p| !roots.contains(p)))
-            .map(|t| delete_one(tx, t, deleted, actor.clone()))
+            .map(|t| delete_one(tx, t, deleted, actor.clone().into()))
             .collect()
     })
 }
 
-fn add_attachment(
+fn add_attachment<'a>(
     tx: &Connection,
     meta: AttachmentMeta,
-    actor: Actor,
+    actor: impl Into<Author<'a>>,
 ) -> CoreResult<TodoAttachment> {
     let id = new_id(id_prefix::ATTACHMENT);
     let patch = json!({"meta":meta,"sort_order":0.0,"deleted":false});
@@ -923,7 +944,7 @@ pub fn import_once_tasks(
                     schedule: Schedule::on(&today),
                     ..Default::default()
                 };
-                report.todos.push(insert(tx, &input, actor.clone())?);
+                report.todos.push(insert(tx, &input, actor.clone().into())?);
                 task_service::archive_active(tx, &task, &today, actor.clone())?;
             }
             report.task_ids.push(task.id);
