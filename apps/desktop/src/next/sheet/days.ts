@@ -17,8 +17,8 @@ export const DAY_KIND_TEXT: Record<DayKind, string> = {
   countdown: "倒数日",
 };
 
-/** 特殊日用得上的重复方式；每天、每周对它没有意义。 */
-export const DAY_REPEATS: RepeatRule[] = ["none", "monthly", "yearly"];
+/** 013 只存这两种。 */
+export const DAY_REPEATS: RepeatRule[] = ["none", "yearly"];
 export const DAY_REMIND_CHOICES = [0, 1, 3, 7];
 
 const DEFAULT_REMIND: Record<DayKind, number[]> = {

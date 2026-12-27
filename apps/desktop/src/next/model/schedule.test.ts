@@ -37,9 +37,10 @@ describe("时间写法", () => {
 
   it("日期写在时间前面，今天的卡片里省掉「今天」", () => {
     expect(scheduleText(start(today, "20:00"), today)).toBe("今天 20:00");
-    expect(scheduleText(start(today, "20:00"), today, { hideToday: true })).toBe("20:00");
-    expect(scheduleText(start(today), today, { hideToday: true })).toBe("");
-    expect(scheduleText(end("2026-12-27", "15:00"), today, { hideToday: true })).toBe("明天 15:00 前");
+    expect(scheduleText(start(today, "20:00"), today, { hideDay: today })).toBe("20:00");
+    expect(scheduleText(start(today), today, { hideDay: today })).toBe("");
+    expect(scheduleText(end("2026-12-27", "15:00"), today, { hideDay: today })).toBe("明天 15:00 前");
+    expect(scheduleText(end("2026-12-27", "15:00"), today, { hideDay: "2026-12-27" })).toBe("15:00 前");
     expect(scheduleText(start("2027-01-01", null, "morning"), today)).toBe("1月1日 周五 上午");
     expect(scheduleText(start("2026-12-24"), today)).toBe("12月24日");
     expect(scheduleText(NO_SCHEDULE, today)).toBe("");
@@ -47,7 +48,7 @@ describe("时间写法", () => {
 
   it("只有截止日期时写明是截止", () => {
     expect(scheduleText(end("2026-12-27"), today)).toBe("明天截止");
-    expect(scheduleText(end(today), today, { hideToday: true })).toBe("今天截止");
+    expect(scheduleText(end(today), today, { hideDay: today })).toBe("今天截止");
   });
 
   it("跨天的两头都写日期", () => {
@@ -91,4 +92,9 @@ it("先后：开始时刻、时段取结束、只有截止取截止、没有时�
     end(today, "15:00"), start("2026-12-25", "23:00"), both([today, "11:00"], [today, "23:00"]),
   ];
   expect(items.map(sortKey).sort()).toEqual([5, 6, 2, 4, 3, 1, 0].map((i) => sortKey(items[i])));
+});
+
+it("同一时刻，到点开始的排在到点截止的前面", () => {
+  const items = [end(today, "15:00"), both([today, "15:00"], [today, "16:00"]), start(today, "15:01")];
+  expect([...items].sort((a, b) => sortKey(a).localeCompare(sortKey(b)))).toEqual([items[1], items[0], items[2]]);
 });

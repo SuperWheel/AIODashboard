@@ -18,7 +18,10 @@ export interface TodoSource {
   range(from?: string, to?: string): Promise<TodoView[]>;
   /** 没有日期、也没完成的顶层待办 */
   undated(): Promise<TodoView[]>;
+  /** 逐日的日程，首尾都含，一次最多 62 天 */
+  calendar(from: string, to: string): Promise<DayAgenda[]>;
   tags(): Promise<Tag[]>;
+  createTag(name: string, color: string): Promise<Tag>;
   monthSummary(month: string): Promise<DayCounts[]>;
   heatmap(weeks: number): Promise<TodoHeatmap>;
   show(id: string): Promise<TodoDetail>;
@@ -29,7 +32,7 @@ export interface TodoSource {
   move(id: string, day: string): Promise<Todo>;
   setDeleted(id: string, deleted: boolean): Promise<Todo>;
   attachLink(id: string, url: string, title?: string): Promise<TodoAttachment>;
-  attachImage(id: string, file: string): Promise<TodoAttachment>;
+  attachImage(id: string, file: File): Promise<TodoAttachment>;
   detach(attachmentId: string): Promise<TodoAttachment>;
   reorderAttachment(attachmentId: string, sortOrder: number): Promise<TodoAttachment>;
   readImage(sha256: string): Promise<Uint8Array>;
@@ -37,10 +40,12 @@ export interface TodoSource {
 
 export const tauriTodoSource: TodoSource = {
   dayAgenda: (day) => invoke("todo_day_agenda", { day }),
-  // 这三个命令 012 才有，后端合进来之前会报「命令不存在」
+  // 这几个命令 012 才有，后端合进来之前会报「命令不存在」
   range: (from, to) => invoke("todo_range", { from, to }),
   undated: () => invoke("todo_undated"),
+  calendar: (from, to) => invoke("todo_calendar", { from, to }),
   tags: () => invoke("tag_list"),
+  createTag: (name, color) => invoke("tag_create", { name, color }),
   monthSummary: (month) => invoke("todo_month_summary", { month }),
   heatmap: (weeks) => invoke("todo_heatmap", { weeks }),
   show: (id) => invoke("todo_show", { id }),
@@ -57,7 +62,10 @@ export const tauriTodoSource: TodoSource = {
   move: (id, day) => invoke("todo_move", { id, day }),
   setDeleted: (id, deleted) => invoke("todo_set_deleted", { id, deleted }),
   attachLink: (id, url, title) => invoke("todo_attach_link", { id, url, title }),
-  attachImage: (id, file) => invoke("todo_attach_image", { id, file }),
+  // 现有命令只认磁盘上的路径，手机选图拿到的是内容，要等后端补
+  attachImage: async () => {
+    throw new Error("后端还不支持从这里添加图片");
+  },
   detach: (id) => invoke("todo_detach", { id }),
   reorderAttachment: (id, sortOrder) =>
     invoke("todo_reorder_attachment", { id, sortOrder }),

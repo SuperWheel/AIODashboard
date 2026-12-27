@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { TodoSource } from "../api/source";
 import GroupCard, { CountBadge, ProgressBadge } from "../home/GroupCard";
 import { Plus, Trash } from "../home/icons";
@@ -34,6 +34,7 @@ export default function TodoPage({
   refreshKey,
   onNewTodo,
   onEditTodo,
+  onPicking,
 }: {
   source: TodoSource;
   active: boolean;
@@ -42,6 +43,8 @@ export default function TodoPage({
   onNewTodo?: () => void;
   /** 详情里点「编辑」。不传时按钮不可用 */
   onEditTodo?: (id: string) => void;
+  /** 进出批量选择时通知，外壳要收起助手小球 */
+  onPicking?: (picking: boolean) => void;
 }) {
   const today = localDay(useClock());
   const list = useTodoData(source, today, active, refreshKey);
@@ -57,6 +60,8 @@ export default function TodoPage({
   // null = 不在批量选择里
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const picking = picked !== null;
+  useEffect(() => onPicking?.(picking), [onPicking, picking]);
   const togglePick = useCallback((id: string) => {
     setPicked((current) => {
       const next = new Set(current);

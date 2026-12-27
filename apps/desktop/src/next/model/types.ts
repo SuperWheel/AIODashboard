@@ -52,7 +52,7 @@ export interface HeatCell {
 }
 
 export interface HeatmapModel {
-  /** 按列（周一到周日）展开，长度 = weeks × 7 */
+  /** 按列（每周第一天起）展开，长度 = weeks × 7 */
   cells: HeatCell[];
   total: number;
   streak: number;

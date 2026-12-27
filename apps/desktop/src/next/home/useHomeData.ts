@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { TodoSource } from "../api/source";
 import type { TodoHeatmap } from "../api/types";
+import type { WeekStart } from "../model/day";
 import { buildHeatmap, HEATMAP_WEEKS } from "../model/heatmap";
 import { buildTodayTasks } from "../model/tasks";
 import type { HeatmapModel } from "../model/types";
@@ -21,6 +22,7 @@ export function useHomeData(
   today: string,
   active: boolean,
   refreshKey: number,
+  weekStart: WeekStart,
 ): TaskList & { heatmap: HeatmapModel } {
   const list = useTaskList(loadToday, source, today, active, refreshKey);
   const [counts, setCounts] = useState<TodoHeatmap["days"]>([]);
@@ -32,7 +34,8 @@ export function useHomeData(
     singleFlight(async () => {
       if (!alive.current) return;
       try {
-        const { days } = await latest.current.heatmap(HEATMAP_WEEKS);
+        // 后端从周一起算。每周从周日开始时第一列会早一天，所以多要一周
+        const { days } = await latest.current.heatmap(HEATMAP_WEEKS + 1);
         if (alive.current) setCounts(days);
       } catch (e) {
         console.error("[next] 读取热力图失败", e);
@@ -48,6 +51,9 @@ export function useHomeData(
   }, []);
   usePoll(loadHeat, HEAT_POLL_MS, active, [source, today, refreshKey, list.writes]);
 
-  const heatmap = useMemo(() => buildHeatmap(counts, today), [counts, today]);
+  const heatmap = useMemo(
+    () => buildHeatmap(counts, today, HEATMAP_WEEKS, weekStart),
+    [counts, today, weekStart],
+  );
   return { ...list, heatmap };
 }

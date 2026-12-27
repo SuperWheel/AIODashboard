@@ -1,4 +1,6 @@
-import { addDays, formatShortDay, monthOf, weekdayIndex } from "../model/day";
+import {
+  addDays, formatShortDay, formatWeekday, monthOf, weekColumn, type WeekStart,
+} from "../model/day";
 
 export const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 
@@ -8,39 +10,24 @@ export function addMonths(month: string, n: number): string {
   return `${year}-${String((index % 12) + 1).padStart(2, "0")}`;
 }
 
-/** 覆盖整个月的若干整周，周一开头，首尾带上邻月的日子。 */
-export function monthGrid(month: string): string[] {
+/** 覆盖整个月的若干整周，每周从 weekStart 开头，首尾带上邻月的日子。 */
+export function monthGrid(month: string, weekStart: WeekStart = 0): string[] {
   const first = `${month}-01`;
   const last = addDays(`${addMonths(month, 1)}-01`, -1);
-  const start = addDays(first, -weekdayIndex(first));
-  const count = weekdayIndex(first) + Number(last.slice(8));
+  const lead = weekColumn(first, weekStart);
+  const start = addDays(first, -lead);
+  const count = lead + Number(last.slice(8));
   return Array.from({ length: Math.ceil(count / 7) * 7 }, (_, i) => addDays(start, i));
-}
-
-export function weekdayLabel(day: string): string {
-  return `周${WEEKDAYS[weekdayIndex(day)]}`;
 }
 
 /** 「12月27日 周日」 */
 export function dayTitle(day: string): string {
-  return `${formatShortDay(day)} ${weekdayLabel(day)}`;
+  return `${formatShortDay(day)} ${formatWeekday(day)}`;
 }
 
 /** 「2026/12」 */
 export function monthTitle(month: string): string {
   return month.replace("-", "/");
-}
-
-export function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
-}
-
-/** 特殊日右边那句：「今天」「明天」「5 天后」「3 天前」 */
-export function distanceLabel(today: string, day: string): string {
-  const n = daysBetween(today, day);
-  if (n === 0) return "今天";
-  if (n === 1) return "明天";
-  return n > 0 ? `${n} 天后` : `${-n} 天前`;
 }
 
 export interface Cursor {

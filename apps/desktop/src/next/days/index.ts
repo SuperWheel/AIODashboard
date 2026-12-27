@@ -7,4 +7,5 @@ export { DAY_COLORS } from "./color";
 export { daysOn, nextOccurrence, viewDay } from "./schedule";
 export { distance, KIND_LABEL, rowText } from "./text";
 export { useDays, type DaysModel } from "./useDays";
-export type { DayKind, DayReminder, DaysSnapshot, DaysSource, DayView, SpecialDay } from "./types";
+export { dayChanges, toDayForm, toDayInput } from "./form";
+export type { DayInput, DayKind, DayReminder, DaysSnapshot, DaysSource, DayView, SpecialDay } from "./types";

@@ -1,158 +1,115 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
+import DayRow from "../days/DayRow";
+import type { DayView } from "../days/types";
+import GroupCard, { CountBadge, ProgressBadge } from "../home/GroupCard";
 import TaskCard from "../home/TaskCard";
+import { useExpanded } from "../home/useExpanded";
+import { firstDay } from "../model/schedule";
 import { summarize } from "../model/tasks";
 import type { TaskItem } from "../model/types";
+import type { SwipeRows } from "../todo/useSwipeDelete";
 import { dayTitle } from "./dates";
 import { PlusSmall } from "./icons";
-import SpecialRow from "./SpecialRow";
-import SwipeRow from "./SwipeRow";
-import type { UpcomingItem } from "./types";
 import type { PlanState } from "./useCalendar";
 
 export interface RowActions {
   onToggleDone: (id: string, done: boolean) => void;
-  onOpenDetail: (id: string) => void;
-  onDeleteTodo: (id: string) => void;
-  onOpenSpecial?: (id: string) => void;
+  onOpenDetail: (task: TaskItem) => void;
+  onOpenSpecial: (view: DayView) => void;
+  swipe: SwipeRows;
+  swipeOpenId: string | null;
 }
 
-/** 「4/6」：完成数用主题色 */
-export function CountBadge({ done, total }: { done?: number; total: number }) {
-  return (
-    <span className="nx-num box-border inline-flex h-[22px] min-w-[22px] flex-none items-center justify-center rounded-[11px] bg-[rgb(20_24_33/0.06)] px-[7px] text-[12px] font-bold">
-      {done !== undefined && (
-        <>
-          <span className="text-[var(--aci)]">{done}</span>
-          <span className="px-px text-[var(--nx-ink-3)]">/</span>
-        </>
-      )}
-      {total}
-    </span>
+function useRows(actions: RowActions, today: string) {
+  const [expanded, onToggleExpand] = useExpanded();
+  const special = (view: DayView) => (
+    <DayRow key={`${view.day.id}-${view.on}`} view={view} onOpen={() => actions.onOpenSpecial(view)} />
   );
+  /** onDay：清单是哪一天的；不给就写出日期 */
+  const task = (item: TaskItem, onDay?: string) => (
+    <TaskCard
+      key={item.id}
+      task={item}
+      today={today}
+      dayLabel="full"
+      onDay={onDay}
+      expanded={expanded.has(item.id)}
+      onToggleExpand={onToggleExpand}
+      onToggleDone={actions.onToggleDone}
+      onOpenDetail={actions.onOpenDetail}
+      swipe={actions.swipe}
+      swipeOpen={actions.swipeOpenId === item.id}
+    />
+  );
+  return { special, task };
 }
 
-function Card({ title, badge, children }: { title: string; badge: ReactNode; children: ReactNode }) {
-  return (
-    <section className="nx-glass flex flex-none flex-col rounded-[28px] p-[10px]">
-      <div className="flex min-h-9 items-center gap-2 pl-2">
-        <h2 className="m-0 text-[19px] font-bold leading-[1.2]">{title}</h2>
-        {badge}
-      </div>
-      <div className="flex flex-col gap-2 pt-2">{children}</div>
-    </section>
-  );
-}
-
-function useRows(actions: RowActions) {
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-  const [swiped, setSwiped] = useState<string | null>(null);
-  const toggleExpand = useCallback((id: string) => {
-    setExpanded((old) => {
-      const next = new Set(old);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-  }, []);
-  const { onToggleDone, onOpenDetail, onDeleteTodo } = actions;
-  const openDetail = useCallback((task: TaskItem) => onOpenDetail(task.id), [onOpenDetail]);
-
-  const row = (task: TaskItem) => (
-    <SwipeRow
-      key={task.id}
-      label={task.title}
-      open={swiped === task.id}
-      onOpenChange={(open) => setSwiped(open ? task.id : null)}
-      onDelete={() => {
-        setSwiped(null);
-        onDeleteTodo(task.id);
-      }}
-    >
-      <TaskCard
-        task={task}
-        expanded={expanded.has(task.id)}
-        onToggleExpand={toggleExpand}
-        onToggleDone={onToggleDone}
-        onOpenDetail={openDetail}
-      />
-    </SwipeRow>
-  );
-  return { row, closeSwipe: () => setSwiped(null) };
+function Rows({ children }: { children: ReactNode }) {
+  return <div className="flex flex-col gap-2 pt-2">{children}</div>;
 }
 
 /** 选中那天的清单：特殊日、待办、虚线的「添加到这一天」。 */
 export function DayList({
-  day, today, state, actions, onAdd, onRetry,
+  day, today, state, specials, actions, onAdd, onRetry,
 }: {
   day: string;
   today: string;
   state: PlanState;
+  specials: DayView[];
   actions: RowActions;
   onAdd: (day: string) => void;
   onRetry: () => void;
 }) {
-  const { row, closeSwipe } = useRows(actions);
-  // 换了一天，上一天露出的删除钮要收回去
-  useEffect(closeSwipe, [day]);
+  const row = useRows(actions, today);
   const { plan, failed } = state;
   const { done, total } = summarize(plan?.tasks ?? []);
 
   return (
-    <Card title={dayTitle(day)} badge={total > 0 && <CountBadge done={done} total={total} />}>
-      {plan?.specials.map((s) => (
-        <SpecialRow key={s.id} special={s} today={today} onOpen={actions.onOpenSpecial} />
-      ))}
-      {plan?.tasks.map(row)}
-      {failed && (
+    <GroupCard title={dayTitle(day)} badge={total > 0 && <ProgressBadge done={done} total={total} />}>
+      <Rows>
+        {specials.map(row.special)}
+        {plan?.tasks.map((task) => row.task(task, day))}
+        {failed && (
+          <button
+            type="button"
+            onClick={onRetry}
+            className="nx-btn-quiet h-[52px] rounded-[14px] text-[15px]"
+          >
+            没能读出来，点一下重试
+          </button>
+        )}
         <button
           type="button"
-          onClick={onRetry}
-          className="nx-btn-quiet h-[52px] rounded-[14px] text-[15px]"
+          onClick={() => onAdd(day)}
+          className="box-border flex min-h-[52px] items-center gap-[2px] rounded-[14px] border-[1.5px] border-dashed border-[rgb(20_24_33/0.18)] bg-transparent py-0 pl-1 pr-[14px] text-[15px] font-semibold text-[var(--nx-ink-2)]"
         >
-          没能读出来，点一下重试
+          <span className="flex size-11 flex-none items-center justify-center">
+            <PlusSmall size={20} />
+          </span>
+          <span>添加到这一天</span>
         </button>
-      )}
-      <button
-        type="button"
-        onClick={() => onAdd(day)}
-        className="box-border flex min-h-[52px] items-center gap-[2px] rounded-[14px] border-[1.5px] border-dashed border-[rgb(20_24_33/0.18)] bg-transparent py-0 pl-1 pr-[14px] text-[15px] font-semibold text-[var(--nx-ink-2)]"
-      >
-        <span className="flex size-11 flex-none items-center justify-center">
-          <PlusSmall size={20} />
-        </span>
-        <span>添加到这一天</span>
-      </button>
-    </Card>
+      </Rows>
+    </GroupCard>
   );
 }
 
-/** 单周视图下面的「接下来」：每条的时间胶囊前面加上是哪天。 */
+/** 单周视图下面的「接下来」：时间胶囊里写上是哪天，同一天里特殊日在前。 */
 export function UpcomingList({
-  items, today, actions,
+  tasks, specials, today, actions,
 }: {
-  items: UpcomingItem[];
+  tasks: TaskItem[];
+  specials: DayView[];
   today: string;
   actions: RowActions;
 }) {
-  const { row } = useRows(actions);
-  const count = items.filter((item) => item.kind === "task").length;
+  const row = useRows(actions, today);
+  const items = [
+    ...specials.map((view) => ({ day: view.on, node: row.special(view) })),
+    ...tasks.map((task) => ({ day: firstDay(task.schedule) ?? "", node: row.task(task) })),
+  ].sort((a, b) => a.day.localeCompare(b.day));
   return (
-    <Card title="接下来" badge={count > 0 && <CountBadge total={count} />}>
-      {items.map((item) => {
-        if (item.kind === "special") {
-          return (
-            <SpecialRow
-              key={item.special.id}
-              special={item.special}
-              today={today}
-              withDate
-              onOpen={actions.onOpenSpecial}
-            />
-          );
-        }
-        const { task } = item;
-        const date = dayTitle(task.day);
-        return row({ ...task, time: task.time ? `${date} ${task.time}` : date });
-      })}
-    </Card>
+    <GroupCard title="接下来" badge={tasks.length > 0 && <CountBadge count={tasks.length} />}>
+      <Rows>{items.map((item) => item.node)}</Rows>
+    </GroupCard>
   );
 }

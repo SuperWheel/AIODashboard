@@ -1,5 +1,6 @@
 import { useMemo, type CSSProperties, type KeyboardEvent } from "react";
-import { formatShortDay, monthOf } from "../model/day";
+import type { DayView } from "../days/types";
+import { formatShortDay, monthOf, weekdayOrder, type WeekStart } from "../model/day";
 import DayCell from "./DayCell";
 import { monthGrid, pageCursor, WEEKDAYS, type Cursor } from "./dates";
 import { cardHeights, gridGeometry, progressOf, ROW_GAP } from "./layout";
@@ -10,6 +11,8 @@ interface PanelProps {
   cursor: Cursor;
   today: string;
   days: ReadonlyMap<string, CalendarDay>;
+  specials: ReadonlyMap<string, DayView[]>;
+  weekStart: WeekStart;
   height: number;
   progress: number;
   /** 卡片顶边到底栏上沿 */
@@ -21,8 +24,10 @@ interface PanelProps {
 }
 
 /** 一页日期格：整月，或整月里只露出选中那一行。 */
-function Panel({ cursor, today, days, height, progress, space, width, clipped, onPick }: PanelProps) {
-  const grid = useMemo(() => monthGrid(cursor.month), [cursor.month]);
+function Panel({
+  cursor, today, days, specials, weekStart, height, progress, space, width, clipped, onPick,
+}: PanelProps) {
+  const grid = useMemo(() => monthGrid(cursor.month, weekStart), [cursor.month, weekStart]);
   const rows = grid.length / 7;
   const focusRow = Math.max(0, Math.floor(grid.indexOf(cursor.selected) / 7));
   const { row, shift } = gridGeometry(height, progress, rows, focusRow);
@@ -44,6 +49,7 @@ function Panel({ cursor, today, days, height, progress, space, width, clipped, o
             key={day}
             day={day}
             info={days.get(day)}
+            specials={specials.get(day)}
             inMonth={monthOf(day) === cursor.month}
             isToday={day === today}
             selected={day === cursor.selected}
@@ -87,11 +93,13 @@ function Legend() {
 const DETENT_LABEL = ["单周", "整月", "整月展开"];
 
 export default function MonthCard({
-  cursor, today, days, detent, space, width, drag, onPick,
+  cursor, today, days, specials, weekStart, detent, space, width, drag, onPick,
 }: {
   cursor: Cursor;
   today: string;
   days: ReadonlyMap<string, CalendarDay>;
+  specials: ReadonlyMap<string, DayView[]>;
+  weekStart: WeekStart;
   detent: Detent;
   space: number;
   width: number;
@@ -99,7 +107,7 @@ export default function MonthCard({
   onPick: (day: string, cell: HTMLElement) => void;
 }) {
   const { height, dragging, dx } = drag;
-  const grid = useMemo(() => monthGrid(cursor.month), [cursor.month]);
+  const grid = useMemo(() => monthGrid(cursor.month, weekStart), [cursor.month, weekStart]);
   const rows = grid.length / 7;
   const progress = progressOf(height, cardHeights(rows, space));
   const { view, foot } = gridGeometry(height, progress, rows, 0);
@@ -114,7 +122,9 @@ export default function MonthCard({
     label = `${formatShortDay(grid[row * 7])}到${formatShortDay(grid[row * 7 + 6])}这一周`;
   }
 
-  const common = { today, days, height, progress, space, width, clipped: dragging || paging, onPick };
+  const common = {
+    today, days, specials, weekStart, height, progress, space, width, clipped: dragging || paging, onPick,
+  };
 
   const onHandleKey = (event: KeyboardEvent) => {
     const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
@@ -140,7 +150,7 @@ export default function MonthCard({
         aria-hidden="true"
         className="grid flex-none grid-cols-7 gap-[2px] pb-1 pt-1.5 text-center text-[12px] leading-none text-[var(--nx-ink-3)]"
       >
-        {WEEKDAYS.map((name) => <span key={name}>{name}</span>)}
+        {weekdayOrder(weekStart).map((i) => <span key={i}>{WEEKDAYS[i]}</span>)}
       </div>
       <div className={`relative flex-none ${dragging || paging ? "overflow-hidden" : ""}`} style={{ height: view }}>
         <div style={{ transform: paging ? `translateX(${dx}px)` : undefined }}>

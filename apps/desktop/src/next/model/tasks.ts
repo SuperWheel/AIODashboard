@@ -179,7 +179,12 @@ export function applyDeleted(tasks: TaskItem[], ids: ReadonlySet<string>): TaskI
 export function taskChips(
   task: TaskItem,
   today: string,
-  { dayLabel = "today", hideTag = false }: { dayLabel?: DayLabel; hideTag?: boolean } = {},
+  { dayLabel = "today", onDay, hideTag = false }: {
+    dayLabel?: DayLabel;
+    /** 日历里某一天的清单：那一天的只写时间 */
+    onDay?: string;
+    hideTag?: boolean;
+  } = {},
 ): TaskChip[] {
   const chips: TaskChip[] = [];
   if (task.overdueDays > 0) {
@@ -187,7 +192,9 @@ export function taskChips(
   } else {
     const text = dayLabel === "completed"
       ? relativeDay(task.completedDay ?? today, today)
-      : scheduleText(task.schedule, today, { hideToday: dayLabel === "today" });
+      : scheduleText(task.schedule, today, {
+        hideDay: onDay ?? (dayLabel === "today" ? today : undefined),
+      });
     if (text) chips.push({ kind: "time", text });
   }
   if (task.tag && !hideTag) {

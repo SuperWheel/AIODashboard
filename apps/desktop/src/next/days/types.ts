@@ -29,12 +29,18 @@ export interface DaysSnapshot {
   home_picks: string[] | null;
 }
 
-/** 合并时换成 Tauri 命令；示例实现见 ./demo/source。 */
+/** 面板里能填的内容 */
+export type DayInput = Omit<SpecialDay, "id">;
+
+/** 真实实现见 ./source，示例见 ./demo/source。 */
 export interface DaysSource {
   list(): Promise<DaysSnapshot>;
   setOrder(ids: string[]): Promise<void>;
   setHomePicks(ids: string[] | null): Promise<void>;
   remove(ids: string[]): Promise<void>;
+  create(input: DayInput): Promise<void>;
+  /** 缺键 = 不改；类型建好后不能改 */
+  edit(id: string, patch: Partial<DayInput>): Promise<void>;
 }
 
 /** 一个特殊日在某一次到来时的样子，由 schedule.ts 算出，组件只读它。 */

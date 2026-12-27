@@ -14,6 +14,8 @@ interface TaskCardProps {
   today: string;
   /** 胶囊里的日期怎么写，缺省按「今天」卡片 */
   dayLabel?: DayLabel;
+  /** 日历里某一天的清单：那一天的只写时间 */
+  onDay?: string;
   /** 按标签筛选时，卡片上不再重复写标签 */
   hideTag?: boolean;
   expanded: boolean;
@@ -107,7 +109,7 @@ function TaskRow({ task, sub, chips, onToggleDone, onOpenDetail, children }: Row
 }
 
 export default memo(function TaskCard({
-  task, today, dayLabel, hideTag, expanded, onToggleExpand, onToggleDone, onOpenDetail,
+  task, today, dayLabel, onDay, hideTag, expanded, onToggleExpand, onToggleDone, onOpenDetail,
   swipe, swipeOpen = false,
 }: TaskCardProps) {
   const { done, total } = childProgress(task);
@@ -125,7 +127,7 @@ export default memo(function TaskCard({
     <>
       <TaskRow
         task={task}
-        chips={<TaskChips chips={taskChips(task, today, { dayLabel, hideTag })} done={task.done} />}
+        chips={<TaskChips chips={taskChips(task, today, { dayLabel, onDay, hideTag })} done={task.done} />}
         onToggleDone={onToggleDone}
         onOpenDetail={onOpenDetail}
       >

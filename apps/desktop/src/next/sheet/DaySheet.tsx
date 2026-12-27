@@ -1,11 +1,12 @@
 import { useState } from "react";
+import { KindIcon } from "../days/icons";
 import { localDay } from "../model/day";
 import { ColorDots, ColorPalette } from "./ColorPicker";
 import {
   DAY_COLORS, DAY_KIND_TEXT, DAY_REMIND_CHOICES, DAY_REPEATS, dayDistance, dayRemindText, defaultDayValue,
   toggleRemindDay,
 } from "./days";
-import { DayKindIcon, TrashIcon } from "./icons";
+import { TrashIcon } from "./icons";
 import { DateWheels, TimeWheels } from "./pickers";
 import { repeatText } from "./schedule";
 import type { DayFormValue, DayKind, SheetCarry, SheetKind } from "./types";
@@ -92,7 +93,7 @@ function DayForm(props: DaySheetProps & { open: boolean }) {
       <Card>
         <div className="flex min-h-[58px] items-center gap-[10px] px-[18px]">
           <span className="flex flex-none" style={{ color: value.color }}>
-            <DayKindIcon kind={kind} />
+            <KindIcon kind={kind} size={24} />
           </span>
           <input
             aria-label="名称"

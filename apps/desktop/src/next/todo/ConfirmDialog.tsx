@@ -2,7 +2,7 @@ import { Trash } from "../home/icons";
 import { useModal } from "../home/useModal";
 import { DANGER } from "./danger";
 
-/** 删除前的确认窗：只有图标、一句话和两个按钮。放在整屏容器里，盖住底栏。 */
+/** 删除前的确认窗：只有图标、一句话和两个按钮。放在整屏容器里，盖住底栏和编辑面板。 */
 export default function ConfirmDialog({
   title,
   confirmLabel = "删除",
@@ -19,7 +19,7 @@ export default function ConfirmDialog({
     <div
       {...scrim}
       data-swipe-keep
-      className="absolute inset-0 z-40 flex items-center justify-center bg-[rgb(28_36_46/0.24)] p-[30px] backdrop-blur-[8px]"
+      className="absolute inset-0 z-[46] flex items-center justify-center bg-[rgb(28_36_46/0.24)] p-[30px] backdrop-blur-[8px]"
     >
       <section
         ref={panel}

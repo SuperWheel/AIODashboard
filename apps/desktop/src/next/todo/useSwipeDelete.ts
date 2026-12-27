@@ -17,6 +17,7 @@ export function useSwipeDelete(onDelete: (id: string) => void) {
     setOpenId((current) => (open ? id : current === id ? null : current));
   }, []);
   const rows = useMemo<SwipeRows>(() => ({ onOpenChange, onRequestDelete: setTargetId }), [onOpenChange]);
+  const close = useCallback(() => setOpenId(null), []);
   const cancel = useCallback(() => {
     setTargetId(null);
     setOpenId(null);
@@ -26,5 +27,5 @@ export function useSwipeDelete(onDelete: (id: string) => void) {
     cancel();
   }, [targetId, onDelete, cancel]);
 
-  return { openId, targetId, rows, cancel, confirm };
+  return { openId, targetId, rows, close, cancel, confirm };
 }

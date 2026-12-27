@@ -68,9 +68,3 @@ export function snapPage(dx: number, velocity: number, width: number): -1 | 0 | 
   if (!flicked && Math.abs(dx) < width / 3) return 0;
   return dx < 0 ? 1 : -1;
 }
-
-/** 当天清单里的一行左滑松手后，删除钮露不露出来。offset 是已经让出的宽度。 */
-export function snapReveal(offset: number, velocity: number, full: number): boolean {
-  if (Math.abs(velocity) >= FLICK) return velocity < 0;
-  return offset > full / 2;
-}

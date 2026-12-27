@@ -37,6 +37,14 @@ describe("完成热力图", () => {
     expect(streak).toBe(2);
   });
 
+  it("每周从周日开始时，周日是第一行", () => {
+    const today = "2026-12-26";
+    expect(heatmapRange(today, 2, 6)).toEqual({ from: "2026-12-13", to: today });
+    const { cells } = buildHeatmap([{ day: today, done_count: 1 }], today, 2, 6);
+    expect(cells[13]).toMatchObject({ day: today, count: 1, isToday: true });
+    expect(heatmapRange("2026-12-27", 2, 6).from).toBe("2026-12-20");
+  });
+
   it("周日是最后一行，连续完成止于窗口起点", () => {
     const counts = Array.from({ length: 8 }, (_, i) => ({
       day: `2026-12-${20 + i}`, done_count: 1,

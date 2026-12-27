@@ -1,8 +1,7 @@
-import { addDays, monthOf, weekdayIndex } from "../model/day";
+import { addDays, monthOf, weekColumn, type WeekStart } from "../model/day";
 import type { StatsPeriod, StatsScope } from "./types";
 
-/** 每周第一天：0 是周一，6 是周日，和 weekdayIndex 同一套编号。 */
-export type WeekStart = 0 | 6;
+export { weekColumn, weekdayOrder, type WeekStart } from "../model/day";
 
 export const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 
@@ -25,15 +24,6 @@ export function daysBetween(from: string, to: string): string[] {
   const days: string[] = [];
   for (let day = from; day <= to; day = addDays(day, 1)) days.push(day);
   return days;
-}
-
-/** 从每周第一天算起，这一天排在第几列。 */
-export function weekColumn(day: string, weekStart: WeekStart): number {
-  return (weekdayIndex(day) - weekStart + 7) % 7;
-}
-
-export function weekdayOrder(weekStart: WeekStart): number[] {
-  return Array.from({ length: 7 }, (_, i) => (i + weekStart) % 7);
 }
 
 /** 12/24 */

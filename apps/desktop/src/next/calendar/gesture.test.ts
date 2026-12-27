@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lockAxis, rubberBand, snapDetent, snapPage, snapReveal, velocityOf } from "./gesture";
+import { lockAxis, rubberBand, snapDetent, snapPage, velocityOf } from "./gesture";
 
 const HEIGHTS = [110, 302, 638] as const;
 
@@ -46,17 +46,11 @@ describe("高度吸附", () => {
   });
 });
 
-describe("左右滑与左滑删除", () => {
+describe("左右滑", () => {
   it.each([
     [-140, 0, 1], [140, 0, -1], [-80, 0, 0], [-30, -0.6, 1], [30, 0.6, -1],
     [-200, 0.6, 0], [0, 1, 0],
   ])("位移 %i、速度 %f → %i", (dx, velocity, step) => {
     expect(snapPage(dx, velocity, 346)).toBe(step);
-  });
-  it("过半或往左甩露出删除钮", () => {
-    expect(snapReveal(40, 0, 64)).toBe(true);
-    expect(snapReveal(20, 0, 64)).toBe(false);
-    expect(snapReveal(10, -0.6, 64)).toBe(true);
-    expect(snapReveal(60, 0.6, 64)).toBe(false);
   });
 });

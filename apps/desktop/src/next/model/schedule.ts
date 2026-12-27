@@ -47,7 +47,7 @@ export function effectiveSchedule(view: TodoView): Schedule {
   };
 }
 
-/** 同一天里的先后：开始时刻，只有结束取结束，时段取其结束；没有时间的排最后。 */
+/** 同一天里的先后：开始时刻，只有结束取结束，时段取其结束；同一时刻先开始的、后截止的；没有时间的排最后。 */
 export function sortKey(schedule: Schedule): string {
   const { start, end } = schedule;
   const day = firstDay(schedule) ?? "9999-12-31";
@@ -56,7 +56,7 @@ export function sortKey(schedule: Schedule): string {
     (start?.period ? PERIODS[start.period]?.end : null) ??
     (start ? null : clock(end?.time)) ??
     "99:99";
-  return `${day} ${time}`;
+  return `${day} ${time}${start ? "" : " 前"}`;
 }
 
 /** 「今天」「明天」「昨天」；再远写日期，往后的带上星期。 */
@@ -80,13 +80,13 @@ export function timeText({ start, end, all_day }: Schedule): string {
 }
 
 /**
- * 日期加时间。hideToday 用在「今天」卡片里：那里再写「今天」是多余的。
+ * 日期加时间。hideDay 是清单本身的那一天（「今天」卡片、日历里选中的那天），再写一遍是多余的。
  * 只有截止日期、没有时间的，写成「明天前」会有歧义，写「明天截止」。
  */
 export function scheduleText(
   schedule: Schedule,
   today: string,
-  { hideToday = false }: { hideToday?: boolean } = {},
+  { hideDay }: { hideDay?: string } = {},
 ): string {
   const first = firstDay(schedule);
   if (!first) return "";
@@ -98,7 +98,7 @@ export function scheduleText(
     return `${side(first, start?.time)} – ${side(last, end?.time)}`;
   }
   const time = timeText(schedule);
-  const day = hideToday && first === today ? "" : relativeDay(first, today);
-  if (!start && !time) return `${day || "今天"}截止`;
+  const day = first === hideDay ? "" : relativeDay(first, today);
+  if (!start && !time) return `${day || (first === today ? "今天" : "当天")}截止`;
   return [day, time].filter(Boolean).join(" ");
 }

@@ -215,43 +215,6 @@ export function periodText(period: DayPeriod): string {
   return PERIODS.find((p) => p.value === period)!.label;
 }
 
-function dayWord(day: string, today: string): string {
-  const n = diffDays(today, day);
-  if (n === 0) return "今天";
-  if (n === 1) return "明天";
-  if (n === -1) return "昨天";
-  return day.slice(0, 4) === today.slice(0, 4) ? formatShortDay(day) : day.replaceAll("-", "/");
-}
-
-/**
- * 列表里的时间字样：「20:00」「明天 15:00 前」「15:00–16:00」「晚上」。
- * 今天的不写日期；没有日期时返回空字符串。
- */
-export function scheduleText(schedule: Schedule, today: string): string {
-  const { start, end, all_day } = schedule;
-  const prefix = (day: string | null) => (day && day !== today ? `${dayWord(day, today)} ` : "");
-  if (start && end) {
-    if (all_day || !start.time || !end.time) {
-      if (!start.day || !end.day) return "";
-      if (start.day === end.day) return start.day === today ? "全天" : dayWord(start.day, today);
-      return `${dayWord(start.day, today)}–${dayWord(end.day, today)}`;
-    }
-    if (start.day === end.day) return `${prefix(start.day)}${start.time}–${end.time}`;
-    return `${dayWord(start.day!, today)} ${start.time}–${dayWord(end.day!, today)} ${end.time}`;
-  }
-  if (start) {
-    const at = start.time ?? (start.period && periodText(start.period));
-    if (at) return `${prefix(start.day)}${at}`;
-    if (!start.day) return "";
-    return all_day && start.day === today ? "全天" : dayWord(start.day, today);
-  }
-  if (end) {
-    if (end.time) return `${prefix(end.day)}${end.time} 前`;
-    return end.day ? `${dayWord(end.day, today)}截止` : "";
-  }
-  return "";
-}
-
 export const REPEATS: { value: RepeatRule; label: string }[] = [
   { value: "none", label: "不重复" },
   { value: "daily", label: "每天" },

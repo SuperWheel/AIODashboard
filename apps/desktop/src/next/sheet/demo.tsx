@@ -6,7 +6,7 @@ import "../tokens.css";
 import { CreateSheet } from "./CreateSheet";
 import { DaySheet } from "./DaySheet";
 import { SAMPLE_BOARDS, SAMPLE_NOW, SAMPLE_TAGS, createSampleTag, type SampleBoard } from "./samples";
-import { scheduleText } from "./schedule";
+import { scheduleText } from "../model/schedule";
 import { TodoSheet } from "./TodoSheet";
 import type { DayFormValue, SheetCarry, SheetKind, TodoFormValue } from "./types";
 import { toCreateParams, todoChanges, EMPTY_TODO } from "./value";

@@ -1,8 +1,12 @@
 import "./calendar.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { addDays, localDay, monthOf } from "../model/day";
+import type { TodoSource } from "../api/source";
+import { daysOn } from "../days/schedule";
+import type { DayView, SpecialDay } from "../days/types";
 import { useClock } from "../home/useClock";
-import { monthGrid, monthTitle, pageCursor, type Cursor } from "./dates";
+import { addDays, localDay, monthOf, type WeekStart } from "../model/day";
+import { useTaskLayer } from "../todo/useTaskLayer";
+import { addMonths, monthGrid, monthTitle, pageCursor, type Cursor } from "./dates";
 import { DayList, UpcomingList } from "./DayList";
 import DayPopover from "./DayPopover";
 import { More, Plus } from "./icons";
@@ -10,7 +14,8 @@ import { cardHeights, popoverBox, progressOf } from "./layout";
 import MonthCard from "./MonthCard";
 import MoreMenu, { MORE_ITEMS, type MoreAction } from "./MoreMenu";
 import PlaceholderPanel from "./PlaceholderPanel";
-import type { CalendarSource, Detent } from "./types";
+import { createCalendarSource } from "./source";
+import type { Detent } from "./types";
 import { useCalendar } from "./useCalendar";
 import { useCardDrag } from "./useCardDrag";
 
@@ -18,19 +23,18 @@ import { useCardDrag } from "./useCardDrag";
 const UPCOMING_DAYS = 7;
 
 export interface CalendarPageProps {
-  source: CalendarSource;
-  /** 缺省是本机的今天；示例数据用固定的一天 */
-  today?: string;
+  source: TodoSource;
+  /** 全部特殊日，按显示顺序（useDays 的 all） */
+  specials: SpecialDay[];
+  weekStart: WeekStart;
   /** 变了就重新读取，助手或新建面板写入之后用 */
   refreshKey?: number;
   /** 「添加日程」和「添加到这一天」，开始日期预填成 date */
   onNewEvent: (date: string) => void;
-  /** 长按任务，或读屏器激活 */
-  onOpenDetail: (id: string) => void;
-  /** 左滑后点了删除。删除前的确认窗由外面弹 */
-  onDeleteTodo: (id: string) => void;
-  /** 点特殊日那一行；不给就不可点 */
-  onOpenSpecial?: (id: string) => void;
+  /** 任务详情里点「编辑」 */
+  onEditTodo: (id: string) => void;
+  /** 点特殊日那一行 */
+  onOpenSpecial: (view: DayView) => void;
   /** 更多菜单的三项；不给就弹占位面板 */
   onMore?: Partial<Record<MoreAction, () => void>>;
 }
@@ -62,11 +66,10 @@ function useMetrics() {
 }
 
 export default function CalendarPage({
-  source, today: fixedToday, refreshKey = 0,
-  onNewEvent, onOpenDetail, onDeleteTodo, onOpenSpecial, onMore,
+  source, specials, weekStart, refreshKey = 0,
+  onNewEvent, onEditTodo, onOpenSpecial, onMore,
 }: CalendarPageProps) {
-  const now = useClock();
-  const today = fixedToday ?? localDay(now);
+  const today = localDay(useClock());
   const [cursor, setCursor] = useState<Cursor>(() => ({ month: monthOf(today), selected: today }));
   const [detent, setDetent] = useState<Detent>(1);
   const [opened, setOpened] = useState<{ day: string; x: number; y: number } | null>(null);
@@ -76,7 +79,10 @@ export default function CalendarPage({
   const { main, header, width, cardTop, bottom } = useMetrics();
   const space = bottom - cardTop;
   const cardWidth = Math.max(0, width - 44);
-  const rows = useMemo(() => monthGrid(cursor.month).length / 7, [cursor.month]);
+  const rows = useMemo(
+    () => monthGrid(cursor.month, weekStart).length / 7,
+    [cursor.month, weekStart],
+  );
   const heights = useMemo(() => cardHeights(rows, space), [rows, space]);
 
   const onPage = useCallback((step: -1 | 1) => {
@@ -91,12 +97,35 @@ export default function CalendarPage({
     main.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, [detent, main]);
 
-  const upcomingRange = progress < 1
-    ? `${addDays(cursor.selected, 1)}/${addDays(cursor.selected, UPCOMING_DAYS)}`
-    : null;
-  const data = useCalendar(
-    source, cursor.month, cursor.selected, opened?.day ?? null, upcomingRange, refreshKey,
-  );
+  const [nextFrom, nextTo] = [addDays(cursor.selected, 1), addDays(cursor.selected, UPCOMING_DAYS)];
+  // 连着前后两个月一起读，左右滑的时候邻页不是空的
+  const from = monthGrid(addMonths(cursor.month, -1), weekStart)[0];
+  const to = monthGrid(addMonths(cursor.month, 1), weekStart).slice(-1)[0];
+  const calendar = useMemo(() => createCalendarSource(source), [source]);
+  const data = useCalendar(calendar, {
+    from, to,
+    selected: cursor.selected,
+    opened: opened?.day ?? null,
+    upcoming: progress < 1 ? `${nextFrom}/${nextTo}` : null,
+    refreshKey,
+  });
+  const specialsByDay = useMemo(() => {
+    const map = new Map<string, DayView[]>();
+    for (let day = from; day <= to; day = addDays(day, 1)) {
+      const views = daysOn(specials, day, today);
+      if (views.length > 0) map.set(day, views);
+    }
+    return map;
+  }, [specials, from, to, today]);
+  const specialsOn = (day: string) => specialsByDay.get(day) ?? [];
+  const nextSpecials = progress < 1
+    ? Array.from({ length: UPCOMING_DAYS }, (_, i) => specialsOn(addDays(nextFrom, i))).flat()
+    : [];
+  const { openDetail, swipe, swipeOpenId, closeSwipe, layer } = useTaskLayer({
+    source, today, list: data, onEditTodo,
+  });
+  // 换了一天，上一天露出的删除钮要收回去
+  useEffect(closeSwipe, [closeSwipe, cursor.selected]);
 
   const onPick = useCallback((day: string, cell: HTMLElement) => {
     if (detent === 2) {
@@ -115,7 +144,9 @@ export default function CalendarPage({
   }, [detent, main]);
   const closeOpened = useCallback(() => setOpened(null), []);
 
-  const actions = { onToggleDone: data.toggleDone, onOpenDetail, onDeleteTodo, onOpenSpecial };
+  const actions = {
+    onToggleDone: data.toggleDone, onOpenDetail: openDetail, onOpenSpecial, swipe, swipeOpenId,
+  };
   const round = "nx-glass flex size-[46px] flex-none items-center justify-center rounded-full p-0";
 
   return (
@@ -147,6 +178,8 @@ export default function CalendarPage({
             cursor={cursor}
             today={today}
             days={data.days}
+            specials={specialsByDay}
+            weekStart={weekStart}
             detent={detent}
             space={space}
             width={cardWidth}
@@ -159,13 +192,19 @@ export default function CalendarPage({
             day={cursor.selected}
             today={today}
             state={data.main}
+            specials={specialsOn(cursor.selected)}
             actions={actions}
             onAdd={onNewEvent}
             onRetry={data.reload}
           />
         )}
-        {progress < 1 && data.upcoming && data.upcoming.length > 0 && (
-          <UpcomingList items={data.upcoming} today={today} actions={actions} />
+        {progress < 1 && data.upcoming && data.upcoming.length + nextSpecials.length > 0 && (
+          <UpcomingList
+            tasks={data.upcoming}
+            specials={nextSpecials}
+            today={today}
+            actions={actions}
+          />
         )}
       </main>
       {opened && (
@@ -174,12 +213,15 @@ export default function CalendarPage({
           day={opened.day}
           today={today}
           state={data.popup}
+          specials={specialsOn(opened.day)}
           box={popoverBox(opened, { width, top: cardTop, bottom })}
           onClose={closeOpened}
           onToggleDone={data.toggleDone}
-          onOpenDetail={onOpenDetail}
+          onOpenDetail={openDetail}
+          onOpenSpecial={onOpenSpecial}
         />
       )}
+      {layer}
       {menu && (
         <MoreMenu
           onClose={() => setMenu(false)}

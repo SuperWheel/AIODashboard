@@ -1,5 +1,6 @@
 import { getVersion } from "@tauri-apps/api/app";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
+import { currentTime } from "../model/clock";
 import { readPreferences, savePreferences } from "./preferences";
 import type { SettingsSource, SyncConfig, SyncStatus } from "./types";
 
@@ -15,7 +16,7 @@ export const tauriSettingsSource: SettingsSource = {
 };
 
 /** 在浏览器里看界面用的示例，内容照画板。 */
-export function createSampleSettingsSource(now = Date.now()): SettingsSource {
+export function createSampleSettingsSource(now = currentTime().getTime()): SettingsSource {
   let config: SyncConfig = { url: "https://sync.example.com", token_set: true };
   let status: SyncStatus = {
     pending_count: 0,
@@ -33,15 +34,11 @@ export function createSampleSettingsSource(now = Date.now()): SettingsSource {
     syncStatus: () => Promise.resolve(status),
     syncNow: async () => {
       await new Promise((done) => setTimeout(done, 600));
-      status = { ...status, last_success_at: new Date().toISOString() };
+      status = { ...status, last_success_at: currentTime().toISOString() };
       return status;
     },
     version: () => Promise.resolve("0.0.4"),
     readPreferences,
     savePreferences,
   };
-}
-
-export function defaultSettingsSource(): SettingsSource {
-  return isTauri() ? tauriSettingsSource : createSampleSettingsSource();
 }

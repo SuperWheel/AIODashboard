@@ -1,4 +1,3 @@
 export { default as CalendarPage, type CalendarPageProps } from "./CalendarPage";
-export { createDemoCalendar, DEMO_TODAY } from "./demo";
-export { workLevel } from "./layout";
+export { createCalendarSource } from "./source";
 export type * from "./types";

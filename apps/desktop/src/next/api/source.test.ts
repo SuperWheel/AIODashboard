@@ -47,12 +47,16 @@ describe("tauriTodoSource", () => {
     ]);
   });
 
-  it("待办页的三个查询用 012 的命令名", async () => {
+  it("待办页和日历的查询用 012 的命令名", async () => {
     await source.range(day);
     await source.undated();
+    await source.calendar(day, day);
     await source.tags();
+    await source.createTag("学习", "#4C97D8");
     expect(call.mock.calls).toStrictEqual([
-      ["todo_range", { from: day, to: undefined }], ["todo_undated"], ["tag_list"],
+      ["todo_range", { from: day, to: undefined }], ["todo_undated"],
+      ["todo_calendar", { from: day, to: day }], ["tag_list"],
+      ["tag_create", { name: "学习", color: "#4C97D8" }],
     ]);
   });
 
@@ -63,12 +67,10 @@ describe("tauriTodoSource", () => {
 
   it("添加附件用任务 ID，移除和排序用附件 ID", async () => {
     await source.attachLink("t1", url, "讲解");
-    await source.attachImage("t1", "/tmp/page.png");
     await source.detach("a1");
     await source.reorderAttachment("a2", 1.5);
     expect(call.mock.calls).toStrictEqual([
       ["todo_attach_link", { id: "t1", url, title: "讲解" }],
-      ["todo_attach_image", { id: "t1", file: "/tmp/page.png" }],
       ["todo_detach", { id: "a1" }],
       ["todo_reorder_attachment", { id: "a2", sortOrder: 1.5 }],
     ]);

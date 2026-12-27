@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import type { TodoSource } from "../api/source";
-import { localDay } from "../model/day";
+import { localDay, type WeekStart } from "../model/day";
 import { summarize } from "../model/tasks";
 import { useTaskLayer } from "../todo/useTaskLayer";
 import Hero from "./Hero";
@@ -15,6 +15,7 @@ export default function HomePage({
   onOpenTodo,
   onEditTodo,
   daysStrip,
+  weekStart,
 }: {
   source: TodoSource;
   active: boolean;
@@ -24,10 +25,11 @@ export default function HomePage({
   onEditTodo?: (id: string) => void;
   /** 热力图和「今天」之间的特殊日那一排，间距由这一页给 */
   daysStrip?: ReactNode;
+  weekStart: WeekStart;
 }) {
   const now = useClock();
   const today = localDay(now);
-  const { heatmap, ...list } = useHomeData(source, today, active, refreshKey);
+  const { heatmap, ...list } = useHomeData(source, today, active, refreshKey, weekStart);
   const { tasks } = list;
   const summary = useMemo(() => (tasks ? summarize(tasks) : null), [tasks]);
   const { openDetail, swipe, swipeOpenId, layer } = useTaskLayer({ source, today, list, onEditTodo });

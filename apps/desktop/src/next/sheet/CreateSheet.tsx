@@ -34,7 +34,8 @@ export function CreateSheet({
     return () => clearTimeout(timer);
   }, [open, first]);
 
-  const { tags, onCreateTag, ...shared } = rest;
+  // hideRepeat 只管日程：特殊日的「每年」后端是支持的
+  const { tags, onCreateTag, hideRepeat, ...shared } = rest;
   const common = {
     ...shared,
     open,
@@ -48,7 +49,7 @@ export function CreateSheet({
     },
   };
   return kind === "event" ? (
-    <TodoSheet {...common} mode="event" tags={tags} onCreateTag={onCreateTag} onSave={onSaveTodo} />
+    <TodoSheet {...common} mode="event" hideRepeat={hideRepeat} tags={tags} onCreateTag={onCreateTag} onSave={onSaveTodo} />
   ) : (
     <DaySheet key={kind} {...common} kind={kind} onSave={onSaveDay} />
   );

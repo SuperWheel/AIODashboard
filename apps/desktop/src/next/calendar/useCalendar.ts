@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { applyDone } from "../model/tasks";
+import { applyDeleted, applyDone } from "../model/tasks";
+import type { TaskItem } from "../model/types";
 import { showNotice } from "../shell/Notice";
-import { addMonths, monthGrid } from "./dates";
-import type { CalendarDay, CalendarSource, DayPlan, UpcomingItem } from "./types";
+import type { CalendarDay, CalendarSource, DayPlan } from "./types";
 
 interface Loaded<T> {
   key: string;
@@ -35,19 +35,20 @@ function useLoaded<T>(
   return state && state.key === key ? state : null;
 }
 
-/** 勾选先改界面。until 是写入完成后那次重读的版本，读到它就以读到的为准。 */
+/** 勾选和删除先改界面。until 是写入完成后那次重读的版本，读到它就以读到的为准。 */
 interface Override {
-  done: boolean;
+  change: { done: boolean } | "deleted";
   until: number;
 }
 type Overrides = ReadonlyMap<string, Override>;
 
-function overridden(plan: DayPlan, version: number, overrides: Overrides): DayPlan {
-  let tasks = plan.tasks;
-  for (const [id, { done, until }] of overrides) {
-    if (version < until) tasks = applyDone(tasks, id, done);
+function overridden(tasks: TaskItem[], version: number, overrides: Overrides): TaskItem[] {
+  let list = tasks;
+  for (const [id, { change, until }] of overrides) {
+    if (version >= until) continue;
+    list = change === "deleted" ? applyDeleted(list, new Set([id])) : applyDone(list, id, change.done);
   }
-  return tasks === plan.tasks ? plan : { ...plan, tasks };
+  return list;
 }
 
 export interface PlanState {
@@ -55,15 +56,21 @@ export interface PlanState {
   failed: boolean;
 }
 
+export interface CalendarQuery {
+  /** 格子要读的范围，首尾都含 */
+  from: string;
+  to: string;
+  selected: string;
+  /** 整月展开时弹出小卡片的那天 */
+  opened: string | null;
+  /** 「接下来」的起止「from/to」，null = 现在不显示 */
+  upcoming: string | null;
+  refreshKey: number;
+}
+
 export function useCalendar(
   source: CalendarSource,
-  month: string,
-  selected: string,
-  /** 整月展开时弹出小卡片的那天 */
-  opened: string | null,
-  /** 「接下来」的起止，null = 现在不显示 */
-  upcomingRange: string | null,
-  refreshKey: number,
+  { from, to, selected, opened, upcoming: upcomingRange, refreshKey }: CalendarQuery,
 ) {
   const [version, setVersion] = useState(0);
   const counter = useRef(0);
@@ -74,12 +81,9 @@ export function useCalendar(
   }, []);
   const [overrides, setOverrides] = useState<Overrides>(new Map());
 
-  // 连着前后两个月一起读，左右滑的时候邻页不是空的
   const [days, setDays] = useState<ReadonlyMap<string, CalendarDay>>(new Map());
   useEffect(() => {
     let live = true;
-    const from = monthGrid(addMonths(month, -1))[0];
-    const to = monthGrid(addMonths(month, 1)).slice(-1)[0];
     source.days(from, to).then(
       (list) => {
         if (!live) return;
@@ -94,50 +98,66 @@ export function useCalendar(
     return () => {
       live = false;
     };
-  }, [source, month, version, refreshKey]);
+  }, [source, from, to, version, refreshKey]);
 
   const loadPlan = useCallback((day: string) => source.plan(day), [source]);
   const loadUpcoming = useCallback((range: string) => {
-    const [from, to] = range.split("/");
-    return source.upcoming(from, to);
+    const [start, end] = range.split("/");
+    return source.upcoming(start, end);
   }, [source]);
   const main = useLoaded(selected, loadPlan, version, refreshKey);
   const popup = useLoaded(opened, loadPlan, version, refreshKey);
-  const next = useLoaded<UpcomingItem[]>(upcomingRange, loadUpcoming, version, refreshKey);
+  const next = useLoaded<TaskItem[]>(upcomingRange, loadUpcoming, version, refreshKey);
 
   const toPlan = (state: Loaded<DayPlan> | null): PlanState => ({
-    plan: state?.data ? overridden(state.data, state.version, overrides) : null,
+    plan: state?.data
+      ? { ...state.data, tasks: overridden(state.data.tasks, state.version, overrides) }
+      : null,
     failed: !!state?.failed && !state.data,
   });
 
-  const toggleDone = useCallback((id: string, done: boolean) => {
-    const mine: Override = { done, until: Infinity };
-    // 写入期间又点了一次，就轮到后一次说了算
-    const replace = (value: Override | null) => setOverrides((old) => {
-      if (old.get(id) !== mine) return old;
-      const copy = new Map(old);
-      if (value) copy.set(id, value);
-      else copy.delete(id);
-      return copy;
-    });
-    setOverrides((old) => new Map(old).set(id, mine));
-    source.setDone(id, done).then(
-      () => replace({ done, until: reload() }),
-      () => {
-        replace(null);
-        showNotice("没能保存，已恢复原样");
-      },
-    );
-  }, [source, reload]);
+  const write = useCallback(
+    (id: string, change: Override["change"], run: () => Promise<void>, failure: string) => {
+      const mine: Override = { change, until: Infinity };
+      // 写入期间又点了一次，就轮到后一次说了算
+      const replace = (value: Override | null) => setOverrides((old) => {
+        if (old.get(id) !== mine) return old;
+        const copy = new Map(old);
+        if (value) copy.set(id, value);
+        else copy.delete(id);
+        return copy;
+      });
+      setOverrides((old) => new Map(old).set(id, mine));
+      run().then(
+        () => replace({ change, until: reload() }),
+        () => {
+          replace(null);
+          showNotice(failure);
+        },
+      );
+    },
+    [reload],
+  );
+  const toggleDone = useCallback(
+    (id: string, done: boolean) =>
+      write(id, { done }, () => source.setDone(id, done), "没能保存，已恢复原样"),
+    [source, write],
+  );
+  const remove = useCallback(
+    (ids: string[]) => {
+      for (const id of ids) write(id, "deleted", () => source.remove(id), "没能删除，已恢复原样");
+    },
+    [source, write],
+  );
 
-  const upcoming = useMemo(() => {
-    if (!next?.data) return null;
-    return next.data.map((item) => {
-      const override = item.kind === "task" ? overrides.get(item.task.id) : undefined;
-      if (item.kind !== "task" || !override || next.version >= override.until) return item;
-      return { ...item, task: { ...item.task, done: override.done } };
-    });
-  }, [next, overrides]);
+  const upcoming = useMemo(
+    () => (next?.data ? overridden(next.data, next.version, overrides) : null),
+    [next, overrides],
+  );
+  const mainPlan = toPlan(main);
+  const popupPlan = toPlan(popup);
+  // 长按详情和左滑确认要在眼前的几份清单里找到那一条
+  const tasks = [...(mainPlan.plan?.tasks ?? []), ...(popupPlan.plan?.tasks ?? []), ...(upcoming ?? [])];
 
-  return { days, main: toPlan(main), popup: toPlan(popup), upcoming, toggleDone, reload };
+  return { days, main: mainPlan, popup: popupPlan, upcoming, tasks, toggleDone, remove, reload };
 }

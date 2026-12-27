@@ -26,7 +26,7 @@ function PreviewAssistant(props: AssistantSlotProps) {
     <>
       <Assistant
         controller={controller}
-        orb={props.page === "home"}
+        orb={props.orb}
         onAdd={() => showNotice("「+」要加什么还没定")}
       />
       {(surface !== "closed" || voice) && (

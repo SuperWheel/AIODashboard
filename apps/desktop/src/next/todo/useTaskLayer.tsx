@@ -65,5 +65,5 @@ export function useTaskLayer({
     </>
   );
 
-  return { openDetail, swipe: swipe.rows, swipeOpenId: swipe.openId, layer };
+  return { openDetail, swipe: swipe.rows, swipeOpenId: swipe.openId, closeSwipe: swipe.close, layer };
 }

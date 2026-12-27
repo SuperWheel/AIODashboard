@@ -1,10 +1,16 @@
 import { useEffect, useRef } from "react";
+import { KindIcon } from "../days/icons";
+import { distance, rowText } from "../days/text";
+import type { DayView } from "../days/types";
+import { ProgressBadge } from "../home/GroupCard";
 import { useLongPress } from "../home/useLongPress";
+import { formatWeekday } from "../model/day";
+import { scheduleText } from "../model/schedule";
 import { summarize } from "../model/tasks";
 import type { TaskItem } from "../model/types";
-import { dayTitle, distanceLabel, weekdayLabel } from "./dates";
-import { CountBadge, type RowActions } from "./DayList";
-import { SpecialIcon, Tick } from "./icons";
+import { dayTitle } from "./dates";
+import type { RowActions } from "./DayList";
+import { Tick } from "./icons";
 import { POPOVER } from "./layout";
 import type { PlanState } from "./useCalendar";
 
@@ -12,14 +18,17 @@ const rowLook = "flex flex-none items-start gap-2 rounded-[14px] bg-white p-[10p
 const titleLook = "block truncate text-[13.5px] font-semibold leading-[1.35]";
 const timeLook = "nx-num mt-[3px] block text-[11px] leading-[1.2] text-[var(--nx-ink-3)]";
 
-function PopoverTask({ task, onToggleDone, onOpenDetail }: {
+function PopoverTask({ task, day, today, onToggleDone, onOpenDetail }: {
   task: TaskItem;
+  day: string;
+  today: string;
   onToggleDone: RowActions["onToggleDone"];
   onOpenDetail: RowActions["onOpenDetail"];
 }) {
-  const open = () => onOpenDetail(task.id);
+  const open = () => onOpenDetail(task);
   const press = useLongPress(open);
   const late = task.overdueDays > 0;
+  const time = scheduleText(task.schedule, today, { hideDay: day });
   return (
     <li
       {...press}
@@ -61,7 +70,7 @@ function PopoverTask({ task, onToggleDone, onOpenDetail }: {
         <span className={titleLook}>{task.title}</span>
         {late
           ? <span className={`${timeLook} text-[var(--nx-late)]!`}>延期 {task.overdueDays} 天</span>
-          : task.time && <span className={timeLook}>{task.time}</span>}
+          : time && <span className={timeLook}>{time}</span>}
       </div>
     </li>
   );
@@ -69,15 +78,17 @@ function PopoverTask({ task, onToggleDone, onOpenDetail }: {
 
 /** 整月展开时点某一天弹出的小卡片。点卡片外或按 Esc 收起。 */
 export default function DayPopover({
-  day, today, state, box, onClose, onToggleDone, onOpenDetail,
+  day, today, state, specials, box, onClose, onToggleDone, onOpenDetail, onOpenSpecial,
 }: {
   day: string;
   today: string;
   state: PlanState;
+  specials: DayView[];
   box: { left: number; top: number; origin: string };
   onClose: () => void;
   onToggleDone: RowActions["onToggleDone"];
   onOpenDetail: RowActions["onOpenDetail"];
+  onOpenSpecial: RowActions["onOpenSpecial"];
 }) {
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -120,29 +131,39 @@ export default function DayPopover({
             {Number(day.slice(5, 7))}/{Number(day.slice(8))}
           </h2>
           <span className="flex-1 text-[14px] font-semibold leading-none text-[var(--nx-ink-2)]">
-            {weekdayLabel(day)}
+            {formatWeekday(day)}
           </span>
-          {total > 0 && <CountBadge done={done} total={total} />}
+          {total > 0 && <ProgressBadge done={done} total={total} />}
         </header>
         <ul className="cal-pop-list nx-scroll m-0 flex min-h-0 flex-1 list-none flex-col gap-1.5 overflow-y-auto overscroll-contain p-0 pb-[26px]">
-          {plan?.specials.map((s) => (
-            <li key={s.id} className={rowLook}>
-              <span className="mt-px flex-none"><SpecialIcon kind={s.kind} size={18} color={s.color} /></span>
-              <span className="min-w-0 flex-1">
-                <span className={titleLook}>{s.title}</span>
-                <span className={timeLook}>{distanceLabel(today, s.day)}</span>
-              </span>
+          {specials.map((view) => (
+            <li key={view.day.id} className="flex flex-none">
+              <button
+                type="button"
+                className={`${rowLook} min-w-0 flex-1! text-left`}
+                onClick={() => onOpenSpecial(view)}
+              >
+                <span className="mt-px flex-none" style={{ color: view.day.color }}>
+                  <KindIcon kind={view.day.kind} size={18} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className={titleLook}>{rowText(view).title}</span>
+                  <span className={timeLook}>{distance(view)}</span>
+                </span>
+              </button>
             </li>
           ))}
           {plan?.tasks.map((task) => (
             <PopoverTask
               key={task.id}
               task={task}
+              day={day}
+              today={today}
               onToggleDone={onToggleDone}
               onOpenDetail={onOpenDetail}
             />
           ))}
-          {(failed || (plan && !plan.tasks.length && !plan.specials.length)) && (
+          {(failed || (plan && !plan.tasks.length && !specials.length)) && (
             <li className="px-2 py-3 text-[13px] text-[var(--nx-ink-3)]">
               {failed ? "没能读出来" : "这一天没有安排"}
             </li>

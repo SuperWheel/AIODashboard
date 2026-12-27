@@ -4,7 +4,7 @@ import { addMinutes, clampedDay, diffDays, monthCells, nextHour, shiftMonth } fr
 import { dayDistance, dayRemindText, defaultDayValue, nextOccurrence, toggleRemindDay } from "./days";
 import {
   canRemind, clearEnd, clearStart, dayPillText, draftOf, EMPTY_SCHEDULE, presetSchedule, remindText,
-  scheduleProblem, scheduleText, setAllDay, setEndDay, setEndTime, setStartDay, setStartPeriod,
+  scheduleProblem, setAllDay, setEndDay, setEndTime, setStartDay, setStartPeriod,
   setStartTime, toSchedule, type ScheduleDraft,
 } from "./schedule";
 import type { Schedule, TodoFormValue } from "./types";
@@ -132,20 +132,6 @@ describe("显示的字样", () => {
     expect(dayPillText("2026-12-27", today)).toBe("12月27日 周日");
     expect(dayPillText("2027-01-03", today)).toBe("2027/01/03");
   });
-  it.each<[string, Partial<ScheduleDraft>]>([
-    ["", {}],
-    ["20:00", { startDay: today, startTime: "20:00" }],
-    ["明天 晚上", { startDay: "2026-12-27", startPeriod: "evening" }],
-    ["15:00 前", { endDay: today, endTime: "15:00" }],
-    ["明天 15:00 前", { endDay: "2026-12-27", endTime: "15:00" }],
-    ["12月30日截止", { endDay: "2026-12-30" }],
-    ["15:00–16:00", { startDay: today, startTime: "15:00", endDay: today, endTime: "16:00" }],
-    ["今天 23:00–明天 01:00", { startDay: today, startTime: "23:00", endDay: "2026-12-27", endTime: "01:00" }],
-    ["全天", { startDay: today, allDay: true }],
-    ["今天–12月28日", { startDay: today, endDay: "2026-12-28" }],
-    ["2027/01/03", { startDay: "2027-01-03" }],
-    ["", { startTime: null, endTime: null, allDay: true }],
-  ])("%s", (text, draft) => expect(scheduleText(toSchedule(at(draft)), today)).toBe(text));
   it("提醒", () => {
     const start = toSchedule(at({ startDay: today, startTime: "20:00" }));
     expect(remindText(0, meeting)).toBe("开始时");

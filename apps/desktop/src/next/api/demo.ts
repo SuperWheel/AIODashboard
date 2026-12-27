@@ -1,4 +1,5 @@
 import { firstDay, hasDay, lastDay, NO_SCHEDULE, sortKey } from "../model/schedule";
+import type { DemoExtra } from "./demoCalendar";
 import type { TodoSource } from "./source";
 import type {
   CreateTodoParams,
@@ -67,11 +68,13 @@ function placement(todo: DemoTodo): Schedule {
   return start(todo.completed_day);
 }
 
-export function createDemoSource(today: string): TodoSource {
+/** extras 是总览、待办画板之外另加的条目，日历画板用。 */
+export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoSource {
   const counts = historyCounts(today);
   const now = localNoon(today);
   const todos: DemoTodo[] = [];
   const attachments: TodoAttachment[] = [];
+  const images = new Map<string, Uint8Array>();
   const tags: Tag[] = [
     ["study", "学习", "#4C97D8"], ["work", "工作", "#C7772B"],
     ["life", "生活", "#6A4FBE"], ["health", "健康", "#C4588F"],
@@ -181,6 +184,8 @@ export function createDemoSource(today: string): TodoSource {
   add({ title: "背单词 Day 12", schedule: start(yesterday), tagId: study }, { doneOn: yesterday });
   add({ title: "听完审计第 4 讲", schedule: start(earlier), tagId: study }, { doneOn: earlier });
 
+  for (const { params, doneOn } of extras) add(params, { createdAt, doneOn });
+
   // 每次查询重建父子视图，避免组件改动或完成状态切换留下旧的延期标记。
   function view(todo: DemoTodo): TodoView {
     const parent = todo.parent_id ? findTodo(todo.parent_id) : null;
@@ -216,30 +221,37 @@ export function createDemoSource(today: string): TodoSource {
       );
   }
 
-  return {
-    async dayAgenda(day) {
-      const agenda: DayAgenda = {
-        day, planned: [], carried: [], completed_earlier: [], child_due: [], done_count: 0, total_count: 0,
-      };
-      for (const todo of roots()) {
-        const place = placement(todo);
-        const last = lastDay(place);
-        if (last === null) continue;
-        if (hasDay(place, day)) {
-          const item = view(todo);
-          item.carried_forward = day < today && item.is_overdue;
-          agenda.planned.push(item);
-        } else if (last < day && day === today && todo.status === "open") {
-          agenda.carried.push(view(todo));
-        } else if (last < day && day <= today && todo.completed_day === day) {
-          agenda.completed_earlier.push(view(todo));
-        }
+  function dayAgenda(day: string): DayAgenda {
+    const agenda: DayAgenda = {
+      day, planned: [], carried: [], completed_earlier: [], child_due: [], done_count: 0, total_count: 0,
+    };
+    for (const todo of roots()) {
+      const place = placement(todo);
+      const last = lastDay(place);
+      if (last === null) continue;
+      if (hasDay(place, day)) {
+        const item = view(todo);
+        item.carried_forward = day < today && item.is_overdue;
+        agenda.planned.push(item);
+      } else if (last < day && day === today && todo.status === "open") {
+        agenda.carried.push(view(todo));
+      } else if (last < day && day <= today && todo.completed_day === day) {
+        agenda.completed_earlier.push(view(todo));
       }
-      agenda.carried.sort((a, b) => sortKey(a.schedule!).localeCompare(sortKey(b.schedule!)));
-      const all = [...agenda.planned, ...agenda.carried, ...agenda.completed_earlier];
-      agenda.total_count = all.length;
-      agenda.done_count = all.filter((item) => item.status === "done").length;
-      return agenda;
+    }
+    agenda.carried.sort((a, b) => sortKey(a.schedule!).localeCompare(sortKey(b.schedule!)));
+    const all = [...agenda.planned, ...agenda.carried, ...agenda.completed_earlier];
+    agenda.total_count = all.length;
+    agenda.done_count = all.filter((item) => item.status === "done").length;
+    return agenda;
+  }
+
+  return {
+    dayAgenda: async (day) => dayAgenda(day),
+    async calendar(from, to) {
+      const days: DayAgenda[] = [];
+      for (let day = from; day <= to; day = shift(day, 1)) days.push(dayAgenda(day));
+      return days;
     },
     async range(from = "0001-01-01", to = "9999-12-31") {
       return roots()
@@ -257,6 +269,14 @@ export function createDemoSource(today: string): TodoSource {
         .map(view);
     },
     tags: async () => tags.map((tag) => ({ ...tag })),
+    async createTag(name, color) {
+      const tag: Tag = {
+        id: `tag-${tags.length}`, name, color, sort_order: tags.length,
+        created_at: now, updated_at: now, deleted_at: null,
+      };
+      tags.push(tag);
+      return { ...tag };
+    },
     async monthSummary(month) {
       const result: DayCounts[] = [];
       for (let day = `${month}-01`; day.startsWith(`${month}-`); day = shift(day, 1)) {
@@ -333,11 +353,15 @@ export function createDemoSource(today: string): TodoSource {
       item.sort_order = sortOrder;
       return { ...item };
     },
-    async attachImage() {
-      throw new Error("示例数据不支持");
+    async attachImage(id, file) {
+      const item = addAttachment(findTodo(id).id, null, file.name);
+      images.set(item.blob_sha256!, new Uint8Array(await file.arrayBuffer()));
+      return item;
     },
-    async readImage() {
-      throw new Error("示例数据不支持");
+    async readImage(sha256) {
+      const bytes = images.get(sha256);
+      if (!bytes) throw new Error("示例数据里的图片只有名字");
+      return bytes;
     },
   };
 }

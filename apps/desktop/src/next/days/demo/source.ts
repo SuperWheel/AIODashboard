@@ -1,7 +1,7 @@
+import { DEMO_TODAY } from "../../api/demoCalendar";
 import type { DaysSnapshot, DaysSource, SpecialDay } from "../types";
 
-/** 画板里的「今天」 */
-export const DEMO_TODAY = "2026-12-26";
+export { DEMO_TODAY };
 
 const yearly = { repeat: "yearly", note: null, reminders: [{ days_before: 0, time: "09:00" }] } as const;
 const once = { repeat: "none", note: null, reminders: [{ days_before: 0, time: "09:00" }] } as const;
@@ -40,6 +40,7 @@ export function createDemoDays(
     order: initial.order ?? days.map((d) => d.id),
     home_picks: initial.home_picks ?? null,
   };
+  let created = 0;
   const write = async (next: Partial<DaysSnapshot>) => {
     if (failing()) throw new Error("示例：写入失败");
     state = { ...state, ...next };
@@ -49,5 +50,11 @@ export function createDemoDays(
     setOrder: (order) => write({ order }),
     setHomePicks: (home_picks) => write({ home_picks }),
     remove: (ids) => write({ days: state.days.filter((d) => !ids.includes(d.id)) }),
+    create: (input) => {
+      const id = `day-${++created}`;
+      return write({ days: [...state.days, { ...input, id }], order: [...state.order, id] });
+    },
+    edit: (id, patch) =>
+      write({ days: state.days.map((d) => (d.id === id ? { ...d, ...patch } : d)) }),
   };
 }

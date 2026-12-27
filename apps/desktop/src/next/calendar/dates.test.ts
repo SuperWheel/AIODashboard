@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addMonths, dayTitle, daysBetween, distanceLabel, monthGrid, monthTitle, pageCursor } from "./dates";
+import { addMonths, dayTitle, monthGrid, monthTitle, pageCursor } from "./dates";
 
 describe("月历的日期", () => {
   it("跨年加减月份", () => {
@@ -18,12 +18,14 @@ describe("月历的日期", () => {
     expect([days.length, days[0], days[days.length - 1]]).toEqual([count, first, last]);
   });
 
-  it("标题与距离", () => {
+  it("标题", () => {
     expect(monthTitle("2026-12")).toBe("2026/12");
     expect(dayTitle("2026-12-27")).toBe("12月27日 周日");
-    expect(daysBetween("2026-12-26", "2027-01-01")).toBe(6);
-    expect(["2026-12-26", "2026-12-27", "2026-12-31", "2026-12-23"].map((d) =>
-      distanceLabel("2026-12-26", d))).toEqual(["今天", "明天", "5 天后", "3 天前"]);
+  });
+
+  it("每周从周日开始时整体错一列", () => {
+    const days = monthGrid("2026-12", 6);
+    expect([days.length, days[0], days[days.length - 1]]).toEqual([35, "2026-11-29", "2027-01-02"]);
   });
 });
 

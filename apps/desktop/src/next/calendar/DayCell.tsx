@@ -1,12 +1,15 @@
 import { memo, type CSSProperties } from "react";
 import { dayTitle } from "./dates";
 import { overflowsLine, visibleLines, workLevel } from "./layout";
-import { KIND_NAME } from "./SpecialRow";
+import { KIND_LABEL } from "../days/text";
+import type { DayView } from "../days/types";
 import type { CalendarDay } from "./types";
 
 interface DayCellProps {
   day: string;
   info: CalendarDay | undefined;
+  /** 没有就不给，免得每次都是新数组 */
+  specials?: DayView[];
   inMonth: boolean;
   isToday: boolean;
   selected: boolean;
@@ -19,25 +22,27 @@ interface DayCellProps {
   onPick: (day: string, cell: HTMLElement) => void;
 }
 
-function describe(day: string, info: CalendarDay | undefined, isToday: boolean): string {
+function describe(
+  day: string, info: CalendarDay | undefined, specials: DayView[], isToday: boolean,
+): string {
   const parts = [dayTitle(day)];
   if (isToday) parts.push("今天");
   const done = info ? info.total - info.open : 0;
   if (done > 0) parts.push(`完成 ${done} 件`);
   if (info?.open) parts.push(`还有 ${info.open} 件没做`);
-  for (const s of info?.specials ?? []) parts.push(`${KIND_NAME[s.kind]}：${s.title}`);
+  for (const s of specials) parts.push(`${KIND_LABEL[s.day.kind]}：${s.day.name}`);
   if (parts.length === (isToday ? 2 : 1)) parts.push("没有安排");
   return parts.join("，");
 }
 
-function Dots({ info, onJade }: { info: CalendarDay | undefined; onJade: boolean }) {
-  if (!info || (!info.open && !info.specials.length)) return null;
+function Dots({ open, specials, onJade }: { open: boolean; specials: DayView[]; onJade: boolean }) {
+  if (!open && !specials.length) return null;
   return (
     <span className="flex items-center gap-[3px]">
-      {info.open > 0 && (
+      {open && (
         <span className="size-1 rounded-full" style={{ background: onJade ? "#fff" : "var(--nx-ink)" }} />
       )}
-      {info.specials.slice(0, 2).map((s) => (
+      {specials.slice(0, 2).map(({ day: s }) => (
         <span
           key={s.id}
           className="size-[5px] rounded-full"
@@ -49,7 +54,7 @@ function Dots({ info, onJade }: { info: CalendarDay | undefined; onJade: boolean
 }
 
 export default memo(function DayCell({
-  day, info, inMonth, isToday, selected, offRow, fullRow, lineWidth, onPick,
+  day, info, specials = [], inMonth, isToday, selected, offRow, fullRow, lineWidth, onPick,
 }: DayCellProps) {
   const number = Number(day.slice(8));
   const strong = isToday || selected;
@@ -60,9 +65,8 @@ export default memo(function DayCell({
       ? "var(--nx-ink)"
       : inMonth ? "var(--nx-ink-2)" : "var(--nx-ink-done)";
 
-  const specials = info?.specials ?? [];
   const lines = [
-    ...specials.map((s) => ({ id: s.id, label: s.short, kind: "special", color: s.color })),
+    ...specials.map(({ day: s }) => ({ id: s.id, label: s.name, kind: "special", color: s.color })),
     ...(info?.entries ?? []).map((e) => ({ ...e, color: undefined })),
   ];
   const { shown, more } = visibleLines(lines.length, fullRow);
@@ -70,7 +74,7 @@ export default memo(function DayCell({
   return (
     <button
       type="button"
-      aria-label={describe(day, info, isToday)}
+      aria-label={describe(day, info, specials, isToday)}
       aria-current={isToday ? "date" : undefined}
       aria-pressed={selected}
       onClick={(e) => onPick(day, e.currentTarget)}
@@ -91,7 +95,7 @@ export default memo(function DayCell({
             >
               {number}
             </span>
-            <Dots info={info} onJade={selected} />
+            <Dots open={(info?.open ?? 0) > 0} specials={specials} onJade={selected} />
           </span>
         </span>
       </span>
