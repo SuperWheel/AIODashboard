@@ -650,7 +650,6 @@ pub fn run() {
             }
         })
         .setup(|app| {
-            app.manage(assistant_host::init(app)?);
             use tauri::{
                 menu::{Menu, MenuItem},
                 tray::{TrayIconBuilder, TrayIconEvent},
@@ -800,6 +799,7 @@ pub fn run() {
             plugin_call,
             plugin_disable_all
         ])
+        .plugin(assistant_host::plugin())
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {

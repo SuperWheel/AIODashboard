@@ -30,26 +30,34 @@ impl Host {
     }
 }
 
-pub(crate) fn init(app: &tauri::App) -> tauri::Result<Arc<Host>> {
+type Api<C> = tauri::plugin::PluginApi<tauri::Wry, C>;
+
+/// 用插件初始化，桌面和手机走同一处。注册在数据目录设好之后。
+pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     use tauri::Manager;
-    let platform = Arc::new(platform::install(app)?);
-    app.handle().plugin(
-        tauri::plugin::Builder::<tauri::Wry>::new("assistant-lifecycle")
-            .on_event(|handle, event| {
-                if matches!(event, tauri::RunEvent::Exit) {
-                    if let Some(host) = handle.try_state::<Arc<Host>>() {
-                        host.assistant.shutdown()
-                    }
+    tauri::plugin::Builder::<tauri::Wry>::new("aio-mobile")
+        .setup(|app, api| {
+            app.manage(init(platform::install(api)?));
+            Ok(())
+        })
+        .on_event(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(host) = app.try_state::<Arc<Host>>() {
+                    host.assistant.shutdown()
                 }
-            })
-            .build(),
-    )?;
+            }
+        })
+        .build()
+}
+
+fn init(platform: platform::Platform) -> Arc<Host> {
+    let platform = Arc::new(platform);
     #[cfg(debug_assertions)]
     if std::env::var_os("AIO_FAKE_ENGINE").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        return Ok(Arc::new(Host {
+        return Arc::new(Host {
             assistant: demo::assistant(|| Ok(storage::open_default()?)),
             platform,
-        }));
+        });
     }
     let runtime = platform.clone();
     let models = ModelService::new(
@@ -58,10 +66,10 @@ pub(crate) fn init(app: &tauri::App) -> tauri::Result<Arc<Host>> {
         Arc::new(|id, action| provider::record_change(&storage::open_default()?, id, action)),
         Arc::new(LazyEngine::new(move || runtime.paths())),
     );
-    Ok(Arc::new(Host {
+    Arc::new(Host {
         assistant: Assistant::new(models, || Ok(storage::open_default()?)),
         platform,
-    }))
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -74,7 +82,7 @@ mod platform {
     const HINT: &str = "com.aiolist.assistant.hint";
     const NOT_FOUND: i32 = -25300;
     pub struct Platform;
-    pub fn install(_: &tauri::App) -> tauri::Result<Platform> {
+    pub fn install<C: serde::de::DeserializeOwned>(_: Api<C>) -> tauri::Result<Platform> {
         Ok(Platform)
     }
     impl Platform {
@@ -170,24 +178,13 @@ mod platform {
     use super::*;
     use serde::{de::DeserializeOwned, Deserialize};
     use serde_json::{json, Value};
-    use tauri::{
-        plugin::{Builder, PluginHandle},
-        Manager,
-    };
+    use tauri::plugin::PluginHandle;
     pub struct Platform(PluginHandle<tauri::Wry>);
-    pub fn install(app: &tauri::App) -> tauri::Result<Platform> {
-        app.handle().plugin(
-            Builder::<tauri::Wry>::new("aio-mobile")
-                .setup(|app, api| {
-                    let handle = api
-                        .register_android_plugin("com.aiolist.mobile", "AioMobilePlugin")
-                        .map_err(|_| unavailable())?;
-                    app.manage(Platform(handle));
-                    Ok(())
-                })
-                .build(),
-        )?;
-        Ok(Platform(app.state::<Platform>().inner().0.clone()))
+    pub fn install<C: DeserializeOwned>(api: Api<C>) -> tauri::Result<Platform> {
+        Ok(Platform(api.register_android_plugin(
+            "com.aiolist.mobile",
+            "AioMobilePlugin",
+        )?))
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -244,7 +241,7 @@ mod platform {
 mod platform {
     use super::*;
     pub struct Platform;
-    pub fn install(_: &tauri::App) -> tauri::Result<Platform> {
+    pub fn install<C: serde::de::DeserializeOwned>(_: Api<C>) -> tauri::Result<Platform> {
         Ok(Platform)
     }
     impl Platform {
