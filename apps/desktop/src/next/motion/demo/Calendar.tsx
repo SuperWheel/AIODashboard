@@ -2,8 +2,9 @@ import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { ChevronLeft, ChevronRight, Heart } from "lucide-react";
 import { addDays, formatShortDay, monthOf, weekdayIndex } from "../../model/day";
 import { SnapCalendar, type CalendarView } from "../SnapCalendar";
+import { SwapView } from "../SwapView";
 import { SwipePager } from "../SwipePager";
-import { CheckBox, GlassCard, RoundButton, TaskShell, TaskText } from "./bits";
+import { CheckBox, RoundButton, TaskShell, TaskText } from "./bits";
 
 const weekdays = [..."一二三四五六日"];
 const loads = [2, 1, 2, 2, 1, 0, 2, 1, 2, 1, 1, 1, 0, 3, 1, 1, 2, 2, 1, 1, 3, 1, 3, 2, 2, 6, 5, 1, 1, 0, 3];
@@ -94,14 +95,14 @@ function Grid({ date, full, weekly, select }: {
   );
 }
 
-function DayList({ date }: { date: string }) {
+function DayList({ date, direction = 0 }: { date: string; direction?: 1 | -1 | 0 }) {
   const anchor = useRef<HTMLDivElement>(null);
   const [done, setDone] = useState<Record<string, boolean>>({});
   const items = tasks(date).filter(item => item !== special[date]);
   useLayoutEffect(() => { anchor.current!.parentElement!.scrollTop = 0; }, [date]);
   return (
     <div ref={anchor}>
-      <GlassCard className="flex flex-col gap-2">
+      <SwapView swapKey={date} direction={direction} axis="x" className="nx-glass flex flex-col gap-2 rounded-[28px] p-[10px]">
         <div className="flex items-center gap-2 px-2 py-1.5 text-[19px] font-semibold">
           {formatShortDay(date)} 周{weekdays[weekdayIndex(date)]}
           <span className="nx-num rounded-full bg-black/5 px-2 py-0.5 text-xs">
@@ -124,7 +125,7 @@ function DayList({ date }: { date: string }) {
           </TaskShell>;
         })}
         {!items.length && <p className="py-5 text-center text-sm text-[var(--nx-ink-3)]">这一天还没有安排</p>}
-      </GlassCard>
+      </SwapView>
     </div>
   );
 }
@@ -166,7 +167,7 @@ export default function Calendar() {
             <i key={c} className="size-2.5 rounded-[3px]" style={{ background: `color-mix(in srgb,var(--ac) ${c}%,white)` }} />)}多</span>
           <span><b className="text-black">•</b> 还没做完　<b className="text-[#cd558d]">●</b> 特殊日</span>
         </div>}>
-        <DayList date={date} />
+        <DayList date={date} direction={direction} />
       </SnapCalendar>
     </div>
   );

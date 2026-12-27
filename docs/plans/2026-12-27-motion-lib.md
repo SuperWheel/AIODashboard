@@ -1,8 +1,8 @@
 # Plan：手机端动效库（next/motion）
 
 > 级别：Plan（新增前端模块，不涉及协议、数据库和 Rust）
-> 状态：已确认·进行中（用户在主会话里确认直接开工，最后由主会话验收）
-> 提出日期：2026-12-27 · 完成日期：
+> 状态：已完成（用户在主会话里确认直接开工，待主会话合并后验收）
+> 提出日期：2026-12-27 · 完成日期：2026-12-27
 > 关联：`docs/design/0.0.4/mobile-glass/README.md`（主检出目录，只读）
 
 ## 需求
@@ -22,7 +22,7 @@
 | 2 | 导航图标选中 | `NavIconMotion` | `NavIconMotion.tsx` |
 | 3 | 新建 / 编辑面板 | `BottomSheet` | `BottomSheet.tsx` |
 | 3 | 行下面展开月历、滚轮、色盘 | `Collapse` | `Collapse.tsx` |
-| 4 | 确认窗、任务详情 | `Popup`（`variant="dialog"`） | `Popup.tsx` |
+| 4 | 删除确认窗、任务详情 | `Popup`（`variant="dialog"`） | `Popup.tsx` |
 | 4 | 更多菜单、「+」菜单、统计小弹窗 | `Popup`（`variant="menu"` / `"tip"`） | `Popup.tsx` |
 | 4 | 贺卡式详情（带斜着的衬纸） | `Popup`（`liner`） | `Popup.tsx` |
 | 5 | 子任务展开 | `Collapse` | `Collapse.tsx` |
@@ -68,18 +68,42 @@
 
 ## 分步计划
 
-- [ ] 1. 底座：`tokens.ts`、弹簧 / 吸附 / 阻尼 / 错开的纯函数与测试、`MotionRoot`、`useDrag`、`Presence`、演示外壳
-- [ ] 2. 页面与按下反馈、进场、内容切换
-- [ ] 3. 弹层：面板、弹窗、菜单、贺卡、日历小卡片
-- [ ] 4. 清单：折叠、勾选、挪位、左滑删除
-- [ ] 5. 日历三档、换月、特殊日横拉与排序
-- [ ] 6. 统计：数字、折线、热力图、扇形、滑块
-- [ ] 7. 浏览器 390×844 逐项试，返工
-- [ ] 8. `next/motion/README.md`
+- [x] 1. 底座：`tokens.ts`、弹簧 / 吸附 / 阻尼 / 错开的纯函数与测试、`MotionRoot`、`useDrag`、`Presence`、演示外壳
+- [x] 2. 页面与按下反馈、进场、内容切换
+- [x] 3. 弹层：面板、弹窗、菜单、贺卡、日历小卡片
+- [x] 4. 清单：折叠、勾选、挪位、左滑删除
+- [x] 5. 日历三档、换月、特殊日横拉与排序
+- [x] 6. 统计：数字、折线、热力图、扇形、滑块
+- [x] 7. 浏览器 390×844 逐项试，返工
+- [x] 8. `next/motion/README.md`
 
 ## 验证
 
-- [ ] `lockf -k /tmp/aiolist-frontend-gate.lock bash scripts/check.sh frontend` 通过
-- [ ] 演示入口里逐项操作，普通模式与减少动态效果各一遍
+- [x] `lockf -k /tmp/aiolist-frontend-gate.lock bash scripts/check.sh frontend` 通过
+- [x] 演示入口里逐项操作，普通模式与减少动态效果各一遍
 
-## 结果记录（完成后填写）
+## 结果记录
+
+- 11 类交互都有组件，演示入口 `apps/desktop/src/next/motion/demo.html` 可逐项操作，接法见 `apps/desktop/src/next/motion/README.md`。
+- 实现由 Codex gpt-6.3-astra high 分组完成（底座、页面、弹层、清单、日历、统计）；本会话写说明、审代码、录帧看效果，并直接改了下面这些小处。
+- 依赖没有变化，`package.json` 未改。
+
+### 中途调整
+
+- **删除一律弹居中确认窗**。用户中途指出「删除是弹窗，不是从下面长出一个确认」，左滑演示原先在行下展开确认区，已改成 `Popup`。
+- 切页时新旧两页重影：改为旧页先退 90ms、新页晚 50ms 进。推入子页时长 400ms，曲线换成 iOS 式缓出。
+- `useDrag` 原先会因为别的元素失焦而取消拖动，已修。
+- 弹窗打开时外圈出现绿色焦点框，扇形点中出现蓝色焦点框，已去掉；控件自己的键盘焦点框保留。
+- `snapCalendar.ts` 和 `SnapCalendar.tsx` 只差大小写，macOS 上会认错文件，纯函数改名 `calendarStage.ts`。
+- 日历演示的当天清单补上 `SwapView`。
+
+### 验证记录
+
+- `scripts/check.sh frontend` 通过，34 个测试文件、306 项。
+- 本机无头 Chromium，390×844，用真实触摸事件逐帧录制：切页、推入和左缘返回、按压、面板、菜单、小卡片、贺卡、删除确认、展开收起、勾选挪位、左滑、日历三档、换月、横拉、长按排序、统计切换。
+- 普通模式和减少动态效果各把十组示例扫一遍（每组最多点 22 个控件；弹窗和日历控件更多，没有全点），控制台没有报错，结束后没有残留的动画样式。
+
+### 没有验证的
+
+- 真机、Safari / WKWebView、Tauri 窗口、震动反馈。
+- 接进真实页面后的效果：本分支没有改任何页面，要等合并时套用。
