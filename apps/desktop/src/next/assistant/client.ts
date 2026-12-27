@@ -1,58 +1,89 @@
 /**
  * 助手界面与外部的全部约定：对话后端（AssistantClient）和语音识别（SpeechRecognizer）。
  *
- * 界面只认这份文件，不认任何具体实现。假实现在 ./fake，真正的后端实现同一组接口即可替换。
- * 数据字段用 snake_case，与 serde 对齐；方法名用 camelCase。
- * 约定：confirm() 被调用之前，后端不得写入任何待办或日程，也不得跳转页面。
+ * 界面只认这份文件。真实实现在 ./tauri，示例实现在 ./fake。
+ * 字段与后端一致（snake_case），文字由后端写好，界面照着画，不为某个功能单独写卡片。
+ * 约定：confirm() 被调用之前，后端不得写入任何内容。
  */
+import type { Schedule } from "../api/types";
 
-/** 本地日期，YYYY-MM-DD */
-export type LocalDay = string;
-/** 本地日期时间（不带时区），YYYY-MM-DDTHH:MM */
-export type LocalDateTime = string;
+/** 应用内地址，见 next/links */
+export type AppUrl = string;
 
-/** 待办的时间。只有 day 时表示「那天」；time 与 period 至多给一个。 */
-export interface TodoWhen {
-  day: LocalDay;
-  /** HH:MM */
-  time?: string;
-  /** time 的含义：at 是在这个时刻做，before 是在这之前做完。缺省为 at */
-  relation?: "at" | "before";
-  /** 只说了上午、下午、晚上，没有具体时刻 */
-  period?: "morning" | "afternoon" | "evening";
+export interface CardField {
+  key: string;
+  label: string;
+  /** schedule 的 value 是 Schedule，color 的 value 和 before 是 #RRGGBB，其余只看 text */
+  type: "text" | "schedule" | "day" | "choice" | "color";
+  value: unknown;
+  text: string;
+  before: unknown;
+  /** 有值就显示「改前 → 改后」 */
+  before_text: string | null;
 }
 
-/** create 是新加一条；update 是改已有的一条，target_id 指向它 */
-export type DraftOp = { op: "create" } | { op: "update"; target_id: string };
-
-export type TodoDraft = DraftOp & {
-  kind: "todo";
-  /** 草稿内唯一，确认时用它表示选中了哪些 */
+/** 一个要写入的对象。 */
+export interface CardItem {
+  /** 卡片内唯一，确认时用它表示选中了哪些 */
   item_id: string;
+  /** 如 todo.create */
+  action: string;
+  /** 待办、特殊日、设置…… */
+  object: string;
+  /** 新建、修改、完成…… */
+  verb: string;
   title: string;
-  when: TodoWhen | null;
-};
+  target_id: string | null;
+  fields: CardField[];
+  /** 标题旁的小标签，如「生日」 */
+  tag?: string | null;
+  /** 「打开面板」「打开设置」去哪里 */
+  url?: AppUrl | null;
+}
 
-export type EventDraft = DraftOp & {
-  kind: "event";
-  item_id: string;
+/** 要用户确认才写入的卡片。template 是后端建议的样子，数据完全一样 */
+export interface ItemsDraft {
+  draft_id: string;
+  kind: "items";
+  template: "list" | "single";
+  /** 从以前的会话读回来时用：committed 又没有 commit，是撤销时一条都没能还原 */
+  status?: "pending" | "superseded" | "committed";
+  items: CardItem[];
+  /** 撤销时没能还原的条目，不能再勾选 */
+  settled_item_ids: string[];
+}
+/** 跳转卡：点了就跳，不确认 */
+export interface LinkDraft {
+  draft_id: string;
+  kind: "link";
+  url: AppUrl;
+  /** 去的是什么，如「改完开题报告」「统计 · 本月」 */
+  label: string;
+  detail?: string | null;
+}
+/** 代办不了：说明原因，带用户去自己做 */
+export interface BlockedDraft {
+  draft_id: string;
+  kind: "blocked";
+  title?: string | null;
+  reason: string;
+  url: AppUrl;
+  label: string;
+}
+export type Draft = ItemsDraft | LinkDraft | BlockedDraft;
+
+/** 结果卡，只看不确认。 */
+export interface ResultCard {
+  result_id: string;
+  action: string;
   title: string;
-  start: LocalDateTime;
-  end: LocalDateTime;
-};
-
-export type DraftItem = TodoDraft | EventDraft;
-
-export type AssistantPage = "overview" | "todo" | "calendar" | "stats" | "settings";
-
-/** 助手梳理出的结果。只是提议，确认之前不生效。 */
-export type Draft =
-  | { draft_id: string; kind: "items"; items: DraftItem[] }
-  | { draft_id: string; kind: "navigate"; page: AssistantPage };
-
-export interface HistoryMessage {
-  role: "user" | "assistant";
-  text: string;
+  /** 统计类的大数字，如 12 和「件已完成」 */
+  headline?: { value: string; unit: string } | null;
+  rows: { title: string; text: string | null; url: AppUrl | null }[];
+  /** 没列出的条数 */
+  more: number;
+  /** 「去看看」 */
+  url: AppUrl | null;
 }
 
 export interface SendRequest {
@@ -60,28 +91,44 @@ export interface SendRequest {
   session_id: string | null;
   text: string;
   source: "typed" | "voice";
-  /** 本条之前的消息，从旧到新 */
-  history: HistoryMessage[];
-  /** 仍在等确认的草稿。给出时，新草稿应当是改过的完整版本，用来替换它 */
-  revises: Draft | null;
+  /** 仍在等确认的卡片，item_ids 只含还勾选着的。给出时，新草稿应当是改过的完整版本 */
+  revises: { draft_id: string; item_ids: string[] } | null;
 }
 
 export type AssistantEvent =
   | { type: "session"; session_id: string }
   /** 流式文字的增量 */
   | { type: "text"; delta: string }
-  /** 每次回复至多一份草稿 */
-  | { type: "draft"; draft: Draft };
+  /** 引擎重试了，这一轮已显示的文字作废 */
+  | { type: "reset" }
+  /** 一次回复里可能有多张 */
+  | { type: "result"; result: ResultCard }
+  /** 每次回复至多一张 */
+  | { type: "draft"; draft: Draft }
+  /** 用户明说要打开，回复结束后直接跳 */
+  | { type: "navigate"; url: AppUrl; label: string };
+
+/** 后端抛出的错误，message 可以直接显示。 */
+export interface AssistantError {
+  code: string;
+  message: string;
+}
 
 export interface CommitResult {
   /** 撤销时使用 */
   commit_id: string;
+  item_ids: string[];
   /** 写入后助手说的话，如「加好了。」 */
   message: string;
 }
 
+/** 撤销时没能还原的条目，比如之后又被用户改过 */
+export interface UndoResult {
+  kept: { item_id: string; title: string; reason: string }[];
+}
+
+/** result 是做成了什么（绿色），status 是其他状态（灰色） */
 export interface SessionTag {
-  /** result 用主题色（待办 2、日程 1），status 用灰色（等你确认、已改期） */
   tone: "result" | "status";
   label: string;
 }
@@ -94,12 +141,15 @@ export interface SessionSummary {
   tags: SessionTag[];
 }
 
-/** 读回一段会话时的消息。draft 只在它仍等确认或已写入时给出 */
-export interface StoredMessage extends HistoryMessage {
+export interface StoredMessage {
   message_id: string;
+  role: "user" | "assistant";
+  text: string;
+  results: ResultCard[];
+  /** 只在它仍等确认或已写入时给出 */
   draft?: Draft;
   /** 已写入时给出 */
-  commit?: CommitResult & { item_ids: string[] };
+  commit?: CommitResult;
 }
 
 export interface StoredSession {
@@ -107,19 +157,34 @@ export interface StoredSession {
   messages: StoredMessage[];
 }
 
+export interface Recipient {
+  service: string;
+  todos: boolean;
+}
+
 export interface AssistantClient {
+  /** 你说的话会发给谁、带不带近期待办，写在空对话里。示例后端什么也不发，没有这个方法 */
+  recipient?(): Promise<Recipient>;
+  /** 点开小球时调用，后端可以提前启动。失败不必报 */
+  warm?(): void;
   /**
-   * 发一条消息。迭代正常结束即回复完成；抛出的错误会显示成可重试的一行提示。
+   * 发一条消息。迭代正常结束即回复完成；抛出的错误会显示成一行提示，见 AssistantError。
    * signal 中止后应尽快停止，界面不再使用后续事件。
    */
   send(request: SendRequest, signal: AbortSignal): AsyncIterable<AssistantEvent>;
-  /** 用户点了「确认加入」。只写入 item_ids 选中的条目；跳转类草稿传空数组。 */
-  confirm(draft: Draft, item_ids: string[]): Promise<CommitResult>;
+  /** 用户点了「确认」。只写入 item_ids 选中的条目，后端只认 draft_id 对应的那份内容 */
+  confirm(draft_id: string, item_ids: string[]): Promise<CommitResult>;
   /** 撤销一次确认，恢复到写入之前 */
-  undo(commit_id: string): Promise<void>;
+  undo(commit_id: string): Promise<UndoResult>;
   /** 顺序不限，界面自行按时间排列 */
   listSessions(): Promise<SessionSummary[]>;
   loadSession(session_id: string): Promise<StoredSession>;
+}
+
+/** 条目的时间安排；不是待办，或没有时间时为 null */
+export function scheduleOf(item: CardItem): Schedule | null {
+  const field = item.fields.find((f) => f.type === "schedule");
+  return (field?.value as Schedule | null | undefined) ?? null;
 }
 
 /** 听写中的文字：stable 已经定下，partial 还可能变 */

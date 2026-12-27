@@ -54,7 +54,18 @@ export function tagGroups(
   tagId: string,
   today: string,
 ): { open: TaskItem[]; done: TaskItem[] } {
-  const mine = byTime(tasks.filter((t) => t.tag?.id === tagId));
+  return split(tasks.filter((t) => t.tag?.id === tagId), today);
+}
+
+/** 标题或子任务标题里有这几个字的，不分大小写。 */
+export function searchTasks(tasks: TaskItem[], query: string, today: string) {
+  const wanted = query.toLowerCase();
+  const has = (t: TaskItem): boolean => t.title.toLowerCase().includes(wanted) || t.children.some(has);
+  return split(tasks.filter(has), today);
+}
+
+function split(tasks: TaskItem[], today: string) {
+  const mine = byTime(tasks);
   const doneDay = (t: TaskItem) => t.completedDay ?? today;
   return {
     open: mine.filter((t) => !t.done),

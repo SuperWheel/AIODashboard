@@ -13,10 +13,10 @@ import { createTodo, saveTodo, toTodoForm } from "../todo/form";
 import { showNotice } from "./Notice";
 
 type Content =
-  | { kind: "newTodo" }
+  | { kind: "newTodo"; initial?: Partial<TodoFormValue> }
   | { kind: "create"; date: string }
   | { kind: "editTodo"; id: string; before: TodoFormValue; subtask: boolean; question: string }
-  | { kind: "newDay"; day: DayKind }
+  | { kind: "newDay"; day: DayKind; initial?: Partial<DayFormValue> }
   | { kind: "editDay"; day: SpecialDay };
 
 const partly = (failed: number) => showNotice(`已保存，但有 ${failed} 项子任务或附件没存上`);
@@ -71,15 +71,20 @@ export function useSheets(
     [],
   );
 
-  const newTodo = useCallback(() => {
+  /** 打开「新建待办」并预填，仍要用户自己点保存 */
+  const fillTodo = useCallback((initial?: Partial<TodoFormValue>) => {
     loadTagsQuietly();
-    show({ kind: "newTodo" });
+    show({ kind: "newTodo", initial });
   }, [loadTagsQuietly, show]);
+  const newTodo = useCallback(() => fillTodo(), [fillTodo]);
   const newEvent = useCallback((date: string) => {
     loadTagsQuietly();
     show({ kind: "create", date });
   }, [loadTagsQuietly, show]);
-  const newDay = useCallback((day: DayKind) => show({ kind: "newDay", day }), [show]);
+  const newDay = useCallback(
+    (day: DayKind, initial?: Partial<DayFormValue>) => show({ kind: "newDay", day, initial }),
+    [show],
+  );
   const editDay = useCallback((day: SpecialDay) => show({ kind: "editDay", day }), [show]);
 
   const previews = useRef<string[]>([]);
@@ -154,7 +159,7 @@ export function useSheets(
           {...todoProps}
           open={content?.kind === "newTodo" || !!edit}
           mode={edit ? "edit" : "new"}
-          initial={edit?.before}
+          initial={edit?.before ?? (content?.kind === "newTodo" ? content.initial : undefined)}
           subtask={edit?.subtask}
           onSave={edit ? (value) => save(() => saveTodo(todo, edit.id, edit.before, value)) : saveNew}
           onDelete={edit ? () => void askDelete(edit.question, () => todo.setDeleted(edit.id, true)) : undefined}
@@ -171,7 +176,7 @@ export function useSheets(
           open={!!dayKind}
           kind={dayKind ?? "birthday"}
           mode={day ? "edit" : "new"}
-          initial={day ? toDayForm(day) : undefined}
+          initial={day ? toDayForm(day) : content?.kind === "newDay" ? content.initial : undefined}
           onSave={day ? (value) => save(async () => {
             const patch = dayChanges(day, value);
             if (Object.keys(patch).length > 0) await days.edit(day.id, patch);
@@ -188,7 +193,7 @@ export function useSheets(
     );
   }, [sheet, saving, tags, question, todo, days, onCreateTag, confirm, onSaved]);
 
-  return { open: sheet !== null, newTodo, newEvent, editTodo, newDay, editDay, confirm, layer };
+  return { open: sheet !== null, newTodo, fillTodo, newEvent, editTodo, newDay, editDay, confirm, layer };
 }
 
 /** 没读出来的图片不挡着打开面板，只是没有预览。 */

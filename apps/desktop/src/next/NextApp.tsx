@@ -1,15 +1,16 @@
 import "@fontsource-variable/manrope";
 import "./tokens.css";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AppSources } from "./api/sources";
 import { CalendarPage } from "./calendar";
 import { DayCardDialog, daysOn, DaysPage, DaysStrip, useDays, type DayView } from "./days";
 import { isMobileUserAgent, switchShell } from "./entry";
 import HomePage from "./home/HomePage";
 import { useClock } from "./home/useClock";
+import { useLinks } from "./links";
 import { localDay } from "./model/day";
 import { MotionRoot, PageStack, PageSwitch } from "./motion";
-import { SettingsPage, applyAccent, readPreferences } from "./settings";
+import { SettingsPage, applyAccent } from "./settings";
 import BottomNav from "./shell/BottomNav";
 import Notice from "./shell/Notice";
 import { PAGES, type PageKey } from "./shell/pages";
@@ -39,15 +40,29 @@ export default function NextApp({
   const [modelOpen, setModelOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const onDataChanged = useCallback(() => setRefreshKey((k) => k + 1), []);
-  const onOpenTodo = useCallback(() => setPage("todo"), []);
-  const navigate = useCallback((next: PageKey) => {
-    setAllDays(false);
-    setPage(next);
-  }, []);
+
+  // 助手也能改设置：启动时、它写入或撤销之后都从后端取一次。没有后端时用本机存的
+  const pullPreferences = useCallback(async () => {
+    try {
+      const before = JSON.stringify(sources.settings.readPreferences());
+      const next = await sources.settings.pullPreferences();
+      applyAccent(next.accent);
+      if (JSON.stringify(next) !== before) onDataChanged();
+    } catch (e) {
+      console.error("[next] 读取设置失败", e);
+    }
+  }, [sources.settings, onDataChanged]);
+  useEffect(() => void pullPreferences(), [pullPreferences]);
+  const onAssistantChanged = useCallback(() => {
+    // 示例设置改在本机内存里，读之前就变了
+    applyAccent(sources.settings.readPreferences().accent);
+    onDataChanged();
+    void pullPreferences();
+  }, [sources.settings, onDataChanged, pullPreferences]);
 
   const today = localDay(useClock());
   // 在设置页改完，切到别的页面时重新读一次
-  const weekStart = readPreferences().week_start;
+  const weekStart = sources.settings.readPreferences().week_start;
   const days = useDays(sources.days, today, refreshKey);
   const specials = useMemo(() => days.all.map((view) => view.day), [days.all]);
   const sheets = useSheets(sources, onDataChanged);
@@ -58,6 +73,31 @@ export default function NextApp({
   const cardView = card && cardViews.find((view) => view.day.id === card.id);
   const closeCard = useCallback(() => setCard(null), []);
   const openDay = useCallback((id: string) => setCard({ id }), []);
+
+  const navigate = useCallback((next: PageKey) => {
+    setAllDays(false);
+    setCard(null);
+    setPage(next);
+  }, []);
+  const links = useLinks(sources.todo, {
+    today,
+    navigate,
+    openAllDays: useCallback(() => setAllDays(true), []),
+    openDay: useCallback((id: string) => {
+      if (!specials.some((d) => d.id === id)) return false;
+      setCard({ id });
+      return true;
+    }, [specials]),
+    sheets,
+    onSaved: onDataChanged,
+  });
+  const { focus, clearFocus } = links;
+  // 用户自己换页就忘掉上次跳转停在哪里，否则再回来又会跳过去
+  const goTo = useCallback((next: PageKey) => {
+    clearFocus();
+    setPage(next);
+  }, [clearFocus]);
+  const onOpenTodo = useCallback(() => goTo("todo"), [goTo]);
   const openSpecial = useCallback((view: DayView) => setCard({ id: view.day.id, on: view.on }), []);
   const editDay = (id: string) => {
     const day = specials.find((d) => d.id === id);
@@ -91,6 +131,7 @@ export default function NextApp({
             source={sources.todo}
             active={page === "todo"}
             refreshKey={refreshKey}
+            focus={focus?.to === "todo" ? focus : null}
             onNewTodo={sheets.newTodo}
             onEditTodo={sheets.editTodo}
             onPicking={setPicking}
@@ -103,6 +144,7 @@ export default function NextApp({
             specials={specials}
             weekStart={weekStart}
             refreshKey={refreshKey}
+            focus={focus?.to === "calendar" ? focus : null}
             onNewEvent={sheets.newEvent}
             onEditTodo={sheets.editTodo}
             onOpenSpecial={openSpecial}
@@ -110,13 +152,20 @@ export default function NextApp({
         );
       case "stats":
         return (
-          <StatsPage source={sources.stats} weekStart={weekStart} refreshKey={refreshKey} />
+          <StatsPage
+            source={sources.stats}
+            weekStart={weekStart}
+            refreshKey={refreshKey}
+            focus={focus?.to === "stats" ? focus : null}
+          />
         );
       case "settings":
         return (
           <SettingsPage
             source={sources.settings}
             modelSource={sources.model}
+            refreshKey={refreshKey}
+            focus={focus?.to === "settings" ? focus : null}
             onSubpage={setModelOpen}
             onOpenClassic={openClassic}
             onSynced={onDataChanged}
@@ -134,7 +183,7 @@ export default function NextApp({
         base={
           <>
             <PageSwitch page={page} order={order} keepAlive={["home"]} render={renderPage} />
-            <BottomNav page={page} onNavigate={setPage} />
+            <BottomNav page={page} onNavigate={goTo} />
           </>
         }
       >
@@ -155,11 +204,12 @@ export default function NextApp({
           if (cardView) editDay(cardView.day.id);
         }}
       />
+      {links.layer}
       {sheets.layer}
       {assistant?.({
-        page,
-        navigate,
-        onDataChanged,
+        openLink: links.open,
+        onDataChanged: onAssistantChanged,
+        holdToTalk: () => sources.settings.readPreferences().hold_to_talk,
         orb: !allDays && !modelOpen && !sheets.open && !(page === "todo" && picking),
       })}
       <Notice />

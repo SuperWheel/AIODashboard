@@ -94,21 +94,31 @@ export interface StatsPageProps {
   weekStart?: WeekStart;
   /** 待办有变化时加一，页面重新读取 */
   refreshKey?: number;
+  /** 从别处跳过来时看哪种范围。每次跳转传新的对象 */
+  focus?: { scope?: StatsScope } | null;
 }
 
-export default function StatsPage({ source, weekStart = 0, refreshKey = 0 }: StatsPageProps) {
+export default function StatsPage({ source, weekStart = 0, refreshKey = 0, focus }: StatsPageProps) {
   const now = useClock();
   const today = source.today ?? localDay(now);
-  const [scope, setScope] = useState<StatsScope>("week");
+  const [scope, setScope] = useState<StatsScope>(focus?.scope ?? "week");
   // 每种范围各记住自己选的时间段，来回切不会丢
   const [picked, setPicked] = useState<Partial<Record<StatsScope, string>>>({});
   const periods = useMemo(() => periodsOf(scope, today, weekStart), [scope, today, weekStart]);
   const period = periods.find((p) => p.key === picked[scope]) ?? periods[1];
 
+  const scroller = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const wanted = focus?.scope;
+    if (!wanted) return;
+    setScope(wanted);
+    setPicked((all) => ({ ...all, [wanted]: undefined }));
+    scroller.current?.scrollTo({ top: 0 });
+  }, [focus]);
+
   const [shown, setLoaded] = useState<Loaded | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [selection, setSelection] = useState<Selection | null>(null);
-  const scroller = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let live = true;

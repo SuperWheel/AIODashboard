@@ -2,11 +2,12 @@ import { useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import "../../styles.css";
 import { Assistant } from "./Assistant";
-import type { AssistantPage, DraftItem, SpeechErrorCode } from "./client";
+import type { CardItem, SpeechErrorCode } from "./client";
 import { createAssistantController, type AssistantController } from "./controller";
 import { BOARDS, BOARD_NOW, openBoard, type Board } from "./demo/boards";
 import backdrop from "./demo/home-backdrop.html?raw";
 import { createFakeClient } from "./fake/fakeClient";
+import { demoStore } from "./fake/store";
 import { createFakeSpeech } from "./fake/fakeSpeech";
 
 /**
@@ -32,9 +33,9 @@ function Live({ framed }: { framed: boolean }) {
   latestRun.current = run;
   const [failure, setFailure] = useState<SpeechErrorCode | null>(null);
   const [log, setLog] = useState<string[]>([]);
-  const [written, setWritten] = useState<DraftItem[]>([]);
+  const [written, setWritten] = useState<CardItem[]>([]);
   const { controller } = useMemo(() => {
-    const client = createFakeClient();
+    const client = createFakeClient({ store: demoStore() });
     const speech = createFakeSpeech({ fail: () => failureRef.current });
     // 点过「从头再来」之后，上一轮迟到的结果不再显示
     const current = () => latestRun.current === run;
@@ -42,18 +43,22 @@ function Live({ framed }: { framed: boolean }) {
     const controller = createAssistantController({
       client: {
         ...client,
-        async confirm(draft, ids) {
-          const result = await client.confirm(draft, ids);
+        async confirm(draftId, ids) {
+          const result = await client.confirm(draftId, ids);
           if (current()) setWritten(client.written());
           return result;
         },
         async undo(id) {
-          await client.undo(id);
+          const result = await client.undo(id);
           if (current()) setWritten(client.written());
+          return result;
         },
       },
       speech,
-      onNavigate: (page: AssistantPage) => note(`跳转到 ${page}`),
+      onOpen: (url) => {
+        note(`跳转到 ${decodeURIComponent(url)}`);
+        return true;
+      },
     });
     return { controller };
     // run 变化时整套重来
@@ -71,7 +76,7 @@ function Live({ framed }: { framed: boolean }) {
           <h1 className="m-0 mb-[6px] text-[18px] font-bold">助手界面演示</h1>
           <p className="m-0 text-[#4A5262]">
             后端和语音识别都是假的。点小球打字，或按住小球说话；进入对话后按住输入框说话，往左上滑取消、往右上滑编辑。
-            试试「打开统计页」，或发一句带「断网」的话看失败和重试。
+            试试「打开本月的统计」「找一下跟体检有关的」「妈妈12月31号生日」「主题色换成湖蓝」「帮我把模型密钥换成新的」，或发一句带「断网」的话看失败和重试。
           </p>
         </section>
         <section>

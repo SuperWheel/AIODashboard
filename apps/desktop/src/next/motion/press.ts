@@ -9,8 +9,10 @@ const selector = [
 ].join(",");
 
 function findTarget(root: HTMLElement, target: EventTarget | null) {
-  // Assistant.tsx 的 .as-root 包含浮球和对话层，它们自带手势反馈。
-  if (!(target instanceof Element) || target.closest('.as-root, [data-press-scope="off"]')) return;
+  // Assistant.tsx 的 .as-root 包含浮球和对话层，它们自带手势反馈；里面的卡片用 data-press-scope="on" 单独打开。
+  if (!(target instanceof Element)) return;
+  const scope = target.closest(".as-root, [data-press-scope]");
+  if (scope && scope.getAttribute("data-press-scope") !== "on") return;
   const el = target.closest(selector);
   if (!el || !root.contains(el) || el.matches(':disabled, [disabled], [aria-disabled="true"], [data-press="none"]')) return;
   return el;

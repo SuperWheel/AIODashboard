@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Tag } from "../api/types";
 import { deleteQuestion } from "./deletion";
-import { byTime, foldTasks, groupTodos, tagFilters, tagGroups } from "./groups";
+import { byTime, foldTasks, groupTodos, searchTasks, tagFilters, tagGroups } from "./groups";
 import { NO_SCHEDULE } from "./schedule";
 import type { TaskItem } from "./types";
 
@@ -105,4 +105,11 @@ it("删除前的问句写明几条和几个子任务", () => {
   expect(deleteQuestion([parent])).toBe("删除这条待办和 2 个子任务？");
   expect(deleteQuestion([task("x"), task("y")])).toBe("删除 2 条待办？");
   expect(deleteQuestion([parent, task("y")])).toBe("删除 2 条待办和 2 个子任务？");
+});
+
+it("按字找：标题和子任务都算，不分大小写，完成的分开", () => {
+  const list = [task("交 PPT"), task("开会", today, { children: [task("改ppt")] }), task("ppt 初稿", today, done(today)), task("买菜")];
+  const found = searchTasks(list, "PPT", today);
+  expect(ids(found.open)).toEqual(["交 PPT", "开会"]);
+  expect(ids(found.done)).toEqual(["ppt 初稿"]);
 });
