@@ -31,6 +31,7 @@ struct Handler {
     output: String,
     calls: Vec<String>,
     resets: usize,
+    tool_delay: Duration,
 }
 impl TurnHandler for Handler {
     fn text(&mut self, t: &str) {
@@ -42,6 +43,7 @@ impl TurnHandler for Handler {
     }
     fn tool(&mut self, n: &str, args: Value) -> ToolReply {
         assert_eq!(args["args"]["deep"], json!([{"ok":true},null,3]));
+        thread::sleep(self.tool_delay);
         self.calls.push(n.into());
         ToolReply {
             text: if n == "query" && self.calls.len() == 1 {
@@ -347,12 +349,12 @@ fn dsh_lifecycle() {
     );
     e.idle = Duration::from_secs(180);
     verify(e.warm(&s), &e);
-    e.timeout = Duration::from_millis(300);
+    e.progress_timeout = Duration::from_secs(3);
     assert_eq!(
         e.turn(&s, &session("slow", false), "SLEEP", &mut h),
         Err(Timeout)
     );
-    e.timeout = Duration::from_secs(120);
+    e.progress_timeout = PROGRESS_TIMEOUT;
     verify(e.warm(&s), &e);
     thread::scope(|scope| {
         let active = scope.spawn(|| e.turn(&s, &session("stop", false), "SLEEP", &mut h));
@@ -480,4 +482,178 @@ fn dsh_compatibility_and_network_guard() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
+}
+
+// 默认门禁没有 Node，仍需走真实的子进程、读管道和看门狗。
+fn stub() -> (tempfile::TempDir, DshEngine) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let lib = root.join("node_modules/@deepseek-ai/dsh/lib");
+    fs::create_dir_all(&lib).unwrap();
+    fs::write(lib.join("bin.js"), "").unwrap();
+    let node = root.join("stub");
+    fs::write(&node, r#"#!/bin/sh
+set -eu
+read -r init
+if [ -f "$HOME/stall" ]; then read -r never; fi
+echo '{"jsonrpc":"2.0","method":"aio/tools","params":["propose","query"]}'
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read -r prompt
+echo '{"jsonrpc":"2.0","id":2,"result":{}}'
+read -r wait
+echo '{"jsonrpc":"2.0","method":"session.event","params":{"sessionId":"s","event":{"type":"turn/start","data":{"turn":1}}}}'
+case "$prompt" in
+  *silent*) read -r never ;;
+  *slow*) sleep 1.2 ;;
+  *progress*)
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+      echo '{"jsonrpc":"2.0","method":"aio/progress"}'
+      sleep 0.2
+    done ;;
+  *tools*)
+    for i in 1 2 3; do
+      echo '{"jsonrpc":"2.0","method":"aio/tool","params":{"name":"query","call":1,"args":{"args":{"deep":[{"ok":true},null,3]}}}}'
+      read -r result
+      case "$result" in *tool-result*) sleep 1.2 ;; *) exit 1 ;; esac
+    done ;;
+esac
+echo '{"jsonrpc":"2.0","method":"aio/start","params":{"session":"s","turn":1,"step":1,"attempt":"a"}}'
+echo '{"jsonrpc":"2.0","method":"aio/text","params":{"session":"s","turn":1,"attempt":"a","index":1,"text":"ok"}}'
+echo '{"jsonrpc":"2.0","method":"session.event","params":{"sessionId":"s","event":{"type":"turn/end","data":{"turn":1,"reason":{"kind":"completed"}}}}}'
+echo '{"jsonrpc":"2.0","id":3,"result":{}}'
+read -r never
+"#).unwrap();
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut e = DshEngine::new(RuntimePaths {
+        node,
+        lib_dir: None,
+        engine_dir: root.clone(),
+        state_dir: root.join("state"),
+    });
+    e.progress_timeout = Duration::from_secs(2);
+    (dir, e)
+}
+
+fn stub_turn(e: &DshEngine, prompt: &str) -> Result<()> {
+    let mut h = Handler {
+        tool_delay: Duration::from_millis(1200),
+        ..Handler::default()
+    };
+    e.turn(&spec(None), &session("s", false), prompt, &mut h)?;
+    assert_eq!(h.output, "ok");
+    if prompt == "tools" {
+        assert_eq!(h.calls, ["query"; 3]);
+    }
+    Ok(())
+}
+
+#[test]
+fn slow_first_text() {
+    let (_dir, e) = stub();
+    stub_turn(&e, "slow").unwrap();
+}
+#[test]
+fn progress_extends_wait() {
+    let (_dir, e) = stub();
+    stub_turn(&e, "progress").unwrap();
+}
+#[test]
+fn tool_results_extend_wait() {
+    let (_dir, e) = stub();
+    stub_turn(&e, "tools").unwrap();
+}
+#[test]
+fn silence_times_out() {
+    let (_dir, e) = stub();
+    e.warm(&spec(None)).unwrap();
+    let start = Instant::now();
+    assert_eq!(stub_turn(&e, "silent"), Err(Timeout));
+    assert!((e.progress_timeout..Duration::from_secs(5)).contains(&start.elapsed()));
+}
+#[test]
+fn progress_cannot_extend_total_limit() {
+    let (_dir, mut e) = stub();
+    e.total_timeout = Duration::from_millis(2500);
+    assert_eq!(stub_turn(&e, "progress"), Err(Overlong));
+    assert_eq!(Overlong.code(), ErrorCode::Timeout);
+    assert_ne!(Overlong.message(), Timeout.message());
+}
+#[test]
+fn startup_silence_is_engine_failure() {
+    let (_dir, mut e) = stub();
+    e.startup_timeout = Duration::from_secs(1);
+    let home = e.paths.state_dir.join("runtime");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("stall"), "").unwrap();
+    assert_eq!(stub_turn(&e, "silent"), Err(Failed));
+}
+#[test]
+fn cancel_during_progress() {
+    let (_dir, e) = stub();
+    thread::scope(|scope| {
+        let turn = scope.spawn(|| stub_turn(&e, "progress"));
+        let start = Instant::now();
+        while !file(&e, "stdout").contains("aio/progress") {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(20));
+        }
+        let stop = Instant::now();
+        e.cancel();
+        assert_eq!(turn.join().unwrap(), Err(Stopped));
+        assert!(stop.elapsed() < Duration::from_secs(1));
+    });
+}
+
+fn exercise_progress(api: Option<ApiProtocol>) {
+    let Some((_dir, mut e)) = real() else { return };
+    let s = spec(api);
+    // 首次请求才加载协议适配器，先让它在正常时限内完成加载。
+    verify(
+        e.turn(&s, &session("warm", false), "hi", &mut Handler::default()),
+        &e,
+    );
+    e.progress_timeout = Duration::from_secs(8);
+    for (id, prompt) in [
+        ("thinking", "慢思考"),
+        ("heartbeat", "纯心跳"),
+        ("tools", "慢查询QUERY"),
+    ] {
+        let mut h = Handler::default();
+        let start = Instant::now();
+        verify(e.turn(&s, &session(id, false), prompt, &mut h), &e);
+        assert!(start.elapsed() > e.progress_timeout, "{prompt}");
+        assert_eq!(h.output, "你好");
+        if id == "tools" {
+            assert_eq!(h.calls, ["query"; 2]);
+        } else {
+            assert!(h.calls.is_empty());
+        }
+    }
+    scan(&e.paths.state_dir);
+    assert_eq!(
+        e.turn(
+            &s,
+            &session("silent", false),
+            "SLEEP",
+            &mut Handler::default()
+        ),
+        Err(Timeout)
+    );
+    assert!(requests(&e).last().unwrap()["body"]["messages"]
+        .to_string()
+        .contains("SLEEP"));
+}
+
+#[test]
+fn dsh_progress_official() {
+    exercise_progress(None)
+}
+#[test]
+fn dsh_progress_openai() {
+    exercise_progress(Some(ApiProtocol::OpenaiCompletions))
+}
+#[test]
+fn dsh_progress_anthropic() {
+    exercise_progress(Some(ApiProtocol::AnthropicMessages))
 }

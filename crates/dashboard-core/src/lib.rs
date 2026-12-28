@@ -158,3 +158,9 @@ mod assistant_tests;
 
 #[cfg(test)]
 mod repeat_tests;
+
+#[cfg(test)]
+mod assistant_tag_tests;
+
+#[cfg(test)]
+mod assistant_stats_tests;

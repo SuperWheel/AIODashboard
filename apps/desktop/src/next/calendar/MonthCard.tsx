@@ -1,10 +1,10 @@
 import { memo, type CSSProperties, type ReactNode } from "react";
 import type { DayView } from "../days/types";
 import { formatShortDay, monthOf, weekdayOrder, type WeekStart } from "../model/day";
-import { SnapCalendar, SwipePager, type CalendarView } from "../motion";
+import { DURATION, EASE, SnapCalendar, SwipePager, type CalendarView } from "../motion";
 import DayCell from "./DayCell";
 import { type calendarPages, WEEKDAYS } from "./dates";
-import { CLIP_BLEED, FOOTER_HEIGHT, fullGrid, ROW_HEIGHT } from "./layout";
+import { CARD_RADIUS, CLIP_BLEED, FOOTER_HEIGHT, fullGrid, gridRange, isFullSettled, monthMorph, ROW_HEIGHT } from "./layout";
 import type { CalendarDay } from "./types";
 
 type Page = ReturnType<typeof calendarPages>["current"];
@@ -18,21 +18,22 @@ interface GridProps {
 }
 
 const Grid = memo(function Grid({
-  page, full, weekly, today, days, specials, space, width, onPick,
-}: GridProps & { page: Page; full: boolean; weekly: boolean }) {
+  page, weekly, today, days, specials, space, width, onPick,
+}: GridProps & { page: Page; weekly: boolean }) {
   const rows = page.days.length / 7;
-  const expanded = fullGrid(rows, space);
+  const { month, growth, fullRow } = gridRange(rows, space);
   // 内边距和边框两侧各 9，列间 6 个 2px，条目左右内边距各 2
   const lineWidth = (width - 18 - 12) / 7 - 4;
   return (
     <div
-      className="relative grid grid-cols-7 gap-x-[2px]"
-      style={full
-        ? { height: expanded.height, gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`, rowGap: 2 }
-        : {
-            gridAutoRows: ROW_HEIGHT,
-            top: weekly ? `calc(var(--cal-focus) - ${page.weekIndex * ROW_HEIGHT}px)` : undefined,
-          }}
+      className="relative grid box-border grid-cols-7 gap-x-[2px]"
+      style={{
+        height: `calc(${month}px + ${growth}px * var(--cal-t))`,
+        paddingBottom: "calc(1px * var(--cal-tail))",
+        gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+        rowGap: 2,
+        top: weekly ? `calc(var(--cal-focus) - ${page.weekIndex * ROW_HEIGHT}px)` : undefined,
+      }}
     >
       {page.days.map((day, i) => (
         <DayCell
@@ -44,7 +45,7 @@ const Grid = memo(function Grid({
           isToday={day === today}
           selected={day === page.cursor.selected}
           offWeek={weekly && Math.floor(i / 7) !== page.weekIndex}
-          fullRow={full ? expanded.row : undefined}
+          fullRow={fullRow}
           lineWidth={lineWidth}
           onPick={onPick}
         />
@@ -98,28 +99,23 @@ export default function MonthCard({
 }) {
   const weekly = view === "week";
   const { weekIndex, weekKey, days, cursor: { month } } = current;
+  const full = fullGrid(days.length / 7, grid.space);
   const label = weekly
     ? `${formatShortDay(weekKey)}到${formatShortDay(days[weekIndex * 7 + 6])}这一周`
     : `${Number(month.slice(0, 4))} 年 ${Number(month.slice(5))} 月，${labels[view]}`;
-  const pager = (full: boolean) => {
-    const page = (value: Page) => <Grid {...grid} page={value} full={full} weekly={weekly} />;
-    return (
-      <SwipePager
-        className={full ? "cal-expanded" : "cal-compact"}
-        pageKey={weekly ? weekKey : month}
-        prev={page(prev)} current={page(current)} next={page(next)}
-        direction={direction} onPrev={onPrev} onNext={onNext} gap={18}
-      />
-    );
-  };
+  const page = (value: Page) => <Grid {...grid} page={value} weekly={weekly} />;
 
   return (
     <SnapCalendar
       role="region"
       aria-label={label}
-      className="nx-glass cal-card rounded-[28px] p-2"
+      className="nx-glass cal-card p-2"
       bodyClassName="nx-scroll cal-list"
       style={{
+        borderRadius: CARD_RADIUS,
+        "--cal-enter": `${DURATION.base}ms`,
+        "--cal-exit": `${DURATION.press}ms`,
+        "--cal-ease": EASE.out,
         "--cal-focus": `${weekIndex * ROW_HEIGHT}px`,
         "--cal-month": `${days.length / 7 * ROW_HEIGHT}px`,
         "--cal-footer": `${FOOTER_HEIGHT}px`,
@@ -128,15 +124,22 @@ export default function MonthCard({
       view={view}
       onViewChange={onViewChange}
       rowHeight={ROW_HEIGHT}
-      fullHeight={fullGrid(days.length / 7, grid.space).fullHeight}
+      fullHeight={full.fullHeight}
       weekIndex={weekIndex}
       header={
         <div aria-hidden="true" className="grid grid-cols-7 gap-[2px] pb-1 pt-1.5 text-center text-[12px] leading-none text-[var(--nx-ink-3)]">
           {weekdayOrder(weekStart).map(i => <span key={i}>{WEEKDAYS[i]}</span>)}
         </div>
       }
-      month={pager(false)}
-      full={pager(true)}
+      morph={{ style: monthMorph, isSettled: isFullSettled }}
+      month={
+        <SwipePager
+          className="cal-compact"
+          pageKey={weekly ? weekKey : month}
+          prev={page(prev)} current={page(current)} next={page(next)}
+          direction={direction} onPrev={onPrev} onNext={onNext} gap={18}
+        />
+      }
       footer={
         <>
           <div aria-hidden="true" className="cal-legend absolute inset-x-0 bottom-0 flex h-6 items-center px-1.5 pt-[2px] text-[11px] leading-none text-[var(--nx-ink-3)]">

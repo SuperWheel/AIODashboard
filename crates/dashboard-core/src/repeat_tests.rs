@@ -1043,6 +1043,25 @@ fn guard_action_save_edit() {
     }
 }
 
+/// 助手的未完成清单：重复待办只列现在该做的那次，旧版本写过的完成状态不能把它藏掉。
+#[test]
+fn action_list_shows_current_once() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    seed(&c, ID, "2026-12-07", Weekly);
+    finish(&c, ID, "2026-12-07", "2026-12-07");
+    change(&c, ID, completion(Some((chrono::Utc::now(), TODAY))));
+    let out = crate::actions::run(&c, "todo.list", json!({}), Actor::Cli).unwrap();
+    assert_eq!(out["total"], 1);
+    assert_eq!(out["rows"][0]["title"], "跑步");
+    let day = show(&c, ID).unwrap().view.todo.schedule;
+    assert_eq!(day, Schedule::on("2027-01-04"));
+    assert_eq!(
+        out["rows"][0]["text"],
+        crate::schedule::schedule_text(&day, false)
+    );
+}
+
 #[test]
 fn h1_concurrent_changes_both_orders() {
     let _date = context_service::fixed_day(TODAY);

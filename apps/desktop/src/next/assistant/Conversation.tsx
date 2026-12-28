@@ -1,12 +1,18 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLongPress } from "../home/useLongPress";
 import { Presence } from "../motion";
 import { BlockedCard, ItemsCard, JumpCard, ResultView } from "./Cards";
 import type { Recipient } from "./client";
 import type { AssistantController } from "./controller";
+import { copyText } from "./copyText";
 import { fitCount } from "./layout";
+import { Markdown } from "./Markdown";
+import { parseMarkdown, plainText } from "./parseMarkdown";
+import { MessageMenu } from "./MessageMenu";
 import { OrbAvatar } from "./Orb";
 import { linkLabel } from "./format";
 import type { AssistantMessage, Message } from "./state";
+import { useTextSelection } from "./useTextSelection";
 
 /** 从下往上依次浮现。序号只在出现时取一次，之后来新消息不会让旧消息重播。 */
 function Rise({ order, className, children }: { order: number; className: string; children: ReactNode }) {
@@ -107,6 +113,77 @@ function lineOf({ text, status, draft, results, opened }: AssistantMessage, now:
   return results.length > 0 ? "" : "这张卡片后来重新梳理过。";
 }
 
+/** 长按一条消息的文字之后的事：菜单开着的是哪条，正在选字的是哪条 */
+interface Holding {
+  held: string | null;
+  selecting: string | null;
+  onHold(message_id: string, anchor: HTMLElement): void;
+  onSelectEnd(): void;
+}
+
+/** 能长按的一段：自己发的气泡，或助手回复的那一行。卡片不在里面。 */
+function Holdable({
+  id,
+  holding,
+  anchor,
+  text,
+  className,
+  children,
+}: {
+  id: string;
+  holding: Holding;
+  /** 菜单对着谁弹出 */
+  anchor: RefObject<HTMLElement>;
+  /** 「选择文本」选中的那一段 */
+  text: RefObject<HTMLElement>;
+  className: string;
+  children: ReactNode;
+}) {
+  const press = useLongPress(() => {
+    if (anchor.current) holding.onHold(id, anchor.current);
+  });
+  const selecting = holding.selecting === id;
+  useTextSelection(selecting, text, holding.onSelectEnd);
+  return (
+    <div
+      // 选字时长按归系统
+      {...(selecting ? {} : press)}
+      data-part
+      data-held={holding.held === id || undefined}
+      data-selecting={selecting || undefined}
+      className={`as-msg ${className}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+function UserBubble({ message, holding }: { message: Message; holding: Holding }) {
+  const anchor = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={anchor}>
+      <Holdable id={message.id} holding={holding} anchor={anchor} text={text} className="">
+        <div
+          ref={text}
+          className="as-bubble rounded-[20px_20px_6px_20px] border border-white/90 px-[15px] py-[11px] text-[16px] leading-[1.5] break-words whitespace-pre-wrap"
+          style={{ background: "color-mix(in srgb, var(--as-ac) 15%, #fff)" }}
+        >
+          {message.text}
+        </div>
+      </Holdable>
+    </div>
+  );
+}
+
+/** 复制出去的内容：界面上看到的那几句，不带按钮，也不带 Markdown 符号 */
+export function messageText(message: Message, now: Date): string {
+  if (message.role === "user") return message.text;
+  const line = lineOf(message, now);
+  const said = line === message.text ? plainText(parseMarkdown(line, message.status === "streaming")) : line;
+  return [said, message.error?.text].filter(Boolean).join("\n");
+}
+
 function Reply({
   message,
   last,
@@ -114,6 +191,7 @@ function Reply({
   undoable,
   now,
   controller,
+  holding,
 }: {
   message: AssistantMessage;
   last: boolean;
@@ -122,21 +200,35 @@ function Reply({
   undoable: boolean;
   now: Date;
   controller: AssistantController;
+  holding: Holding;
 }) {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const words = useRef<HTMLDivElement>(null);
   const { id, status, draft, results, error } = message;
   const items = draft?.draft.kind === "items" ? draft : null;
   const locked = replying && items?.phase === "pending";
   const text = lineOf(message, now);
-  const action = "-my-[10px] px-[8px] py-[10px] font-semibold text-[var(--as-aci)]";
+  const action = "select-none -my-[10px] px-[8px] py-[10px] font-semibold text-[var(--as-aci)]";
+  const row = "flex items-start gap-[8px] px-[6px] pt-[2px]";
   return (
     <>
-      {(text || error || status === "thinking" || !results.length) && <div className="flex items-start gap-[8px] px-[6px] pt-[2px]">
-        <OrbAvatar size={24} />
-        {status === "thinking" ? (
+      {status === "thinking" ? (
+        <div data-part className={row}>
+          <OrbAvatar size={24} />
           <Thinking />
-        ) : (
-          <div className="flex min-w-0 flex-col gap-[4px] text-[16px] leading-[1.45]">
-            {text && <p className="m-0 break-words whitespace-pre-wrap select-text">{text}</p>}
+        </div>
+      ) : (text || error || !results.length) && (
+        <Holdable id={id} holding={holding} anchor={anchor} text={words} className={`as-reply-line relative ${row}`}>
+          {/* 菜单的左边对着文字，不对着头像 */}
+          <span ref={anchor} aria-hidden="true" className="pointer-events-none absolute -inset-y-[8px] left-[34px] w-0" />
+          <OrbAvatar size={24} />
+          <div ref={words} className="flex min-w-0 flex-1 flex-col gap-[4px] text-[16px] leading-[1.45]">
+            {/* 界面自己补的那句不是模型写的，照原样显示 */}
+            {text && (text === message.text ? (
+              <Markdown source={text} open={status === "streaming"} onBrowse={controller.browse} />
+            ) : (
+              <p className="m-0 break-words whitespace-pre-wrap">{text}</p>
+            ))}
             {error && (
               <p role="alert" className="m-0">
                 {error.text}
@@ -153,15 +245,15 @@ function Reply({
               </p>
             )}
           </div>
-        )}
-      </div>}
+        </Holdable>
+      )}
       {results.map((result) => (
-        <Presence key={result.result_id} open appear preset="rise" className="flex-none">
+        <Presence key={result.result_id} data-part open appear preset="rise" className="flex-none">
           <ResultView result={result} now={now} titled={!text || results.length > 1} onFollow={controller.follow} />
         </Presence>
       ))}
       {draft && (
-        <Presence key={draft.draft.draft_id} open appear preset="rise" className="flex-none">
+        <Presence key={draft.draft.draft_id} data-part open appear preset="rise" className="flex-none">
           {draft.draft.kind === "link" ? (
             <JumpCard draft={draft.draft} now={now} onFollow={controller.follow} />
           ) : draft.draft.kind === "blocked" ? (
@@ -220,52 +312,85 @@ export function Conversation({
     if (stick.current) el.scrollTop = el.scrollHeight;
   }, [messages, grow]);
 
+  const [held, setHeld] = useState<string | null>(null);
+  const [selecting, setSelecting] = useState<string | null>(null);
+  const anchor = useRef<HTMLElement | null>(null);
+  const heldMessage = messages.find((m) => m.id === held);
+  const holding: Holding = {
+    held,
+    selecting,
+    onHold(id, element) {
+      const target = messages.find((m) => m.id === id);
+      if (!target || !messageText(target, now)) return;
+      anchor.current = element;
+      // 键盘先收起来，菜单关掉时才不会把焦点还给输入框、又弹出键盘
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      setHeld(id);
+    },
+    onSelectEnd: () => setSelecting(null),
+  };
+  const closeMenu = () => setHeld(null);
+  async function copy() {
+    closeMenu();
+    if (heldMessage && !(await copyText(messageText(heldMessage, now)))) controller.notify("没能复制，可以用「选择文本」再试");
+  }
+
   const mask = "linear-gradient(180deg, transparent 0, #000 70px)";
   return (
-    <div
-      ref={scroller}
-      role="log"
-      aria-label="和助手的对话"
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-      }}
-      className="as-scroll absolute inset-x-0 top-[96px] bottom-[60px] overflow-y-auto overscroll-contain"
-      style={{ WebkitMaskImage: mask, maskImage: mask }}
-    >
+    <>
       <div
-        className="flex min-h-full flex-col justify-end gap-[12px] px-[16px] pt-[70px]"
-        style={{ paddingBottom: 40 + grow }}
-        onClick={(e) => {
-          if (e.target === e.currentTarget) controller.close();
+        ref={scroller}
+        role="log"
+        aria-label="和助手的对话"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
+        data-menu={held !== null || undefined}
+        className="as-log as-scroll absolute inset-x-0 top-[96px] bottom-[60px] overflow-y-auto overscroll-contain"
+        style={{ WebkitMaskImage: mask, maskImage: mask }}
       >
-        {messages.map((m, i) => (
-          <Rise
-            key={m.id}
-            order={messages.length - 1 - i}
-            className={m.role === "user" ? "max-w-[80%] self-end" : "flex flex-col gap-[12px]"}
-          >
-            {m.role === "user" ? (
-              <div
-                className="rounded-[20px_20px_6px_20px] border border-white/90 px-[15px] py-[11px] text-[16px] leading-[1.5] break-words whitespace-pre-wrap select-text"
-                style={{ background: "color-mix(in srgb, var(--as-ac) 15%, #fff)" }}
-              >
-                {m.text}
-              </div>
-            ) : (
-              <Reply
-                message={m}
-                last={m.id === last.id}
-                replying={replying}
-                undoable={i >= latestItems}
-                now={now}
-                controller={controller}
-              />
-            )}
-          </Rise>
-        ))}
+        <div
+          className="flex min-h-full flex-col justify-end gap-[12px] px-[16px] pt-[70px]"
+          style={{ paddingBottom: 40 + grow }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) controller.close();
+          }}
+        >
+          {messages.map((m, i) => (
+            <Rise
+              key={m.id}
+              order={messages.length - 1 - i}
+              className={m.role === "user" ? "max-w-[80%] self-end" : "flex flex-col gap-[12px]"}
+            >
+              {m.role === "user" ? (
+                <UserBubble message={m} holding={holding} />
+              ) : (
+                <Reply
+                  message={m}
+                  last={m.id === last.id}
+                  replying={replying}
+                  undoable={i >= latestItems}
+                  now={now}
+                  controller={controller}
+                  holding={holding}
+                />
+              )}
+            </Rise>
+          ))}
+        </div>
       </div>
-    </div>
+      <MessageMenu
+        open={heldMessage !== undefined}
+        anchor={anchor}
+        side={heldMessage?.role ?? "assistant"}
+        onCopy={() => void copy()}
+        onSelect={() => {
+          closeMenu();
+          setSelecting(held);
+        }}
+        onClose={closeMenu}
+      />
+    </>
   );
 }

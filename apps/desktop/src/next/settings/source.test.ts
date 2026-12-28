@@ -99,3 +99,9 @@ describe("设置的两份存储", () => {
     expect(await source.pullPreferences()).toMatchObject({ theme: "dark", accent: "blue" });
   });
 });
+
+describe("版本号", () => {
+  it("显示构建时写入的四段版本号", async () => {
+    expect(await source.version()).toMatch(/^\d+\.\d+\.\d+\.\d+$/);
+  });
+});

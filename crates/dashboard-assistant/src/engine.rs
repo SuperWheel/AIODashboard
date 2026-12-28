@@ -12,6 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const PROGRESS_TIMEOUT: Duration = Duration::from_secs(300);
+pub(crate) const TOTAL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
 #[derive(Clone, Debug)]
 pub struct RuntimePaths {
     pub node: PathBuf,
@@ -104,6 +107,7 @@ pub enum EngineError {
     SessionLost,
     Stopped,
     Timeout,
+    Overlong,
     Missing,
     Failed,
     Crashed,
@@ -113,7 +117,7 @@ impl EngineError {
     pub fn code(self) -> ErrorCode {
         match self {
             Self::Stopped => ErrorCode::Stopped,
-            Self::Timeout => ErrorCode::Timeout,
+            Self::Timeout | Self::Overlong => ErrorCode::Timeout,
             Self::Missing => ErrorCode::EngineMissing,
             Self::Failed => ErrorCode::EngineFailed,
             Self::Crashed | Self::SessionLost => ErrorCode::Unknown,
@@ -121,7 +125,10 @@ impl EngineError {
         }
     }
     pub fn message(self) -> &'static str {
-        self.code().message()
+        match self {
+            Self::Overlong => "这次回复超过 30 分钟还没完成，已停止。请把要求拆小一些再试。",
+            _ => self.code().message(),
+        }
     }
 }
 impl std::fmt::Display for EngineError {
@@ -226,12 +233,13 @@ impl Engine for FakeEngine {
         #[cfg(test)]
         lock(&self.received).push((_session.clone(), _prompt.into()));
         self.warm(spec)?;
-        let end = Instant::now() + Duration::from_secs(120);
+        let mut last_progress = Instant::now();
+        let end = last_progress + TOTAL_TIMEOUT;
         let check = || {
             if generation != self.generation.load(Ordering::SeqCst) {
                 Err(EngineError::Stopped)
             } else if Instant::now() >= end {
-                Err(EngineError::Timeout)
+                Err(EngineError::Overlong)
             } else {
                 Ok(())
             }
@@ -253,12 +261,20 @@ impl Engine for FakeEngine {
                 FakeEvent::Error(e) => return lock(&self.failures).record(Err(e)),
                 FakeEvent::Delay(d) => {
                     let start = Instant::now();
-                    while start.elapsed() < d {
+                    loop {
                         check()?;
+                        if last_progress.elapsed() >= PROGRESS_TIMEOUT {
+                            return Err(EngineError::Timeout);
+                        }
+                        if start.elapsed() >= d {
+                            break;
+                        }
                         std::thread::sleep(Duration::from_millis(5))
                     }
+                    continue;
                 }
             }
+            last_progress = Instant::now();
         }
         lock(&self.failures).record(check())
     }

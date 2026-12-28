@@ -162,19 +162,33 @@
 .mo-swipe-plate[data-masked] > .mo-swipe-mask::after {
   content: "";
   position: absolute;
-  inset: 0 60% 0 0;
+  inset: 0 auto 0 0;
+  width: var(--mo-swipe-blur);
   pointer-events: none;
   -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
   -webkit-mask-image: linear-gradient(90deg, #000, transparent);
   mask-image: linear-gradient(90deg, #000, transparent);
 }
-.mo-swipe-delete {
+.mo-swipe-edit, .mo-swipe-delete {
   position: absolute;
   inset-block: 0;
   margin-block: auto;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
+  padding: 0;
+  border-radius: 24px;
+}
+.mo-swipe-edit {
+  justify-content: center;
+  background: linear-gradient(168deg, #fff 0%, rgb(255 255 255 / .72) 100%);
+  border: 1px solid rgb(255 255 255 / .95);
+  box-shadow: 0 6px 14px rgb(24 39 75 / .1), 0 1px 2px rgb(24 39 75 / .05), inset 0 1px 0 #fff;
+  color: #141821;
+}
+/* 同层按 DOM 顺序叠放，删除钮覆盖编辑钮，卡面始终在最上方。 */
+.mo-swipe-delete {
   justify-content: end;
   gap: 8px;
   padding-right: 12px;
@@ -182,14 +196,13 @@
   white-space: nowrap;
   background: #c64f3f;
   border: 1px solid transparent;
-  border-radius: 24px;
   color: white;
   box-shadow: 0 6px 14px rgb(24 39 75 / .12), inset 0 1px 0 rgb(255 255 255 / .3);
   font-size: 15px;
   line-height: 1;
   font-weight: 600;
 }
-.mo-swipe-delete:disabled { pointer-events: none; }
+.mo-swipe-edit:disabled, .mo-swipe-delete:disabled { pointer-events: none; }
 .mo-swipe-delete > svg { flex: none; }
 .mo-swipe-delete > span { visibility: hidden; }
 .mo-swipe.mo-dragging > .mo-swipe-delete[data-full] { padding-right: 18px; }

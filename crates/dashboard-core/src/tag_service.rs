@@ -1,5 +1,5 @@
 use crate::{
-    sync_merge::{local_change, TAG},
+    sync_merge::{local_change, Author, TAG},
     todo_service::write,
     CoreError, CoreResult,
 };
@@ -68,24 +68,37 @@ fn unique(c: &Connection, id: &str, name: &str) -> CoreResult<()> {
     Ok(())
 }
 
-fn change(c: &Connection, id: &str, patch: Value, actor: Actor, action: &str) -> CoreResult<Tag> {
+pub(crate) fn change<'a>(
+    c: &Connection,
+    id: &str,
+    patch: Value,
+    actor: impl Into<Author<'a>>,
+    action: &str,
+) -> CoreResult<Tag> {
     local_change(c, TAG, id, patch, actor, action)?
         .tag
         .ok_or_else(|| CoreError::NotFound(id.into()))
 }
 
 pub fn create(c: &Connection, name: &str, color: &str, actor: Actor) -> CoreResult<Tag> {
-    write(c, |tx| {
-        let id = new_id(id_prefix::TAG);
-        unique(tx, &id, name.trim())?;
-        change(
-            tx,
-            &id,
-            json!({"name":name.trim(),"color":color,"sort_order":0.0,"deleted":false}),
-            actor,
-            "tag.create",
-        )
-    })
+    write(c, |tx| insert(tx, name, color, actor.into()))
+}
+
+pub(crate) fn insert(
+    tx: &Connection,
+    name: &str,
+    color: &str,
+    author: Author<'_>,
+) -> CoreResult<Tag> {
+    let id = new_id(id_prefix::TAG);
+    unique(tx, &id, name.trim())?;
+    change(
+        tx,
+        &id,
+        json!({"name":name.trim(),"color":color,"sort_order":0.0,"deleted":false}),
+        author,
+        "tag.create",
+    )
 }
 
 pub fn edit(c: &Connection, id: &str, input: &EditTag, actor: Actor) -> CoreResult<Tag> {

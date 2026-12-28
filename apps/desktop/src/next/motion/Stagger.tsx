@@ -1,11 +1,10 @@
-import { useLayoutEffect, useRef, type ComponentPropsWithoutRef, type Key } from "react";
+import { useContext, useLayoutEffect, useRef, type ComponentPropsWithoutRef, type Key } from "react";
 import { animateTo, type MotionHandle } from "./animate";
 import { useReducedMotion } from "./MotionRoot";
-import { cellGroups, enterDelay, type CellOrder } from "./pages";
+import { cellGroups, enterDelay, enterMotion, PageEntryContext, type CellOrder } from "./pages";
 import { DURATION, EASE } from "./tokens";
 import "./pages.css";
 
-const RISE = 14;
 const entered = new Set<string>();
 
 export function resetEnter(id?: string) {
@@ -52,26 +51,30 @@ function usePlayback(disabled: boolean) {
   return { running, played };
 }
 
-/** 本次会话仅首次就绪时错峰上浮。例：<EnterStagger id="todo" ready={loaded}>{cards}</EnterStagger> */
+/** 本次会话仅首次就绪时错峰进场。例：<EnterStagger id="todo" ready={loaded}>{cards}</EnterStagger> */
 export function EnterStagger({ id, ready = true, selector, ...props }: EnterStaggerProps) {
   const node = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
-  const { running, played } = usePlayback(reduced || !ready);
+  const entry = useContext(PageEntryContext);
+  // 切走时页面会撤掉 ready，让已开始的卡片随整页滑完。
+  const { running, played } = usePlayback(reduced || (!ready && entry !== false));
   // 严格模式会在同一实例上重装副作用，仍允许首次播放。
   const owner = useRef<string>();
   useLayoutEffect(() => {
-    if (!ready || !node.current || played.current === id || (entered.has(id) && owner.current !== id)) return;
+    if (entry === false || !ready || !node.current || played.current === id) return;
+    if (entered.has(id) && owner.current !== id) return;
     return withTargets(node.current, selector, items => {
       if (entered.has(id) && owner.current !== id) return;
       entered.add(id);
       owner.current = id;
       played.current = id;
       if (reduced) return;
-      running.current = items.map((el, i) => animateTo(el, [
-        { opacity: 0, translate: "0 " + RISE + "px" }, {},
-      ], { duration: DURATION.slow, delay: enterDelay(i, items.length), easing: EASE.out }));
+      const { duration, ...start } = enterMotion(entry, performance.now());
+      running.current = items.map((el, i) => animateTo(el, [start, {}], {
+        duration, delay: enterDelay(i, items.length), easing: EASE.out,
+      }));
     });
-  }, [id, ready, selector, reduced, running, played]);
+  }, [id, ready, selector, entry, reduced, running, played]);
 
   return <div {...props} ref={node} />;
 }

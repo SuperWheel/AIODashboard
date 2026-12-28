@@ -23,6 +23,22 @@
 
   .mo-sheet-scrim {
     background: rgb(28 36 46 / 0.26);
+  }
+
+  .mo-sheet-frost,
+  .mo-sheet {
+    --mo-radius: 32px;
+  }
+
+  .mo-sheet-frost {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 0;
+    pointer-events: none;
+  }
+
+  .mo-sheet-frost,
+  .mo-sheet-scrim:not(.mo-sheet-dim) {
     -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
   }
@@ -32,16 +48,24 @@
     position: absolute;
     inset-inline: 0;
     bottom: 0;
-    background: linear-gradient(180deg, rgb(241 244 246 / 0.95), rgb(235 239 242 / 0.96));
-    -webkit-backdrop-filter: blur(34px) saturate(1.4);
-    backdrop-filter: blur(34px) saturate(1.4);
+    background: linear-gradient(180deg, rgb(239 242 244 / 0.98), rgb(233 237 240 / 0.985));
+  }
+
+  .mo-sheet-tail {
+    top: 100%;
+    bottom: auto;
+    pointer-events: none;
+  }
+
+  .mo-sheet.mo-dragging {
+    will-change: transform;
   }
 
   .mo-sheet {
     max-height: 100%;
     border: 1px solid rgb(255 255 255 / 0.9);
     border-bottom: none;
-    border-radius: 32px 32px 0 0;
+    border-radius: var(--mo-radius) var(--mo-radius) 0 0;
     box-shadow: 0 -20px 56px rgb(16 24 40 / 0.22), inset 0 1px 0 #fff;
     overscroll-behavior: contain;
   }

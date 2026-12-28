@@ -1,3 +1,4 @@
+.stats-number,
 .mo-count {
   display: inline-block;
   position: relative;
@@ -106,4 +107,26 @@ g:has(> .mo-pie-slice[aria-pressed="true"]) > .mo-pie-slice[aria-pressed="false"
   background: rgb(255 255 255 / 0.96);
   box-shadow: 0 12px 22px rgb(24 39 75 / 0.18);
   pointer-events: none;
+}
+
+/* 整屏为一个步长，横向交给 main 在屏幕边缘裁切。 */
+.stats-content {
+  margin-inline: -22px;
+  overflow-anchor: none;
+}
+.stats-pager .mo-pager-center,
+.stats-pager .mo-pager-side {
+  box-sizing: border-box;
+  padding-inline: 22px;
+}
+/* 给高度过渡中的 0 10px 30px 阴影留出模糊范围。 */
+.stats-content .mo-swap,
+.stats-pager.mo-pager,
+.stats-pane {
+  overflow-clip-margin: 60px;
+}
+.stats-pane[data-resizing] { overflow: clip; }
+
+@supports not (overflow-clip-margin: 1px) {
+  .stats-pager.mo-pager { overflow: visible; }
 }

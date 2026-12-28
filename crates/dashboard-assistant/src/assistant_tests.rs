@@ -867,3 +867,31 @@ fn h4_model_sees_why_a_target_is_stale() {
     assert!(reply.error && reply.text.contains("已完成"));
     assert!(!reply.text.contains(t["id"].as_str().unwrap()));
 }
+
+#[test]
+fn timeout_messages_survive_assistant_conversion() {
+    use EngineError::{Overlong, Service, Timeout};
+    let errors = [
+        Timeout,
+        Overlong,
+        Service(ErrorCode::Unreachable),
+        Service(ErrorCode::KeyRejected),
+        Service(ErrorCode::ModelRejected),
+    ]
+    .map(AssistantError::from);
+    assert_eq!(errors[0].code, ErrorCode::Timeout);
+    assert_eq!(errors[1].code, ErrorCode::Timeout);
+    assert_eq!(
+        errors[0].message,
+        "模型一直没有回应，已停止等待。请重试，或换一个模型、调低思考强度。"
+    );
+    assert_eq!(
+        errors[1].message,
+        "这次回复超过 30 分钟还没完成，已停止。请把要求拆小一些再试。"
+    );
+    let messages: std::collections::HashSet<_> = errors.iter().map(|e| &e.message).collect();
+    assert_eq!(messages.len(), errors.len());
+}
+
+#[path = "assistant_tag_tests.rs"]
+mod tag_tests;

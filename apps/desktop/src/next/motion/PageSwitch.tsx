@@ -1,13 +1,13 @@
-import { useLayoutEffect, useRef, type ComponentPropsWithoutRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { animateTo, type MotionHandle } from "./animate";
 import { useReducedMotion } from "./MotionRoot";
-import { pageDirection } from "./pages";
-import { DURATION, EASE, PAGE_SHIFT } from "./tokens";
-import { usePresence } from "./usePresence";
+import {
+  mountedPages, PAGE_DURATION, PageEntryContext, pageDirection, restingTrack, slideTrack, type PageEntry, type PageTrack,
+} from "./pages";
+import { EASE } from "./tokens";
 import "./pages.css";
 
-const HANDOFF = 50;
+type SwitchState<K> = { page: K; track: PageTrack<K>; entry?: PageEntry };
 
 type LayerProps = Omit<ComponentPropsWithoutRef<"div">, "children">;
 export type PageSwitchProps<K extends string> = LayerProps & {
@@ -19,52 +19,66 @@ export type PageSwitchProps<K extends string> = LayerProps & {
 
 /** 按底栏次序切换页面。例：<PageSwitch page={page} order={tabs} keepAlive={["home"]} render={view} /> */
 export function PageSwitch<K extends string>({ page, order, keepAlive = [], render, ...props }: PageSwitchProps<K>) {
-  const previous = useRef(page);
-  const direction = pageDirection(order, previous.current, page);
-  useLayoutEffect(() => { previous.current = page; }, [page]);
-
-  return [...new Set([...order, ...keepAlive, page])].map(key => (
-    <PageLayer key={key} active={page === key} keep={keepAlive.includes(key)}
-      direction={direction} draw={() => render(key)} {...props} />
-  ));
-}
-
-function PageLayer({ active, keep, direction, draw, className = "", ...props }: LayerProps & {
-  active: boolean; keep: boolean; direction: number; draw: () => ReactNode;
-}) {
-  const { mounted, onExitComplete } = usePresence(active, null);
   const reduced = useReducedMotion();
   const node = useRef<HTMLDivElement>(null);
-  const previous = useRef(active);
-  const running = useRef<MotionHandle>();
+  const running = useRef<Animation>();
+  const [state, setState] = useState<SwitchState<K>>(() => ({ page, track: restingTrack(page) }));
+  const { track, entry } = state;
+  const moving = track.from !== 0;
 
   useLayoutEffect(() => {
-    const el = node.current;
-    const changed = previous.current !== active;
-    previous.current = active;
-    if (!el || (!changed && !(reduced && running.current))) return;
-    const offset = direction * PAGE_SHIFT * (active ? 1 : -1);
-    const edge = { opacity: 0, translate: offset + "px 0" };
-    const animation = animateTo(el, active ? [edge, {}] : [{}, edge], {
-      // 旧页先让开，新页稍后再出现，否则两页文字会叠出重影。
-      duration: reduced ? 0 : active ? DURATION.base : DURATION.press,
-      delay: reduced || !active ? 0 : HANDOFF,
-      easing: EASE.out,
-    });
-    running.current = animation;
-    void animation.finished.then(completed => {
-      if (running.current !== animation) return;
-      running.current = undefined;
-      if (completed && !active) flushSync(onExitComplete);
-    });
-  }, [active, direction, reduced, onExitComplete]);
-  useLayoutEffect(() => () => running.current?.cancel(), []);
+    if (state.page !== page) {
+      const direction = pageDirection(order, state.page, page);
+      // 直接读 WAAPI 已套用曲线的进度，不测量布局，也不逐帧更新 React。
+      const progress = running.current?.effect?.getComputedTiming().progress ?? 0;
+      setState({
+        page,
+        track: slideTrack(track, progress, page, reduced ? 0 : direction),
+        entry: { direction, started: performance.now() },
+      });
+    } else if (reduced && moving) {
+      setState({ page, track: restingTrack(page) });
+    }
+  }, [page, order, reduced, state, moving, track]);
 
-  if (!mounted && !keep) return null;
+  useLayoutEffect(() => {
+    if (!moving) return;
+    const el = node.current;
+    const settle = () => setState({ page: state.page, track: restingTrack(state.page), entry });
+    if (!el?.animate) {
+      settle();
+      return;
+    }
+    // 整排只开一条动画，反向时也不会有两页各自取样的误差。
+    const animation = el.animate([
+      { translate: track.from * 100 + "% 0" }, { translate: "0% 0" },
+    ], { duration: PAGE_DURATION, easing: EASE.emphasized, fill: "both" });
+    running.current = animation;
+    animation.onfinish = () => {
+      if (running.current === animation) flushSync(settle);
+    };
+    return () => {
+      running.current = undefined;
+      animation.onfinish = null;
+      animation.cancel();
+    };
+  }, [state, track, entry, moving]);
+
   return (
-    <div {...props} className={"mo-page " + className} ref={node} hidden={!mounted}
-      {...(!active ? { inert: "" } : {})}>
-      {draw()}
+    <div ref={node} className="mo-page-track" data-moving={moving || undefined} {...(moving ? { inert: "" } : {})}>
+      {mountedPages(order, keepAlive, track.slots).map(key => {
+        const slot = track.slots.get(key);
+        const active = page === key && state.page === key;
+        return (
+          <PageEntryContext.Provider key={key} value={active ? entry : false}>
+            <div {...props} className={"mo-page " + (props.className ?? "")} hidden={slot === undefined}
+              style={slot ? { ...props.style, translate: slot * 100 + "% 0" } : props.style}
+              {...(!active ? { inert: "" } : {})}>
+              {render(key)}
+            </div>
+          </PageEntryContext.Provider>
+        );
+      })}
     </div>
   );
 }

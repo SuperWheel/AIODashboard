@@ -6,6 +6,7 @@ import type { CardItem, SpeechErrorCode } from "./client";
 import { createAssistantController, type AssistantController } from "./controller";
 import { BOARDS, BOARD_NOW, openBoard, type Board } from "./demo/boards";
 import backdrop from "./demo/home-backdrop.html?raw";
+import { MotionRoot } from "../motion";
 import { createFakeClient } from "./fake/fakeClient";
 import { demoStore } from "./fake/store";
 import { createFakeSpeech } from "./fake/fakeSpeech";
@@ -16,14 +17,15 @@ import { createFakeSpeech } from "./fake/fakeSpeech";
  */
 function Phone({ controller, now, onAdd }: { controller: AssistantController; now?: Date; onAdd?(): void }) {
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#F5F6F8]" data-phone>
+    // 抽屉和菜单挂在 MotionRoot 上，和正式外壳一样
+    <MotionRoot className="relative h-full w-full overflow-hidden bg-[#F5F6F8]" data-phone>
       <div
         className="absolute inset-0 [&_.d]:font-['Manrope','PingFang_SC'] [&_.d]:tabular-nums [&_.sc]:overflow-hidden!"
         style={{ fontFamily: '"PingFang SC", "Noto Sans SC", system-ui, sans-serif', color: "#141821" }}
         dangerouslySetInnerHTML={{ __html: backdrop }}
       />
       <Assistant controller={controller} now={now} onAdd={onAdd} />
-    </div>
+    </MotionRoot>
   );
 }
 

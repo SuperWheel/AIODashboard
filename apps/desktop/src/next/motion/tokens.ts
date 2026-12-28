@@ -21,7 +21,10 @@ export const SPRING = {
 
 export const PAGE_SHIFT = 24;
 export const STAGGER = { step: 28, maxTotal: 240 } as const;
-export const SWIPE = { reveal: 64, full: 170, buttonSize: 48, inset: 8 } as const;
+export const SWIPE = {
+  reveal: 120, full: 190, buttonSize: 48, inset: 8,
+  single: { reveal: 64, full: 170 },
+} as const;
 export const LONG_PRESS_MS = 350;
 export const DRAG_SLOP = 8;
 export const PRESS_SLOP = 10;

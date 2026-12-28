@@ -13,13 +13,21 @@ export type AppUrl = string;
 export interface CardField {
   key: string;
   label: string;
-  /** schedule 的 value 是 Schedule，color 的 value 和 before 是 #RRGGBB，其余只看 text */
-  type: "text" | "schedule" | "day" | "choice" | "color";
+  /** schedule 的 value 是 Schedule，color 的 value 和 before 是 #RRGGBB，tag 的是 CardTag 或 null，其余只看 text */
+  type: "text" | "schedule" | "day" | "choice" | "color" | "tag";
   value: unknown;
   text: string;
   before: unknown;
   /** 有值就显示「改前 → 改后」 */
   before_text: string | null;
+}
+
+/** 待办的标签。is_new 是现在还没有、确认后才创建的 */
+export interface CardTag {
+  id: string | null;
+  name: string;
+  color: string;
+  is_new: boolean;
 }
 
 /** 一个要写入的对象。 */

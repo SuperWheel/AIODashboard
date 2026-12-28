@@ -11,66 +11,17 @@ import type { AssistantController } from "./controller";
 import { Conversation, Intro } from "./Conversation";
 import { GlassVeil } from "./GlassVeil";
 import { History } from "./History";
-import { MotionOrb } from "./Orb";
+import { OrbButton } from "./OrbButton";
 import type { PressOutput } from "./gesture";
 import type { AssistantState } from "./state";
-import { usePress } from "./usePress";
+import type { VeilView } from "./veil";
 import { ComposerVoiceScreen, OrbVoiceScreen } from "./VoiceScreens";
 
-function veilRange({ surface, voice, messages }: AssistantState): readonly [number, number] | null {
-  if (voice?.origin === "orb") return [16, 48];
-  if (surface === "history") return [0, 20];
-  if (surface === "chat") return messages.length > 0 ? [0, 13] : [22, 56];
+function veilView({ surface, voice, messages }: AssistantState): VeilView | null {
+  if (voice?.origin === "orb") return "voice";
+  if (surface === "history") return "history";
+  if (surface === "chat") return messages.length > 0 ? "chat" : "intro";
   return null;
-}
-
-function OrbButton({
-  voice,
-  hidden,
-  onPress,
-  onOpen,
-}: {
-  voice: boolean;
-  hidden: boolean;
-  onPress(output: PressOutput): void;
-  onOpen(): void;
-}) {
-  const press = usePress(onPress);
-  return (
-    <button
-      type="button"
-      {...press}
-      // 指针操作已由 usePress 处理，这里只接键盘和读屏触发的点击
-      onClick={(e) => {
-        if (e.detail === 0) onOpen();
-      }}
-      aria-label="打开助手，长按可以语音输入"
-      data-hide-on-keyboard
-      tabIndex={hidden ? -1 : 0}
-      className="absolute right-[14px] flex size-[64px] touch-none items-center justify-center rounded-full select-none"
-      style={{
-        bottom: "calc(98px + var(--as-lift))",
-        WebkitTouchCallout: "none",
-        opacity: hidden ? 0 : 1,
-        visibility: hidden ? "hidden" : "visible",
-        transform: hidden ? "scale(0.8)" : "none",
-        pointerEvents: hidden ? "none" : "auto",
-        transition: `opacity 180ms ease, transform 180ms ease, visibility 0s ${hidden ? "180ms" : "0s"}`,
-      }}
-    >
-      <span
-        aria-hidden="true"
-        className="absolute top-[6px] left-[6px] size-[52px] rounded-full"
-        style={{
-          boxShadow:
-            "0 8px 24px color-mix(in srgb, var(--as-ac) 32%, transparent), 0 1px 3px rgb(24 39 75 / 0.1)",
-          transform: `scale(${voice ? 1.2308 : 1})`,
-          transition: "transform 420ms cubic-bezier(0.22, 0.7, 0.22, 1)",
-        }}
-      />
-      <MotionOrb voice={voice} />
-    </button>
-  );
 }
 
 const NOTICE_MS = 4000;
@@ -138,7 +89,7 @@ export function Assistant({
 
   return (
     <div ref={root} className="as-root pointer-events-none absolute inset-0 overflow-hidden">
-      <GlassVeil range={veilRange(state)} />
+      <GlassVeil view={veilView(state)} />
       {open && (
         <div className="pointer-events-auto absolute inset-0">
           {/* 点空白处收起；键盘用 Esc */}

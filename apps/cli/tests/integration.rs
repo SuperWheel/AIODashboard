@@ -1898,7 +1898,7 @@ fn g14_action_cli() {
             .as_array()
             .unwrap()
             .len(),
-        14
+        15
     );
     let t = run(
         &[
@@ -2030,4 +2030,37 @@ fn i2_repeat_invalid_usage() {
             "{args:?}"
         );
     }
+}
+
+#[test]
+fn t15_action_tags_cli() {
+    let e = Env::new();
+    let run = |args: &[&str]| {
+        let (code, out) = e.cli(args);
+        assert_eq!(code, 0, "{out}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["meta"]["schema_version"], "14");
+        v["data"].clone()
+    };
+    let list = run(&["action", "list", "--json"]);
+    assert_eq!(list.as_array().unwrap().len(), 15);
+    let action =
+        |name, args: Value| run(&["action", "run", name, "--args", &args.to_string(), "--json"]);
+    let t = action(
+        "todo.create",
+        serde_json::json!({"title":"游泳","tag":"运动"}),
+    );
+    assert!(t["tag_id"].as_str().unwrap().starts_with("tag_"));
+    assert_eq!(action("todo.list", serde_json::json!({}))["total"], 0);
+    let all = action("todo.list", serde_json::json!({"scope":"all"}));
+    assert_eq!(all["rows"][0]["tag"], "运动");
+    let cleared = action(
+        "todo.update",
+        serde_json::json!({"target":t["id"],"tag":null}),
+    );
+    assert_eq!(cleared.get("tag_id"), Some(&Value::Null));
+    let untagged = action("todo.list", serde_json::json!({}));
+    assert_eq!(untagged["total"], 1);
+    assert_eq!(untagged["rows"][0]["title"], "游泳");
+    assert_eq!(untagged["more"], 0);
 }

@@ -266,6 +266,15 @@ pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Vec<Tod
     rows.collect()
 }
 
+pub fn open_roots(c: &Connection) -> Result<Vec<TodoRow>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND parent_id IS NULL
+         AND (repeat!='none' OR status='open')"
+    ))?;
+    let rows = stmt.query_map([], map)?;
+    rows.collect()
+}
+
 pub fn open_through(c: &Connection, to: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND (repeat!='none' OR (status='open' AND COALESCE(start_day,end_day)<=?1))"
@@ -284,6 +293,14 @@ pub fn ordinary_counts_through(
          AND (p.deleted_at IS NOT NULL OR p.title='' OR p.repeat!='none')) GROUP BY t.completed_day")?;
     let rows = stmt.query_map([to], |r| Ok((r.get(0)?, r.get(1)?)))?;
     rows.collect()
+}
+
+pub fn uses_tag(c: &Connection, id: &str) -> Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM todos WHERE tag_id=?1 AND deleted_at IS NULL)",
+        [id],
+        |row| row.get(0),
+    )
 }
 
 pub fn search(c: &Connection, query: &str) -> Result<Vec<TodoRow>> {

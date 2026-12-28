@@ -179,6 +179,7 @@ export default memo(function TaskCard({
           open={swipeOpen}
           onOpenChange={(open) => swipe.onOpenChange(task.id, open)}
           onRequestDelete={() => swipe.onRequestDelete(task.id)}
+          onRequestEdit={swipe.onRequestEdit && (() => swipe.onRequestEdit?.(task.id))}
           frame={frame}
           backdrop={backdrop}
         >

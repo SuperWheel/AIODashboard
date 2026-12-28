@@ -996,14 +996,14 @@ fn b7_check_effective_time_and_preserve_unrelated_fields() {
 #[test]
 fn g1_catalog_and_tools() {
     let list = actions::catalog();
-    assert_eq!(list.len(), 14);
+    assert_eq!(list.len(), 15);
     let tools = actions::tool_specs();
     assert_eq!(
         tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
         ["query", "propose"]
     );
     let alt = actions::action_tool_specs();
-    assert_eq!(alt.len(), 15);
+    assert_eq!(alt.len(), 16);
     assert!(alt.iter().any(|t| t.name == "say"));
     let mut seen = std::collections::HashSet::new();
     for a in list {

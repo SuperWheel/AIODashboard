@@ -1,3 +1,4 @@
+.mo-page-track,
 .mo-page {
   position: absolute;
   inset: 0;
@@ -5,6 +6,18 @@
 
 .mo-page[hidden] {
   display: none;
+}
+
+.mo-page-track[data-moving] > .mo-page {
+  overflow: clip;
+}
+
+/* 滑动期间只露出渐变底色，避免逐帧重算玻璃模糊。 */
+.mo-page-track[data-moving] *,
+.mo-page-track[data-moving] *::before,
+.mo-page-track[data-moving] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 :where(.mo-stack-child) {

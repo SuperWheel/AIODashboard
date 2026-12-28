@@ -1,3 +1,4 @@
+import { dragPhase } from "./gesture";
 import { clamp, mix } from "./physics";
 
 const DEG = Math.PI / 180;
@@ -60,4 +61,37 @@ export function smoothLine(points: readonly ChartPoint[]) {
     path += ` C${a.x + step} ${a.y + tangents[i - 1] / 3} ${b.x - step} ${b.y - tangents[i] / 3} ${b.x} ${b.y}`;
   }
   return path;
+}
+
+export const SCRUB_HOLD_MS = 160;
+
+type ScrubOwner = "pending" | "chart" | "page" | "scroll";
+
+export function scrubOwner(pointerType: string, elapsed: number, dx: number, dy: number): ScrubOwner {
+  if (pointerType !== "touch") return "chart";
+  const phase = dragPhase("pending", "x", dx, dy);
+  if (phase === "abandoned") return "scroll";
+  if (elapsed >= SCRUB_HOLD_MS) return "chart";
+  return phase === "claimed" ? "page" : "pending";
+}
+
+// 外层先收到按下，等方向确定后再用同一个按下事件查归属。
+const scrubs = new WeakMap<PointerEvent, ReturnType<typeof registerScrub>>();
+
+export function registerScrub(start: PointerEvent) {
+  let owner = scrubOwner(start.pointerType, 0, 0, 0);
+  // 第一次越过阈值后即锁定，慢下来的翻页手势不能再被长按计时器接管。
+  const decide = (move?: PointerEvent): ScrubOwner => {
+    if (owner !== "pending") return owner;
+    owner = move ? scrubOwner(start.pointerType, move.timeStamp - start.timeStamp,
+      move.clientX - start.clientX, move.clientY - start.clientY) : "chart";
+    return owner;
+  };
+  scrubs.set(start, decide);
+  return decide;
+}
+
+export function canPage(start: PointerEvent, move: PointerEvent) {
+  const decide = scrubs.get(start);
+  return !decide || decide(move) === "page";
 }
