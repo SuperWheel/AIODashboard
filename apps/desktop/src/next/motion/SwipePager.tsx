@@ -17,6 +17,10 @@ export type SwipePagerProps = Omit<ComponentPropsWithoutRef<"div">, "children"> 
   canPrev?: boolean;
   canNext?: boolean;
   gap?: number;
+  canStart?(event: PointerEvent): boolean;
+  shouldClaim?(start: PointerEvent, move: PointerEvent): boolean;
+  onSwipeStart?(): void;
+  onOffset?(fraction: number): void;
   direction?: "prev" | "next" | -1 | 1;
 };
 
@@ -25,7 +29,7 @@ export type SwipePagerProps = Omit<ComponentPropsWithoutRef<"div">, "children"> 
  */
 export function SwipePager({
   pageKey, prev, current, next, onPrev, onNext, canPrev = true, canNext = true,
-  direction, gap = 10, className = "", style, ...props
+  canStart, shouldClaim, onSwipeStart, onOffset, direction, gap = 10, className = "", style, ...props
 }: SwipePagerProps) {
   const track = useRef<HTMLDivElement>(null);
   const last = useRef({ pageKey, current });
@@ -35,7 +39,10 @@ export function SwipePager({
   const [sliding, setSliding] = useState(false);
   const [outgoing, setOutgoing] = useState<{ side: number; node: ReactNode }>();
   const [sizes, setSizes] = useState({ stride: 1, center: 0, prev: 0, next: 0 });
-  const spring = useSpringValue(0, setX);
+  const spring = useSpringValue(0, value => {
+    setX(value);
+    onOffset?.(value / stride());
+  });
   const stride = () => Math.max(1, (track.current?.offsetWidth ?? 0) + gap);
 
   useLayoutEffect(() => {
@@ -74,9 +81,17 @@ export function SwipePager({
 
   const height = sliding && pageHeight(x, sizes.stride, sizes.center, sizes.prev, sizes.next);
 
+  const origin = useRef<PointerEvent>();
   const drag = useDrag({
     axis: "x",
+    canStart(event) {
+      if (canStart?.(event) === false) return false;
+      if (shouldClaim) origin.current = event;
+      return true;
+    },
+    shouldClaim: ({ event }) => !origin.current || shouldClaim?.(origin.current, event) !== false,
     onStart() {
+      onSwipeStart?.();
       spring.stop();
       Object.assign(dragState.current, { active: true, start: spring.get() });
       setSliding(true);
