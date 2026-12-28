@@ -1,0 +1,73 @@
+.mo-pullrow {
+  --pull-top: 16px;
+  --pull-bottom: 44px;
+  --pull-left: 22px;
+  --pull-right: 33px;
+  position: relative;
+}
+
+.mo-pullrow-viewport {
+  overflow: hidden;
+  touch-action: pan-y;
+  overscroll-behavior-x: none;
+  scroll-padding-inline: var(--pull-left) var(--pull-right);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.mo-pullrow-track {
+  display: flex;
+  width: max-content;
+  gap: 10px;
+  padding: var(--pull-top) var(--pull-right) var(--pull-bottom) var(--pull-left);
+}
+
+.mo-pullrow-track > * { flex: none; }
+
+.mo-pullrow-hint {
+  position: absolute;
+  inset-block: var(--pull-top) var(--pull-bottom);
+  right: var(--pull-left);
+  margin-block: auto;
+  width: 84px;
+  height: fit-content;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  color: var(--nx-ink-2);
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.mo-pullrow-hint:not([data-armed]) {
+  pointer-events: none;
+}
+
+.mo-pullrow-hint:not([data-armed]):not(:focus-visible) {
+  opacity: 0;
+}
+
+.mo-pullrow-hint:focus-visible {
+  background: var(--nx-bg);
+  border-radius: 16px;
+  opacity: 1 !important;
+}
+
+.mo-pullrow-hint .mo-pullrow-round {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+
+.mo-pullrow-round svg { color: var(--aci); }
+
+/* EnterStagger 也会命中圆钮，显隐只由外层按钮控制。 */
+.mo-pullrow-hint .nx-day-round {
+  opacity: 1 !important;
+  translate: none !important;
+}
