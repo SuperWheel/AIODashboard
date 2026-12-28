@@ -89,21 +89,16 @@
 }
 
 /*
- * 输入框往上的毛玻璃渐变。三层模糊半径递增，起止点按画板上的比例排在 from 与 to 之间。
+ * 输入框往上的毛玻璃渐变。三层模糊半径递增，各自从 *0 开始出现、到 *1 完全成形，取值见 veil.ts。
  * 注册成百分比类型后，不同画面之间的范围变化可以过渡；不支持 @property 的内核直接跳变。
  */
-@property --as-from {
-  syntax: "<percentage>";
-  inherits: true;
-  initial-value: 22%;
-}
-@property --as-to {
-  syntax: "<percentage>";
-  inherits: true;
-  initial-value: 56%;
-}
+@property --as-l0 { syntax: "<percentage>"; inherits: true; initial-value: 22%; }
+@property --as-l1 { syntax: "<percentage>"; inherits: true; initial-value: 32.2%; }
+@property --as-m0 { syntax: "<percentage>"; inherits: true; initial-value: 28.8%; }
+@property --as-m1 { syntax: "<percentage>"; inherits: true; initial-value: 42.4%; }
+@property --as-h0 { syntax: "<percentage>"; inherits: true; initial-value: 37.3%; }
+@property --as-h1 { syntax: "<percentage>"; inherits: true; initial-value: 56%; }
 .as-veil {
-  --as-span: calc(var(--as-to) - var(--as-from));
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -118,36 +113,66 @@
   visibility: visible;
   transition:
     opacity 340ms ease,
-    --as-from 340ms ease,
-    --as-to 340ms ease;
+    --as-l0 340ms ease,
+    --as-l1 340ms ease,
+    --as-m0 340ms ease,
+    --as-m1 340ms ease,
+    --as-h0 340ms ease,
+    --as-h1 340ms ease;
 }
-.as-veil > div {
+.as-veil div {
   position: absolute;
   inset: 0;
 }
 .as-veil-light {
   -webkit-backdrop-filter: blur(3px) saturate(1.3);
   backdrop-filter: blur(3px) saturate(1.3);
-  -webkit-mask-image: linear-gradient(180deg, transparent var(--as-from), #000 calc(var(--as-from) + var(--as-span) * 0.3));
-  mask-image: linear-gradient(180deg, transparent var(--as-from), #000 calc(var(--as-from) + var(--as-span) * 0.3));
+  -webkit-mask-image: linear-gradient(180deg, transparent var(--as-l0), #000 var(--as-l1));
+  mask-image: linear-gradient(180deg, transparent var(--as-l0), #000 var(--as-l1));
 }
 .as-veil-medium {
   -webkit-backdrop-filter: blur(9px) saturate(1.3);
   backdrop-filter: blur(9px) saturate(1.3);
-  -webkit-mask-image: linear-gradient(180deg, transparent calc(var(--as-from) + var(--as-span) * 0.2), #000 calc(var(--as-from) + var(--as-span) * 0.6));
-  mask-image: linear-gradient(180deg, transparent calc(var(--as-from) + var(--as-span) * 0.2), #000 calc(var(--as-from) + var(--as-span) * 0.6));
+  -webkit-mask-image: linear-gradient(180deg, transparent var(--as-m0), #000 var(--as-m1));
+  mask-image: linear-gradient(180deg, transparent var(--as-m0), #000 var(--as-m1));
 }
 .as-veil-heavy {
-  background: linear-gradient(
-    180deg,
-    rgb(244 246 248 / 0) calc(var(--as-from) + var(--as-span) * 0.3),
-    rgb(244 246 248 / 0.84) var(--as-to),
-    rgb(244 246 248 / 0.96) 100%
-  );
   -webkit-backdrop-filter: blur(22px) saturate(1.3);
   backdrop-filter: blur(22px) saturate(1.3);
-  -webkit-mask-image: linear-gradient(180deg, transparent calc(var(--as-from) + var(--as-span) * 0.45), #000 var(--as-to));
-  mask-image: linear-gradient(180deg, transparent calc(var(--as-from) + var(--as-span) * 0.45), #000 var(--as-to));
+  -webkit-mask-image: linear-gradient(180deg, transparent var(--as-h0), #000 var(--as-h1));
+  mask-image: linear-gradient(180deg, transparent var(--as-h0), #000 var(--as-h1));
+}
+/* 底色有两种走法，曲线不同，换画面时交叉淡变 */
+.as-veil-tint {
+  opacity: 0;
+  transition: opacity 340ms ease;
+}
+.as-veil-tint[data-on="true"] {
+  opacity: 1;
+}
+/* 和最重的一层模糊同时到位 */
+.as-veil-linear {
+  background: linear-gradient(
+    180deg,
+    rgb(244 246 248 / 0) var(--as-l1),
+    rgb(244 246 248 / 0.84) var(--as-h1),
+    rgb(244 246 248 / 0.96) 100%
+  );
+}
+/* 对话展开：模糊 16% 内到位，底色缓入缓出，到 46% 才变满 */
+.as-veil-eased {
+  background: linear-gradient(
+    180deg,
+    rgb(244 246 248 / 0) 2%,
+    rgb(244 246 248 / 0.05) 8%,
+    rgb(244 246 248 / 0.14) 14%,
+    rgb(244 246 248 / 0.28) 20%,
+    rgb(244 246 248 / 0.45) 26%,
+    rgb(244 246 248 / 0.62) 32%,
+    rgb(244 246 248 / 0.75) 38%,
+    rgb(244 246 248 / 0.84) 46%,
+    rgb(244 246 248 / 0.96) 100%
+  );
 }
 
 .as-scroll {

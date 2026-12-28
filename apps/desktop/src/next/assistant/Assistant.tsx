@@ -15,12 +15,13 @@ import { MotionOrb } from "./Orb";
 import type { PressOutput } from "./gesture";
 import type { AssistantState } from "./state";
 import { usePress } from "./usePress";
+import type { VeilView } from "./veil";
 import { ComposerVoiceScreen, OrbVoiceScreen } from "./VoiceScreens";
 
-function veilRange({ surface, voice, messages }: AssistantState): readonly [number, number] | null {
-  if (voice?.origin === "orb") return [16, 48];
-  if (surface === "history") return [0, 20];
-  if (surface === "chat") return messages.length > 0 ? [0, 13] : [22, 56];
+function veilView({ surface, voice, messages }: AssistantState): VeilView | null {
+  if (voice?.origin === "orb") return "voice";
+  if (surface === "history") return "history";
+  if (surface === "chat") return messages.length > 0 ? "chat" : "intro";
   return null;
 }
 
@@ -138,7 +139,7 @@ export function Assistant({
 
   return (
     <div ref={root} className="as-root pointer-events-none absolute inset-0 overflow-hidden">
-      <GlassVeil range={veilRange(state)} />
+      <GlassVeil view={veilView(state)} />
       {open && (
         <div className="pointer-events-auto absolute inset-0">
           {/* 点空白处收起；键盘用 Esc */}
