@@ -1,4 +1,4 @@
-import { Trash } from "../home/icons";
+import { TrashIcon } from "../home/icons";
 import { FloatBar, FloatCount } from "../motion/FloatBar";
 import { DANGER } from "../todo/danger";
 
@@ -21,7 +21,7 @@ export default function DeleteBar({ count, unit, label, onClick, className }: De
         className="box-border flex h-[52px] items-center gap-[8px] rounded-[26px] pr-[24px] pl-[20px] text-[16px] leading-none font-semibold whitespace-nowrap"
         style={DANGER}
       >
-        <Trash size={22} />
+        <TrashIcon size={22} />
         <span>删除</span>
         <FloatCount value={count} />
         <span>{unit}</span>
