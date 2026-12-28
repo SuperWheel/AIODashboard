@@ -68,6 +68,7 @@
 `meta.schema_version` 升到 14（016 也用 14，合并时一起算一次升级），只增不减：
 
 - `action list` 多一个 `todo.list`，两个待办动作多参数 `tag`。
+- 查询结果卡多两个可缺省的字段：`todo.list` 的 `total` 和每行的 `tag`。
 - `assistant show` 的 `fields[].type` 多一种 `tag`，它的 `value`、`before` 是对象。只读 `text`、`before_text` 的调用方不用改。
 - 已有字段和退出码不变。数据库不升级，旧的卡片和提交记录能照常读取、撤销。
 
