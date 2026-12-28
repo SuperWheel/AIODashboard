@@ -100,6 +100,11 @@ it("只有思考时停下：只写已停止，不补别的话，也没有可以�
   expect(messageText(stopped, NOW)).toBe("");
 });
 
+it("停在加粗中间：没闭合的星号不露出来", () => {
+  const stopped = reply({ text: "完成了 **0", process: process("stopped", step({}), step({ step_id: "b", kind: "answer", status: "stopped" })) });
+  expect(render([asked, stopped])).not.toContain("**");
+});
+
 it("出错时过程留在屏幕上，下面是原因和重试", () => {
   const failed = reply({ text: "", status: "error", error: { text: "没连上。" }, process: process("failed", step({})) });
   expect(plain(render([asked, failed]))).toMatch(/已思考 · 8 秒 没连上。 重试$/);

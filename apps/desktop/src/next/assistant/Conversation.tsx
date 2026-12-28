@@ -235,7 +235,7 @@ function Reply({
               <div ref={words} className="flex min-w-0 flex-col gap-[4px] text-[16px] leading-[1.45]">
                 {/* 界面自己补的那句不是模型写的，照原样显示 */}
                 {text && (text === message.text ? (
-                  <Markdown source={text} open={status === "streaming"} caret={steps.some((step) => step.kind === "answer" && step.status === "running")} onBrowse={controller.browse} />
+                  <Markdown source={text} open={status === "streaming" || process?.status === "stopped"} caret={steps.some((step) => step.kind === "answer" && step.status === "running")} onBrowse={controller.browse} />
                 ) : (
                   <p className="m-0 break-words whitespace-pre-wrap">{text}</p>
                 ))}
