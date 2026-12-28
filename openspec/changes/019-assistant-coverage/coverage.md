@@ -91,13 +91,22 @@
 
 ## 统计
 
-| 功能 | core | Tauri | 命令行 | 助手动作 | 提示词 | 缺口 | 建议 |
-|---|---|---|---|---|---|---|---|
-| 本周、本月、本年的完成数 | `stats_service::report` | `stats_report` | `stats report` | `stats.summary` | 有 | 无 | — |
-| 看以前的某一周、月、年 | `anchor` | 有 | `--anchor` | 没有 | — | 动作：问「上周」会答成本周 | 补 |
-| 标签占比、连续天数、词云 | 有 | 有 | 有 | 没有给模型 | — | 动作 | 补（标签占比、连续天数） |
-| 某天完成了什么 | `completed` | `stats_completed` | `stats completed` | 没有 | — | 动作 | 补 |
-| 热力图 | `heatmap` | `todo_heatmap` | `todo heatmap` | 没有 | — | 纯图形 | 不补 |
+所有的数都由 `stats_service::report` 一次算好，界面走 `stats_report`、`stats_completed`，命令行是 `stats report`（给出全部字段）和 `stats completed`。缺的只在助手这一层：原来 `stats.summary` 只取了四个数。
+
+| 页面上的内容 | 出现在 | 命令行 `stats report` 字段 | 助手能不能读到 | 缺口 | 建议 |
+|---|---|---|---|---|---|
+| 完成、按时、顺延完成、未完成的件数 | 周、月、年 | `done_count` 等 | 能 | 无 | — |
+| **每天完成几件、日均、哪天最多** | 周、月 | `series`、`average_done` | 原来不能 | 动作 | **本轮** |
+| **每月完成几件、月均** | 年 | `series` | 原来不能 | 动作 | **本轮** |
+| **标签分布** | 周、月、年 | `tags` | 原来不能 | 动作 | **本轮** |
+| **哪个时段最多** | 周 | `busiest_band` | 原来不能 | 动作 | **本轮** |
+| **活跃天数、连续天数** | 月、年 | `active_days`、`current_streak`、`longest_streak` | 原来不能 | 动作 | **本轮** |
+| **本年的纪录（最多的一天、一个月）** | 年 | `records` | 原来不能 | 动作 | **本轮** |
+| 每天各时段的格子、一周里哪天完成得多（平均）、每月按时完成率 | 周、月、年 | `time_heatmap`、`weekday_average`、`series` | 不能 | 动作 | 以后：很少这样问 |
+| 待处理的事项 | 周 | `open_items` | 只有件数；内容可用 `todo.list`、`day.agenda` 查 | 部分 | 不补 |
+| 词云 | 月、年 | `words` | 不能 | 动作 | 不补：看图更直接 |
+| 看以前的某一周、月、年，最近 7 天、30 天 | 周、月、年 | `--anchor`、`--rolling` | 不能，问「上周」会答成本周 | 动作（要加参数） | 补 |
+| 某天完成了哪几件、某个标签最近完成的 | 小窗 | `stats completed` | 不能 | 动作 | 补 |
 
 ## 设置
 
