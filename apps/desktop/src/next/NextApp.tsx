@@ -1,6 +1,6 @@
 import "@fontsource-variable/manrope";
 import "./tokens.css";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AppSources } from "./api/sources";
 import { CalendarPage } from "./calendar";
 import { DayCardDialog, daysOn, DaysPage, DaysStrip, useDays, type DayView } from "./days";
@@ -15,7 +15,7 @@ import { goBack, useBack } from "./shell/back";
 import BottomNav from "./shell/BottomNav";
 import Notice from "./shell/Notice";
 import { PAGES, type PageKey } from "./shell/pages";
-import type { AssistantSlot } from "./shell/slots";
+import type { AssistantSlot, AssistantSlotProps } from "./shell/slots";
 import { dayDeleteQuestion, useSheets } from "./shell/useSheets";
 import { StatsPage } from "./stats";
 import TodoPage from "./todo/TodoPage";
@@ -28,6 +28,14 @@ window.__aioBack = goBack;
 const openClassic = isMobileUserAgent(navigator.userAgent)
   ? undefined
   : () => switchShell("classic");
+
+function AssistantLayer({ assistant: Assistant, open, ...props }: AssistantSlotProps & {
+  assistant: AssistantSlot;
+  open: ReturnType<typeof useSheets>["open"];
+}) {
+  const sheetOpen = useSyncExternalStore(open.subscribe, open.getSnapshot, open.getSnapshot);
+  return <Assistant {...props} orb={props.orb && !sheetOpen} />;
+}
 
 export default function NextApp({
   sources,
@@ -211,12 +219,16 @@ export default function NextApp({
       />
       {links.layer}
       {sheets.layer}
-      {assistant?.({
-        openLink: links.open,
-        onDataChanged: onAssistantChanged,
-        holdToTalk: () => sources.settings.readPreferences().hold_to_talk,
-        orb: !allDays && !modelOpen && !sheets.open && !(page === "todo" && picking),
-      })}
+      {assistant && (
+        <AssistantLayer
+          assistant={assistant}
+          open={sheets.open}
+          openLink={links.open}
+          onDataChanged={onAssistantChanged}
+          holdToTalk={() => sources.settings.readPreferences().hold_to_talk}
+          orb={!allDays && !modelOpen && !(page === "todo" && picking)}
+        />
+      )}
       <Notice />
     </MotionRoot>
   );
