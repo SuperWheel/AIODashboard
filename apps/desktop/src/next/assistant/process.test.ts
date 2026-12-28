@@ -3,6 +3,8 @@ import {
   applyProcess,
   createThinkingBuffer,
   formatElapsed,
+  processHasContent,
+  restoreProcess,
   settleProcess,
   startProcess,
   stepElapsed,
@@ -101,6 +103,42 @@ describe("界面自己收尾", () => {
     const steps: ProcessStep[] = [];
     const done = play({ type: "process", steps, process: { version: 1, status: "completed", elapsed_ms: 9, steps } });
     expect(settleProcess(done, "stopped", 5000)).toBe(done);
+  });
+});
+
+describe("从会话记录还原", () => {
+  const steps = [
+    step({ status: "done", elapsed_ms: 8000, text: "想好了" }),
+    step({ step_id: "s2", kind: "answer", status: "done", elapsed_ms: 3000 }),
+  ];
+
+  it("和刚完成时一样", () => {
+    const live = play({ type: "process", steps, process: { version: 1, status: "completed", elapsed_ms: 12_000, steps } });
+    const strip = ({ steps, status, elapsed_ms }: NonNullable<ReturnType<typeof restoreProcess>>) => ({
+      status, elapsed_ms, steps: steps.map(({ at: _, ...rest }) => rest),
+    });
+    const stored = restoreProcess({ version: 1, status: "completed", elapsed_ms: 12_000, steps });
+    expect(strip(stored!)).toEqual(strip(live));
+  });
+
+  it("停下的仍是停下", () => {
+    expect(restoreProcess({ version: 1, status: "stopped", elapsed_ms: 5000, steps })?.status).toBe("stopped");
+  });
+
+  it("旧会话没有记录，或者版本读不懂，都当作没有", () => {
+    expect(restoreProcess(undefined)).toBeUndefined();
+    expect(restoreProcess(null)).toBeUndefined();
+    expect(restoreProcess({ version: 2, status: "completed", elapsed_ms: 1, steps: [] } as never)).toBeUndefined();
+  });
+});
+
+describe("停下时留不留", () => {
+  it("有思考内容或调过工具才算有东西", () => {
+    expect(processHasContent(play({ type: "step", step: step() }))).toBe(false);
+    expect(processHasContent(play({ type: "step", step: step({ text: "想" }) }))).toBe(true);
+    const calls = [{ call_id: "c", label: "查询", status: "done" as const }];
+    expect(processHasContent(play({ type: "step", step: step({ kind: "tools", calls }) }))).toBe(true);
+    expect(processHasContent(undefined)).toBe(false);
   });
 });
 

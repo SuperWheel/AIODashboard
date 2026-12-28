@@ -8,7 +8,6 @@ const PATHS = {
   think: ["M12 3.5c.6 4.5 3.5 7.400 8.5 8.500-5 1.100-7.900 4-8.5 8.500-.6-4.500-3.500-7.400-8.5-8.500 5-1.100 7.900-4 8.500-8.500z"],
   tool: ["M5 8l4 4-4 4", "M12.5 16H19"],
   check: ["M5 12.5l4.500 4.500L19 7.500"],
-  stop: ["M8 8h8v8H8z"],
   down: ["M6 9l6 6 6-6"],
 } as const;
 
@@ -183,8 +182,10 @@ export function ProcessView({ process, children, defaultOpen = false }: {
       {finished && steps.length > 0 && (
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
           className="as-fade relative mb-[8px] ml-[6px] flex h-[28px] items-center gap-[6px] border-0 bg-transparent p-0 text-[13px] leading-none font-semibold text-[#646B78] after:absolute after:-inset-[8px]">
-          <span className="flex w-[24px] justify-center text-[var(--as-aci)]">
-            <Glyph name={status === "stopped" ? "stop" : "check"} size={14} weight={2.8} />
+          <span className="flex w-[24px] items-center justify-center text-[var(--as-aci)]">
+            {status === "stopped"
+              ? <span aria-hidden="true" className="size-[9px] rounded-[2.5px] bg-current" />
+              : <Glyph name="check" size={14} weight={2.8} />}
           </span>
           <span>{status === "stopped" ? "已停止" : "已完成"} · 用时 <span className="as-num">{formatElapsed(elapsed_ms)}</span></span>
           <Turn open={open} />

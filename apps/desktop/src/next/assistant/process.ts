@@ -76,6 +76,16 @@ export function applyProcess(state: ProcessState, event: ProcessEvent, now: numb
   return { ...state, steps: answerLast(steps) };
 }
 
+/** 重开会话时还原。0.0.3.1 之前的回复没有记录，不补造；读不懂的版本也当作没有 */
+export function restoreProcess(stored: Process | null | undefined): ProcessState | undefined {
+  if (stored?.version !== 1) return undefined;
+  return applyProcess(startProcess(0), { type: "process", steps: stored.steps, process: stored }, 0);
+}
+
+/** 停下时有没有值得留的内容。只等了一会儿不算 */
+export const processHasContent = (state: ProcessState | undefined) =>
+  !!state?.steps.some((s) => s.text || s.calls?.length);
+
 export const stepElapsed = (step: StepState, now: number) =>
   step.elapsed_ms + (step.status === "running" ? Math.max(0, now - step.at) : 0);
 

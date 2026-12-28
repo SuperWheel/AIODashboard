@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ProcessView } from "./ProcessView";
-import type { ProcessState, StepState } from "./process";
+import { restoreProcess, type ProcessState, type StepState } from "./process";
 
 vi.mock("react", async (original) => {
   const react = await original<typeof import("react")>();
@@ -82,6 +82,14 @@ describe("结束后", () => {
     expect(text).toContain("已停止 · 用时 12 秒");
     expect(text).toContain("后面的没有保存");
     expect(text).toContain("另外 52 次没有记录");
+  });
+
+  it("重开会话：点开和刚完成时一样", () => {
+    const steps = [thinking(), tools(), answer].map(({ at: _, ...rest }) => rest);
+    const restored = restoreProcess({ version: 1, status: "completed", elapsed_ms: 12_000, steps })!;
+    expect(render(restored.steps, restored.status, "这周 9 件", true).text).toBe(
+      render([thinking(), tools(), answer], "completed", "这周 9 件", true).text
+    );
   });
 
   it("失败：过程留在屏幕上，没有完成那一行", () => {
