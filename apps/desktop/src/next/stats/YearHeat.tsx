@@ -1,8 +1,6 @@
 import { useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { addDays, monthOf } from "../model/day";
 import { heatLevel } from "../model/heatmap";
-import { StaggerCells } from "../motion";
-import { usePlayKey } from "./playback";
 import { HeatLegend } from "./Card";
 import { daySelection } from "./DayPopover";
 import { monthBlocks, nearestCell } from "./heat";
@@ -29,7 +27,6 @@ export function YearHeat({
   weekStart: WeekStart;
   loadDay: (day: string) => Promise<DoneItem[]>;
 }) {
-  const playKey = usePlayKey();
   const wrap = useRef<HTMLDivElement>(null);
   const counts = new Map(days.map((d) => [d.day, d.done_count]));
 
@@ -74,11 +71,7 @@ export function YearHeat({
               >
                 {Number(month.slice(5, 7))}月
               </span>
-              <StaggerCells
-                playKey={playKey}
-                order="diagonal"
-                columns={7}
-                inView
+              <div
                 role="group"
                 aria-label={`${Number(month.slice(5, 7))}月，完成 ${total} 件，用方向键看每一天`}
                 tabIndex={0}
@@ -109,7 +102,7 @@ export function YearHeat({
                     }
                   />
                 ))}
-              </StaggerCells>
+              </div>
             </div>
           );
         })}

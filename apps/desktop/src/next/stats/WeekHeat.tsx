@@ -1,7 +1,5 @@
 import { Fragment, type MouseEvent } from "react";
 import { addDays, weekdayIndex } from "../model/day";
-import { StaggerCells } from "../motion";
-import { usePlayKey } from "./playback";
 import { HeatLegend } from "./Card";
 import { weekdayName } from "./describe";
 import { BANDS, relativeLevel } from "./heat";
@@ -19,7 +17,6 @@ export function WeekHeat({
   selected,
   onSelect,
 }: SelectProps & { from: string; today: string; bands: BandStat[] }) {
-  const playKey = usePlayKey();
   const days = Array.from({ length: 7 }, (_, i) => addDays(from, i));
   const items = new Map(bands.map((b) => [`${b.day} ${b.band}`, b.items]));
   const max = Math.max(0, ...bands.map((b) => b.items.length));
@@ -50,11 +47,7 @@ export function WeekHeat({
 
   return (
     <>
-      <StaggerCells
-        playKey={playKey}
-        order="diagonal"
-        columns={8}
-        inView
+      <div
         role="group"
         aria-label="每天各个时段完成的件数，颜色越深完成得越多"
         className="relative grid items-center gap-[5px]"
@@ -105,7 +98,7 @@ export function WeekHeat({
             {day === today ? "今天" : WEEKDAYS[weekdayIndex(day)]}
           </span>
         ))}
-      </StaggerCells>
+      </div>
       <HeatLegend colors={legendColors(SOFT_HEAT)} />
     </>
   );

@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { PieReveal, PieSlice } from "../motion";
-import { StatNumber, usePlayKey } from "./playback";
+import { StatNumber, usePlayback } from "./playback";
 import { recentDay } from "./describe";
 import { PIE, legendSlices, type Slice } from "./pie";
 import { PopoverMore, PopoverRow, PopoverTitle } from "./Popover";
@@ -15,7 +15,7 @@ export function TagPie({
   selected,
   onSelect,
 }: SelectProps & { slices: Slice[]; today: string; scope: StatsScope }) {
-  const playKey = usePlayKey();
+  const status = usePlayback();
   const svg = useRef<SVGSVGElement>(null);
   const active = selected && slices.find((s) => `tag:${s.key}` === selected.id);
 
@@ -47,6 +47,29 @@ export function TagPie({
     });
   };
 
+  const drawing = (
+    <>
+      {slices.map((slice) => (
+        <PieSlice
+          key={slice.key}
+          label={`${slice.label}，${slice.count} 件，占 ${slice.percent}%`}
+          aria-expanded={active === slice}
+          {...KEEP_OPEN}
+          startAngle={slice.startAngle}
+          endAngle={slice.endAngle}
+          radius={PIE.radius}
+          cx={PIE.center}
+          cy={PIE.center}
+          gap={PIE.gap}
+          fill={slice.color}
+          active={active === slice}
+          style={{ opacity: 1 }}
+          onMouseDown={(e) => e.preventDefault()}
+          onSelect={() => toggle(slice)}
+        />
+      ))}
+    </>
+  );
   return (
     <div className="relative flex items-center gap-[24px]">
       <svg
@@ -58,27 +81,11 @@ export function TagPie({
         viewBox={`0 0 ${PIE.size} ${PIE.size}`}
         className="block flex-none overflow-visible"
       >
-        <PieReveal size={PIE.size} playKey={playKey} inView>
-          {slices.map((slice) => (
-            <PieSlice
-              key={slice.key}
-              label={`${slice.label}，${slice.count} 件，占 ${slice.percent}%`}
-              aria-expanded={active === slice}
-              {...KEEP_OPEN}
-              startAngle={slice.startAngle}
-              endAngle={slice.endAngle}
-              radius={PIE.radius}
-              cx={PIE.center}
-              cy={PIE.center}
-              gap={PIE.gap}
-              fill={slice.color}
-              active={active === slice}
-              style={{ opacity: 1 }}
-              onMouseDown={(e) => e.preventDefault()}
-              onSelect={() => toggle(slice)}
-            />
-          ))}
-        </PieReveal>
+        {status === "play" ? (
+          <PieReveal size={PIE.size}>{drawing}</PieReveal>
+        ) : (
+          <g visibility={status === "waiting" ? "hidden" : undefined}>{drawing}</g>
+        )}
       </svg>
       <ul className="m-0 flex min-w-0 flex-1 list-none flex-col gap-[11px] p-0">
         {legendSlices(slices).map((slice) => (

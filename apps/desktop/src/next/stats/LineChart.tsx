@@ -2,7 +2,7 @@ import { useId, useRef, type KeyboardEvent } from "react";
 import { areaPath, scaleY, slotX, smoothPath } from "./chart";
 import type { LinePoint } from "./describe";
 import { ChartCursor, ChartReveal, useChartScrub } from "../motion";
-import { usePlayKey } from "./playback";
+import { usePlayback } from "./playback";
 import { PopoverTitle } from "./Popover";
 import { KEEP_OPEN, type SelectProps } from "./selection";
 
@@ -37,7 +37,7 @@ export function LineChart({
   unit?: string;
 }) {
   const gradient = useId();
-  const playKey = usePlayKey();
+  const status = usePlayback();
   const svg = useRef<SVGSVGElement>(null);
   const pressed = useRef<string>();
   const bottom = height - FOOT;
@@ -81,9 +81,11 @@ export function LineChart({
   const scrub = useChartScrub({
     points: known,
     keepOnRelease: true,
-    onIndex: (index) => {
+    deferTouch: true,
+    onIndex: (index, tap) => {
       if (index === null) return onSelect(null);
       const point = known[index];
+      if (tap && point === active) return onSelect(null);
       if (point && point !== active) select(point);
     },
   });
@@ -95,11 +97,26 @@ export function LineChart({
     select(known[Math.min(known.length - 1, Math.max(0, from + step))]);
   };
 
+  const drawing = (
+    <>
+      <path d={areaPath(known, bottom)} fill={`url(#${gradient})`} />
+      <path
+        d={smoothPath(known)}
+        fill="none"
+        stroke="var(--ac)"
+        strokeWidth="2"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      {/* 只有一个点时连不成线，不画出来会像没有数据 */}
+      {known.length === 1 && <circle cx={known[0].x} cy={known[0].y} r="2.5" fill="var(--ac)" />}
+    </>
+  );
   return (
     <div
       {...scrub}
       className="relative"
-      onPointerDownCapture={() => { pressed.current = selected?.id; }}
+      onPointerDownCapture={(e) => { pressed.current = e.pointerType === "touch" ? undefined : selected?.id; }}
       onClick={() => {
         // 拖动的补发点击由 useChartScrub 拦截，只处理再次点按同一点。
         if (pressed.current && pressed.current === selected?.id) onSelect(null);
@@ -168,19 +185,11 @@ export function LineChart({
               </text>
             ),
         )}
-        <ChartReveal width={VIEW_WIDTH} height={height} playKey={playKey} inView>
-          <path d={areaPath(known, bottom)} fill={`url(#${gradient})`} />
-          <path
-            d={smoothPath(known)}
-            fill="none"
-            stroke="var(--ac)"
-            strokeWidth="2"
-            strokeLinejoin="round"
-            strokeLinecap="round"
-          />
-          {/* 只有一个点时连不成线，不画出来会像没有数据 */}
-          {known.length === 1 && <circle cx={known[0].x} cy={known[0].y} r="2.5" fill="var(--ac)" />}
-        </ChartReveal>
+        {status === "play" ? (
+          <ChartReveal width={VIEW_WIDTH} height={height}>{drawing}</ChartReveal>
+        ) : (
+          <g visibility={status === "waiting" ? "hidden" : undefined}>{drawing}</g>
+        )}
         {average !== undefined && average > 0 && (
           <line
             x1={GRID_LEFT}
