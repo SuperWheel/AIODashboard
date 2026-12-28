@@ -3,83 +3,13 @@
 mod tests;
 
 use crate::tool_label;
-use serde::{Deserialize, Serialize};
+pub use dashboard_domain::{
+    CallStatus, Process, ProcessStatus, ProcessStep, StepKind, StepStatus, ToolCall,
+};
+use dashboard_domain::{PROCESS_CALL_LIMIT, PROCESS_VERSION};
+use serde::Serialize;
 use serde_json::Value;
 use std::time::Instant;
-
-const TEXT_LIMIT: usize = 8000;
-const CALL_LIMIT: usize = 50;
-
-#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StepKind {
-    Thinking,
-    Tools,
-    Answer,
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StepStatus {
-    Running,
-    Done,
-    Failed,
-    Stopped,
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CallStatus {
-    Running,
-    Done,
-    Failed,
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProcessStatus {
-    Completed,
-    Stopped,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToolCall {
-    pub call_id: String,
-    pub label: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<String>,
-    pub status: CallStatus,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ProcessStep {
-    pub step_id: String,
-    pub kind: StepKind,
-    pub status: StepStatus,
-    pub elapsed_ms: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub truncated: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub calls: Vec<ToolCall>,
-    #[serde(default, skip_serializing_if = "zero")]
-    pub call_count: u32,
-}
-
-fn zero(n: &u32) -> bool {
-    *n == 0
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Process {
-    pub version: u8,
-    pub status: ProcessStatus,
-    pub elapsed_ms: u64,
-    pub steps: Vec<ProcessStep>,
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -279,20 +209,7 @@ impl ProcessLog {
         let i = self.begin(StepKind::Thinking, now, &mut events);
         let step = &mut self.state.steps[i];
         if !step.truncated {
-            let text = step.text.get_or_insert_with(String::new);
-            let mut chars = delta.chars();
-            while self.state.used < TEXT_LIMIT {
-                let Some(ch) = chars.next() else { break };
-                text.push(ch);
-                self.state.used += 1;
-            }
-            if let Some(next) = chars.next() {
-                trim_cluster(text, next);
-                step.truncated = true;
-                if text.is_empty() {
-                    step.text = None;
-                }
-            }
+            step.append_thinking(delta, &mut self.state.used);
         }
         events.push(ProcessEvent::Thinking {
             step_id: step.step_id.clone(),
@@ -312,7 +229,7 @@ impl ProcessLog {
         let step = &mut self.state.steps[i];
         let slot = step.calls.len();
         step.call_count += 1;
-        if slot < CALL_LIMIT {
+        if slot < PROCESS_CALL_LIMIT {
             step.calls.push(ToolCall {
                 call_id: format!("{}-draft-{}", step.step_id, step.call_count),
                 label: tool_label(name).into(),
@@ -357,6 +274,7 @@ impl ProcessLog {
         if let Some(call) = self.state.steps[i].calls.get_mut(pending.slot) {
             call.call_id = call_id.into();
             call.label = label.into();
+            call.limit_fields();
         }
         events.push(self.update(i, now));
         events
@@ -386,6 +304,7 @@ impl ProcessLog {
                 call.status = CallStatus::Done;
                 call.detail = detail;
                 call.result = result;
+                call.limit_fields();
             } else {
                 call.status = CallStatus::Failed;
                 call.result = Some(
@@ -446,7 +365,7 @@ impl ProcessLog {
             now,
         );
         let process = Process {
-            version: 1,
+            version: PROCESS_VERSION,
             status: if stopped {
                 ProcessStatus::Stopped
             } else {
@@ -463,34 +382,5 @@ impl ProcessLog {
         let mut events = self.settle(StepStatus::Failed, now);
         events.push(self.replace(None));
         events
-    }
-}
-
-// 只在溢出时回看末尾，兼顾分片跨过肤色、变体、旗帜和零宽连接符的情况。
-fn trim_cluster(text: &mut String, next: char) {
-    fn regional(c: char) -> bool {
-        matches!(c, '🇦'..='🇿')
-    }
-    fn extends(c: char) -> bool {
-        matches!(c as u32, 0x300..=0x36f | 0x1ab0..=0x1aff | 0x1dc0..=0x1dff |
-            0x20d0..=0x20ff | 0xfe00..=0xfe0f | 0xfe20..=0xfe2f | 0x1f3fb..=0x1f3ff |
-            0xe0020..=0xe007f | 0xe0100..=0xe01ef)
-    }
-    const JOIN: char = '\u{200d}';
-    if regional(next) && text.chars().rev().take_while(|&c| regional(c)).count() % 2 == 1 {
-        text.pop();
-    } else if extends(next) || next == JOIN || text.ends_with(JOIN) {
-        loop {
-            if text.ends_with(JOIN) {
-                text.pop();
-            }
-            while text.ends_with(extends) {
-                text.pop();
-            }
-            text.pop();
-            if !text.ends_with(JOIN) {
-                break;
-            }
-        }
     }
 }

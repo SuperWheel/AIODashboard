@@ -39,6 +39,8 @@ pub fn new_id(prefix: &str) -> String {
 
 mod assistant;
 pub use assistant::*;
+mod assistant_process;
+pub use assistant_process::*;
 mod special_day;
 pub use special_day::*;
 mod todo;

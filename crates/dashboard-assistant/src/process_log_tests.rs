@@ -432,3 +432,47 @@ fn resume_tools_consumes_attempt_start() {
     check(&log.thinking("后", t(30)), "s2", Running, 0);
     check(&log.text(t(32)), "s2", Done, 2);
 }
+
+#[test]
+fn finish_matches_domain_storage_for_completed_and_stopped_turns() {
+    for stopped in [false, true] {
+        let (mut log, t) = clock(true);
+        log.attempt(1, t(1));
+        log.thinking(&"思".repeat(7999), t(2));
+        log.thinking("👩", t(3));
+        log.thinking("🏽‍💻", t(4));
+        log.tool_started("a", "query", "查看统计", t(5));
+        if !stopped {
+            log.tool_finished("a", true, Some("昨天".into()), Some("5 条".into()), t(6));
+            log.text(t(7));
+        }
+        let (events, p): (_, dashboard_domain::Process) = log.finish(stopped, t(8));
+        assert_eq!(p.clone().limited(), p);
+        assert_eq!(
+            Process::decode(Some(&serde_json::to_string(&p).unwrap())),
+            Some(p.clone())
+        );
+        assert_eq!(
+            to_value(events.last()).unwrap()["process"],
+            to_value(p).unwrap()
+        );
+    }
+}
+
+#[test]
+fn finish_and_storage_agree_on_long_tool_fields() {
+    let (mut log, t) = clock(false);
+    let long = "字".repeat(199) + "🇨🇳";
+    log.tool_started("a", "query", &long, t(1));
+    log.tool_finished("a", true, Some(long.clone()), Some(long), t(2));
+    let (events, p) = log.finish(false, t(3));
+    let call = &p.steps[0].calls[0];
+    assert_eq!(call.label, "字".repeat(199));
+    assert_eq!(call.result.as_ref(), Some(&call.label));
+    assert_eq!(call.detail.as_ref(), Some(&call.label));
+    assert_eq!(p.clone().limited(), p);
+    assert_eq!(
+        to_value(events.last()).unwrap()["steps"],
+        to_value(p.steps).unwrap()
+    );
+}
