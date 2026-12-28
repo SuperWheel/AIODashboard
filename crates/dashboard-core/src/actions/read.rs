@@ -5,12 +5,12 @@ use super::{
 };
 use crate::{
     preferences,
-    schedule::schedule_text,
+    schedule::{self, schedule_text},
     special_day::SpecialDayView,
     special_day_service,
     stats_service::{self, WeekStart},
-    todo_service,
-    todo_view::TodoView,
+    tag_service, todo_service,
+    todo_view::{self, TodoView},
     CoreResult,
 };
 use dashboard_domain::{id_prefix, new_id, ResultCard, ResultHeadline, ResultRow, TodoStatus};
@@ -30,6 +30,7 @@ impl Results {
                 title,
                 headline: None,
                 rows: vec![],
+                total: None,
                 more: 0,
                 url: Some(url),
             },
@@ -43,6 +44,7 @@ impl Results {
         }
         self.card.rows.push(ResultRow {
             title,
+            tag: None,
             text: Some(text),
             url: Some(detail(path, &id)),
         });
@@ -70,8 +72,15 @@ impl Results {
         self.card.action = name.into();
         self.card
     }
-    pub(super) fn finish(self, name: &str, refs: &mut Refs, enabled: bool) -> QueryOutcome {
-        let for_model = if !enabled && self.card.headline.is_none() {
+    pub(super) fn finish(
+        mut self,
+        name: &str,
+        refs: &mut Refs,
+        enabled: bool,
+    ) -> CoreResult<QueryOutcome> {
+        let for_model = if !enabled && name == "todo.list" {
+            "附带近期待办已关闭。请告诉用户，没有把待办内容发给你，无法归类。".into()
+        } else if !enabled && name != "stats.summary" {
             "已向用户展示查询结果。附带近期待办已关闭，不能读取内容。".into()
         } else {
             let rows = self
@@ -81,20 +90,40 @@ impl Results {
                 .enumerate()
                 .map(|(i, row)| {
                     let mut v = json!({"title":row.title,"text":row.text});
+                    if name == "todo.list" {
+                        if row.title.chars().count() > 60 {
+                            v["title"] = json!(format!(
+                                "{}…",
+                                row.title.chars().take(59).collect::<String>()
+                            ));
+                        }
+                        if let Some(tag) = &row.tag {
+                            v["tag"] = json!(tag);
+                        }
+                    }
                     if let Some(id) = self.ids.get(i) {
                         v["code"] = json!(refs.register(id));
                     }
                     v
                 })
                 .collect::<Vec<_>>();
-            json!({"title":self.card.title,"headline":self.card.headline,"rows":rows,"more":self.card.more}).to_string()
+            let mut output = json!({"title":self.card.title,"headline":self.card.headline,"rows":rows,"more":self.card.more});
+            if let Some(total) = self.card.total {
+                output["total"] = json!(total);
+            }
+            output.to_string()
         };
-        QueryOutcome {
+        if name == "todo.list" {
+            self.card.rows.clear();
+            self.card.more = 0;
+        }
+        Ok(QueryOutcome {
             for_model,
             card: self.card(name),
-        }
+        })
     }
 }
+
 pub(super) fn stats(c: &Connection, today: &str, a: &Value) -> CoreResult<Results> {
     let scope = a["scope"].as_str().unwrap_or("week");
     let start = if preferences::get(c)?["week_start"] == 6 {
@@ -118,6 +147,7 @@ pub(super) fn stats(c: &Connection, today: &str, a: &Value) -> CoreResult<Result
         ("未完成", report.open_count),
     ] {
         out.card.rows.push(ResultRow {
+            tag: None,
             title: title.into(),
             text: Some(format!("{n} 件")),
             url: None,
@@ -125,6 +155,64 @@ pub(super) fn stats(c: &Connection, today: &str, a: &Value) -> CoreResult<Result
     }
     Ok(out)
 }
+pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Results> {
+    let all = args["scope"] == "all";
+    let offset = args
+        .get("offset")
+        .map(decode::<usize>)
+        .transpose()?
+        .unwrap_or(0);
+    let tags = tag_service::list(c)?;
+    let rows = dashboard_storage::todo_repo::open_roots(c)?;
+    let mut views = Vec::new();
+    for node in todo_service::family_nodes(c, rows)? {
+        let tag = node
+            .todo
+            .tag_id
+            .as_ref()
+            .and_then(|id| tags.iter().find(|t| t.id == *id));
+        if all || tag.is_none() {
+            views.push((todo_view::project(&node, today)?, tag));
+        }
+    }
+    views.sort_by(|(a, _), (b, _)| {
+        let a_day = schedule::dates(&a.effective).map(|d| d.0);
+        let b_day = schedule::dates(&b.effective).map(|d| d.0);
+        (a_day.is_none(), a_day)
+            .cmp(&(b_day.is_none(), b_day))
+            .then_with(|| todo_view::order(a, b, None))
+    });
+    let total = views.len();
+    let title = match (all, total) {
+        (true, 0) => "没有未完成的待办",
+        (false, 0) => "没有需要归类的待办",
+        (true, _) => "未完成待办",
+        (false, _) => "待归类",
+    };
+    let mut out = Results::new(title.into(), url("todo", &[]));
+    out.card.total = Some(total);
+    out.card.headline = Some(ResultHeadline {
+        value: total.to_string(),
+        unit: if all {
+            "件未完成"
+        } else {
+            "件还没有标签"
+        }
+        .into(),
+    });
+    out.card.more = total.saturating_sub(offset).saturating_sub(30);
+    for (v, tag) in views.into_iter().skip(offset).take(30) {
+        out.card.rows.push(ResultRow {
+            title: v.todo.title,
+            text: Some(schedule_text(&v.effective, false)),
+            tag: tag.map(|t| t.name.clone()),
+            url: Some(detail("todo", &v.todo.id)),
+        });
+        out.ids.push(v.todo.id);
+    }
+    Ok(out)
+}
+
 pub(super) fn search(c: &Connection, today: &str, a: &Value) -> CoreResult<Results> {
     let q = a["q"].as_str().unwrap_or_default().trim();
     let mut out = Results::new(format!("搜索「{q}」"), url("todo", &[("q", Some(q))]));

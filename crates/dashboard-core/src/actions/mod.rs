@@ -85,7 +85,7 @@ pub struct QueryOutcome {
     pub card: ResultCard,
 }
 
-type Prepare = fn(&Connection, &str, Value) -> CoreResult<CardItem>;
+type Prepare = fn(&Connection, &str, Value, &mut write::NewTags) -> CoreResult<CardItem>;
 type Apply = fn(&Connection, &CardItem, Author<'_>) -> CoreResult<(Value, UndoItem)>;
 type Undo = fn(&Connection, &CardItem, &UndoItem, Author<'_>) -> CoreResult<Option<String>>;
 
@@ -145,18 +145,19 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
         &[],
     );
     schedule["type"] = json!(["object", "null"]);
+    let tag = json!({"type":["string","null"],"minLength":1,"maxLength":20,"description":"标签名称，不能用编号"});
     let create = Write(write::todo, write::apply_todo, write::undo_todo);
     add(
         "todo.create",
-        "新建待办 {title, schedule?}",
-        json!({"title":text,"schedule":schedule}),
+        "新建待办 {title, schedule?, tag?:标签名}",
+        json!({"title":text,"schedule":schedule,"tag":tag}),
         &["title"],
         create,
     );
     add(
         "todo.update",
-        "修改待办 {target, title?, schedule?}，省略不改，null 清除时间",
-        json!({"target":text,"title":text,"schedule":schedule}),
+        "修改待办 {target, title?, schedule?, tag?:标签名}，省略不改，null 清除对应的时间或标签",
+        json!({"target":text,"title":text,"schedule":schedule,"tag":tag}),
         &["target"],
         create,
     );
@@ -220,6 +221,13 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
         json!({"scope":scope}),
         &[],
         Read(read::stats),
+    );
+    add(
+        "todo.list",
+        "列未完成的顶层待办 {scope?:untagged|all, offset?:从0起的整数}，默认只列没有标签的，最多30条，total 为总数，more 为剩余条数",
+        json!({"scope":{"type":"string","enum":["untagged","all"],"default":"untagged"},"offset":{"type":"integer","minimum":0,"default":0}}),
+        &[],
+        Read(read::list),
     );
     add(
         "todo.search",
@@ -322,6 +330,7 @@ impl Action {
 const PROPOSE: &str = concat!(
     "提出 1–30 个写入动作，或单个跳转或敏感动作。不能混合。say 可写卡片上方一句话。",
     "仅用户明确要求打开时 direct=true。target 只用 t1、s1 等代号。日期 YYYY-MM-DD。",
+    "tag 填一个标签名称（1–20 字），优先用已有标签，一张卡片最多 6 个新标签。归类时每条 todo.update 只填 target 和 tag。",
     r#"schedule 示例 {"start":{"day":"2026-12-31","time":"09:00"},"end":{"day":"2026-12-31","time":"10:00"}}"#,
     "，日期和时间都没提才省略 schedule。「某天前」只填 schedule.end.day，几点前只填 end，只说几点只填 start，start.time 可换 period:morning|afternoon|evening，全天加 all_day:true 且不填时刻。"
 );
@@ -421,12 +430,15 @@ pub(crate) fn prepare(
         return Err(invalid("请提出 1–30 个动作"));
     }
     let mut items = vec![];
+    let mut new_tags = vec![];
     for Call { action, args } in actions {
         let a = find(&action)?;
         a.check(&args)?;
         match a.handler {
             Handler::Read(_) => return Err(invalid("查询动作请使用 query")),
-            Handler::Write(f, ..) => items.push(prepare_write(c, Some(refs), a, f, args)?),
+            Handler::Write(f, ..) => {
+                items.push(prepare_write(c, Some(refs), a, f, args, &mut new_tags)?)
+            }
             _ if n != 1 => {
                 return Err(invalid(
                     "跳转和敏感动作必须单独提出，混合时请只保留写入动作",
@@ -464,6 +476,7 @@ fn prepare_write(
     a: &Action,
     f: Prepare,
     mut args: Value,
+    new_tags: &mut write::NewTags,
 ) -> CoreResult<CardItem> {
     if let Some(target) = args["target"].as_str() {
         let id = if let Some(r) = refs {
@@ -473,7 +486,7 @@ fn prepare_write(
         };
         args["target"] = json!(id);
     }
-    f(c, &a.name, args)
+    f(c, &a.name, args, new_tags)
 }
 pub(crate) fn apply(
     c: &Connection,
@@ -513,7 +526,7 @@ pub fn query(
     with_snapshot(c, |tx| {
         let results = f(tx, &refs.today, &args)?;
         let enabled = refs.enabled_now(tx)?;
-        Ok(results.finish(action, refs, enabled))
+        results.finish(action, refs, enabled)
     })
 }
 pub fn run(c: &Connection, name: &str, args: Value, actor: Actor) -> CoreResult<Value> {
@@ -521,7 +534,7 @@ pub fn run(c: &Connection, name: &str, args: Value, actor: Actor) -> CoreResult<
     a.check(&args)?;
     match a.handler {
         Handler::Write(f, ..) => todo_service::write(c, |tx| {
-            let item = prepare_write(tx, None, a, f, args)?;
+            let item = prepare_write(tx, None, a, f, args, &mut vec![])?;
             Ok(apply(tx, &item, actor.into())?.0)
         }),
         Handler::Read(f) => {

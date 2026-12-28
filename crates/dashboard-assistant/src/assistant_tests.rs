@@ -867,3 +867,6 @@ fn h4_model_sees_why_a_target_is_stale() {
     assert!(reply.error && reply.text.contains("已完成"));
     assert!(!reply.text.contains(t["id"].as_str().unwrap()));
 }
+
+#[path = "assistant_tag_tests.rs"]
+mod tag_tests;
