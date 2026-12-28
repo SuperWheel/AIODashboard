@@ -29,12 +29,13 @@
 //!   日汇总增 total_count、level、has_open、special_days。
 //! - "12"：助手会话（变更包 011），只新增只读 assistant 命令组，已有字段不变，数据库 V13。
 //! - "13"：助手动作（变更包 015），增加 action list/run，assistant show 返回通用卡片和查询结果，数据库 V14。
+//! - "14"：助手归类（变更包 019），增加 todo.list、待办动作的 tag 参数和标签卡片字段。
 
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "13";
+pub const SCHEMA_VERSION: &str = "14";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

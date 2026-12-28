@@ -39,6 +39,8 @@ describe("parseLink", () => {
       .toMatchObject({ schedule: { start: { time: null, period: "evening" }, all_day: true } });
     expect(parseLink("aiolist://new/todo?start=2026-12-31T15:00&period=evening")).toMatchObject({ schedule: { start: { period: null } } });
     expect(parseLink("aiolist://new/todo")).toEqual({ to: "new_todo", title: "", schedule: null });
+    expect(parseLink("aiolist://new/todo?tag=tag_019b5f3e-7c1a-7a10-9f00-0123456789ab")).toEqual({ to: "new_todo", title: "", schedule: null, tag: "tag_019b5f3e-7c1a-7a10-9f00-0123456789ab" });
+    for (const bad of ["", "学习", "todo_1", "tag_%2F.."]) expect(parseLink(`aiolist://new/todo?tag=${bad}`)).not.toHaveProperty("tag");
   });
 
   it("新建特殊日预填类型、名称和日期", () => {

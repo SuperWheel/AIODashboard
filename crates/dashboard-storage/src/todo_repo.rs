@@ -230,6 +230,14 @@ pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Vec<Tod
     rows.collect()
 }
 
+pub fn open_roots(c: &Connection) -> Result<Vec<Todo>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND status='open' AND parent_id IS NULL"
+    ))?;
+    let rows = stmt.query_map([], map)?;
+    rows.collect()
+}
+
 pub fn open_through(c: &Connection, to: &str) -> Result<Vec<Todo>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND status='open'
@@ -248,6 +256,14 @@ pub fn active_before(c: &Connection, from: &str) -> Result<Vec<String>> {
     )?;
     let rows = stmt.query_map([from], |r| r.get(0))?;
     rows.collect()
+}
+
+pub fn uses_tag(c: &Connection, id: &str) -> Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM todos WHERE tag_id=?1 AND deleted_at IS NULL)",
+        [id],
+        |row| row.get(0),
+    )
 }
 
 pub fn search(c: &Connection, query: &str) -> Result<Vec<Todo>> {

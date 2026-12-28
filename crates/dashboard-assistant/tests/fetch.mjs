@@ -31,8 +31,14 @@ globalThis.fetch = async (url, init) => {
   const e2e = last.includes('查统计再提醒我领包裹') || last.includes('迟关连接查统计')
   const create = (!slowClose && last.includes('件已完成')) || last.includes('迟关连接提草稿')
   const birthday = last.includes('妈妈的生日是 3 月 12 日')
-  const tool = birthday || create ? 'propose' : e2e ? 'query' : last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
-  const args = JSON.stringify(birthday ? {actions:[{action:'special_day.create',args:{kind:'birthday',name:'妈妈',day:'2027-03-12',repeat:'yearly'}}],say:'请确认'}
+  const swimming = last.includes('记下周末游泳')
+  const classify = last.includes('帮我给练琴和读谱归类')
+  const music = last.includes('练琴') && last.includes('读谱') && last.includes('s1') && last.includes('s2')
+  const tool = classify ? 'query' : swimming || music || birthday || create ? 'propose' : e2e ? 'query' : last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
+  const args = JSON.stringify(classify ? {action:'todo.list',args:{}}
+    : swimming ? {actions:[{action:'todo.create',args:{title:'游泳',tag:'运动'}}],say:'请确认'}
+    : music ? {actions:['s1','s2'].map(target=>({action:'todo.update',args:{target,tag:'音乐'}})),say:'请确认'}
+    : birthday ? {actions:[{action:'special_day.create',args:{kind:'birthday',name:'妈妈',day:'2027-03-12',repeat:'yearly'}}],say:'请确认'}
     : create ? {actions:[{action:'todo.create',args:{title:'领包裹'}}],say:'请确认'}
     : e2e ? {action:'stats.summary',args:{}} : {args:{deep:[{ok:true},null,3]}})
   const anth = new URL(r.url).pathname.endsWith('/messages')
