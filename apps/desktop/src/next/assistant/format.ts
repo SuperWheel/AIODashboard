@@ -1,5 +1,5 @@
 import type { DayPeriod, Schedule } from "../api/types";
-import type { CardField, CardItem, SessionSummary } from "./client";
+import type { CardField, CardItem, CardTag, SessionSummary } from "./client";
 import { scheduleOf } from "./client";
 import type { DraftState } from "./state";
 
@@ -97,9 +97,9 @@ export function itemTime(item: CardItem, now: Date): string | null {
   return undated && !field.before_text ? null : fieldText(field, now);
 }
 
-/** 标题、时间改动前是什么样，写在「原来」后面 */
+/** 标题、时间改动前是什么样，写在「原来」后面。标签另有一行 */
 export function itemBefore(item: CardItem, now: Date): string | null {
-  return item.fields.flatMap((f) => (isPick(f) ? [] : fieldBefore(f, now) ?? [])).join(" · ") || null;
+  return item.fields.flatMap((f) => (isPick(f) || f.type === "tag" ? [] : fieldBefore(f, now) ?? [])).join(" · ") || null;
 }
 
 /** 去哪里的名字。日期只会出现在日历的地址里，别的名字可能是用户写的标题，原样显示。 */
@@ -118,6 +118,12 @@ export const itemName = (item: CardItem) =>
 
 export const isColor = (value: unknown): value is string =>
   typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+
+/** 标签字段里的标签；没有标签或写法不对时为 null */
+export function tagOf(value: unknown): CardTag | null {
+  const tag = value as CardTag | null | undefined;
+  return typeof tag?.name === "string" && isColor(tag.color) ? tag : null;
+}
 
 function tally(items: readonly CardItem[], key: (item: CardItem) => string, weight = (_: CardItem) => 1) {
   const counts = new Map<string, number>();

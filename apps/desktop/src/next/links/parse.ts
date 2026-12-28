@@ -16,7 +16,7 @@ export type LinkTarget =
   | { to: "settings"; row?: RowKey }
   | { to: "todo_detail"; id: string }
   | { to: "special_day"; id: string }
-  | { to: "new_todo"; title: string; schedule: Schedule | null }
+  | { to: "new_todo"; title: string; schedule: Schedule | null; tag?: string }
   | { to: "new_day"; kind: SpecialDay["kind"]; name: string; day: string | null; repeat: SpecialDay["repeat"] | null };
 
 /** 设置只有「模型服务」是单独一页，其余是同一页里的分组，落在组里的第一行 */
@@ -96,7 +96,13 @@ export function parseLink(url: string): LinkTarget | null {
     }
     case "new":
       if (rest === "todo") {
-        return { to: "new_todo", title: query.get("title") ?? "", schedule: readSchedule(query) };
+        const tag = query.get("tag");
+        return {
+          to: "new_todo",
+          title: query.get("title") ?? "",
+          schedule: readSchedule(query),
+          ...(tag && /^tag_[\w-]+$/.test(tag) && { tag }),
+        };
       }
       if (rest === "special-day") {
         return {
