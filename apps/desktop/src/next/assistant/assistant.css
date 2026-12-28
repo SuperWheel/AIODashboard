@@ -39,16 +39,20 @@
     0 10px 30px rgb(24 39 75 / 0.09),
     0 1px 2px rgb(24 39 75 / 0.05);
 }
-/* 柔光玻璃：确认卡片、已加入卡片 */
+/*
+ * 柔光玻璃：对话里的各种卡片。
+ * 不加 backdrop-filter：对话区顶部的渐隐是 mask，它会把里面的元素和背后的画面隔开，
+ * 卡片的模糊取不到毛玻璃，看不出区别，却让每张卡片在滚动的每一帧都多合成几遍。
+ * isolation 保留原来的层叠顺序，卡片的投影仍然落在紧跟着的气泡上。
+ */
 .as-soft-glass {
+  isolation: isolate;
   background: linear-gradient(
     168deg,
     rgb(255 255 255 / 0.86) 0%,
     rgb(255 255 255 / 0.56) 44%,
     rgb(255 255 255 / 0.7) 100%
   );
-  -webkit-backdrop-filter: blur(30px) saturate(1.8);
-  backdrop-filter: blur(30px) saturate(1.8);
   border: 1px solid rgb(255 255 255 / 0.95);
   box-shadow:
     0 16px 40px rgb(24 39 75 / 0.11),

@@ -54,6 +54,13 @@ export function Composer(props: Props) {
   }, [focus, onFocused]);
 
   const ready = value.trim() !== "";
+  /** 发送并收起键盘。先失焦再发：没选完的词会在失焦时落定，等清空之后才落定就会留在输入框里 */
+  function submit() {
+    if (!ready) return;
+    input.current?.blur();
+    props.onSubmit();
+  }
+
   return (
     <div
       className="absolute right-[16px] bottom-[28px] left-[16px] flex items-end gap-[10px]"
@@ -94,7 +101,7 @@ export function Composer(props: Props) {
             if (e.key !== "Enter" || e.shiftKey) return;
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             e.preventDefault();
-            props.onSubmit();
+            submit();
           }}
           className="as-scroll my-[9.5px] block h-[21px] min-w-0 flex-1 resize-none border-0 bg-transparent p-0 text-[16px] leading-[21px] outline-none placeholder:text-[#646B78]"
           style={{ caretColor: "var(--as-ac)" }}
@@ -111,8 +118,9 @@ export function Composer(props: Props) {
         <button
           type="button"
           aria-label={ready ? "发送" : "添加图片或链接"}
+          // 按下时先不失焦：键盘一收页面就变高，手指抬起时按钮已经不在原处
           onMouseDown={(e) => e.preventDefault()}
-          onClick={ready ? props.onSubmit : props.onAdd}
+          onClick={ready ? submit : props.onAdd}
           className="flex size-[40px] flex-none items-center justify-center rounded-full"
           style={{
             background: ready ? "var(--as-ac)" : "color-mix(in srgb, var(--as-ac) 16%, #fff)",

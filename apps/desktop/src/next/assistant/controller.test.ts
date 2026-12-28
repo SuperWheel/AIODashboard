@@ -140,6 +140,21 @@ describe("对话", () => {
     expect(t.c.getState().messages.map((m) => m.role)).toEqual(["user", "assistant"]);
   });
 
+  it("发送失败和重试都不让输入框重新获得焦点", async () => {
+    const t = setup();
+    const focused: boolean[] = [];
+    t.c.subscribe(() => focused.push(t.c.getState().focus));
+    t.c.setComposer("你好");
+    t.c.submit();
+    await t.tick();
+    t.replies[0].fail();
+    await t.tick();
+    t.c.retry(t.lastReply().id);
+    await t.tick();
+    expect(t.requests).toHaveLength(2);
+    expect(focused).not.toContain(true);
+  });
+
   it("回复中途又发一条：旧回复停下，之后的内容不再进来", async () => {
     const t = setup();
     t.c.suggest("第一条");
