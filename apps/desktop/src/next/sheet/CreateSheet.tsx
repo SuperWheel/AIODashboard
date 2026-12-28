@@ -22,7 +22,7 @@ export function CreateSheet({
   initial?: SheetCarry;
   onSaveTodo(value: TodoFormValue): void;
   onSaveDay(value: DayFormValue): void;
-} & Pick<TodoSheetProps, "tags" | "onCreateTag" | "onClose" | "hideRepeat" | "hideRemind" | "saving" | "now">) {
+} & Pick<TodoSheetProps, "tags" | "onCreateTag" | "onClose" | "hideRemind" | "saving" | "now">) {
   const [choice, setChoice] = useState<{
     kind: SheetKind;
     carry: SheetCarry;
@@ -34,8 +34,7 @@ export function CreateSheet({
   const kind = choice?.kind ?? first;
   const carry = choice?.carry ?? initial;
 
-  // hideRepeat 只管日程：特殊日的「每年」后端是支持的
-  const { tags, onCreateTag, hideRepeat, ...shared } = rest;
+  const { tags, onCreateTag, ...shared } = rest;
   const title = kind === "event" ? "新建日程" : `新建${DAY_KIND_TEXT[kind]}`;
   const common = {
     ...shared,
@@ -59,7 +58,7 @@ export function CreateSheet({
         style={{ display: "flex" }}
       >
         {kind === "event" ? (
-          <TodoForm {...common} mode="event" hideRepeat={hideRepeat} tags={tags} onCreateTag={onCreateTag} onSave={onSaveTodo} />
+          <TodoForm {...common} mode="event" tags={tags} onCreateTag={onCreateTag} onSave={onSaveTodo} />
         ) : (
           <DayForm {...common} kind={kind} onSave={onSaveDay} />
         )}

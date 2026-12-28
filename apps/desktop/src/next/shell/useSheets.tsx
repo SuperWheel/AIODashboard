@@ -150,7 +150,7 @@ export function useSheets(
       }
     };
     const shared = { session: which, saving, now: currentTime(), onClose: close };
-    const todoProps = { ...shared, tags, onCreateTag, hideRepeat: true };
+    const todoProps = { ...shared, tags, onCreateTag };
     const saveNew = (value: TodoFormValue) => save(() => createTodo(todo, value));
     const saveNewDay = (value: DayFormValue) => save(() => days.create(toDayInput(value)));
     const edit = content?.kind === "editTodo" ? content : null;

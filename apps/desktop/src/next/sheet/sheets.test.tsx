@@ -60,14 +60,35 @@ describe("待办和日程面板", () => {
     expect(html).toContain("结束要晚于开始");
     expect(saveDisabled(html)).toBe(true);
   });
-  it("可以藏起重复和提醒", () => {
-    const html = board("GlassTodoNew", { hideRepeat: true, hideRemind: true });
-    expect(html).not.toContain("重复");
+  it("预填了重复但没有日期的，开始是今天", () => {
+    const html = board("GlassTodoNew", { initial: { title: "跑步", repeat: "daily" } });
+    expect(html).toContain("开始日期：今天");
+    expect(saveDisabled(html)).toBe(false);
+  });
+  it("可以藏起提醒", () => {
+    const html = board("GlassTodoNew", { hideRemind: true });
     expect(html).not.toContain("提醒");
     expect(html).toContain("地点");
   });
-  it("子任务没有自己的子任务", () => {
-    expect(board("GlassTodoEdit", { subtask: true })).not.toContain("添加子任务");
+  it("子任务没有自己的子任务，也不能设重复", () => {
+    const html = board("GlassTodoEdit", { subtask: true });
+    expect(html).not.toContain("添加子任务");
+    expect(html).not.toContain("重复");
+  });
+  it("一次比间隔长时说明原因并且不能保存", () => {
+    const html = board("GlassTodoNew", {
+      initial: {
+        title: "值夜班",
+        repeat: "daily",
+        schedule: {
+          start: { day: "2026-12-27", time: "23:00", period: null },
+          end: { day: "2026-12-28", time: "07:00" },
+          all_day: false,
+        },
+      },
+    });
+    expect(html).toContain("每天重复的安排不能跨到第二天");
+    expect(saveDisabled(html)).toBe(true);
   });
 });
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { KindIcon } from "../days/icons";
 import { Collapse } from "../motion";
 import { localDay } from "../model/day";
+import { REPEAT_TEXT } from "../model/repeat";
 import { ColorDots, ColorPalette } from "./ColorPicker";
 import {
   DAY_COLORS, DAY_KIND_TEXT, DAY_REMIND_CHOICES, DAY_REPEATS, dayDistance, dayRemindText, defaultDayValue,
@@ -9,7 +10,6 @@ import {
 } from "./days";
 import { TrashIcon } from "./icons";
 import { DateWheels, TimeWheels } from "./pickers";
-import { repeatText } from "./schedule";
 import type { DayFormValue, DayKind, SheetCarry, SheetKind } from "./types";
 import {
   Card, Choices, Divider, GrowingText, Pill, Reveal, Row, Sheet, SheetContent, TypeTabs, useAccordion, useSheetValue, ValueRow,
@@ -148,11 +148,11 @@ export function DayForm(props: DaySheetProps & { title: string }) {
         </Reveal>
         {!props.hideRepeat && (
           <>
-            <ValueRow label="重复" tall value={repeatText(value.repeat)} open={panel === "repeat"} onClick={() => toggle("repeat")} />
+            <ValueRow label="重复" tall value={REPEAT_TEXT[value.repeat]} open={panel === "repeat"} onClick={() => toggle("repeat")} />
             <Reveal open={panel === "repeat"} last>
               <Choices
                 label="重复"
-                options={[...new Set([...DAY_REPEATS, value.repeat])].map((r) => ({ value: r, text: repeatText(r) }))}
+                options={[...new Set([...DAY_REPEATS, value.repeat])].map((r) => ({ value: r, text: REPEAT_TEXT[r] }))}
                 isOn={(r) => r === value.repeat}
                 onPick={(repeat) => patch({ repeat })}
               />
