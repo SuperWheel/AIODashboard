@@ -217,7 +217,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     );
     add(
         "stats.summary",
-        "统计摘要 {scope?:week|month|year}，默认本周",
+        "统计摘要 {scope?:week|month|year}，默认本周。可查哪天或哪个月完成最多、标签分布和连续天数。",
         json!({"scope":scope}),
         &[],
         Read(read::stats),

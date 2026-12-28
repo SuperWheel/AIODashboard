@@ -4,11 +4,12 @@ use super::{
     QueryOutcome, Refs,
 };
 use crate::{
-    preferences,
+    logical_day, preferences,
     schedule::{self, schedule_text},
     special_day::SpecialDayView,
     special_day_service,
-    stats_service::{self, WeekStart},
+    stats::DayBand,
+    stats_service::{self, StatsReport, StatsScope, WeekStart},
     tag_service, todo_service,
     todo_view::{self, TodoView},
     CoreResult,
@@ -20,6 +21,7 @@ use serde_json::{json, Value};
 pub(super) struct Results {
     card: ResultCard,
     ids: Vec<String>,
+    stats: Option<StatsReport>,
 }
 impl Results {
     fn new(title: String, url: String) -> Self {
@@ -35,6 +37,7 @@ impl Results {
                 url: Some(url),
             },
             ids: vec![],
+            stats: None,
         }
     }
     fn push(&mut self, path: &str, id: String, title: String, text: String) {
@@ -111,6 +114,9 @@ impl Results {
             if let Some(total) = self.card.total {
                 output["total"] = json!(total);
             }
+            if let Some(report) = &self.stats {
+                add_stats(&mut output, report, enabled)?;
+            }
             output.to_string()
         };
         if name == "todo.list" {
@@ -122,6 +128,71 @@ impl Results {
             card: self.card(name),
         })
     }
+}
+
+fn add_stats(out: &mut Value, report: &StatsReport, enabled: bool) -> CoreResult<()> {
+    const WEEK: [&str; 7] = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+    let year = report.scope == StatsScope::Year;
+    let elapsed = report.series.iter().filter(|p| !p.is_future);
+    let max = elapsed
+        .clone()
+        .map(|p| p.done_count)
+        .max()
+        .unwrap_or_default();
+    let mut series = vec![];
+    let mut busiest = vec![];
+    for p in elapsed {
+        let row = if year {
+            json!({"month":p.key,"done":p.done_count})
+        } else {
+            let weekday = WEEK[logical_day::weekday_index(&p.key)? as usize];
+            json!({"day":p.key,"weekday":weekday,"done":p.done_count})
+        };
+        if max > 0 && p.done_count == max {
+            busiest.push(row.clone());
+        }
+        series.push(row);
+    }
+    out[if year { "by_month" } else { "by_day" }] = Value::Array(series);
+    out["busiest"] = if busiest.is_empty() {
+        Value::Null
+    } else {
+        Value::Array(busiest)
+    };
+    out["average"] = json!(report.average_done);
+    out["average_unit"] = json!(if year { "月均" } else { "日均" });
+    out["busiest_band"] = json!(report.busiest_band.map(|b| match b {
+        DayBand::Early => "早上",
+        DayBand::Morning => "上午",
+        DayBand::Afternoon => "下午",
+        DayBand::Evening => "晚上",
+    }));
+    out["active_days"] = json!(report.active_days);
+    out["current_streak"] = json!(report.current_streak);
+    out["longest_streak"] = json!(report.longest_streak);
+    if enabled {
+        out["tags"] = Value::Array(
+            report
+                .tags
+                .iter()
+                .take(10)
+                .map(|t| json!({"name":t.name,"done":t.done_count,"percent":t.percent}))
+                .collect(),
+        );
+    }
+    if year {
+        out["best_day"] = json!(report
+            .records
+            .best_day
+            .as_ref()
+            .map(|d| json!({"day":d.day,"done":d.done_count})));
+        out["best_month"] = json!(report
+            .records
+            .best_month
+            .as_ref()
+            .map(|m| json!({"month":m.month,"done":m.done_count})));
+    }
+    Ok(())
 }
 
 pub(super) fn stats(c: &Connection, today: &str, a: &Value) -> CoreResult<Results> {
@@ -153,6 +224,7 @@ pub(super) fn stats(c: &Connection, today: &str, a: &Value) -> CoreResult<Result
             url: None,
         });
     }
+    out.stats = Some(report);
     Ok(out)
 }
 pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Results> {
