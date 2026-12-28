@@ -1,8 +1,12 @@
 import { memo } from "react";
 import { Plus } from "../home/icons";
 import type { TagFilter } from "../model/groups";
-import { GlideThumb, Presence } from "../motion";
+import { GlideThumb, PinPart, Presence } from "../motion";
 import "./tagFilter.css";
+
+// 置顶后字号 15 → 14，胶囊高 38 → 32：整行等比缩小，胶囊的底再单独压扁一点，字不变形。
+const ROW_SCALE = 14 / 15;
+const FACE = { scaleY: 32 / 38 / ROW_SCALE };
 
 function Pill({
   id, label, count, color, active, onClick,
@@ -26,10 +30,19 @@ function Pill({
       className="flex h-[44px] flex-none items-center"
     >
       <span
-        className={`flex h-[38px] items-center gap-[6px] rounded-[19px] border px-[14px] text-[15px] leading-none font-semibold ${
-          active ? "border-transparent text-white" : "border-white/90 bg-white/[0.62]"
+        className={`relative flex h-[38px] items-center gap-[6px] px-[15px] text-[15px] leading-none font-semibold ${
+          active ? "text-white" : ""
         }`}
       >
+        {!active && (
+          <PinPart
+            as="span"
+            aria-hidden="true"
+            origin="center"
+            to={FACE}
+            className="absolute inset-0 -z-10 rounded-[19px] border border-white/90 bg-white/[0.62]"
+          />
+        )}
         {color && (
           <span
             aria-hidden="true"
@@ -65,43 +78,53 @@ export default memo(function TagFilterBar({
 }: TagFilterProps) {
   const fade = "linear-gradient(90deg, #000 84%, transparent)";
   return (
-    <GlideThumb
-      role="navigation"
-      aria-label="按标签筛选"
-      activeKey={selected ?? ""}
-      thumbClassName="nx-tag-thumb"
-      className="nx-scroll -mx-[22px] -mt-[8px] -mb-[22px] flex flex-none gap-[8px] overflow-x-auto overscroll-x-contain pt-[4px] pr-[62px] pb-[18px] pl-[22px]"
+    <div
+      className="-mx-[22px] -mt-[8px] -mb-[22px] flex-none overflow-x-clip"
       style={{ maskImage: fade, WebkitMaskImage: fade }}
     >
-      <Pill id="" label="全部" count={all} active={selected === null} onClick={() => onSelect(null)} />
-      {tags.map(({ tag, open }) => (
-        <Pill
-          key={tag.id}
-          id={tag.id}
-          label={tag.name}
-          count={open}
-          color={tag.color}
-          active={selected === tag.id}
-          onClick={() => onSelect(tag.id)}
-        />
-      ))}
-      <Presence
-        open={canAdd} appear as="button" type="button" data-press="button"
-        aria-label="添加标签"
-        aria-expanded={adding}
-        onClick={onAdd}
-        className="flex h-[44px] flex-none items-center"
-      >
-        <span
-          className={`box-border flex h-[38px] items-center gap-[5px] rounded-[19px] border-[1.5px] border-dashed pr-[14px] pl-[11px] text-[15px] leading-none font-semibold ${
-            adding ? "border-[var(--aci)] text-[var(--aci)]" : "border-[#b9c0ca] text-[#4a5262]"
-          }`}
+      <PinPart origin="22px 26px" to={{ scale: ROW_SCALE }}>
+        <GlideThumb
+          role="navigation"
+          aria-label="按标签筛选"
+          activeKey={selected ?? ""}
+          thumbClassName="nx-tag-thumb"
+          thumb={
+            <PinPart as="span" origin="center" to={FACE} className="nx-tag-face" style={{ pointerEvents: "none" }} />
+          }
+          // 比屏幕宽出缩小的那一截，置顶后右边才不会空一块
+          className="nx-scroll flex w-[calc((100%-22px)*15/14+22px)] gap-[8px] overflow-x-auto overscroll-x-contain pt-[4px] pr-[92px] pb-[18px] pl-[22px]"
         >
-          <Plus size={16} />
-          添加标签
-        </span>
-      </Presence>
-    </GlideThumb>
+          <Pill id="" label="全部" count={all} active={selected === null} onClick={() => onSelect(null)} />
+          {tags.map(({ tag, open }) => (
+            <Pill
+              key={tag.id}
+              id={tag.id}
+              label={tag.name}
+              count={open}
+              color={tag.color}
+              active={selected === tag.id}
+              onClick={() => onSelect(tag.id)}
+            />
+          ))}
+          <Presence
+            open={canAdd} appear as="button" type="button" data-press="button"
+            aria-label="添加标签"
+            aria-expanded={adding}
+            onClick={onAdd}
+            className="flex h-[44px] flex-none items-center"
+          >
+            <span
+              className={`box-border flex h-[38px] items-center gap-[5px] rounded-[19px] border-[1.5px] border-dashed pr-[14px] pl-[11px] text-[15px] leading-none font-semibold ${
+                adding ? "border-[var(--aci)] text-[var(--aci)]" : "border-[#b9c0ca] text-[#4a5262]"
+              }`}
+            >
+              <Plus size={16} />
+              添加标签
+            </span>
+          </Presence>
+        </GlideThumb>
+      </PinPart>
+    </div>
   );
 }, (a, b) => a.selected === b.selected && a.all === b.all && a.onSelect === b.onSelect &&
   a.canAdd === b.canAdd && a.adding === b.adding && a.onAdd === b.onAdd &&

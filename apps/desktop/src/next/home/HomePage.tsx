@@ -37,7 +37,7 @@ export default function HomePage({
 
   return (
     <>
-      <main className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain px-[22px] pb-[calc(var(--nx-nav-h)+24px)] pt-[var(--nx-top)]">
+      <main className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain scroll-pt-[calc(var(--nx-top)+48px)] px-[22px] pb-[calc(var(--nx-nav-h)+24px)]">
         <Hero now={now} summary={summary} heatmap={heatmap} />
         <EnterStagger
           id="home"

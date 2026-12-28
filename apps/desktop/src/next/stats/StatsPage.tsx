@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useClock } from "../home/useClock";
 import { localDay } from "../model/day";
-import { EnterStagger, GlideThumb, SwapView } from "../motion";
+import { EnterStagger, GlideThumb, PIN_DISTANCE, PinHeader, PinPart, SwapView } from "../motion";
+import { PIN_BLEED, PIN_ROW_OUT, PinCorner, PinTitle } from "../shell/PinTitle";
 import { Playback } from "./playback";
 import { StatsTip } from "./Popover";
 import { periodsOf, type WeekStart } from "./periods";
@@ -17,13 +18,20 @@ const SCOPES: { key: StatsScope; label: string }[] = [
 
 const REPORTS = { week: WeekReport, month: MonthReport, year: YearReport };
 
-function ScopeSwitch({ scope, onChange }: { scope: StatsScope; onChange: (s: StatsScope) => void }) {
+/** compact 是置顶后右上角的那一枚：138 × 34，三格各 44 × 28。 */
+function ScopeSwitch({ scope, onChange, compact }: {
+  scope: StatsScope;
+  onChange: (s: StatsScope) => void;
+  compact?: boolean;
+}) {
   return (
     <GlideThumb
       activeKey={scope}
       role="group"
       aria-label="统计范围"
-      className="flex h-[44px] flex-none rounded-[22px] bg-[rgb(20_24_33/0.06)] p-[4px]"
+      className={compact
+        ? "flex h-[34px] w-[138px] rounded-[17px] bg-[rgb(112_122_138/0.14)] p-[3px]"
+        : "flex h-[44px] flex-none rounded-[22px] bg-[rgb(20_24_33/0.06)] p-[4px]"}
     >
       {SCOPES.map(({ key, label }) => {
         const active = key === scope;
@@ -34,9 +42,9 @@ function ScopeSwitch({ scope, onChange }: { scope: StatsScope; onChange: (s: Sta
             type="button"
             aria-pressed={active}
             onClick={() => onChange(key)}
-            className={`flex-1 rounded-[18px] text-[15px] ${
-              active ? "font-bold" : "font-medium text-[var(--nx-ink-2)]"
-            }`}
+            className={compact
+              ? `flex-1 rounded-[14px] text-[14px] font-semibold before:absolute before:inset-x-0 before:-inset-y-[8px] ${active ? "" : "text-[var(--nx-ink-2)]"}`
+              : `flex-1 rounded-[18px] text-[15px] ${active ? "font-bold" : "font-medium text-[var(--nx-ink-2)]"}`}
           >
             {label}
           </button>
@@ -143,26 +151,34 @@ export default function StatsPage({ source, weekStart = 0, refreshKey = 0, focus
     previous.current = index;
   }, [index]);
 
+  const chooseScope = (next: StatsScope) => {
+    setScope(next);
+    // 换范围从头看；已经置顶的保持置顶，手指下面的切换钮不会跑掉
+    const el = scroller.current;
+    if (el) el.scrollTo({ top: Math.min(el.scrollTop, PIN_DISTANCE) });
+  };
+
   return (
     <main
       ref={scroller}
-      className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-x-hidden overflow-y-auto overscroll-contain px-[22px] pt-[var(--nx-top)] pb-[calc(var(--nx-nav-h)+24px)]"
+      className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-x-hidden overflow-y-auto overscroll-contain scroll-pt-[calc(var(--nx-top)+48px)] px-[22px] pb-[calc(var(--nx-nav-h)+24px)]"
     >
       {source.sample && (
         <p className="pointer-events-none absolute inset-x-0 top-[calc(var(--nx-top)-24px)] m-0 text-center text-[12px] leading-none text-[var(--nx-ink-3)]">
           示例数据
         </p>
       )}
-      <header className="flex min-h-[46px] flex-none items-center">
-        <h1 className="m-0 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">统计</h1>
-      </header>
-      <ScopeSwitch
-        scope={scope}
-        onChange={(next) => {
-          setScope(next);
-          scroller.current?.scrollTo({ top: 0 });
-        }}
-      />
+      <PinHeader className={`${PIN_BLEED} gap-[18px]`}>
+        <div className="relative flex min-h-[46px] items-center">
+          <PinTitle>统计</PinTitle>
+          <PinCorner>
+            <ScopeSwitch compact scope={scope} onChange={chooseScope} />
+          </PinCorner>
+        </div>
+        <PinPart {...PIN_ROW_OUT}>
+          <ScopeSwitch scope={scope} onChange={chooseScope} />
+        </PinPart>
+      </PinHeader>
       <PeriodRow
         key={scope}
         periods={periods}
