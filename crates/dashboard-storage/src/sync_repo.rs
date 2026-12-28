@@ -84,3 +84,11 @@ pub fn reset_sequences(c: &Connection) -> Result<()> {
     )?;
     Ok(())
 }
+
+pub fn field_clocks(c: &Connection, id: &str, fields: &[&str]) -> Result<BTreeMap<String, Hlc>> {
+    let mut stmt=c.prepare("SELECT field,hlc FROM sync_field_clock WHERE entity_id=?1 AND field IN (SELECT value FROM json_each(?2))")?;
+    let rows = stmt.query_map(params![id, serde_json::json!(fields).to_string()], |r| {
+        Ok((r.get(0)?, Hlc(r.get(1)?)))
+    })?;
+    rows.collect()
+}

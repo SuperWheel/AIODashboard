@@ -33,6 +33,7 @@ fn open(id: &str, s: Schedule) -> Todo {
         .unwrap()
         .and_utc();
     Todo {
+        repeat: Default::default(),
         id: format!("tdo_{id}"),
         title: id.into(),
         schedule: s,
@@ -73,7 +74,7 @@ fn span(a: &str, b: &str) -> Schedule {
 }
 
 fn save(c: &Connection, t: &Todo) {
-    todo_repo::save(c, t).unwrap();
+    todo_repo::save(c, &todo_repo::TodoRow(t.clone())).unwrap();
 }
 
 fn week(c: &Connection) -> StatsReport {
@@ -201,7 +202,7 @@ fn t2_effective_deadlines_and_reopen() {
     set_deleted(&c, &p.id, true, CLI).unwrap();
     assert_eq!(week(&c).done_count, 5);
     set_deleted(&c, "tdo_moved", true, CLI).unwrap();
-    set_done(&c, "tdo_cross", false, CLI).unwrap();
+    set_done(&c, "tdo_cross", false, None, CLI).unwrap();
     assert_eq!(week(&c).done_count, 3);
 }
 

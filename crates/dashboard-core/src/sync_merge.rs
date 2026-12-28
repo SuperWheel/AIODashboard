@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use dashboard_domain::{
     new_id, Actor, AttachmentKind, AttachmentMeta, Hlc, Schedule, SpecialDay, SpecialDayKind,
-    SpecialDayRepeat, SyncOp, Tag, Todo, TodoAttachment, TodoStatus,
+    SpecialDayRepeat, SyncOp, Tag, Todo, TodoAttachment, TodoOccurrence, TodoStatus,
 };
 use dashboard_storage::{
-    attachment_repo, settings_repo, special_day_repo, sync_repo, tag_repo, todo_repo, with_tx,
+    attachment_repo, occurrence_repo, settings_repo, special_day_repo, sync_repo, tag_repo,
+    todo_repo, with_tx,
 };
 use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Deserialize};
@@ -63,7 +64,8 @@ pub fn next_hlc(now: i64, seen: Option<&Hlc>, device: &str) -> CoreResult<Hlc> {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MergeState {
-    pub todo: Option<Todo>,
+    pub todo: Option<todo_repo::TodoRow>,
+    pub occurrences: BTreeMap<String, TodoOccurrence>,
     pub tag: Option<Tag>,
     pub special_day: Option<SpecialDay>,
     pub legacy: todo_repo::LegacyFields,
@@ -212,8 +214,35 @@ pub(crate) fn decode_schedule(v: &Value) -> CoreResult<Schedule> {
     decode(v)
 }
 
+fn occurrence_field(
+    records: &mut BTreeMap<String, TodoOccurrence>,
+    day: &str,
+    v: &Value,
+) -> CoreResult<()> {
+    validate_day(day)?;
+    if v.is_null() {
+        records.remove(day);
+    } else {
+        let schedule = decode_schedule(&v["schedule"])?;
+        schedule::validate(&schedule, true)?;
+        let completed_day: String = decode(&v["completed_day"])?;
+        validate_day(&completed_day)?;
+        let completed_at = decode(&v["completed_at"])?;
+        records.insert(
+            day.into(),
+            TodoOccurrence {
+                completed_at,
+                completed_day,
+                schedule,
+            },
+        );
+    }
+    Ok(())
+}
+
 fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResult<()> {
     match key {
+        "repeat" if v.is_string() => t.repeat = decode(v)?,
         "title" => t.title = todo_title(&decode::<String>(v)?)?,
         "notes" => t.notes = decode(v)?,
         "schedule" => {
@@ -344,22 +373,25 @@ fn merge_fields(
             d.updated_at = d.updated_at.max(ts);
         }
         TODO if id.starts_with("tdo_") && next.attachment.is_none() && next.tag.is_none() => {
-            let t = next.todo.get_or_insert_with(|| Todo {
-                id: id.clone(),
-                title: String::new(),
-                notes: String::new(),
-                schedule: Schedule::default(),
-                location: String::new(),
-                remind_minutes: None,
-                tag_id: None,
-                parent_id: None,
-                status: TodoStatus::Open,
-                completed_at: None,
-                completed_day: None,
-                sort_order: 0.,
-                created_at: ts,
-                updated_at: ts,
-                deleted_at: None,
+            let t = next.todo.get_or_insert_with(|| {
+                todo_repo::TodoRow(Todo {
+                    repeat: Default::default(),
+                    id: id.clone(),
+                    title: String::new(),
+                    notes: String::new(),
+                    schedule: Schedule::default(),
+                    location: String::new(),
+                    remind_minutes: None,
+                    tag_id: None,
+                    parent_id: None,
+                    status: TodoStatus::Open,
+                    completed_at: None,
+                    completed_day: None,
+                    sort_order: 0.,
+                    created_at: ts,
+                    updated_at: ts,
+                    deleted_at: None,
+                })
             });
             if &t.id != id {
                 return Err(invalid_field("entity_id"));
@@ -427,7 +459,10 @@ fn merge_fields(
             (Some(_), _, _, _) if matches!(field.as_str(), "planned_day" | "time") => {
                 legacy_field(&mut target.legacy, field, value)
             }
-            (Some(t), _, _, _) => todo_field(t, field, value, ts),
+            (Some(t), _, _, _) => match field.strip_prefix("occurrence:") {
+                Some(day) => occurrence_field(&mut target.occurrences, day, value),
+                None => todo_field(t, field, value, ts),
+            },
             (_, Some(a), _, _) => attachment_field(a, field, value, ts),
             (_, _, _, Some(d)) => special_day_field(d, field, value, ts),
             (_, _, Some(t), _) => tag_field(t, field, value, ts),
@@ -456,8 +491,17 @@ fn merge_fields(
 
 fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResult<MergeState> {
     let id = &op.entity_id;
+    let mut fields: Vec<_> = op
+        .patch
+        .as_object()
+        .into_iter()
+        .flat_map(|p| p.keys().map(String::as_str))
+        .collect();
+    if fields.contains(&"planned_day") || fields.contains(&"time") {
+        fields.push("schedule");
+    }
     let mut current = MergeState {
-        clocks: sync_repo::clocks(tx, id)?,
+        clocks: sync_repo::field_clocks(tx, id, &fields)?,
         ..Default::default()
     };
     match op.entity_type.as_str() {
@@ -490,6 +534,13 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
     }
     for (field, hlc) in &next.clocks {
         if current.clocks.get(field) != Some(hlc) {
+            if let Some(day) = field.strip_prefix("occurrence:") {
+                if let Some(v) = next.occurrences.get(day) {
+                    occurrence_repo::save(tx, id, day, v)?;
+                } else {
+                    occurrence_repo::delete(tx, id, day)?;
+                }
+            }
             sync_repo::set_clock(tx, id, field, hlc)?;
         }
     }

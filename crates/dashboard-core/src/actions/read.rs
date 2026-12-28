@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     logical_day, preferences,
+    repeat::Window,
     schedule::{self, schedule_text},
     special_day::SpecialDayView,
     special_day_service,
@@ -237,7 +238,10 @@ pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Resu
     let tags = tag_service::list(c)?;
     let rows = dashboard_storage::todo_repo::open_roots(c)?;
     let mut views = Vec::new();
-    for node in todo_service::family_nodes(c, rows)? {
+    for node in todo_service::family_nodes(c, rows, Window::Current, today)? {
+        if node.todo.status != TodoStatus::Open {
+            continue;
+        }
         let tag = node
             .todo
             .tag_id

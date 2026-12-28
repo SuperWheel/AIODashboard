@@ -37,7 +37,7 @@ fn done(c: &Connection, day: &str, tag_id: Option<String>) {
     t.completed_at = Some(Local.from_local_datetime(&time).earliest().unwrap().into());
     t.completed_day = Some(day.into());
     t.status = TodoStatus::Done;
-    todo_repo::save(c, &t).unwrap();
+    todo_repo::save(c, &todo_repo::TodoRow(t)).unwrap();
 }
 
 fn summary(c: &Connection, scope: StatsScope, today: &str) -> Value {

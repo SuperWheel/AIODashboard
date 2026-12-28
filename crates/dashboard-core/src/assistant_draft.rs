@@ -45,6 +45,7 @@ pub struct BriefItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     pub effective: Schedule,
+    pub repeat: dashboard_domain::TodoRepeat,
     #[serde(skip)]
     pub(crate) id: String,
 }
@@ -86,6 +87,7 @@ pub(crate) fn brief_items(
                 .tag_id
                 .and_then(|id| tags.iter().find(|t| t.id == id).map(|t| t.name.clone())),
             effective: v.effective,
+            repeat: v.todo.repeat,
             id: v.todo.id,
         })
         .collect()

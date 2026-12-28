@@ -15,6 +15,7 @@ pub mod completion_repo;
 pub mod inbox_repo;
 pub mod library_repo;
 pub mod note_repo;
+pub mod occurrence_repo;
 pub mod period_repo;
 pub mod plugin_repo;
 pub mod project_repo;
@@ -98,7 +99,7 @@ pub fn with_snapshot<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
-const MAX_VERSION: i64 = 14;
+const MAX_VERSION: i64 = 15;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -234,8 +235,56 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             Ok(())
         })?;
     }
+    if version < 15 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 15 {
+                tx.execute_batch(SCHEMA_V15)?;
+                tx.pragma_update(None, "user_version", 15)?;
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+const SCHEMA_V15: &str = r#"
+ALTER TABLE todos ADD COLUMN repeat TEXT NOT NULL DEFAULT 'none'
+  CHECK(repeat IN ('none','daily','weekly','monthly','yearly'));
+
+-- 只存已完成的；取消完成删行，时间戳留在 sync_field_clock。记录可先于待办到达，不设外键。
+CREATE TABLE todo_occurrences (
+  todo_id TEXT NOT NULL, day TEXT NOT NULL,
+  completed_at TEXT NOT NULL, completed_day TEXT NOT NULL, schedule TEXT NOT NULL,
+  PRIMARY KEY(todo_id, day)
+);
+CREATE INDEX idx_occurrences_completed ON todo_occurrences(completed_day);
+
+-- 补读旧版本跳过的字段：先定每个字段的最新时间戳，再按它取值
+INSERT INTO sync_field_clock(entity_id, field, hlc)
+SELECT o.entity_id, e.key, MAX(o.hlc) FROM sync_ops o, json_each(o.patch) e
+WHERE o.entity_type='todo' AND (
+  (e.key='repeat' AND e.value IN ('none','daily','weekly','monthly','yearly'))
+  OR (e.key GLOB 'occurrence:[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+      AND date(substr(e.key,12)) = substr(e.key,12)
+      AND (e.type='null' OR (e.type='object'
+        AND json_type(e.value,'$.completed_at')='text'
+        AND json_type(e.value,'$.completed_day')='text'
+        AND json_type(e.value,'$.schedule')='object'))))
+GROUP BY o.entity_id, e.key;
+
+UPDATE todos SET repeat = (
+  SELECT json_extract(o.patch,'$.repeat') FROM sync_ops o
+  JOIN sync_field_clock c ON c.entity_id=o.entity_id AND c.field='repeat' AND c.hlc=o.hlc
+  WHERE o.entity_id=todos.id)
+WHERE id IN (SELECT entity_id FROM sync_field_clock WHERE field='repeat');
+
+INSERT INTO todo_occurrences(todo_id, day, completed_at, completed_day, schedule)
+SELECT o.entity_id, substr(e.key,12), json_extract(e.value,'$.completed_at'),
+       json_extract(e.value,'$.completed_day'), json_extract(e.value,'$.schedule')
+FROM sync_ops o, json_each(o.patch) e
+JOIN sync_field_clock c ON c.entity_id=o.entity_id AND c.field=e.key AND c.hlc=o.hlc
+WHERE e.key GLOB 'occurrence:*' AND e.type='object';
+"#;
 
 const SCHEMA_V14: &str = r#"
 DROP TABLE assistant_commits;

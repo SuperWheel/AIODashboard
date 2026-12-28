@@ -61,8 +61,32 @@ pub fn local_today_range(now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
     (start, end)
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_DAY: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) struct FixedDay(Option<&'static str>);
+
+#[cfg(test)]
+impl Drop for FixedDay {
+    fn drop(&mut self) {
+        TEST_DAY.set(self.0);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn fixed_day(day: &'static str) -> FixedDay {
+    FixedDay(TEST_DAY.replace(Some(day)))
+}
+
 /// 本地时区的今天（逻辑日，YYYY-MM-DD）。打卡体系的「今天」唯一入口。
 pub fn local_today() -> String {
+    #[cfg(test)]
+    if let Some(day) = TEST_DAY.get() {
+        return day.into();
+    }
     Local::now().date_naive().format("%Y-%m-%d").to_string()
 }
 

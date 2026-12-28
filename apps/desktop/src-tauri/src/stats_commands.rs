@@ -72,6 +72,7 @@ mod tests {
     #[test]
     fn completed_item_response_matches_typescript() {
         let item = CompletedItem {
+            occurrence_day: None,
             id: "tdo_1".into(),
             title: "读书".into(),
             parent_id: None,
@@ -86,7 +87,7 @@ mod tests {
         assert_eq!(
             json!(item),
             json!({
-                "id":"tdo_1", "title":"读书", "parent_id":null,
+                "id":"tdo_1", "title":"读书", "parent_id":null, "occurrence_day":null,
                 "completed_day":"2026-12-24", "completed_time":"21:10",
                 "weekday":4, "band":"evening", "tag_id":null, "on_time":false, "late_days":2
             })

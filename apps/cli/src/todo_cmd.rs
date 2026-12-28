@@ -10,7 +10,7 @@ use dashboard_core::{
     CoreError, CoreResult,
 };
 use dashboard_domain::{
-    DayPeriod, Schedule, ScheduleEnd, ScheduleStart, Todo, TodoAttachment, TodoStatus,
+    DayPeriod, Schedule, ScheduleEnd, ScheduleStart, Todo, TodoAttachment, TodoRepeat, TodoStatus,
 };
 use serde_json::json;
 
@@ -19,6 +19,9 @@ use crate::{actor, read_stdin_json, util, Out};
 #[derive(Args)]
 #[group(id = "fields", multiple = true)]
 pub struct TodoFields {
+    /// 重复规则：none、daily、weekly、monthly、yearly
+    #[arg(long,value_parser=parse_repeat)]
+    repeat: Option<TodoRepeat>,
     /// 开始日期，可加 T15:00 或 /morning、/afternoon、/evening。子任务可只写时刻或时段
     #[arg(long, value_name = "START", value_parser = parse_start)]
     start: Option<ScheduleStart>,
@@ -35,6 +38,11 @@ pub struct TodoFields {
     remind: Option<i64>,
     #[arg(long, value_name = "名称或ID")]
     tag: Option<String>,
+}
+
+fn parse_repeat(s: &str) -> Result<TodoRepeat, &'static str> {
+    serde_json::from_value(json!(s))
+        .map_err(|_| "重复规则应为 none、daily、weekly、monthly 或 yearly")
 }
 
 fn parse_start(value: &str) -> Result<ScheduleStart, &'static str> {
@@ -108,7 +116,7 @@ pub enum TodoCmd {
         /// http/https 链接，可重复
         #[arg(long = "link")]
         links: Vec<String>,
-        /// 读取 JSON 数组，每项含 title，可选 schedule、location、remind_minutes、tag_id、parent_id、notes、links、children
+        /// 读取 JSON 数组，每项含 title，可选 schedule、repeat、location、remind_minutes、tag_id、parent_id、notes、links、children
         #[arg(long, conflicts_with_all = ["title", "fields", "parent", "notes", "links"])]
         stdin: bool,
     },
@@ -149,9 +157,17 @@ pub enum TodoCmd {
         weeks: u32,
     },
     /// 完成待办
-    Done { id: String },
+    Done {
+        id: String,
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        occurrence: Option<String>,
+    },
     /// 取消完成
-    Reopen { id: String },
+    Reopen {
+        id: String,
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        occurrence: Option<String>,
+    },
     /// 改期
     #[command(group(clap::ArgGroup::new("target").required(true).args(["day", "follow_parent", "no_date"])))]
     Move {
@@ -166,9 +182,11 @@ pub enum TodoCmd {
         no_date: bool,
     },
     /// 修改待办，任一时间参数都会替换整个时间安排。变更父任务请单独执行
-    #[command(group(clap::ArgGroup::new("reparent").args(["parent", "no_parent"]).conflicts_with_all(["fields","title","notes","sort_order","no_schedule","no_remind","no_tag"])))]
+    #[command(group(clap::ArgGroup::new("reparent").args(["parent", "no_parent"]).conflicts_with_all(["fields","title","notes","sort_order","no_schedule","no_remind","no_tag","occurrence"])))]
     Edit {
         id: String,
+        #[arg(long, value_name = "YYYY-MM-DD")]
+        occurrence: Option<String>,
         #[arg(long)]
         title: Option<String>,
         #[arg(long)]
@@ -238,6 +256,13 @@ fn line(t: &Todo, schedule: &Schedule, overdue: Option<i64>) -> String {
         " "
     };
     let mut text = format!("[{mark}] {}", schedule_text(schedule, overdue.is_some()));
+    text.push_str(match t.repeat {
+        TodoRepeat::None => "",
+        TodoRepeat::Daily => "  每天",
+        TodoRepeat::Weekly => "  每周",
+        TodoRepeat::Monthly => "  每月",
+        TodoRepeat::Yearly => "  每年",
+    });
     if let Some(days) = overdue {
         text.push_str(&format!("（逾期 {days} 天）"));
     }
@@ -332,7 +357,7 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
             .map(|v| tag_service::resolve_active(&conn, &v))
             .transpose()
     };
-    // 写入返回原行。仅文本回显需要回读生效时间、逾期和子任务。
+    // 仅文本回显需要回读生效时间、逾期和子任务。
     let written_text = |t: &Todo| {
         if json_mode {
             return String::new();
@@ -348,6 +373,21 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
     let todo = |t: Todo| Out {
         text: written_text(&t),
         data: json!(t),
+    };
+    let set_done = |id: &str, done: bool, occurrence: Option<String>| -> CoreResult<Out> {
+        let result = service::set_done(&conn, id, done, occurrence.as_deref(), actor.clone())?;
+        let mut text = if result.occurrence_day.is_some() {
+            line(&result.todo, &result.todo.schedule, None)
+        } else {
+            written_text(&result.todo)
+        };
+        if let Some(next) = &result.next_day {
+            text.push_str(&format!("  下一次 {next}"));
+        }
+        Ok(Out {
+            text,
+            data: json!(result),
+        })
     };
     let set_deleted_many = |ids: &[String], deleted| -> CoreResult<Out> {
         let items = service::set_deleted_many(&conn, ids, deleted, actor.clone())?;
@@ -389,6 +429,7 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                     .or(positional)
                     .ok_or_else(|| CoreError::Validation("缺少标题或 --stdin".into()))?,
                 schedule: fields.schedule().unwrap_or_default(),
+                repeat: fields.repeat.unwrap_or_default(),
                 location: fields.location.unwrap_or_default(),
                 remind_minutes: fields.remind,
                 tag_id: tag_id(fields.tag)?,
@@ -482,13 +523,14 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                 data: json!(map),
             }
         }
-        TodoCmd::Done { id } => todo(service::set_done(&conn, &id, true, actor)?),
-        TodoCmd::Reopen { id } => todo(service::set_done(&conn, &id, false, actor)?),
+        TodoCmd::Done { id, occurrence } => set_done(&id, true, occurrence)?,
+        TodoCmd::Reopen { id, occurrence } => set_done(&id, false, occurrence)?,
         TodoCmd::Move { id, day, .. } => {
             todo(service::move_todo(&conn, &id, day.as_deref(), actor)?)
         }
         TodoCmd::Edit {
             id,
+            occurrence,
             title,
             notes,
             sort_order,
@@ -508,6 +550,7 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                 )?));
             }
             let input = EditTodo {
+                repeat: fields.repeat,
                 title,
                 notes: notes.map(Some),
                 sort_order,
@@ -528,7 +571,13 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                     tag_id(fields.tag)?.map(Some)
                 },
             };
-            todo(service::edit(&conn, &id, &input, actor)?)
+            todo(service::edit(
+                &conn,
+                &id,
+                &input,
+                occurrence.as_deref(),
+                actor,
+            )?)
         }
         TodoCmd::Delete { id } => todo(service::set_deleted(&conn, &id, true, actor)?),
         TodoCmd::Restore { id } => todo(service::set_deleted(&conn, &id, false, actor)?),

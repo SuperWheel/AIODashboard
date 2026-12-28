@@ -13,10 +13,41 @@ use crate::{
 use dashboard_domain::{Schedule, Todo, TodoStatus};
 use serde::Serialize;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OccurrenceState {
+    Done,
+    Current,
+    Missed,
+    Upcoming,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Occurrence {
+    pub day: String,
+    pub state: OccurrenceState,
+}
+
+impl TodoNode {
+    fn frozen(&self) -> bool {
+        self.occurrence
+            .as_ref()
+            .is_some_and(|o| o.state == OccurrenceState::Done)
+            && schedule::dates(&self.todo.schedule).is_some()
+    }
+
+    pub(crate) fn current(&self) -> bool {
+        self.occurrence
+            .as_ref()
+            .is_none_or(|o| o.state == OccurrenceState::Current)
+    }
+}
+
 /// 一条顶层待办及其子任务，附带附件数量。子任务自己的 `children` 恒为空。
 #[derive(Debug, Clone)]
 pub struct TodoNode {
     pub todo: Todo,
+    pub occurrence: Option<Occurrence>,
     pub link_count: usize,
     pub image_count: usize,
     pub children: Vec<TodoNode>,
@@ -26,6 +57,7 @@ impl From<Todo> for TodoNode {
     fn from(todo: Todo) -> Self {
         Self {
             todo,
+            occurrence: None,
             link_count: 0,
             image_count: 0,
             children: vec![],
@@ -38,6 +70,7 @@ impl From<Todo> for TodoNode {
 pub struct TodoView {
     #[serde(flatten)]
     pub todo: Todo,
+    pub occurrence: Option<Occurrence>,
     pub effective: Schedule,
     pub effective_from: &'static str,
     pub remind_at: Option<String>,
@@ -114,14 +147,23 @@ fn view(
     source: &'static str,
     clamped: bool,
 ) -> CoreResult<TodoView> {
-    let days = if clamped {
+    let days = if clamped || !node.current() {
         0
     } else {
         overdue_days(&node.todo, today)?
     };
     Ok(TodoView {
         todo: node.todo.clone(),
-        remind_at: schedule::remind_at(&node.todo, &effective),
+        occurrence: node.occurrence.clone(),
+        remind_at: if node
+            .occurrence
+            .as_ref()
+            .is_some_and(|o| o.state == OccurrenceState::Missed)
+        {
+            None
+        } else {
+            schedule::remind_at(&node.todo, &effective)
+        },
         effective,
         effective_from: source,
         is_overdue: days > 0,
@@ -137,7 +179,11 @@ fn view(
 
 pub fn project(node: &TodoNode, today: &str) -> CoreResult<TodoView> {
     let own = &node.todo.schedule;
-    let borrowed = schedule::borrow(own, node.children.iter().map(|c| &c.todo));
+    let borrowed = if node.frozen() {
+        None
+    } else {
+        schedule::borrow(own, node.children.iter().map(|c| &c.todo))
+    };
     let (effective, source) = match borrowed {
         Some(s) => (s, "children"),
         None if schedule::dates(own).is_none() => (Schedule::default(), "self"),
@@ -149,8 +195,11 @@ pub fn project(node: &TodoNode, today: &str) -> CoreResult<TodoView> {
         .iter()
         .filter(|c| c.todo.deleted_at.is_none())
         .map(|c| {
-            let (s, inherited, clamped) =
-                schedule::child_effective(&c.todo.schedule, own, &v.effective);
+            let (s, inherited, clamped) = if c.frozen() {
+                (c.todo.schedule.clone(), false, false)
+            } else {
+                schedule::child_effective(&c.todo.schedule, own, &v.effective)
+            };
             view(
                 c,
                 today,
@@ -179,6 +228,12 @@ pub(crate) fn order(a: &TodoView, b: &TodoView, day: Option<&str>) -> Ordering {
         .then_with(|| end(a).cmp(&end(b)))
         .then(a.todo.created_at.cmp(&b.todo.created_at))
         .then_with(|| a.todo.id.cmp(&b.todo.id))
+        .then_with(|| {
+            a.occurrence
+                .as_ref()
+                .map(|o| &o.day)
+                .cmp(&b.occurrence.as_ref().map(|o| &o.day))
+        })
 }
 
 /// 同一父任务下的子任务可以在不同日期，时间先后要先比日期。
@@ -233,12 +288,15 @@ pub fn day_agenda(rows: &[TodoNode], day: &str, today: &str) -> CoreResult<DayAg
             v.carried_forward = day < today && v.is_overdue;
             result.planned.push(v);
         } else if schedule::dates(&t.schedule).is_none_or(|(first, _)| first > day) {
+            if node.children.is_empty() {
+                continue;
+            }
             let v = project(node, today)?;
             if let Some(done) = child_due_done(&v, day, today) {
                 result.done_count += usize::from(done);
                 result.child_due.push(v);
             }
-        } else if day == today && t.status == TodoStatus::Open {
+        } else if day == today && t.status == TodoStatus::Open && node.current() {
             result.carried.push(project(node, today)?);
         } else if t.completed_day.as_deref() == Some(day) {
             result.completed_earlier.push(project(node, today)?);

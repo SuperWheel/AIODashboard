@@ -1670,6 +1670,18 @@ fn todo_batch_stdin_is_atomic() {
     assert_eq!(out["data"][0]["parent_id"], *parent);
     assert_eq!(out["data"][0]["schedule"]["end"]["time"], "10:00");
     assert!(out["data"][0]["schedule"]["end"]["day"].is_null());
+    let (code, out) =
+        run(r#"[{"title":"例会","repeat":"weekly","schedule":{"start":{"day":"2099-01-01"}}}]"#);
+    assert_eq!(code, 0);
+    assert_eq!(out["data"][0]["repeat"], "weekly");
+    for invalid in [
+        r#"[{"title":"例会","repeat":"never"}]"#,
+        r#"[{"title":"例会","repeat":"weekly"}]"#,
+        r#"[{"title":"例会","repeat":"daily","schedule":{"start":{"day":"2099-02-30"}}}]"#,
+        r#"[{"title":"例会","repeat":"daily","schedule":{"start":{"day":"2099-01-01"},"end":{"day":"2099-01-02"},"all_day":true}}]"#,
+    ] {
+        assert_eq!(run(invalid).0, 2, "{invalid}");
+    }
 }
 
 #[test]
@@ -1935,6 +1947,89 @@ fn g14_action_cli() {
             .len(),
         1
     );
+}
+
+#[test]
+fn i1_repeat_cli_chain() {
+    let env = Env::new();
+    let t = todo_json(
+        &env,
+        &["add", "读书", "--start", "2099-01-01", "--repeat", "weekly"],
+    );
+    let id = t["id"].as_str().unwrap();
+    assert_eq!(t["repeat"], "weekly");
+    assert!(env.cli(&["todo", "show", id]).1.contains("每周"));
+    let d = todo_json(&env, &["done", id]);
+    assert_eq!(d["occurrence_day"], "2099-01-01");
+    assert_eq!(d["next_day"], "2099-01-08");
+    assert_eq!(
+        todo_json(&env, &["show", id])["occurrence"]["day"],
+        "2099-01-08"
+    );
+    assert!(env
+        .cli(&["todo", "done", id, "--occurrence", "2099-01-08"])
+        .1
+        .contains("2099-01-15"));
+    todo_json(&env, &["reopen", id, "--occurrence", "2099-01-01"]);
+    todo_json(&env, &["done", id, "--occurrence", "2099-01-01"]);
+    assert_eq!(
+        todo_json(&env, &["edit", id, "--repeat", "monthly"])["repeat"],
+        "monthly"
+    );
+    let rows = todo_json(&env, &["list", "--from", "2099-01-01"]);
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+    assert_eq!(
+        todo_json(&env, &["edit", id, "--repeat", "none"])["repeat"],
+        "none"
+    );
+    let past = todo_json(
+        &env,
+        &["add", "补做", "--start", "2000-01-01", "--repeat", "daily"],
+    );
+    let done = todo_json(
+        &env,
+        &[
+            "done",
+            past["id"].as_str().unwrap(),
+            "--occurrence",
+            "2000-01-01",
+        ],
+    );
+    assert_eq!(done["occurrence_day"], "2000-01-01");
+}
+
+#[test]
+fn i2_repeat_invalid_usage() {
+    let env = Env::new();
+    let t = todo_json(
+        &env,
+        &["add", "读书", "--start", "2099-01-01", "--repeat", "weekly"],
+    );
+    let id = t["id"].as_str().unwrap();
+    for args in [
+        vec!["add", "x", "--repeat", "never"],
+        vec!["add", "x", "--repeat", "daily"],
+        vec![
+            "add",
+            "x",
+            "--repeat",
+            "daily",
+            "--start",
+            "2099-01-01",
+            "--end",
+            "2099-01-02",
+            "--all-day",
+        ],
+        vec!["done", id, "--occurrence", "2099-02-30"],
+        vec!["done", id, "--occurrence", "2099-01-02"],
+        vec!["edit", id, "--occurrence", "2099-02-30", "--title", "x"],
+    ] {
+        assert_eq!(
+            env.cli(&[&["todo"][..], &args, &["--json"]].concat()).0,
+            2,
+            "{args:?}"
+        );
+    }
 }
 
 #[test]

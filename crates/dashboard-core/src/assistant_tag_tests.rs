@@ -234,7 +234,7 @@ fn t5_batch_atomic_audit_snapshot() {
     let rows: Vec<_> = (1..=30).map(|i| update(&format!("t{i}"), "批量")).collect();
     let d = draft(&c, rows);
     let last = d.payload.items()[29].target_id.as_deref().unwrap();
-    todos::set_done(&c, last, true, Actor::User).unwrap();
+    todos::set_done(&c, last, true, None, Actor::User).unwrap();
     fixtures::observe_snapshots(&c);
     assert!(matches!(
         svc::confirm(&c, &d.draft_id, &ids(&d)),
@@ -246,7 +246,7 @@ fn t5_batch_atomic_audit_snapshot() {
         .unwrap()
         .iter()
         .all(|t| t.tag_id.is_none()));
-    todos::set_done(&c, last, false, Actor::User).unwrap();
+    todos::set_done(&c, last, false, None, Actor::User).unwrap();
     let before = fixtures::refreshes(&c);
     let id = commit(&c, &d);
     assert_eq!(fixtures::refreshes(&c), before + 1);
@@ -351,7 +351,7 @@ fn t6_shared_tag_cleanup() {
                 )
                 .unwrap();
                 if mode == "已完成" {
-                    todos::set_done(&c, &other.id, true, Actor::User).unwrap();
+                    todos::set_done(&c, &other.id, true, None, Actor::User).unwrap();
                 }
             }
         }
@@ -423,7 +423,7 @@ fn t8_list_page_and_codes() {
     .unwrap();
     run(&c, "todo.create", json!({"title":"有标签","tag":"旧"}));
     let done = add(&c, "完成");
-    todos::set_done(&c, &done.id, true, Actor::User).unwrap();
+    todos::set_done(&c, &done.id, true, None, Actor::User).unwrap();
     for i in 0..30 {
         run(&c, "todo.create", json!({"title":format!("无日期{i}")}));
     }
@@ -642,7 +642,7 @@ fn c4_list_beyond_search_page() {
     let mut t = add(&c, "含 % _ 符号");
     for n in 1..105 {
         t.id = format!("tdo_{n}");
-        todo_repo::save(&c, &t).unwrap();
+        todo_repo::save(&c, &todo_repo::TodoRow(t.clone())).unwrap();
     }
     let removed = add(&c, "已删除");
     todos::set_deleted(&c, &removed.id, true, Actor::User).unwrap();
