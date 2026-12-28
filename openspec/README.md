@@ -46,4 +46,4 @@ openspec/
 | [013-special-days](changes/013-special-days/proposal.md) | 特殊日：生日、纪念日、倒数日 | 已完成 | 2026-12-27 |
 | [014-stats-calendar](changes/014-stats-calendar/proposal.md) | 统计与日历查询、搜索、批量删除 | 已完成 | 2026-12-27 |
 | [015-assistant-actions](changes/015-assistant-actions/proposal.md) | 助手的动作清单：一处登记，助手和命令行共用 | 进行中 | — |
-| [016-todo-repeat](changes/016-todo-repeat/proposal.md) | 待办和日程的重复：每天、每周、每月、每年 | 提案（待用户确认） | — |
+| [016-todo-repeat](changes/016-todo-repeat/proposal.md) | 待办和日程的重复：每天、每周、每月、每年 | 实施中（后端先行） | — |

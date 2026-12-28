@@ -1,6 +1,6 @@
 # Spec 016: 待办和日程的重复
 
-> 状态：待用户确认。
+> 状态：主会话受用户委托代定（2026-12-28），待用户复核。
 > 协议影响：`meta.schema_version` "13" → "14"。增加字段，另有一处含义变化，见 MODIFIED-6。
 > Schema 影响：SCHEMA_V15，`todos` 加一列，新增 `todo_occurrences` 表。
 > 同步影响：`sync.protocol/v1` 不变，服务端不用改；待办新增合并字段 `repeat` 和 `occurrence:<日期>`。
