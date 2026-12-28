@@ -53,6 +53,7 @@ cd apps/desktop && npx vite --port 1438
 | 「点击展示更多 / 收起」 | `FoldMore` | `demo/List.tsx` |
 | 勾选、完成后变淡 | `CheckDraw`、`DoneFade` | `demo/List.tsx` |
 | 完成后挪到下面、删除后补位、筛选后重排 | `FlipList` | `demo/List.tsx` |
+| 上滑后页头收成贴顶的玻璃条 | `PinHeader`、`PinPart` | `home/Hero.tsx`、`todo/TodoPage.tsx` |
 | 左滑编辑、删除 | `SwipeRow`（或 `useSwipeDelete`） | `demo/Swipe.tsx` |
 | 日历单周 / 月历 / 整月上下拖 | `SnapCalendar` | `demo/Calendar.tsx` |
 | 换月、换周 | `SwipePager` | `demo/Calendar.tsx` |
@@ -149,6 +150,9 @@ cd apps/desktop && npx vite --port 1438
   {tasks.map(t => <SwipeRow key={t.id} …><TaskCard task={t} /></SwipeRow>)}
 </FlipList>
 ```
+
+**`PinHeader`** `rows?`；**`PinPart`** `from?` `to?` `range?` `origin?` `swap?` `as?`
+`PinHeader` 放在 `.nx-scroll` 滚动容器里当第一块内容，粘在顶上，自带三层柔光玻璃底；`rows` 是置顶后有几行。里面要变形的每一块套一个 `PinPart`，写清楚上滑 0px 和 64px 时的位移、缩放和透明度，中间跟着手指线性走，不吸附。支持 `ScrollTimeline` 的浏览器由合成线程驱动，不支持的才监听滚动。`swap="out"` / `"in"` 是到一半时互相接替的两份，看不见的那份点不到、也聚焦不到。
 
 **`SwipeRow`** `open` `onOpenChange` `onEdit?()` `onDelete(via)` `disabled?` `radius?` `plateClassName?` `plateStyle?` `editLabel?` `label?` `fullLabel?` `behind?`
 白色卡面由它来画（`plateClassName`），`children` 只放文字和勾选框，这样滑动时卡片外形不动、只有文字滑走。`behind` 放父任务下面斜着的两张底卡。同一时间只开一行：页面存一个 `openedId`。子任务和特殊日传 `disabled`。

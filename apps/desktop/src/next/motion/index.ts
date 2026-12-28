@@ -18,6 +18,8 @@ export * from "./PageStack";
 export * from "./NavIconMotion";
 export * from "./SwapView";
 export * from "./Stagger";
+export { PinHeader, PinPart, type PinHeaderProps, type PinPartProps } from "./PinHeader";
+export { PIN_DISTANCE } from "./pin";
 
 // 弹层
 export * from "./BottomSheet";
