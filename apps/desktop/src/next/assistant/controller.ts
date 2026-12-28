@@ -9,6 +9,16 @@ import type {
 import { errorText, isStopped, sendError } from "./errors";
 import { classifyOrbSwipe, classifySwipe } from "./gesture";
 import {
+  applyProcess,
+  createThinkingBuffer,
+  processHasContent,
+  restoreProcess,
+  settleProcess,
+  startProcess,
+  type ProcessEvent,
+  type ProcessState,
+} from "./process";
+import {
   INITIAL_STATE,
   type AssistantMessage,
   type AssistantState,
@@ -38,7 +48,11 @@ const SPEECH_NOTICE = {
 /** 从以前的会话里撤销时，当初的原话已经不在了 */
 const UNDONE = "撤销了，要加的话再确认一次。";
 
-const hasContent = (m: AssistantMessage) => m.draft !== undefined || m.results.length > 0 || m.opened !== undefined;
+const hasContent = (m: AssistantMessage) =>
+  m.draft !== undefined || m.results.length > 0 || m.opened !== undefined || processHasContent(m.process);
+
+const settled = (process: ProcessState | undefined, status: "completed" | "stopped" | "failed") =>
+  process && settleProcess(process, status, performance.now());
 
 /** 助手的全部状态与副作用，不依赖 React，便于直接测试。外壳创建一次并一直保留。 */
 export function createAssistantController({
@@ -52,6 +66,8 @@ export function createAssistantController({
   const listeners = new Set<() => void>();
   /** 正在进行的回复 */
   let reply: AbortController | null = null;
+  /** 把攒着还没显示的思考内容交出来 */
+  let flushThinking = () => {};
   let recording: SpeechSession | null = null;
   /** 第几次录音、第几次打开会话、第几次读列表。对不上号的异步结果都是迟到的 */
   let take = 0;
@@ -131,11 +147,14 @@ export function createAssistantController({
     if (!reply) return;
     reply.abort();
     reply = null;
+    flushThinking();
     set({
       messages: state.messages
         .filter((m) => !(m.role === "assistant" && m.status === "thinking" && !hasContent(m)))
         .map((m) =>
-          m.role === "assistant" && m.status !== "error" ? { ...m, status: "done" } : m
+          m.role === "assistant" && m.status !== "error"
+            ? { ...m, status: "done", process: settled(m.process, "stopped") }
+            : m
         ),
     });
   }
@@ -144,7 +163,16 @@ export function createAssistantController({
     const id = uid();
     const abort = new AbortController();
     reply = abort;
-    set({ messages: [...state.messages, { id, role: "assistant", text: "", status: "thinking", results: [] }] });
+    const proceed = (event: ProcessEvent) =>
+      patchMessage(id, (m) => (m.process ? { ...m, process: applyProcess(m.process, event, performance.now()) } : m));
+    const thoughts = createThinkingBuffer((step_id, delta) => proceed({ type: "thinking", step_id, delta }));
+    flushThinking = thoughts.flush;
+    set({
+      messages: [
+        ...state.messages,
+        { id, role: "assistant", text: "", status: "thinking", results: [], process: startProcess(performance.now()) },
+      ],
+    });
     await writing;
     if (abort.signal.aborted) return;
     const request = {
@@ -170,26 +198,41 @@ export function createAssistantController({
           }));
         } else if (event.type === "draft") {
           addDraft(id, event.draft);
-        } else {
+        } else if (event.type === "navigate") {
           destination = { url: event.url, label: event.label };
+        } else if (event.type === "thinking") {
+          thoughts.push(event.step_id, event.delta);
+        } else if (event.type === "step") {
+          thoughts.flush();
+          proceed(event);
+        } else if (event.type === "process") {
+          // 它带着完整的思考内容，攒着的已经包含在里面，或者因为重试作废了
+          thoughts.drop();
+          proceed(event);
         }
       }
       if (abort.signal.aborted) return;
       reply = null;
+      thoughts.flush();
       if (destination) arrive(id, destination);
-      patchMessage(id, (m) =>
-        m.text || hasContent(m) ? { ...m, status: "done" } : { ...m, status: "error", error: sendError(null) }
-      );
+      patchMessage(id, (m) => {
+        // 只有过程、没有回答，也算没成功
+        const answered = m.text || m.draft || m.opened || m.results.length > 0;
+        return answered
+          ? { ...m, status: "done", process: settled(m.process, "completed") }
+          : { ...m, status: "error", error: sendError(null), process: settled(m.process, "failed") };
+      });
     } catch (e) {
       if (abort.signal.aborted) return;
       reply = null;
+      thoughts.flush();
       if (isStopped(e)) {
         set({
           messages: state.messages.filter((m) => m.id !== id || m.text !== "" || (m.role === "assistant" && hasContent(m))),
         });
-        patchMessage(id, (m) => ({ ...m, status: "done" }));
+        patchMessage(id, (m) => ({ ...m, status: "done", process: settled(m.process, "stopped") }));
       } else {
-        patchMessage(id, (m) => ({ ...m, status: "error", error: sendError(e) }));
+        patchMessage(id, (m) => ({ ...m, status: "error", error: sendError(e), process: settled(m.process, "failed") }));
       }
     }
   }
@@ -324,6 +367,8 @@ export function createAssistantController({
 
     setComposer: (composer: string) => set({ composer, notice: null }),
     submit: () => send(state.composer, "typed", ""),
+    /** 停下正在进行的回复，已经出来的留着 */
+    stop: stopReply,
     focused: () => set({ focus: false }),
     suggest: (text: string) => send(text, "typed"),
     notify: (notice: string) => set({ notice }),
@@ -453,6 +498,7 @@ export function createAssistantController({
               text: m.text,
               status: "done",
               results: m.results,
+              process: restoreProcess(m.process),
               draft: draft && {
                 draft,
                 excluded:

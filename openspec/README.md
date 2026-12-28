@@ -47,4 +47,6 @@ openspec/
 | [014-stats-calendar](changes/014-stats-calendar/proposal.md) | 统计与日历查询、搜索、批量删除 | 已完成 | 2026-12-27 |
 | [015-assistant-actions](changes/015-assistant-actions/proposal.md) | 助手的动作清单：一处登记，助手和命令行共用 | 进行中 | — |
 | [016-todo-repeat](changes/016-todo-repeat/proposal.md) | 待办和日程的重复：每天、每周、每月、每年 | 代码已完成，待模拟器核对 | — |
+| [017-assistant-process-stream](changes/017-assistant-process-stream/proposal.md) | 助手过程的流式显示：思考、工具、回答与用时 | 代码已完成，待模拟器核对 | — |
+| [018-assistant-attachments](changes/018-assistant-attachments/proposal.md) | 给助手发图片和文件：加号菜单、看图能力 | 提案（留到下一版） | — |
 | [019-assistant-coverage](changes/019-assistant-coverage/proposal.md) | 助手能做的事覆盖到全部功能：审查对照表、待办归类 | 归类已完成，其余缺口待确认 | — |

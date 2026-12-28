@@ -9,7 +9,7 @@ use dashboard_domain::{AssistantDraft, AssistantSource, ResultCard};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::sync::Mutex;
+use std::{collections::HashMap, sync::Mutex, time::Instant};
 
 #[derive(Deserialize)]
 pub struct SendRequest {
@@ -26,13 +26,32 @@ pub struct RevisionRequest {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AssistantEvent {
-    Session { session_id: String },
-    Text { delta: String },
+    Session {
+        session_id: String,
+    },
+    Text {
+        delta: String,
+    },
     Reset,
-    Result { result: ResultCard },
-    Draft { draft: AssistantDraft },
-    Navigate { url: String, label: String },
+    Result {
+        result: ResultCard,
+    },
+    Draft {
+        draft: AssistantDraft,
+    },
+    Navigate {
+        url: String,
+        label: String,
+    },
     Done,
+    #[serde(untagged)]
+    Stream(ProcessEvent),
+}
+
+fn emit_process(emit: &mut dyn FnMut(AssistantEvent), events: Vec<ProcessEvent>) {
+    for event in events {
+        emit(AssistantEvent::Stream(event));
+    }
 }
 #[derive(Debug, Serialize)]
 pub struct AssistantError {
@@ -188,6 +207,7 @@ impl Assistant {
         }
     }
     pub fn send(&self, request: SendRequest, emit: &mut dyn FnMut(AssistantEvent)) -> Reply {
+        let start = Instant::now();
         let n = {
             let mut a = lock(&self.activity);
             self.stop(&mut a);
@@ -198,7 +218,22 @@ impl Assistant {
         };
         let mut ctx = lock(&self.context);
         self.check(n)?;
-        let result = self.run(n, request, emit, &mut ctx);
+        // 同一批事件中，前一条的接收方也可能停止本轮。
+        let mut emit = |event| {
+            if self.check(n).is_ok() {
+                emit(event);
+            }
+        };
+        let result = self.spec().and_then(|spec| {
+            let mut log = ProcessLog::new(start, spec.thinking.is_some());
+            let result = self.run(n, request, &mut emit, &mut ctx, spec, &mut log);
+            if let Err(err) = &result {
+                if err.code != ErrorCode::Stopped && !log.is_empty() {
+                    emit_process(&mut emit, log.fail(Instant::now()));
+                }
+            }
+            result
+        });
         if let Err(error) = &result {
             let mut a = lock(&self.activity);
             let stopped = a.number != n || !a.active;
@@ -222,8 +257,9 @@ impl Assistant {
         request: SendRequest,
         emit: &mut dyn FnMut(AssistantEvent),
         ctx: &mut Option<Context>,
+        spec: LaunchSpec,
+        log: &mut ProcessLog,
     ) -> Reply {
-        let spec = self.spec()?;
         self.check(n)?;
         self.models.engine.warm(&spec)?;
         self.check(n)?;
@@ -265,7 +301,7 @@ impl Assistant {
             spec.model.clone(),
         );
         let mut output = Output::default();
-        loop {
+        let outcome = loop {
             let brief = svc::todo_brief(&c)?;
             if ctx
                 .as_ref()
@@ -297,6 +333,7 @@ impl Assistant {
                 c: &c,
                 refs: &mut state.refs,
                 output: &mut output,
+                log,
                 emit,
             };
             self.check(n)?;
@@ -308,19 +345,48 @@ impl Assistant {
                 Err(EngineError::SessionLost) if resume => {
                     self.check(n)?;
                     handler.reset();
+                    emit_process(handler.emit, handler.log.restart(Instant::now()));
+                    output.results.clear();
+                    output.proposal = None;
+                    output.rejected = 0;
                     self.forget(ctx);
                 }
-                Err(EngineError::Service(ErrorCode::KeyRejected)) => {
-                    self.check(n)?;
-                    return Err(self.models.chat_rejection(spec).into());
-                }
-                result => {
-                    result?;
-                    break;
-                }
+                result => break result,
             }
+        };
+        let mut a = lock(&self.activity);
+        if !a.active || a.number != n || outcome.is_err_and(|e| e.code() == ErrorCode::Stopped) {
+            drop(a);
+            // cancel 已清掉重试标记。仍持有 context，下一轮写入和删除都在本轮之后。
+            let (_, mut process) = log.finish(true, Instant::now());
+            // 一批事件可能在上一步结束时就被叫停，下一步或首段思考还没显示。
+            process.steps.retain_mut(|step| {
+                let Some(&shown) = output.shown.get(&step.step_id) else {
+                    return false;
+                };
+                if !shown {
+                    step.text = None;
+                    step.truncated = false;
+                }
+                true
+            });
+            if !output.text.is_empty() || !output.results.is_empty() || process.has_content() {
+                let _ = svc::save_reply(
+                    &c,
+                    &user.message_id,
+                    &output.text,
+                    None,
+                    output.results,
+                    Some(process),
+                );
+            }
+            return Err(ErrorCode::Stopped.into());
         }
-        self.check(n)?;
+        if outcome == Err(EngineError::Service(ErrorCode::KeyRejected)) {
+            drop(a);
+            return Err(self.models.chat_rejection(spec).into());
+        }
+        outcome?;
         let (draft, navigation) = match output.proposal {
             Some(Proposal::Navigate { url, label }) => {
                 output.text = format!("已打开{label}");
@@ -332,23 +398,31 @@ impl Assistant {
             }
             None => (None, None),
         };
-        let saved = {
-            let mut a = lock(&self.activity);
-            if !a.active || a.number != n {
-                return Err(ErrorCode::Stopped.into());
-            }
-            let m = svc::save_reply(&c, &user.message_id, &output.text, draft, output.results)?;
-            a.active = false;
-            a.message_id = None;
-            m
-        };
+        // 写入失败时仍要用未收尾的步骤发出 failed。
+        let (events, process) = log.clone().finish(false, Instant::now());
+        let saved = svc::save_reply(
+            &c,
+            &user.message_id,
+            &output.text,
+            draft,
+            output.results,
+            Some(process),
+        )?;
+        a.message_id = None;
+        drop(a);
         if let Some(draft) = saved.draft {
             emit(AssistantEvent::Draft { draft })
         }
         if let Some(event) = navigation {
             emit(event)
         }
+        emit_process(emit, events);
+        self.check(n)?;
         emit(AssistantEvent::Done);
+        let mut a = lock(&self.activity);
+        if a.number == n {
+            a.active = false;
+        }
         Ok(())
     }
 }
@@ -359,6 +433,9 @@ struct Output {
     results: Vec<ResultCard>,
     proposal: Option<Proposal>,
     rejected: usize,
+    calls: u64,
+    // 已发出的步骤，以及该步是否已发过思考文字。
+    shown: HashMap<String, bool>,
 }
 struct Handler<'a> {
     assistant: &'a Assistant,
@@ -366,13 +443,56 @@ struct Handler<'a> {
     c: &'a Connection,
     refs: &'a mut Refs,
     output: &'a mut Output,
+    log: &'a mut ProcessLog,
     emit: &'a mut dyn FnMut(AssistantEvent),
+}
+impl Handler<'_> {
+    fn record(&mut self, change: impl FnOnce(&mut ProcessLog, Instant) -> Vec<ProcessEvent>) {
+        if self.stopped() {
+            return;
+        }
+        for event in change(self.log, Instant::now()) {
+            if self.stopped() {
+                break;
+            }
+            match &event {
+                ProcessEvent::Step { step } => {
+                    self.output.shown.entry(step.step_id.clone()).or_default();
+                }
+                ProcessEvent::Thinking { step_id, .. } => {
+                    if let Some(shown) = self.output.shown.get_mut(step_id) {
+                        *shown = true;
+                    }
+                }
+                ProcessEvent::Process { .. } => {}
+            }
+            (self.emit)(AssistantEvent::Stream(event));
+        }
+    }
 }
 impl TurnHandler for Handler<'_> {
     fn stopped(&self) -> bool {
         self.assistant.check(self.n).is_err()
     }
+    fn attempt(&mut self, step: u64) {
+        self.record(|log, now| log.attempt(step, now));
+    }
+    fn thinking(&mut self, delta: &str) {
+        self.record(|log, now| log.thinking(delta, now));
+    }
+    fn text_started(&mut self) {
+        self.record(ProcessLog::text);
+    }
+    fn tool_draft(&mut self, name: &str) {
+        self.record(|log, now| log.tool_draft(name, now));
+    }
     fn text(&mut self, delta: &str) {
+        if !delta.is_empty() {
+            self.text_started();
+            self.replay(delta);
+        }
+    }
+    fn replay(&mut self, delta: &str) {
         if self.stopped() || delta.is_empty() {
             return;
         }
@@ -394,22 +514,31 @@ impl TurnHandler for Handler<'_> {
             error: false,
             conclude: true,
         };
+        if self.stopped() {
+            return end;
+        }
+        self.output.calls += 1;
+        let id = format!("c{}", self.output.calls);
+        let action = args["action"].as_str().unwrap_or_default();
+        let label = match name {
+            "query" => action_label(action).unwrap_or_else(|| tool_label(name)),
+            _ => tool_label(name),
+        };
+        self.record(|log, now| log.tool_started(&id, name, label, now));
         if self.stopped() || self.output.proposal.is_some() || self.output.rejected >= 3 {
+            self.record(|log, now| log.tool_finished(&id, false, None, None, now));
             return end;
         }
         let err = match name {
-            "query" => match actions::query(
-                self.c,
-                self.refs,
-                args["action"].as_str().unwrap_or_default(),
-                args["args"].clone(),
-            ) {
+            "query" => match actions::query(self.c, self.refs, action, args["args"].clone()) {
                 Ok(q) => {
                     if self.stopped() {
                         return end;
                     }
+                    let (detail, result) = result_summary(&q.card);
                     self.output.results.push(q.card.clone());
                     (self.emit)(AssistantEvent::Result { result: q.card });
+                    self.record(|log, now| log.tool_finished(&id, true, detail, result, now));
                     return ToolReply {
                         text: q.for_model,
                         error: false,
@@ -420,6 +549,7 @@ impl TurnHandler for Handler<'_> {
             },
             "propose" => match svc::propose(self.c, self.refs, args) {
                 Ok(p) => {
+                    self.record(|log, now| log.tool_finished(&id, true, None, None, now));
                     if let Some(s) = p.say.filter(|s| !self.output.text.contains(s)) {
                         self.text(&s)
                     }
@@ -428,15 +558,16 @@ impl TurnHandler for Handler<'_> {
                 }
                 Err(e) => {
                     self.output.rejected += 1;
-                    if self.output.rejected >= 3 {
-                        self.text("没能整理好这张卡片，请换个说法再试。");
-                        return end;
-                    }
                     e
                 }
             },
             _ => CoreError::Validation("只能使用 query 和 propose".into()),
         };
+        self.record(|log, now| log.tool_finished(&id, false, None, None, now));
+        if self.output.rejected >= 3 {
+            self.text("没能整理好这张卡片，请换个说法再试。");
+            return end;
+        }
         let text = match err {
             CoreError::Validation(reason) | CoreError::Conflict(reason) => reason,
             e => AssistantError::from(e).message,

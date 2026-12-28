@@ -29,15 +29,30 @@ fn session(id: &str, resume: bool) -> EngineSession {
 #[derive(Default)]
 struct Handler {
     output: String,
+    signals: Vec<String>,
     calls: Vec<String>,
     resets: usize,
     tool_delay: Duration,
 }
 impl TurnHandler for Handler {
+    fn attempt(&mut self, step: u64) {
+        self.signals.push(format!("start:{step}"));
+    }
+    fn thinking(&mut self, delta: &str) {
+        self.signals.push(format!("think:{delta}"));
+    }
+    fn text_started(&mut self) {
+        self.signals.push("answer".into());
+    }
+    fn tool_draft(&mut self, name: &str) {
+        self.signals.push(format!("draft:{name}"));
+    }
     fn text(&mut self, t: &str) {
+        self.signals.push(format!("text:{t}"));
         self.output.push_str(t)
     }
     fn reset(&mut self) {
+        self.signals.push("reset".into());
         self.output.clear();
         self.resets += 1
     }
@@ -506,6 +521,14 @@ echo '{"jsonrpc":"2.0","method":"session.event","params":{"sessionId":"s","event
 case "$prompt" in
   *silent*) read -r never ;;
   *slow*) sleep 1.2 ;;
+  *thinking*)
+    echo 'not-json: stdout fixture'
+    echo '{"jsonrpc":"2.0","method":"aio/start","params":{"session":"s","turn":1,"step":1,"attempt":"a"}}'
+    for i in 1 2 3 4 5 6; do
+      echo '{"jsonrpc":"2.0","method":"aio/think","params":{"session":"s","turn":1,"step":1,"attempt":"a","text":"推理"}}'
+      case "$prompt" in *stall*) read -r never ;; esac
+      sleep 0.5
+    done ;;
   *progress*)
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
       echo '{"jsonrpc":"2.0","method":"aio/progress"}'
@@ -656,4 +679,155 @@ fn dsh_progress_openai() {
 #[test]
 fn dsh_progress_anthropic() {
     exercise_progress(Some(ApiProtocol::AnthropicMessages))
+}
+
+fn node_test(script: &str) {
+    let output = Command::new(env::var_os("AIO_NODE").unwrap_or_else(|| "node".into()))
+        .env_clear()
+        .env("PATH", env::var_os("PATH").unwrap_or_default())
+        .arg("--test")
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join(script),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn guard_reasoning_stream() {
+    node_test("guard.mjs");
+}
+
+#[test]
+fn plugin_stream() {
+    node_test("process.mjs");
+}
+
+#[test]
+fn stream_attempts_filter_and_replay_before_retry() {
+    let mut events = Events::default();
+    let mut h = Handler::default();
+    let mut feed = |method: &str, params: Value| {
+        events
+            .receive(&json!({"method":method,"params":params}), "s", &[], &mut h)
+            .unwrap();
+    };
+    feed(
+        "session.event",
+        json!({"sessionId":"s","event":{"type":"turn/start","data":{"turn":2}}}),
+    );
+    let a = json!({"session":"s","turn":2,"step":1,"attempt":"a","index":1,"text":"前"});
+    feed("aio/start", a.clone());
+    feed("aio/start", a.clone());
+    feed("aio/text", a);
+    let b = json!({"session":"s","turn":2,"step":2,"attempt":"b","index":1,"text":"废"});
+    feed("aio/start", b.clone());
+    feed("aio/text", b);
+    let mut c = json!({"session":"s","turn":2,"step":2,"attempt":"c","text":"想","kind":"text"});
+    feed("aio/start", c.clone());
+    for (key, value) in [
+        ("session", json!("other")),
+        ("turn", json!(1)),
+        ("attempt", json!("b")),
+        ("step", json!(1)),
+    ] {
+        let mut late = c.clone();
+        late[key] = value;
+        feed("aio/think", late.clone());
+        feed("aio/phase", late);
+    }
+    feed("aio/think", c.clone());
+    feed("aio/phase", c.clone());
+    c["kind"] = json!("tool");
+    c["name"] = json!("query");
+    feed("aio/phase", c);
+    assert_eq!(
+        h.signals,
+        [
+            "start:1",
+            "text:前",
+            "start:2",
+            "text:废",
+            "reset",
+            "text:前",
+            "start:2",
+            "think:想",
+            "answer",
+            "draft:query"
+        ]
+    );
+}
+
+#[test]
+fn thinking_progress_and_stall() {
+    for (prompt, expected, count) in [("thinking", Ok(()), 6), ("thinking-stall", Err(Timeout), 1)]
+    {
+        let (_dir, e) = stub();
+        let mut h = Handler::default();
+        let start = Instant::now();
+        assert_eq!(
+            e.turn(&spec(None), &session("s", false), prompt, &mut h),
+            expected
+        );
+        assert!(start.elapsed() >= e.progress_timeout);
+        assert_eq!(
+            h.signals
+                .iter()
+                .filter(|s| s.as_str() == "think:推理")
+                .count(),
+            count
+        );
+        let raw = file(&e, "stdout");
+        assert!(raw.lines().any(|s| s == "not-json: stdout fixture"));
+        assert!(raw.contains("session.event"));
+        assert_eq!(raw.matches("aio/think").count(), count);
+        assert_eq!(raw.matches("推理").count(), count);
+    }
+}
+
+#[test]
+fn dsh_thinking_before_answer() {
+    let Some((_dir, e)) = real() else { return };
+    for (name, api) in [
+        ("official", None),
+        ("reasoning_content", Some(ApiProtocol::OpenaiCompletions)),
+        ("reasoning", Some(ApiProtocol::OpenaiCompletions)),
+        ("anthropic", Some(ApiProtocol::AnthropicMessages)),
+    ] {
+        let mut h = Handler::default();
+        let prompt = format!("短思考 {name}");
+        let before = file(&e, "stdout").len();
+        verify(
+            e.turn(&spec(api), &session(name, false), &prompt, &mut h),
+            &e,
+        );
+        let answer = h.signals.iter().position(|s| s == "answer").unwrap();
+        let thought: String = h.signals[..answer]
+            .iter()
+            .filter_map(|s| s.strip_prefix("think:"))
+            .collect();
+        assert!(thought == "推理***", "{name}");
+        assert!(
+            h.signals[answer + 1..]
+                .iter()
+                .all(|s| s.starts_with("text:")),
+            "{name}"
+        );
+        assert_eq!(h.output, "你好");
+        let raw = file(&e, "stdout");
+        let captured = &raw[before..];
+        assert!(
+            captured.contains("aio/think") && captured.contains("推理"),
+            "{name}"
+        );
+        scan(&e.paths.state_dir);
+    }
 }

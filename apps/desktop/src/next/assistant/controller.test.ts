@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SpeechError,
   type AssistantClient,
@@ -11,6 +11,7 @@ import {
 } from "./client";
 import { createAssistantController } from "./controller";
 import { sendError } from "./errors";
+import type { ProcessStep } from "./process";
 import type { AssistantMessage } from "./state";
 
 const item = (item_id: string, title: string): CardItem =>
@@ -404,6 +405,141 @@ describe("结果与出错", () => {
     t.replies[0].end();
     await t.tick();
     expect(t.lastReply()).toMatchObject({ status: "error", error: { text: "没连上助手。" } });
+  });
+});
+
+describe("过程", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** 思考按帧交出：帧由测试推进 */
+  async function talk() {
+    const frames: (() => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: () => void) => frames.push(run));
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => (frames[id - 1] = () => {}));
+    const t = setup();
+    t.c.suggest("这周完成了几件");
+    await t.tick();
+    const r = t.replies[0];
+    r.push({ type: "session", session_id: "s1" });
+    return { ...t, r, frame: () => frames.splice(0).forEach((run) => run()) };
+  }
+  const thinking = (over: Partial<ProcessStep> = {}): ProcessStep => ({ step_id: "a", kind: "thinking", status: "running", elapsed_ms: 0, ...over });
+  const text = (m: AssistantMessage) => m.process?.steps.map((s) => s.text);
+
+  it("思考一帧交一次；下一步来之前先交完", async () => {
+    const t = await talk();
+    t.r.push({ type: "step", step: thinking() });
+    t.r.push({ type: "thinking", step_id: "a", delta: "先" });
+    t.r.push({ type: "thinking", step_id: "a", delta: "查" });
+    await t.tick();
+    expect(text(t.lastReply())).toEqual([undefined]);
+    t.frame();
+    expect(text(t.lastReply())).toEqual(["先查"]);
+    t.r.push({ type: "thinking", step_id: "a", delta: "这周" });
+    t.r.push({ type: "step", step: thinking({ status: "done", elapsed_ms: 900 }) });
+    await t.tick();
+    expect(t.lastReply().process!.steps[0]).toMatchObject({ status: "done", text: "先查这周", elapsed_ms: 900 });
+    expect(t.lastReply().status).toBe("thinking");
+  });
+
+  it("自动重试：作废的思考不会再冒出来", async () => {
+    const t = await talk();
+    t.r.push({ type: "step", step: thinking() });
+    t.r.push({ type: "thinking", step_id: "a", delta: "作废的" });
+    t.r.push({ type: "process", steps: [] });
+    t.r.push({ type: "step", step: thinking({ step_id: "b" }) });
+    await t.tick();
+    t.frame();
+    expect(text(t.lastReply())).toEqual([undefined]);
+  });
+
+  it("结束时换成后端给的用时；没给也不会一直转", async () => {
+    const t = await talk();
+    const steps = [thinking({ status: "done", text: "想", elapsed_ms: 8000 })];
+    t.r.push({ type: "text", delta: "9 件" });
+    t.r.push({ type: "process", steps, process: { version: 1, status: "completed", elapsed_ms: 12_000, steps } });
+    t.r.end();
+    await t.tick();
+    expect(t.lastReply()).toMatchObject({ status: "done", process: { status: "completed", elapsed_ms: 12_000 } });
+
+    t.c.suggest("再查一次");
+    await t.tick();
+    t.replies[1].push({ type: "step", step: thinking() });
+    t.replies[1].push({ type: "text", delta: "好" });
+    t.replies[1].end();
+    await t.tick();
+    expect(t.lastReply().process).toMatchObject({ status: "completed", steps: [{ status: "done" }] });
+  });
+
+  it("停止：已经出来的思考和文字都留下，之后的内容不再进来", async () => {
+    const t = await talk();
+    t.r.push({ type: "step", step: thinking() });
+    t.r.push({ type: "thinking", step_id: "a", delta: "想到一半" });
+    await t.tick();
+    t.c.stop();
+    expect(t.lastReply()).toMatchObject({
+      status: "done", text: "", process: { status: "stopped", steps: [{ status: "stopped", text: "想到一半" }] },
+    });
+    t.r.push({ type: "text", delta: "迟到" });
+    await t.tick();
+    t.frame();
+    expect(t.lastReply()).toMatchObject({ text: "", process: { status: "stopped", steps: [{ text: "想到一半" }] } });
+  });
+
+  it("停止时什么都没出来就不留空的一条；没在回复时停止不起作用", async () => {
+    const t = await talk();
+    t.r.push({ type: "step", step: thinking() });
+    await t.tick();
+    t.c.stop();
+    const { messages } = t.c.getState();
+    expect(messages).toHaveLength(1);
+    t.c.stop();
+    expect(t.c.getState().messages).toBe(messages);
+  });
+
+  it("出错和只有思考没有回答：过程留着，可以重试", async () => {
+    const t = await talk();
+    t.r.push({ type: "step", step: thinking() });
+    t.r.push({ type: "thinking", step_id: "a", delta: "想" });
+    t.r.fail();
+    await t.tick();
+    expect(t.lastReply()).toMatchObject({ status: "error", process: { status: "failed", steps: [{ status: "failed", text: "想" }] } });
+    t.c.retry(t.lastReply().id);
+    await t.tick();
+    expect(t.lastReply().process!.steps).toEqual([]);
+    t.replies[1].push({ type: "step", step: thinking() });
+    t.replies[1].push({ type: "thinking", step_id: "a", delta: "想" });
+    t.replies[1].end();
+    await t.tick();
+    expect(t.lastReply()).toMatchObject({ status: "error", process: { status: "failed" } });
+  });
+
+  it("不认识的事件忽略，不会跳转", async () => {
+    const t = await talk();
+    t.c.open();
+    t.r.push({ type: "later", url: "aiolist://stats", label: "统计" } as never);
+    t.r.push({ type: "text", delta: "好" });
+    t.r.end();
+    await t.tick();
+    expect(t.onOpen).not.toHaveBeenCalled();
+    expect(t.lastReply()).toMatchObject({ status: "done", text: "好" });
+    expect(t.lastReply().opened ?? t.lastReply().draft).toBeUndefined();
+  });
+
+  it("重开会话还原过程；以前的回复没有", async () => {
+    const t = setup();
+    const steps = [thinking({ status: "stopped", text: "想", elapsed_ms: 2000 })];
+    vi.mocked(t.client.loadSession).mockResolvedValueOnce({
+      session_id: "old",
+      messages: [
+        { message_id: "1", role: "assistant", text: "旧的", results: [] },
+        { message_id: "2", role: "assistant", text: "", results: [], process: { version: 1, status: "stopped", elapsed_ms: 2000, steps } },
+      ],
+    });
+    await t.c.pickSession("old");
+    const [before, after] = t.c.getState().messages as AssistantMessage[];
+    expect(before.process).toBeUndefined();
+    expect(after.process).toMatchObject({ status: "stopped", elapsed_ms: 2000, steps: [{ text: "想" }] });
   });
 });
 

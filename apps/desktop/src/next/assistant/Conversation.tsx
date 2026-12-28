@@ -9,9 +9,10 @@ import { fitCount } from "./layout";
 import { Markdown } from "./Markdown";
 import { parseMarkdown, plainText } from "./parseMarkdown";
 import { MessageMenu } from "./MessageMenu";
+import { ProcessView } from "./ProcessView";
 import { OrbAvatar } from "./Orb";
 import { linkLabel } from "./format";
-import type { AssistantMessage, Message } from "./state";
+import { isReplying, type AssistantMessage, type Message } from "./state";
 import { useTextSelection } from "./useTextSelection";
 
 /** 从下往上依次浮现。序号只在出现时取一次，之后来新消息不会让旧消息重播。 */
@@ -103,12 +104,14 @@ function Thinking() {
 }
 
 /** 头像旁的那一行。出卡片时模型可以不说话，这时按卡片补一句。 */
-function lineOf({ text, status, draft, results, opened }: AssistantMessage, now: Date): string {
+function lineOf({ text, status, draft, results, opened, process }: AssistantMessage, now: Date): string {
   if (opened) return `已打开${linkLabel(opened, now)}。`;
   if (text || status !== "done") return text;
   if (draft?.draft.kind === "items") return "梳理好了，看看对不对。";
   if (draft?.draft.kind === "link") return "点一下就能过去。";
   if (draft?.draft.kind === "blocked") return "这件事我代办不了。";
+  // 停下时还没说话，上面那行「已停止」就够了
+  if (process?.status === "stopped") return "";
   // 卡片被后来的替换掉了，这一条又没有别的话
   return results.length > 0 ? "" : "这张卡片后来重新梳理过。";
 }
@@ -209,44 +212,59 @@ function Reply({
   const locked = replying && items?.phase === "pending";
   const text = lineOf(message, now);
   const action = "select-none -my-[10px] px-[8px] py-[10px] font-semibold text-[var(--as-aci)]";
-  const row = "flex items-start gap-[8px] px-[6px] pt-[2px]";
-  return (
-    <>
-      {status === "thinking" ? (
+  const { process } = message;
+  const steps = process?.steps ?? [];
+  // 有过程时头像在连线的末端，和上面的节点对齐
+  const row = `flex items-start px-[6px] ${steps.length ? "gap-[10px]" : "gap-[8px] pt-[2px]"}`;
+  const waiting = status === "thinking" && !text && !steps.some((step) => step.status === "running");
+  const spoken = status !== "thinking" && (text || error || (!results.length && process?.status !== "stopped"));
+  const answer = waiting
+    ? () => (
         <div data-part className={row}>
           <OrbAvatar size={24} />
           <Thinking />
         </div>
-      ) : (text || error || !results.length) && (
-        <Holdable id={id} holding={holding} anchor={anchor} text={words} className={`as-reply-line relative ${row}`}>
-          {/* 菜单的左边对着文字，不对着头像 */}
-          <span ref={anchor} aria-hidden="true" className="pointer-events-none absolute -inset-y-[8px] left-[34px] w-0" />
-          <OrbAvatar size={24} />
-          <div ref={words} className="flex min-w-0 flex-1 flex-col gap-[4px] text-[16px] leading-[1.45]">
-            {/* 界面自己补的那句不是模型写的，照原样显示 */}
-            {text && (text === message.text ? (
-              <Markdown source={text} open={status === "streaming"} onBrowse={controller.browse} />
-            ) : (
-              <p className="m-0 break-words whitespace-pre-wrap">{text}</p>
-            ))}
-            {error && (
-              <p role="alert" className="m-0">
-                {error.text}
-                {error.fix && (
-                  <button type="button" onClick={() => controller.follow(error.fix!.url)} className={action}>
-                    {error.fix.label}
-                  </button>
+      )
+    : spoken
+      ? (after: ReactNode) => (
+          <Holdable id={id} holding={holding} anchor={anchor} text={words} className={`as-reply-line relative ${row}`}>
+            {/* 菜单的左边对着文字，不对着头像 */}
+            <span ref={anchor} aria-hidden="true" className="pointer-events-none absolute -inset-y-[8px] left-[34px] w-0" />
+            <OrbAvatar size={24} />
+            <div className="min-w-0 flex-1">
+              <div ref={words} className="flex min-w-0 flex-col gap-[4px] text-[16px] leading-[1.45]">
+                {/* 界面自己补的那句不是模型写的，照原样显示 */}
+                {text && (text === message.text ? (
+                  <Markdown source={text} open={status === "streaming" || process?.status === "stopped"} caret={steps.some((step) => step.kind === "answer" && step.status === "running")} onBrowse={controller.browse} />
+                ) : (
+                  <p className="m-0 break-words whitespace-pre-wrap">{text}</p>
+                ))}
+                {error && (
+                  <p role="alert" className="m-0">
+                    {error.text}
+                    {error.fix && (
+                      <button type="button" onClick={() => controller.follow(error.fix!.url)} className={action}>
+                        {error.fix.label}
+                      </button>
+                    )}
+                    {last && (
+                      <button type="button" onClick={() => controller.retry(id)} className={action}>
+                        重试
+                      </button>
+                    )}
+                  </p>
                 )}
-                {last && (
-                  <button type="button" onClick={() => controller.retry(id)} className={action}>
-                    重试
-                  </button>
-                )}
-              </p>
-            )}
-          </div>
-        </Holdable>
-      )}
+              </div>
+              {after}
+            </div>
+          </Holdable>
+        )
+      : undefined;
+  return (
+    <>
+      {steps.length || process?.status === "stopped"
+        ? <ProcessView process={process!}>{answer}</ProcessView>
+        : answer?.(null)}
       {results.map((result) => (
         <Presence key={result.result_id} data-part open appear preset="rise" className="flex-none">
           <ResultView result={result} now={now} titled={!text || results.length > 1} onFollow={controller.follow} />
@@ -296,8 +314,7 @@ export function Conversation({
   const stick = useRef(true);
   const count = useRef(0);
   const last = messages[messages.length - 1];
-  const replying =
-    last?.role === "assistant" && (last.status === "thinking" || last.status === "streaming");
+  const replying = isReplying(messages);
 
   const latestItems = messages.reduce(
     (found, m, i) => (m.role === "assistant" && m.draft?.draft.kind === "items" ? i : found),
@@ -311,6 +328,17 @@ export function Conversation({
     count.current = messages.length;
     if (stick.current) el.scrollTop = el.scrollHeight;
   }, [messages, grow]);
+
+  // 步骤展开收起有动画，高度在两次消息之间也会变。回复结束后不跟，免得点开旧过程时画面跑掉
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!replying || !el?.firstElementChild) return;
+    const observer = new ResizeObserver(() => {
+      if (stick.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, [replying]);
 
   const [held, setHeld] = useState<string | null>(null);
   const [selecting, setSelecting] = useState<string | null>(null);

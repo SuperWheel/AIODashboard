@@ -10,8 +10,8 @@ use crate::{
 use chrono::Utc;
 use dashboard_domain::{
     id_prefix, new_id, Actor, AssistantCommit, AssistantDraft, AssistantMessage, AssistantSession,
-    AssistantSource, CommitResult, DraftPayload, DraftStatus, KeptItem, MessageRole, ResultCard,
-    SessionSummary, StoredSession, UndoResult,
+    AssistantSource, CommitResult, DraftPayload, DraftStatus, KeptItem, MessageRole, Process,
+    ProcessStatus, ResultCard, SessionSummary, StoredSession, UndoResult,
 };
 use dashboard_storage::{
     activity_repo, assistant_repo as repo, settings_repo, sync_repo, todo_repo, with_snapshot,
@@ -149,6 +149,7 @@ pub fn start_or_retry_turn(
             role: MessageRole::User,
             source: Some(source),
             results: vec![],
+            process: None,
             text: text.into(),
             created_at: now,
             draft: None,
@@ -201,6 +202,7 @@ pub fn save_reply(
     text: &str,
     draft: Option<ValidatedDraft>,
     results: Vec<ResultCard>,
+    process: Option<Process>,
 ) -> CoreResult<AssistantMessage> {
     with_tx(c, |tx| {
         let session_id = repo::latest_user_session(tx, user_message_id)?
@@ -212,6 +214,7 @@ pub fn save_reply(
             role: MessageRole::Assistant,
             source: None,
             results,
+            process: process.map(Process::limited),
             text: text.into(),
             created_at: now,
             draft: None,
@@ -400,6 +403,8 @@ pub fn load_session(c: &Connection, id: &str) -> CoreResult<StoredSession> {
 pub struct HistoryMessage {
     pub role: MessageRole,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<&'static str>,
 }
 
 pub fn recent_messages(c: &Connection, id: &str, limit: usize) -> CoreResult<Vec<HistoryMessage>> {
@@ -410,6 +415,10 @@ pub fn recent_messages(c: &Connection, id: &str, limit: usize) -> CoreResult<Vec
             .map(|m| HistoryMessage {
                 role: m.role,
                 text: m.text,
+                note: m
+                    .process
+                    .filter(|p| p.status == ProcessStatus::Stopped)
+                    .map(|_| "用户中途停止"),
             })
             .collect())
     })

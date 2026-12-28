@@ -129,7 +129,7 @@ fn h1_save_before_card_and_say_once() {
             .iter()
             .map(|e| e["type"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["session", "text", "draft", "done"]
+        ["session", "step", "text", "step", "step", "step", "draft", "process", "done"]
     );
     assert_eq!(f.last().1.matches("</用户本次输入>").count(), 1);
     assert!(lock(&f.fake.replies)[0].conclude);
@@ -173,6 +173,10 @@ fn h3_query_alias_and_multiple_results() {
     let f = fixture(None);
     actions::run(&f.c, "todo.create", json!({"title":"旧标题"}), Actor::User).unwrap();
     let events=f.turn(None,vec![search("旧标题"),search("旧标题"),Tool("propose".into(),json!({"actions":[{"action":"todo.update","args":{"target":"s1","title":"新标题"}}]}))]);
+    let events = check_sequence(
+        events,
+        "session step result step step result step step step draft process done",
+    );
     let [AssistantEvent::Session { session_id }, AssistantEvent::Result { .. }, AssistantEvent::Result { .. }, AssistantEvent::Draft { .. }, AssistantEvent::Done] =
         events.as_slice()
     else {
@@ -192,6 +196,10 @@ fn h4_reject_twice_then_conclude_and_empty_is_incompatible() {
     let mut bad = vec![draft_event(&[]); 3];
     bad.push(draft_event(&["不应提出"]));
     let events = f.turn(None, bad);
+    let events = check_sequence(
+        events,
+        "session step step step step step step step text step process done",
+    );
     let [AssistantEvent::Session { session_id }, AssistantEvent::Text { delta }, AssistantEvent::Done] =
         events.as_slice()
     else {
@@ -226,6 +234,7 @@ fn h5_navigate_without_draft() {
             json!({"direct":true,"actions":[{"action":"open.page","args":{"page":"stats"}}]}),
         )],
     );
+    let events = check_sequence(events, "session step step navigate process done");
     let [AssistantEvent::Session { session_id }, AssistantEvent::Navigate { label, .. }, AssistantEvent::Done] =
         events.as_slice()
     else {
@@ -439,6 +448,10 @@ fn h8_retry_session_once() {
     f.fake
         .push(vec![Text("旧".into()), Error(EngineError::SessionLost)]);
     let events = f.turn(Some(&id), vec![Text("新".into())]);
+    let events = check_sequence(
+        events,
+        "session step text reset process step text step process done",
+    );
     assert!(matches!(events[2], AssistantEvent::Reset));
     assert_eq!(
         svc::load_session(&f.c, &id)
@@ -472,42 +485,71 @@ fn h9_cancel_at_session_text_and_query() {
         let err = f
             .app
             .send(request(None, "取消"), &mut |e| {
-                if let AssistantEvent::Session { session_id } = e {
-                    id = session_id
+                if let AssistantEvent::Session { session_id } = &e {
+                    id = session_id.clone()
                 }
                 count += 1;
-                if count == 1 + usize::from(i != 0) {
+                if count == [1, 3, 3][i] {
+                    match i {
+                        1 => assert!(matches!(e, AssistantEvent::Text { .. })),
+                        2 => assert!(matches!(e, AssistantEvent::Result { .. })),
+                        _ => {}
+                    }
                     f.app.cancel()
                 }
             })
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::Stopped);
-        assert_eq!(count, 1 + usize::from(i != 0));
-        assert_eq!(svc::load_session(&f.c, &id).unwrap().messages.len(), 1);
+        assert_eq!(count, [1, 3, 3][i]);
+        let messages = svc::load_session(&f.c, &id).unwrap().messages;
+        assert_eq!(messages.len(), if i == 0 { 1 } else { 2 });
+        if i != 0 {
+            let reply = &messages[1];
+            assert_eq!(reply.text, if i == 1 { "一" } else { "" });
+            assert_eq!(reply.results.len(), usize::from(i == 2));
+            assert!(reply.draft.is_none());
+            assert_eq!(json!(reply)["process"]["status"], "stopped");
+        }
     }
 }
-#[test]
-fn h10_second_send_cancels_first() {
-    let f = fixture(None);
+fn paused_turn(f: &Fixture) -> (String, thread::JoinHandle<Reply>) {
     f.fake
         .push(vec![Text("开始".into()), Delay(Duration::from_secs(5))]);
     let (tx, rx) = mpsc::channel();
     let app = f.app.clone();
     let task = thread::spawn(move || {
-        app.send(request(None, "第一条"), &mut |event| {
-            if matches!(event, AssistantEvent::Text { .. }) {
-                tx.send(()).unwrap()
-            }
+        let mut id = String::new();
+        app.send(request(None, "第一条"), &mut |event| match event {
+            AssistantEvent::Session { session_id } => id = session_id,
+            AssistantEvent::Text { .. } => tx.send(id.clone()).unwrap(),
+            _ => {}
         })
     });
-    rx.recv_timeout(Duration::from_secs(3)).unwrap();
-    f.chat(None);
-    assert_eq!(task.join().unwrap().unwrap_err().code, ErrorCode::Stopped)
+    (rx.recv_timeout(Duration::from_secs(3)).unwrap(), task)
+}
+
+#[test]
+fn h10_second_send_cancels_first() {
+    let f = fixture(None);
+    let (id, task) = paused_turn(&f);
+    f.chat(Some(&id));
+    assert_eq!(task.join().unwrap().unwrap_err().code, ErrorCode::Stopped);
+    let messages = svc::load_session(&f.c, &id).unwrap().messages;
+    assert_eq!(
+        messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+        ["第一条", "开始", "我的问题", "你好"]
+    );
+    assert_eq!(json!(messages[1])["process"]["status"], "stopped");
+    assert!(f.last().1.contains("用户中途停止"));
 }
 #[test]
 fn h11_revision_selected_only_and_stale_conflict() {
     let f = fixture(None);
     let events = f.turn(None, vec![draft_event(&["保留项", "去掉项"])]);
+    let events = check_sequence(
+        events,
+        "session step step step text draft step process done",
+    );
     let AssistantEvent::Draft { draft } = &events[2] else {
         panic!()
     };
@@ -599,7 +641,13 @@ fn stream_turn(official: bool, text: &str) {
         assert!(events
             .iter()
             .any(|e| matches!(e, AssistantEvent::Text { .. })));
-        assert_eq!(history.messages.len(), 1);
+        if text == "流中停止" {
+            assert_eq!(history.messages.len(), 2);
+            assert!(!history.messages[1].text.is_empty());
+            assert_eq!(json!(history.messages[1])["process"]["status"], "stopped");
+        } else {
+            assert_eq!(history.messages.len(), 1);
+        }
         assert_eq!(
             result.unwrap_err().code,
             if text == "中途断流" {
@@ -666,6 +714,10 @@ fn real_explicit_date_birthday_confirm_and_read_back() {
             events.push(e)
         })
         .unwrap();
+    let events = check_sequence(
+        events,
+        "session step step step step step step text draft step process done",
+    );
     let [AssistantEvent::Session { .. }, AssistantEvent::Text { .. }, AssistantEvent::Draft { draft }, AssistantEvent::Done] =
         events.as_slice()
     else {
@@ -703,6 +755,7 @@ fn real_dsh_query_confirm_undo_and_resume() {
             events.push(e)
         })
         .unwrap();
+    let events = check_sequence(events, "session step step step step result step step step step step step step text draft step process done");
     let [AssistantEvent::Session { session_id }, AssistantEvent::Result { result }, AssistantEvent::Text { .. }, AssistantEvent::Draft { draft }, AssistantEvent::Done] =
         events.as_slice()
     else {
@@ -787,6 +840,10 @@ fn h11_revision_reports_omitted_target_without_leaking_it() {
     )
     .unwrap();
     let events=f.turn(None,vec![search("查得"),Tool("propose".into(),json!({"actions":[{"action":"todo.update","args":{"target":"s1","title":"改完的标题"}}]}))]);
+    let events = check_sequence(
+        events,
+        "session step result step step step draft process done",
+    );
     let AssistantEvent::Draft { draft } = &events[2] else {
         panic!()
     };
@@ -814,7 +871,7 @@ fn h7_keep_last_six_pairs_across_gaps() {
     for i in 1..=7 {
         let m =
             svc::start_turn(&f.c, Some(&id), &format!("提问{i}"), AssistantSource::Typed).unwrap();
-        svc::save_reply(&f.c, &m.message_id, &format!("回答{i}"), None, vec![]).unwrap();
+        svc::save_reply(&f.c, &m.message_id, &format!("回答{i}"), None, vec![], None).unwrap();
         svc::start_turn(&f.c, Some(&id), "没有回答的提问", AssistantSource::Typed).unwrap();
     }
     svc::set_include_todos(&f.c, false).unwrap();
@@ -883,6 +940,7 @@ fn h4_model_sees_why_a_target_is_stale() {
         c,
         refs: &mut refs,
         output: &mut output,
+        log: &mut ProcessLog::new(Instant::now(), false),
         emit: &mut |_| {},
     }
     .tool(
@@ -918,5 +976,289 @@ fn timeout_messages_survive_assistant_conversion() {
     assert_eq!(messages.len(), errors.len());
 }
 
+// 先逐项核对完整顺序，再沿用原断言检查旧事件的内容和位置。
+fn check_sequence(mut events: Vec<AssistantEvent>, expected: &str) -> Vec<AssistantEvent> {
+    let values = events.iter().map(|e| json!(e)).collect::<Vec<_>>();
+    assert_eq!(kinds(&values).join(" "), expected);
+    events.retain(|e| !matches!(e, AssistantEvent::Stream(_)));
+    events
+}
+
+fn wire(events: Vec<AssistantEvent>) -> Vec<Value> {
+    events.into_iter().map(|e| json!(e)).collect()
+}
+
+fn kinds(events: &[Value]) -> Vec<&str> {
+    events.iter().map(|e| e["type"].as_str().unwrap()).collect()
+}
+
+fn final_steps(events: &[Value]) -> &[Value] {
+    let end = &events[events.len() - 2];
+    assert_eq!(end["type"], "process");
+    assert_eq!(end["process"]["status"], "completed");
+    assert_eq!(end["process"]["steps"], end["steps"]);
+    end["steps"].as_array().unwrap()
+}
+
+#[test]
+fn process_stream_full_turn_and_prompt_isolation() {
+    let f = fixture(None);
+    let events = wire(f.turn(
+        None,
+        vec![
+            Attempt(1),
+            Thinking("仅内部可见".into()),
+            ToolDraft("query".into()),
+            Tool("query".into(), json!({"action":"stats.summary","args":{}})),
+            Attempt(2),
+            Thinking("再考虑".into()),
+            TextStarted,
+            Text("答".into()),
+            Text("案".into()),
+        ],
+    ));
+    assert_eq!(
+        kinds(&events),
+        [
+            "session", "step", "thinking", "step", "step", "step", "result", "step", "step",
+            "thinking", "step", "step", "text", "text", "step", "process", "done"
+        ]
+    );
+    assert_eq!(
+        events[2],
+        json!({"type":"thinking","step_id":"s1","delta":"仅内部可见"})
+    );
+    assert_eq!(events[4]["step"]["calls"][0]["label"], "查询");
+    assert_eq!(events[5]["step"]["calls"][0]["label"], "查看统计");
+    for (i, status) in [
+        (1, "running"),
+        (3, "done"),
+        (4, "running"),
+        (5, "running"),
+        (7, "done"),
+        (8, "running"),
+        (10, "done"),
+        (11, "running"),
+        (14, "done"),
+    ] {
+        assert_eq!(events[i]["step"]["status"], status);
+        assert!(events[i]["step"].get("text").is_none());
+    }
+    let steps = final_steps(&events);
+    assert_eq!(
+        steps
+            .iter()
+            .map(|s| s["kind"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["thinking", "tools", "thinking", "answer"]
+    );
+    assert_eq!(steps[0]["text"], "仅内部可见");
+    assert_eq!(steps[2]["text"], "再考虑");
+    let card: ResultCard = serde_json::from_value(events[6]["result"].clone()).unwrap();
+    let (detail, result) = result_summary(&card);
+    assert_eq!(steps[1]["calls"][0]["detail"], json!(detail));
+    assert_eq!(steps[1]["calls"][0]["result"], json!(result));
+    let id = events[0]["session_id"].as_str().unwrap();
+    let messages = svc::load_session(&f.c, id).unwrap().messages;
+    assert!(json!(messages[0]).get("process").is_none());
+    assert_eq!(json!(messages[1])["process"], events[15]["process"]);
+    f.app.shutdown();
+    lock(&f.app.context).take();
+    f.chat(Some(id));
+    let prompt = f.last().1;
+    assert!(prompt.contains("答案"));
+    assert!(!prompt.contains("仅内部可见") && !prompt.contains("再考虑"));
+    assert!(
+        !prompt.contains("查看统计")
+            && !prompt.contains("call_id")
+            && !prompt.contains("用户中途停止")
+    );
+}
+
+#[test]
+fn process_stream_thinking_enabled_or_unsupported() {
+    let f = fixture(None);
+    for enabled in [true, false] {
+        if !enabled {
+            f.service();
+        }
+        let events = wire(f.turn(None, vec![Attempt(1), TextStarted, Text("答".into())]));
+        let steps = final_steps(&events);
+        assert_eq!(steps.len(), 1 + usize::from(enabled));
+        assert!(steps[0].get("text").is_none());
+        assert_eq!(
+            steps[0]["kind"],
+            if enabled { "thinking" } else { "answer" }
+        );
+    }
+}
+
+#[test]
+fn process_stream_retry_replays_only_previous_answer() {
+    let f = fixture(None);
+    let events = wire(f.turn(
+        None,
+        vec![
+            Attempt(1),
+            Text("前".into()),
+            Attempt(2),
+            Thinking("作废".into()),
+            Text("旧".into()),
+            Reset,
+            Replay("前".into()),
+            Attempt(2),
+            Thinking("新".into()),
+            Text("后".into()),
+        ],
+    ));
+    let i = events.iter().position(|e| e["type"] == "reset").unwrap();
+    assert_eq!(
+        kinds(&events[i..i + 4]),
+        ["reset", "text", "process", "step"]
+    );
+    assert_eq!(events[i + 2]["steps"].as_array().unwrap().len(), 2);
+    assert!(events[i + 2].get("process").is_none());
+    let steps = final_steps(&events);
+    assert_eq!(steps.len(), 3);
+    assert_eq!(steps[1]["text"], "新");
+    assert_eq!(steps[2]["step_id"], "s2");
+    let id = events[0]["session_id"].as_str().unwrap();
+    assert_eq!(
+        svc::load_session(&f.c, id).unwrap().messages[1].text,
+        "前后"
+    );
+}
+
+#[test]
+fn process_stream_session_lost_restarts() {
+    let f = fixture(None);
+    let id = f.chat(None);
+    f.fake.push(vec![
+        Attempt(1),
+        Thinking("旧".into()),
+        Error(EngineError::SessionLost),
+    ]);
+    let events = wire(f.turn(Some(&id), vec![Attempt(1), Text("新".into())]));
+    let i = events.iter().position(|e| e["type"] == "reset").unwrap();
+    assert_eq!(events[i + 1], json!({"type":"process","steps":[]}));
+    let steps = final_steps(&events);
+    assert_eq!(steps[0]["step_id"], "s2");
+    assert!(steps[0].get("text").is_none());
+}
+
+#[test]
+fn process_stream_queries_and_repaired_proposal() {
+    let f = fixture(None);
+    let events = wire(f.turn(
+        None,
+        vec![
+            search("菜"),
+            search("水果"),
+            Tool("query".into(), json!({"action":"invalid.action","args":{}})),
+            draft_event(&[]),
+            draft_event(&["买菜"]),
+        ],
+    ));
+    let steps = final_steps(&events);
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0]["status"], "done");
+    assert_eq!(steps[0]["call_count"], 5);
+    let calls = steps[0]["calls"].as_array().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .map(|c| &c["call_id"])
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        5
+    );
+    assert_eq!(calls[2]["label"], "查询");
+    assert_eq!(calls[2]["result"], "没查到");
+    assert!(!json!(steps).to_string().contains("invalid.action"));
+    assert_eq!(calls[3]["status"], "failed");
+    assert_eq!(calls[3]["result"], "重新整理");
+    assert_eq!(calls[4]["label"], "整理卡片");
+    assert_eq!(calls[4]["status"], "done");
+    assert_eq!(steps[1]["kind"], "answer");
+    let i = events.iter().position(|e| e["type"] == "text").unwrap();
+    assert_eq!(events[i - 1]["step"]["kind"], "answer");
+    assert_eq!(events[i]["delta"], "请确认");
+}
+
+#[test]
+fn process_stream_failure_and_stop() {
+    for (error, started) in [
+        (EngineError::Timeout, true),
+        (EngineError::Stopped, true),
+        (EngineError::Service(ErrorCode::Stopped), true),
+        (EngineError::Timeout, false),
+    ] {
+        let f = fixture(None);
+        let mut turn = vec![];
+        if started {
+            turn.extend([Attempt(1), Thinking("思考".into())]);
+        }
+        turn.push(Error(error));
+        f.fake.push(turn);
+        let mut events = vec![];
+        let err = f
+            .app
+            .send(request(None, "问"), &mut |e| events.push(json!(e)))
+            .unwrap_err();
+        assert_eq!(err.code, error.code());
+        let id = events[0]["session_id"].as_str().unwrap();
+        let history = svc::load_session(&f.c, id).unwrap();
+        let stopped = err.code == ErrorCode::Stopped;
+        assert_eq!(
+            history.messages.len(),
+            if stopped && started { 2 } else { 1 }
+        );
+        if !started {
+            assert_eq!(kinds(&events), ["session"]);
+        } else if stopped {
+            assert_eq!(kinds(&events), ["session", "step", "thinking"]);
+            assert_eq!(json!(history.messages[1])["process"]["status"], "stopped");
+        } else {
+            assert_eq!(
+                kinds(&events),
+                ["session", "step", "thinking", "step", "process"]
+            );
+            assert_eq!(events[4]["steps"][0]["status"], "failed");
+            assert!(events[4].get("process").is_none());
+        }
+    }
+}
+
+#[test]
+fn process_stream_cancel_mid_batch() {
+    let f = fixture(None);
+    f.fake.push(vec![
+        Attempt(1),
+        Thinking("思考".into()),
+        Text("晚到".into()),
+    ]);
+    let mut events = vec![];
+    let err = f
+        .app
+        .send(request(None, "问"), &mut |e| {
+            let value = json!(e);
+            if value["step"]["status"] == "done" {
+                f.app.cancel();
+            }
+            events.push(value);
+        })
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Stopped);
+    assert_eq!(kinds(&events), ["session", "step", "thinking", "step"]);
+    let id = events[0]["session_id"].as_str().unwrap();
+    let history = svc::load_session(&f.c, id).unwrap();
+    assert!(history.messages[1].text.is_empty());
+    let steps = &json!(history.messages[1])["process"]["steps"];
+    assert_eq!(steps.as_array().unwrap().len(), 1);
+    assert_eq!(steps[0]["text"], "思考");
+}
+
+#[path = "assistant_persistence_tests.rs"]
+mod persistence;
 #[path = "assistant_tag_tests.rs"]
 mod tag_tests;

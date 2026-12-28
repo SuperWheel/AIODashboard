@@ -13,7 +13,7 @@ import { GlassVeil } from "./GlassVeil";
 import { History } from "./History";
 import { OrbButton } from "./OrbButton";
 import type { PressOutput } from "./gesture";
-import type { AssistantState } from "./state";
+import { isReplying, type AssistantState } from "./state";
 import type { VeilView } from "./veil";
 import { ComposerVoiceScreen, OrbVoiceScreen } from "./VoiceScreens";
 
@@ -121,6 +121,7 @@ export function Assistant({
             )}
             <Composer
               value={state.composer}
+              replying={isReplying(messages)}
               focus={state.focus}
               onFocused={controller.focused}
               historyOpen={surface === "history"}
@@ -128,6 +129,7 @@ export function Assistant({
               onGrow={setGrow}
               onChange={controller.setComposer}
               onSubmit={controller.submit}
+              onStop={controller.stop}
               onHistory={() => void controller.toggleHistory()}
               onAdd={onAdd}
               onVoice={(output) => onVoice("composer", output)}

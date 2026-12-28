@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DURATION, EASE } from "../motion";
 import { Composer } from "./Composer";
+import { ComposerAction } from "./ComposerAction";
 import { ComposerSheet } from "./ComposerSheet";
 
 vi.mock("react", async (original) => {
@@ -17,13 +18,15 @@ function elements(node: ReactNode): ReactElement[] {
 }
 
 /** 没有 DOM 环境：取出渲染结果里的处理函数直接调用，输入框换成只记录调用的替身 */
-function setup(value: string, historyOpen = false) {
+function setup(value: string, historyOpen = false, replying = false) {
   const calls: string[] = [];
   const call = (name: string) => () => void calls.push(name);
   let tree: ReactNode;
+  let action: ReactNode;
   function Probe() {
     tree = Composer({
       value,
+      replying,
       focus: false,
       historyOpen,
       hidden: false,
@@ -31,14 +34,16 @@ function setup(value: string, historyOpen = false) {
       onGrow: () => {},
       onChange: call("change"),
       onSubmit: call("submit"),
+      onStop: call("stop"),
       onHistory: call("history"),
       onAdd: call("add"),
       onVoice: call("voice"),
     });
+    action = ComposerAction(elements(tree).find((e) => e.type === ComposerAction)!.props);
     return null;
   }
   renderToStaticMarkup(<Probe />);
-  const all = elements(tree);
+  const all = [...elements(tree), ...elements(action)];
   const textarea = all.find((e) => e.type === "textarea" && !e.props.readOnly) as ReactElement & { ref: { current: unknown } };
   const selection = vi.fn();
   textarea.ref.current = { blur: call("blur"), focus: call("focus"), setSelectionRange: selection };
@@ -89,6 +94,24 @@ describe("发送后收起键盘", () => {
     expect(calls).toEqual([]);
     button("添加图片或链接")!.props.onClick();
     expect(calls).toEqual(["add"]);
+  });
+});
+
+describe("助手正在回复", () => {
+  it("输入框空着时右边是停止，点它不失焦；回车什么也不做", () => {
+    const { calls, button, enter } = setup("", false, true);
+    expect(button("添加图片或链接")).toBeUndefined();
+    enter();
+    expect(calls).toEqual([]);
+    button("停止")!.props.onClick();
+    expect(calls).toEqual(["stop"]);
+  });
+
+  it("写了字仍是发送", () => {
+    const { calls, button } = setup("改成周六", false, true);
+    expect(button("停止")).toBeUndefined();
+    button("发送")!.props.onClick();
+    expect(calls).toEqual(["blur", "submit"]);
   });
 });
 

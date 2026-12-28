@@ -1,0 +1,59 @@
+/* 助手过程：节点、连线、限高的思考文字。数值取自画板 GlassStream*。 */
+.as-node {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: linear-gradient(168deg, #fff 0%, rgb(255 255 255 / 0.62) 100%);
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow:
+    0 3px 8px rgb(24 39 75 / 0.08),
+    inset 0 1px 0 #fff;
+  color: #7a818d;
+  transition:
+    box-shadow 200ms ease,
+    color 200ms ease;
+}
+.as-node[data-running] {
+  box-shadow:
+    0 3px 10px color-mix(in srgb, var(--as-ac) 24%, transparent),
+    inset 0 1px 0 #fff;
+  color: var(--as-aci);
+}
+@keyframes as-spin {
+  to { transform: rotate(360deg); }
+}
+.as-spin {
+  animation: as-spin 900ms linear infinite;
+}
+
+/* 四行高。只有真的有字被挡住的那一边才淡掉 */
+.as-thought {
+  --top: #000;
+  --top-mid: #000;
+  --bottom: #000;
+  max-height: 84px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  font-size: 14px;
+  line-height: 21px;
+  color: rgb(74 82 98 / 0.64);
+  -webkit-mask-image: linear-gradient(180deg, var(--top) 0, var(--top-mid) 20px, #000 40px, #000 calc(100% - 24px), var(--bottom) 100%);
+  mask-image: linear-gradient(180deg, var(--top) 0, var(--top-mid) 20px, #000 40px, #000 calc(100% - 24px), var(--bottom) 100%);
+}
+.as-thought::-webkit-scrollbar {
+  display: none;
+}
+.as-thought[data-live] {
+  overflow: hidden;
+}
+.as-thought[data-above] {
+  --top: transparent;
+  --top-mid: rgb(0 0 0 / 0.5);
+}
+.as-thought[data-below] {
+  --bottom: transparent;
+}

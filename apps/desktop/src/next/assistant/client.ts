@@ -6,6 +6,7 @@
  * 约定：confirm() 被调用之前，后端不得写入任何内容。
  */
 import type { Schedule } from "../api/types";
+import type { Process, ProcessEvent } from "./process";
 
 /** 应用内地址，见 next/links */
 export type AppUrl = string;
@@ -114,7 +115,9 @@ export type AssistantEvent =
   /** 每次回复至多一张 */
   | { type: "draft"; draft: Draft }
   /** 用户明说要打开，回复结束后直接跳 */
-  | { type: "navigate"; url: AppUrl; label: string };
+  | { type: "navigate"; url: AppUrl; label: string }
+  /** 思考和工具的进展。整轮结束前给一份完整的过程 */
+  | ProcessEvent;
 
 /** 后端抛出的错误，message 可以直接显示。 */
 export interface AssistantError {
@@ -158,6 +161,8 @@ export interface StoredMessage {
   draft?: Draft;
   /** 已写入时给出 */
   commit?: CommitResult;
+  /** 助手这一轮做了什么。0.0.3.1 之前的回复没有 */
+  process?: Process | null;
 }
 
 export interface StoredSession {

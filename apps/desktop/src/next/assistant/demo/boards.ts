@@ -3,6 +3,7 @@ import { createAssistantController } from "../controller";
 import { createFakeClient } from "../fake/fakeClient";
 import { memoryStore, type FakeTodo } from "../fake/store";
 import { DAILY, EVERYTHING } from "./markdown";
+import { STREAM_QUESTION, playStream } from "./stream";
 
 /** 停在某块画板的状态，用来与 docs/design 里的渲染图逐张对照 */
 export const BOARDS = {
@@ -27,6 +28,12 @@ export const BOARDS = {
   markdown: "Markdown 回复",
   "markdown-all": "Markdown 各种写法",
   "markdown-stream": "Markdown 逐字出现",
+  GlassStreamThink: "过程 · 思考中",
+  GlassStreamTool: "过程 · 查询中",
+  GlassStreamAnswer: "过程 · 出字中",
+  GlassStreamDone: "过程 · 完成",
+  GlassStreamStopped: "过程 · 停下",
+  "stream-live": "过程 · 从头放一遍",
 } as const;
 export type Board = keyof typeof BOARDS;
 
@@ -80,6 +87,7 @@ export async function openBoard(board: Board) {
       }
     };
   }
+  if (/stream-live|GlassStream/.test(board)) client.send = (_, signal) => playStream(board, signal);
   const controller = createAssistantController({ client, speech, onOpen: () => true });
   const talk = async () => {
     controller.suggest(FIRST);
@@ -119,6 +127,17 @@ export async function openBoard(board: Board) {
       await controller.undo(id);
       break;
     }
+    case "GlassStreamThink":
+    case "GlassStreamTool":
+    case "GlassStreamAnswer":
+    case "GlassStreamDone":
+    case "GlassStreamStopped":
+    case "stream-live":
+      controller.open();
+      controller.suggest(STREAM_QUESTION);
+      await settle();
+      if (board === "GlassStreamStopped") controller.stop();
+      break;
     case "GlassHome":
       break;
     case "GlassAgentOpen":

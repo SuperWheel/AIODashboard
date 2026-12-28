@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { DURATION, EASE, useReducedMotion } from "../motion";
+import { ComposerAction, composerMode } from "./ComposerAction";
 import { ComposerSheet } from "./ComposerSheet";
 import { Icon } from "./icons";
 import { LINE, fitComposer } from "./layout";
@@ -8,6 +9,8 @@ import type { PressOutput } from "./gesture";
 
 interface Props {
   value: string;
+  /** 助手正在回复：输入框空着时，加号换成停止 */
+  replying: boolean;
   /** 为真时聚焦一次，并把光标放到末尾 */
   focus: boolean;
   onFocused(): void;
@@ -18,6 +21,7 @@ interface Props {
   onGrow(extra: number): void;
   onChange(value: string): void;
   onSubmit(): void;
+  onStop(): void;
   onHistory(): void;
   onAdd?(): void;
   onVoice(output: Exclude<PressOutput, { type: "tap" }>): void;
@@ -206,16 +210,12 @@ export function Composer(props: Props) {
             style={{ WebkitTouchCallout: "none" }}
           />
         )}
-        <button
-          type="button"
-          aria-label={ready ? "发送" : "添加图片或链接"}
-          // 按下时先不失焦：键盘一收页面就变高，手指抬起时按钮已经不在原处
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={ready ? submit : props.onAdd}
-          className={`flex ${action} items-center justify-center rounded-full ${ready ? "as-btn-solid" : "as-btn-add"}`}
-        >
-          <Icon name={ready ? "enter" : "plus"} size={18} weight={2.4} />
-        </button>
+        <ComposerAction
+          mode={composerMode(value, props.replying)}
+          onAdd={props.onAdd}
+          onStop={props.onStop}
+          onSend={submit}
+        />
       </div>
       {/* 只按最终宽度折行，测量时不改正在输入的文本框高度和滚动位置。 */}
       <div aria-hidden="true" className={`as-composer-measure invisible pointer-events-none absolute right-0 bottom-0 border ${row}`}>

@@ -1,4 +1,5 @@
 //! 工具、命令行与确认流程共用动作清单。
+mod labels;
 mod navigation;
 mod read;
 mod write;
@@ -10,6 +11,7 @@ use crate::{
 pub use assistant_service::{Proposal, Proposed};
 use dashboard_domain::{Actor, CardItem, DraftPayload, ResultCard, UndoItem};
 use dashboard_storage::with_snapshot;
+pub use labels::action_label;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -100,6 +102,7 @@ enum Handler {
 #[derive(Serialize)]
 pub struct Action {
     pub name: String,
+    pub label: &'static str,
     pub description: String,
     pub parameters: Value,
     pub category: &'static str,
@@ -122,6 +125,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
             };
             list.push(Action {
                 name: name.into(),
+                label: action_label(name).unwrap_or_default(),
                 description: description.into(),
                 parameters: object(properties, required),
                 category,

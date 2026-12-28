@@ -118,20 +118,49 @@ function scrub(body, signal) {
     }
     // 只认完整事件，工具调用的 finish_reason 和普通文字都不代表流已结束。
     if (data === '[DONE]' || msg?.type === 'message_stop') finished = true
-    // 同一把密钥可能跨多个文本增量。仅在尾部是密钥前缀时延迟发送。
-    const change = msg?.choices?.[0]?.delta ?? msg?.delta
-    const delta = change?.tool_calls?.[0]?.function ?? change
-    const field = ['text','content','thinking','reasoning_content','partial_json','arguments'].find(k => typeof delta?.[k] === 'string')
-    held.push({msg,type,delta,field})
-    let text = held.map(x => x.delta?.[x.field] ?? '').join('')
-    if (field && text.includes(key)) {
-      text = text.replaceAll(key, '***')
-      for (const x of held) if (x.field) x.delta[x.field] = ''
-      delta[field] = text
+    held.push({msg,type})
+    touched.clear()
+    for (const choice of msg?.choices ?? []) {
+      const delta = choice.delta
+      const index = choice.index ?? 0
+      inspect(delta, index)
+      for (const tool of delta?.tool_calls ?? []) inspect(tool.function, index+':'+tool.index)
     }
-    if (field && text.length) {
-      for (let n=Math.min(key.length-1,text.length);n>0;n--) if (text.endsWith(key.slice(0,n))) return
+    inspect(msg?.delta, msg?.index ?? 0)
+    // 有新内容才算切换，空增量和元数据不能打断跨片脱敏。
+    if (touched.size) {
+      for (const id of pending.keys()) if (!touched.has(id)) pending.delete(id)
     }
+    if (!pending.size || finished) release(c)
+  }
+  // 同一事件可能同时带正文和思考，分开拼接以免漏遮或串到另一个字段。
+  const pending = new Map()
+  const touched = new Set()
+  function inspect(delta, index) {
+    if (!delta) return
+    for (const field of ['text','content','thinking','reasoning_content','reasoning','reasoning_text','partial_json','arguments']) {
+      if (typeof delta[field] !== 'string' || !delta[field]) continue
+      const id = index+':'+field
+      touched.add(id)
+      const parts = pending.get(id) ?? []
+      parts.push(delta)
+      let text = parts.map(x => x[field]).join('')
+      if (text.includes(key)) {
+        text = text.replaceAll(key, '***')
+        for (const x of parts) x[field] = ''
+        delta[field] = text
+      }
+      pending.delete(id)
+      for (let n = Math.min(key.length-1, text.length); n > 0; n--) {
+        if (text.endsWith(key.slice(0,n))) {
+          pending.set(id, parts)
+          break
+        }
+      }
+    }
+  }
+  function release(c) {
+    pending.clear()
     for (const x of held) {
       const prefix = x.type && /^[a-z_]+$/.test(x.type) ? 'event: '+x.type+'\n' : ''
       const payload = x.msg ? JSON.stringify(x.msg, (_, v) => typeof v === 'string' ? v.replaceAll(key,'***') : v) : '[DONE]'
@@ -160,7 +189,10 @@ function scrub(body, signal) {
       buffer = events.pop()
       for (const s of events) event(s,c)
     },
-    flush(c) { if (buffer.trim()) event(buffer,c) },
+    flush(c) {
+      if (buffer.trim()) event(buffer,c)
+      if (held.length) release(c)
+    },
   }))
 }
 

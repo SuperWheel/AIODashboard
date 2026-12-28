@@ -699,25 +699,45 @@ impl Events {
             }
             "aio/error" => self.error = serde_json::from_value(p["code"].clone()).ok(),
             "aio/start" if p["session"] == id && p["turn"].as_u64() == self.turn => {
-                let step = p["step"].as_u64();
+                let step = p["step"].as_u64().ok_or(Failed)?;
                 let attempt = p["attempt"].as_str().ok_or(Failed)?;
-                if self.turn.is_none() || self.step > step || !self.seen.insert(attempt.to_string())
+                if self.turn.is_none()
+                    || self.step > Some(step)
+                    || !self.seen.insert(attempt.to_string())
                 {
                     return Ok(None);
                 }
-                if self.step == step {
+                if self.step == Some(step) {
                     h.reset();
                     if !self.previous.is_empty() {
-                        h.text(&self.previous)
+                        h.replay(&self.previous)
                     }
                 } else {
                     self.previous.push_str(&self.current)
                 }
                 self.error = None;
                 self.current.clear();
-                self.step = step;
+                self.step = Some(step);
                 self.attempt = p["attempt"].clone();
                 self.index = None;
+                h.attempt(step);
+            }
+            method @ ("aio/think" | "aio/phase") => {
+                let Some(event) = EngineEvent::parse(method, p) else {
+                    return Ok(None);
+                };
+                if event.session != id
+                    || Some(event.turn) != self.turn
+                    || Some(event.step) != self.step
+                    || self.attempt != event.attempt
+                {
+                    return Ok(None);
+                }
+                match event.kind {
+                    EngineEventKind::Think(delta) => h.thinking(&delta),
+                    EngineEventKind::Text => h.text_started(),
+                    EngineEventKind::Tool(name) => h.tool_draft(&name),
+                }
             }
             "aio/text"
                 if p["session"] == id

@@ -8,6 +8,7 @@ import type {
   UndoResult,
 } from "./client";
 import type { Release } from "./gesture";
+import type { ProcessState } from "./process";
 
 /** 要确认的卡片所处的阶段。只有 committed 表示已经写入；跳转卡和代办不了卡一直是 pending。 */
 export type DraftPhase = "pending" | "committing" | "committed" | "undoing";
@@ -40,8 +41,16 @@ export interface AssistantMessage {
   draft?: DraftState;
   /** 已经直接跳过去了，显示成一行「已打开统计」 */
   opened?: { url: string; label: string };
+  /** 思考和工具的过程；以前的回复没有 */
+  process?: ProcessState;
   /** 没成功的原因，以及能去哪里解决 */
   error?: { text: string; fix?: { label: string; url: string } };
+}
+
+/** 最后一条回复还没结束 */
+export function isReplying(messages: Message[]): boolean {
+  const last = messages[messages.length - 1];
+  return last?.role === "assistant" && (last.status === "thinking" || last.status === "streaming");
 }
 
 /** orb 是在总览长按小球；composer 是在对话里长按输入框 */

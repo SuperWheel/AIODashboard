@@ -272,6 +272,91 @@ mod platform {
 mod demo {
     use super::*;
     use serde_json::json;
+
+    fn process_events() -> Vec<FakeEvent> {
+        use FakeEvent::*;
+        let pause = |ms| {
+            let ms = if cfg!(test) { 0 } else { ms };
+            Delay(std::time::Duration::from_millis(ms))
+        };
+        let thought = concat!(
+            "先看看这周已经完成了多少件待办，再看看还有哪些事情没做完。把这两个数字放在一起，就能知道这周的进度。",
+            "我会先查询本周统计。每个人习惯的一周起始日可能不同，所以日期范围沿用设置里的选择。",
+            "这次只需要读取统计，不会修改任何待办，也不会给它们添加新标签。",
+            "拿到结果后，先看卡片上方的完成数量，再看下方的按时完成和顺延完成。它们都算在已完成的总数里，不需要再加一次。",
+            "如果本周还没有完成记录，卡片也会照常显示。可以从剩下的事情里挑一件今天能做完的小事，给自己留一点余地。",
+        );
+        let mut events = vec![Attempt(1)];
+        for chunk in thought.chars().collect::<Vec<_>>().chunks(3) {
+            events.push(Thinking(chunk.iter().collect()));
+            events.push(pause(80));
+        }
+        events.extend([
+            ToolDraft("query".into()),
+            pause(800),
+            Tool("query".into(), json!({"action":"stats.summary","args":{}})),
+            Attempt(2),
+            pause(500),
+            TextStarted,
+        ]);
+        let answer = "本周统计已经查好了。可以先看**已完成**的总数，再看看还有多少件待办。";
+        for ch in answer.chars() {
+            events.push(Text(ch.to_string()));
+            events.push(pause(80));
+        }
+        events
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn demo_process_stream_and_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = test_host(dir.path().join("assistant.sqlite"));
+        let request = || SendRequest {
+            session_id: None,
+            text: "演示过程，查看统计".into(),
+            source: dashboard_domain::AssistantSource::Typed,
+            revises: None,
+        };
+        let mut events = Vec::new();
+        host.assistant
+            .send(request(), &mut |e| events.push(json!(e)))
+            .unwrap();
+        let parts = |kind: &str| {
+            events
+                .iter()
+                .filter(|e| e["type"] == kind)
+                .filter_map(|e| e["delta"].as_str())
+                .collect::<String>()
+        };
+        assert!(parts("thinking").chars().count() >= 150);
+        assert!(events.iter().filter(|e| e["type"] == "text").count() > 1);
+        assert_eq!(parts("text").matches("**").count(), 2);
+        assert!(events
+            .iter()
+            .any(|e| e["type"] == "step" && e["step"]["kind"] == "tools"));
+        assert!(events
+            .iter()
+            .any(|e| e["type"] == "result" && e["result"]["action"] == "stats.summary"));
+        let end = &events[events.len() - 2..];
+        assert_eq!(end[0]["type"], "process");
+        assert_eq!(end[1]["type"], "done");
+
+        let mut stopped = None;
+        let err = host
+            .assistant
+            .send(request(), &mut |e| {
+                assert!(stopped.is_none());
+                if matches!(e, AssistantEvent::Stream(ProcessEvent::Thinking { .. })) {
+                    stopped = Some(std::time::Instant::now());
+                    host.assistant.cancel();
+                }
+            })
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Stopped);
+        assert!(stopped.unwrap().elapsed() < std::time::Duration::from_secs(1));
+    }
+
     struct Demo(FakeEngine);
     impl Engine for Demo {
         fn warm(&self, s: &LaunchSpec) -> Result<(), EngineError> {
@@ -298,6 +383,10 @@ mod demo {
                 .and_then(|(_, t)| t.strip_suffix("</用户本次输入>"))
                 .and_then(|v| serde_json::from_str::<String>(v).ok())
                 .unwrap_or_default();
+            if text.contains("演示过程") {
+                self.0.push(process_events());
+                return self.0.turn(s, session, prompt, h);
+            }
             let event = if text.contains("统计") {
                 FakeEvent::Tool(
                     "propose".into(),

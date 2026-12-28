@@ -51,7 +51,12 @@ fn confirm(f: &Fixture, d: &AssistantDraft) -> String {
 }
 fn check_create(f: &Fixture, events: Vec<FakeEvent>) {
     let a = tags::create(&f.c, "运动", "#123456", Actor::User).unwrap();
-    let events = send(f, "记下周末游泳", events);
+    let expected = if events.is_empty() {
+        "session step step step step step step text draft step process done"
+    } else {
+        "session step step step text draft step process done"
+    };
+    let events = check_sequence(send(f, "记下周末游泳", events), expected);
     let [AssistantEvent::Session { .. }, AssistantEvent::Text { .. }, AssistantEvent::Draft { draft }, AssistantEvent::Done] =
         events.as_slice()
     else {
@@ -68,7 +73,20 @@ fn check_batch(f: &Fixture, events: Vec<FakeEvent>) {
     let rows = ["练琴", "读谱"].map(|title| {
         actions::run(&f.c, "todo.create", json!({"title":title}), Actor::User).unwrap()
     });
+    let expected = if events.is_empty() {
+        "session step step step step result step step step step step step step text draft step process done"
+    } else {
+        "session step result step step step step text draft step process done"
+    };
     let events = send(f, "帮我给练琴和读谱归类", events);
+    // check_sequence 会移除过程事件，先保留查询结束时的明细。
+    let query = events.windows(2).find_map(|pair| match pair {
+        [AssistantEvent::Result { .. }, AssistantEvent::Stream(ProcessEvent::Step { step })] => {
+            step.calls.first().cloned()
+        }
+        _ => None,
+    });
+    let events = check_sequence(events, expected);
     let [AssistantEvent::Session { .. }, AssistantEvent::Result { result }, AssistantEvent::Text { .. }, AssistantEvent::Draft { draft }, AssistantEvent::Done] =
         events.as_slice()
     else {
@@ -76,6 +94,14 @@ fn check_batch(f: &Fixture, events: Vec<FakeEvent>) {
     };
     assert_eq!(result.action, "todo.list");
     assert!(result.rows.is_empty());
+    let query = query.unwrap();
+    assert_eq!(query.label, "查看待办");
+    let headline = result.headline.as_ref().unwrap();
+    assert_eq!(headline.value, "2");
+    assert_eq!(
+        query.result,
+        Some(format!("{} {}", headline.value, headline.unit))
+    );
     assert_eq!(draft.payload.items().len(), 2);
     assert_eq!(tags::list(&f.c).unwrap(), before);
     let id = confirm(f, draft);

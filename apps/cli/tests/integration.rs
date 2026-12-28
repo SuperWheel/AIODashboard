@@ -1830,7 +1830,7 @@ fn e4_assistant_sessions_and_show_read_only() {
     else {
         panic!()
     };
-    save_reply(&c, &turn.message_id, "统计", Some(d), vec![]).unwrap();
+    save_reply(&c, &turn.message_id, "统计", Some(d), vec![], None).unwrap();
     let next = start_turn(&c, Some(&turn.session_id), "记下来", AssistantSource::Typed).unwrap();
     let Proposal::Card(d) = propose(
         &c,
@@ -1842,7 +1842,7 @@ fn e4_assistant_sessions_and_show_read_only() {
     else {
         panic!()
     };
-    save_reply(&c, &next.message_id, "请确认", Some(d), vec![]).unwrap();
+    save_reply(&c, &next.message_id, "请确认", Some(d), vec![], None).unwrap();
     let id = turn.session_id.as_str();
     let read = |args: &[&str]| {
         let (code, text) = env.cli(args);
@@ -2063,4 +2063,48 @@ fn t15_action_tags_cli() {
     assert_eq!(untagged["total"], 1);
     assert_eq!(untagged["rows"][0]["title"], "游泳");
     assert_eq!(untagged["more"], 0);
+}
+
+#[test]
+fn s9_assistant_process_and_action_labels_v14() {
+    use dashboard_core::assistant_service::{save_reply, start_turn};
+    use dashboard_domain::AssistantSource;
+    let env = Env::new();
+    let c = env.core_conn();
+    let turn = start_turn(&c, None, "中途停止", AssistantSource::Typed).unwrap();
+    let process = serde_json::json!({
+        "version":1, "status":"stopped", "elapsed_ms":123,
+        "steps":[{"step_id":"s1","kind":"thinking","status":"stopped","elapsed_ms":100,"text":"仅过程"}]
+    });
+    save_reply(
+        &c,
+        &turn.message_id,
+        "",
+        None,
+        vec![],
+        Some(serde_json::from_value(process.clone()).unwrap()),
+    )
+    .unwrap();
+    let read = |args: &[&str]| {
+        let (code, out) = env.cli(args);
+        assert_eq!(code, 0, "{out}");
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["meta"]["schema_version"], "14");
+        v["data"].clone()
+    };
+    let id = &turn.session_id;
+    let detail = read(&["assistant", "show", id, "--json"]);
+    assert!(detail["messages"][0].get("process").is_none());
+    assert_eq!(detail["messages"][1]["process"], process);
+    let (code, text) = env.cli(&["assistant", "show", id]);
+    assert_eq!(code, 0);
+    assert!(text.contains("助手  已停止") && !text.contains("仅过程"));
+    let list = read(&["action", "list", "--json"]);
+    let actions = list.as_array().unwrap();
+    assert!(actions
+        .iter()
+        .all(|a| !a["label"].as_str().unwrap().is_empty()));
+    assert!(actions
+        .iter()
+        .any(|a| a["name"] == "todo.list" && a["label"] == "查看待办"));
 }
