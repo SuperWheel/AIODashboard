@@ -21,7 +21,7 @@ const answer: StepState = { step_id: "s3", kind: "answer", status: "done", elaps
 function render(steps: StepState[], status: ProcessState["status"], text?: string, open = false) {
   const state: ProcessState = { status, startedAt: 0, elapsed_ms: 12_000, steps };
   const html = renderToStaticMarkup(
-    <ProcessView process={state} defaultOpen={open}>{text && <p>{text}</p>}</ProcessView>
+    <ProcessView process={state} defaultOpen={open}>{text ? (after) => <><p>{text}</p>{after}</> : undefined}</ProcessView>
   );
   return { html, text: html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() };
 }
@@ -64,6 +64,20 @@ describe("进行中", () => {
 });
 
 describe("结束后", () => {
+  it("直接回答的没有过程可看，不加那一行", () => {
+    expect(render([answer], "completed", "你好").text).toBe("你好");
+  });
+
+  it("停下时只有回答也写明已停止", () => {
+    expect(render([answer], "stopped", "这周你").text).toBe("已停止 · 用时 12 秒 这周你");
+  });
+
+  it("停下时什么步骤也没有：说一声，不能点开", () => {
+    const { text, html } = render([], "stopped");
+    expect(text).toBe("已停止 · 用时 12 秒");
+    expect(html).not.toContain("<button");
+  });
+
   it("收成一行，下面是回答", () => {
     const { text, html } = render([thinking(), tools(), answer], "completed", "这周 9 件");
     expect(text).toBe("已完成 · 用时 12 秒 这周 9 件");

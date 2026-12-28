@@ -90,7 +90,7 @@ export const stepElapsed = (step: StepState, now: number) =>
   step.elapsed_ms + (step.status === "running" ? Math.max(0, now - step.at) : 0);
 
 /** 停止或断开后收不到最后一份 process，由界面自己收尾 */
-export function settleProcess(state: ProcessState, status: "stopped" | "failed", now: number): ProcessState {
+export function settleProcess(state: ProcessState, status: Exclude<ProcessState["status"], "running">, now: number): ProcessState {
   if (state.status !== "running") return state;
   return {
     ...state,
@@ -100,9 +100,9 @@ export function settleProcess(state: ProcessState, status: "stopped" | "failed",
       step.status === "running"
         ? {
             ...step,
-            status,
+            status: status === "completed" ? "done" : status,
             elapsed_ms: stepElapsed(step, now),
-            calls: step.calls?.map((c) => (c.status === "running" ? { ...c, status: "failed" } : c)),
+            calls: step.calls?.map((c) => (c.status === "running" ? { ...c, status: status === "completed" ? "done" : "failed" } : c)),
           }
         : step
     ),

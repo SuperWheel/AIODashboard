@@ -5,6 +5,7 @@ import type { AssistantController } from "./controller";
 import { Conversation, messageText } from "./Conversation";
 import { History } from "./History";
 import { MessageMenu } from "./MessageMenu";
+import type { ProcessState, StepState } from "./process";
 import type { AssistantMessage, Message } from "./state";
 
 vi.mock("react", async (original) => {
@@ -63,6 +64,45 @@ it("回复里的 HTML 和不安全的链接只显示文字", () => {
 it("复制的回复不带 Markdown 符号", () => {
   expect(messageText(reply({ text: LIST }), NOW)).toBe("今天（2026-12-28）的待办\n弹窗页和商业化埋点（全天）\n1. 看文档");
   expect(messageText({ ...asked, text: LIST }, NOW)).toBe(LIST);
+});
+
+const step = (over: Partial<StepState>): StepState => ({ step_id: "s1", kind: "thinking", status: "done", elapsed_ms: 8000, at: 0, ...over });
+const process = (status: ProcessState["status"], ...steps: StepState[]): ProcessState => ({ status, startedAt: 0, elapsed_ms: 12_000, steps });
+const answering = (status: StepState["status"]) => step({ step_id: "s3", kind: "answer", status });
+const plain = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+
+it("还没有步骤时是三个点，有了步骤换成过程", () => {
+  const waiting = render([asked, reply({ text: "", status: "thinking", process: process("running") })]);
+  expect(waiting).toContain("助手正在想");
+  const thinking = render([asked, reply({ text: "", status: "thinking", process: process("running", step({ status: "running", text: "先查" })) })]);
+  expect(thinking).not.toContain("助手正在想");
+  expect(plain(thinking)).toContain("正在思考");
+});
+
+it("一步做完、下一步还没来时有三个点，不像卡住", () => {
+  const html = render([asked, reply({ text: "", status: "thinking", process: process("running", step({})) })]);
+  expect(plain(html)).toContain("已思考");
+  expect(html).toContain("助手正在想");
+});
+
+it("有过程的回答仍按 Markdown 显示、能长按，正在出字时末尾有光标", () => {
+  const live = render([reply({ text: "- 找到**两条**", status: "streaming", process: process("running", step({}), answering("running")) })]);
+  expect(live).toContain("<strong>两条</strong><span aria-hidden");
+  expect(live.match(/as-msg/g)).toHaveLength(1);
+  const done = render([reply({ text: "- 找到**两条**", process: process("completed", step({}), answering("done")) })]);
+  expect(done).toContain("<strong>两条</strong></div>");
+  expect(plain(done)).toContain("已完成 · 用时 12 秒");
+});
+
+it("只有思考时停下：只写已停止，不补别的话，也没有可以复制的", () => {
+  const stopped = reply({ text: "", process: process("stopped", step({ status: "stopped", text: "先查" })) });
+  expect(plain(render([asked, stopped]))).toBe("找一下跟体检有关的 已停止 · 用时 12 秒");
+  expect(messageText(stopped, NOW)).toBe("");
+});
+
+it("出错时过程留在屏幕上，下面是原因和重试", () => {
+  const failed = reply({ text: "", status: "error", error: { text: "没连上。" }, process: process("failed", step({})) });
+  expect(plain(render([asked, failed]))).toMatch(/已思考 · 8 秒 没连上。 重试$/);
 });
 
 it("菜单只有复制和选择文本两项", () => {

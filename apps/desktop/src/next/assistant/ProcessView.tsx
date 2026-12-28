@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronTurn, Collapse } from "../motion";
-import { OrbAvatar } from "./Orb";
 import { formatElapsed, stepElapsed, type ProcessState, type StepState, type ToolCall } from "./process";
 import "./process.css";
 
@@ -161,12 +160,12 @@ function StepRow({ step, line, finished }: { step: StepState; line: boolean; fin
 }
 
 /**
- * 助手这一轮的过程，children 是回答（文字或错误）。
- * 对话区是会朗读新内容的 log，这里整块关掉朗读，只报步骤的变化，不逐字念思考。
+ * 助手这一轮的过程。children 画回答那一行，参数是要放在回答下面的「回答 · N 秒」。
+ * 对话区是会朗读新内容的 log，过程这块关掉朗读，只报步骤的变化，不逐字念思考。
  */
 export function ProcessView({ process, children, defaultOpen = false }: {
   process: ProcessState;
-  children?: ReactNode;
+  children?(after: ReactNode): ReactNode;
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -174,43 +173,48 @@ export function ProcessView({ process, children, defaultOpen = false }: {
   const steps = process.steps.filter((s) => s.kind !== "answer");
   const answer = process.steps.find((s) => s.kind === "answer");
   const finished = status === "completed" || status === "stopped";
-  if (!steps.length && !children) return null;
+  // 直接回答的没有过程可看；停下的总要说一声
+  const headed = finished && (steps.length > 0 || status === "stopped");
+  const expandable = steps.length > 0 || (!!answer && !!children);
   const current = steps.find((s) => s.status === "running");
+  if (!steps.length && !headed && !children) return null;
+  const head = (
+    <>
+      <span className="flex w-[24px] items-center justify-center text-[var(--as-aci)]">
+        {status === "stopped"
+          ? <span aria-hidden="true" className="size-[9px] rounded-[2.5px] bg-current" />
+          : <Glyph name="check" size={14} weight={2.8} />}
+      </span>
+      <span>{status === "stopped" ? "已停止" : "已完成"} · 用时 <span className="as-num">{formatElapsed(elapsed_ms)}</span></span>
+    </>
+  );
+  const headRow = "as-fade relative mb-[8px] ml-[6px] flex h-[28px] items-center gap-[6px] text-[13px] leading-none font-semibold text-[#646B78]";
   return (
     <div>
       {current && <span role="status" className="sr-only">{titleOf(current, false)}</span>}
-      {finished && steps.length > 0 && (
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-          className="as-fade relative mb-[8px] ml-[6px] flex h-[28px] items-center gap-[6px] border-0 bg-transparent p-0 text-[13px] leading-none font-semibold text-[#646B78] after:absolute after:-inset-[8px]">
-          <span className="flex w-[24px] items-center justify-center text-[var(--as-aci)]">
-            {status === "stopped"
-              ? <span aria-hidden="true" className="size-[9px] rounded-[2.5px] bg-current" />
-              : <Glyph name="check" size={14} weight={2.8} />}
-          </span>
-          <span>{status === "stopped" ? "已停止" : "已完成"} · 用时 <span className="as-num">{formatElapsed(elapsed_ms)}</span></span>
+      {headed && (expandable ? (
+        <button type="button" data-part aria-expanded={open} onClick={() => setOpen(!open)}
+          className={`${headRow} border-0 bg-transparent p-0 after:absolute after:-inset-[8px]`}>
+          {head}
           <Turn open={open} />
         </button>
+      ) : (
+        <div data-part className={headRow}>{head}</div>
+      ))}
+      {steps.length > 0 && (
+        <section data-part aria-live="off" aria-label={status === "running" ? "助手正在做什么" : "助手做了什么"} className="px-[6px]">
+          <Collapse open={!finished || open}>
+            {steps.map((step, i) => (
+              <StepRow key={step.step_id} step={step} finished={finished} line={i < steps.length - 1 || !!children} />
+            ))}
+          </Collapse>
+        </section>
       )}
-      <section aria-live="off" aria-label={finished || status === "failed" ? "助手做了什么" : "助手正在做什么"} className="px-[6px] pt-[2px]">
-        <Collapse open={!finished || open}>
-          {steps.map((step, i) => (
-            <StepRow key={step.step_id} step={step} finished={finished} line={i < steps.length - 1 || !!children} />
-          ))}
+      {children?.(answer && headed && (
+        <Collapse open={open}>
+          <p className="as-num mt-[6px] mb-0 text-[13px] leading-none text-[#8A909C]">回答 · {formatElapsed(answer.elapsed_ms)}</p>
         </Collapse>
-        {children && (
-          <div className="flex gap-[10px]">
-            <OrbAvatar size={24} />
-            <div aria-live="polite" className="mt-[1px] min-w-0 flex-1 text-[16px] leading-[1.5]">
-              {children}
-              {answer && finished && (
-                <Collapse open={open}>
-                  <p className="as-num mt-[6px] mb-0 text-[13px] leading-none text-[#8A909C]">回答 · {formatElapsed(answer.elapsed_ms)}</p>
-                </Collapse>
-              )}
-            </div>
-          </div>
-        )}
-      </section>
+      ))}
     </div>
   );
 }
