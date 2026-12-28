@@ -85,6 +85,14 @@ pub trait TurnHandler {
     fn stopped(&self) -> bool {
         false
     }
+    fn attempt(&mut self, _step: u64) {}
+    fn thinking(&mut self, _delta: &str) {}
+    fn text_started(&mut self) {}
+    fn tool_draft(&mut self, _name: &str) {}
+    // 重试补回旧文字，不应重新开始回答计时。
+    fn replay(&mut self, previous: &str) {
+        self.text(previous)
+    }
     fn text(&mut self, delta: &str);
     fn reset(&mut self);
     fn tool(&mut self, name: &str, args: Value) -> ToolReply;
@@ -179,6 +187,11 @@ impl Failures {
 }
 #[derive(Clone, Debug)]
 pub enum FakeEvent {
+    Attempt(u64),
+    Thinking(String),
+    TextStarted,
+    ToolDraft(String),
+    Replay(String),
     Text(String),
     Reset,
     Tool(String, Value),
@@ -248,6 +261,11 @@ impl Engine for FakeEngine {
         for event in events {
             check()?;
             match event {
+                FakeEvent::Attempt(step) => h.attempt(step),
+                FakeEvent::Thinking(delta) => h.thinking(&delta),
+                FakeEvent::TextStarted => h.text_started(),
+                FakeEvent::ToolDraft(name) => h.tool_draft(&name),
+                FakeEvent::Replay(previous) => h.replay(&previous),
                 FakeEvent::Text(t) => h.text(&t),
                 FakeEvent::Reset => h.reset(),
                 FakeEvent::Tool(n, v) => {

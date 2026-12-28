@@ -48,7 +48,7 @@ export function apply(ctx) {
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     if (frame.type === 'start') {
       const info = { session: agent.session.id, turn: frame.turn, step: frame.step, attempt: frame.attemptId }
-      attempts.set(frame.attemptId, { info, tools: new Set(), progress: -Infinity })
+      attempts.set(frame.attemptId, { info, tools: new Set() })
       send('aio/start', info)
       return
     }
@@ -72,11 +72,6 @@ export function apply(ctx) {
         state.tools.add(index)
         state.text = false
         send('aio/phase', { ...info, kind: 'tool', name: chunk.name })
-      }
-      const time = frame.time ?? performance.now()
-      if (chunk.argumentsDelta && time - state.progress >= 1000) {
-        state.progress = time
-        send('aio/progress', info)
       }
     }
   })

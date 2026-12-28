@@ -319,16 +319,14 @@ fn engine_events_require_typed_attempt_and_payload() {
     let p = json!({"session":"s","step":1,"turn":2,"attempt":"a"});
     for field in ["session", "step", "turn", "attempt"] {
         let mut bad = p.clone();
+        bad["text"] = json!("想");
         bad.as_object_mut().unwrap().remove(field);
-        assert!(EngineEvent::parse("aio/progress", &bad).is_none());
+        assert!(EngineEvent::parse("aio/think", &bad).is_none());
         bad[field] = json!(true);
-        assert!(EngineEvent::parse("aio/progress", &bad).is_none());
+        assert!(EngineEvent::parse("aio/think", &bad).is_none());
     }
     let mut params = p;
-    assert_eq!(
-        EngineEvent::parse("aio/progress", &params).unwrap().kind,
-        EngineEventKind::Progress
-    );
+    assert!(EngineEvent::parse("aio/progress", &params).is_none());
     assert!(EngineEvent::parse("aio/think", &params).is_none());
     assert!(EngineEvent::parse("aio/phase", &params).is_none());
     params["text"] = json!(4);

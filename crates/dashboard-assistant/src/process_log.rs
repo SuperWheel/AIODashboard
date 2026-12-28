@@ -43,7 +43,6 @@ pub enum EngineEventKind {
     Think(String),
     Text,
     Tool(String),
-    Progress,
 }
 
 impl EngineEvent {
@@ -51,7 +50,6 @@ impl EngineEvent {
         use EngineEventKind::*;
         let kind = match method {
             "aio/think" => Think(params["text"].as_str()?.into()),
-            "aio/progress" => Progress,
             "aio/phase" => match params["kind"].as_str()? {
                 "text" => Text,
                 "tool" => match params["name"].as_str()? {
@@ -115,6 +113,10 @@ impl ProcessLog {
             state: State::default(),
             snapshot: None,
         }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.state.steps.is_empty()
     }
 
     fn update(&self, index: usize, now: Instant) -> ProcessEvent {

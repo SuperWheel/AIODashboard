@@ -25,7 +25,7 @@ async function stream() {
   start()
   return {
     start, end: () => frame({ type: 'end' }),
-    push: (chunk, time = 0, attemptId = 'a') => frame({ type: 'chunk', index: index++, time, chunk, attemptId }),
+    push: (chunk, attemptId = 'a') => frame({ type: 'chunk', index: index++, chunk, attemptId }),
     take: () => output.splice(0).map(({ method, params }) => [method, params]),
   }
 }
@@ -75,30 +75,27 @@ test('P2/P3 并行调用按块认领，名称可能迟到，后续文字重新�
   push(text('好了'))
   assert.deepEqual(take(), [
     phase(), ['aio/text', { ...info, index: 0, text: '先查' }],
-    phase('query'), ['aio/progress', info], phase('propose'),
+    phase('query'), phase('propose'),
     phase(), ['aio/text', { ...info, index: 7, text: '好了' }],
   ])
 })
 
-test('P4 参数进展按尝试限频，结束后丢弃迟到分片并释放状态', async () => {
+test('各尝试独立，结束后丢弃迟到分片并释放状态', async () => {
   const { start, end, push, take } = await stream()
   take()
   push(think('想'))
-  push(tool(1, 'query'), 0)
-  push(tool(2, 'query'), 999)
+  push(tool(1, 'query'))
   start('b')
-  push(tool(1, 'query'), 999, 'b')
-  push(tool(1), 1000)
-  push(tool(2), 1001)
+  push(tool(1, 'query'), 'b')
   end()
-  push(tool(3, 'propose'), 2100)
+  push(tool(3, 'propose'))
   push(think('迟到'))
   start()
-  push(tool(1, 'query'), 1100)
+  push(tool(1, 'query'))
   const b = { ...info, attempt: 'b' }
   assert.deepEqual(take(), [
-    ['aio/think', { ...info, text: '想' }], phase('query'), ['aio/progress', info], phase('query'),
-    ['aio/start', b], ['aio/phase', { ...b, kind: 'tool', name: 'query' }], ['aio/progress', b],
-    ['aio/progress', info], ['aio/start', info], phase('query'), ['aio/progress', info],
+    ['aio/think', { ...info, text: '想' }], phase('query'),
+    ['aio/start', b], ['aio/phase', { ...b, kind: 'tool', name: 'query' }],
+    ['aio/start', info], phase('query'),
   ])
 })

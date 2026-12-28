@@ -41,16 +41,20 @@ globalThis.fetch = async (url, init) => {
   const delta = (d,finish_reason=null)=>event({id,object:'chat.completion.chunk',model:body.model,choices:[{index:0,delta:d,finish_reason}],
     ...(slowClose && finish_reason ? {usage:{prompt_tokens:3,completion_tokens:5,total_tokens:8}} : {})})
   if(anth)event({type:'message_start',message:{id,role:'assistant',model:body.model,content:[],usage:{input_tokens:3,output_tokens:0}}})
-  const thinking = last.includes('慢思考')
+  const brief = last.includes('短思考')
+  const thinking = brief || last.includes('慢思考')
   const heartbeat = last.includes('纯心跳')
   const index = thinking ? 1 : 0
   const chunks = []
   if(thinking || heartbeat){
     if(thinking && anth) event({type:'content_block_start',index:0,content_block:{type:'thinking',thinking:''}})
-    for(let i=0;i<10;i++){
+    const fragments = brief ? ['推理', key.slice(0,5), key.slice(5,12), key.slice(12)] : Array(10).fill('推理')
+    for(const part of fragments){
       if(heartbeat) s+=': keep-alive '+key+'\n\n'
-      else if(anth) event({type:'content_block_delta',index:0,delta:{type:'thinking_delta',thinking:'推理'}})
-      else delta({reasoning_content:'推理'})
+      else if(anth) event({type:'content_block_delta',index:0,delta:{type:'thinking_delta',thinking:part}})
+      else if (brief && !last.includes('reasoning_content')) delta({reasoning:part})
+      else delta({reasoning_content:part})
+      if (brief) continue
       chunks.push(Buffer.from(s))
       s=''
     }
