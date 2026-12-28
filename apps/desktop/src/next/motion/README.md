@@ -177,15 +177,22 @@ cd apps/desktop && npx vite --port 1438
 
 ### 日历与特殊日
 
-**`SnapCalendar`** `view`（`"week"` | `"month"` | `"full"`）`onViewChange` `weekIndex` `header` `month` `full` `rowHeight?` `fullHeight?` `footer?` `bodyClassName?` `children`（当天清单）
+**`SnapCalendar`** `view`（`"week"` | `"month"` | `"full"`）`onViewChange` `weekIndex` `header` `month` `full` 或 `morph` `rowHeight?` `fullHeight?` `footer?` `bodyClassName?` `children`（当天清单）
 
 - **外层必须有确定的高度**（例如页面是 `flex h-full flex-col`，它占剩下的）。整月的高度默认就是这块的高度。
 - `month` 每行的高度必须等于 `rowHeight`（默认 48），`weekIndex` 是选中那天在第几行，从 0 数。收成单周时靠这两个数定位。
 - 清单在它里面滚动，`children` 不要再自己套滚动容器。清单滚到顶后继续下拉才会展开日历。
 - 卡片高度跟手变化，也会重新排版；格子本身不变，已实测流畅。
+- 月历到整月有两种做法，二选一。传 `full`：另画一份整月，两份之间淡入淡出。传 `morph`：只用 `month` 这一份节点，拖动时把进度 `p`（0 是月历，1 是整月）交给 `morph.style(p)`，它返回一组 CSS 变量，格子靠这些变量把行距拉开、把色块长出来；`morph.isSettled(p)` 说明这个进度下是不是已经停在某一头。手机端日历用的是 `morph`（见 `calendar/`），行是位移过去的，不是淡入的。
 
-**`SwipePager`** `pageKey` `prev` `current` `next` `onPrev` `onNext` `canPrev?` `canNext?` `gap?` `direction?`
+**`SwipePager`** `pageKey` `prev` `current` `next` `onPrev` `onNext` `canPrev?` `canNext?` `gap?` `direction?` `canStart?` `shouldClaim?` `onSwipeStart?` `onOffset?`
 松手的那一刻就调用 `onPrev` / `onNext`，页面要**同步**换掉 `pageKey` 和三份内容；新月份的数据可以晚到，格子先画出来。点箭头换月时传 `direction`，否则不知道往哪边滑。放在 `SnapCalendar` 的 `month` 和 `full` 里，横竖方向会自己区分。
+
+- `canStart(event)`：按下时问一次，返回 `false` 这次手势就不归翻页。统计页用它让开屏幕左右各 24px（留给系统的返回手势）。
+- `shouldClaim(start, move)`：判定成横滑、准备接管时再问一次，返回 `false` 就放手。统计页用它实现「在图表上按住 160ms 以上归图表看点，不翻页」。
+- `onSwipeStart()`：翻页真正接管的那一刻调用一次，用来收起悬浮提示这类东西。
+- `onOffset(fraction)`：跟手时每帧调用，`fraction` 是偏移占一页宽度的比例（往后翻为负）。统计页用它让上方的时间段标签跟着滑。
+- 松手翻不翻页：位置加上「速度 × 180ms」后离哪一页近就去哪一页。松手前停住超过 80ms，速度按 0 算。
 
 **`PullRow`** `onPullEnd` `threshold?` `renderHint?`
 正常拉、松手，最后一张都会弹回右端，右边留 33px（和「今天」卡片里的任务卡对齐，改 `pull.css` 的 `--pull-right`）。
