@@ -50,7 +50,8 @@ apk="$android/app/build/outputs/apk/universal/$profile/app-universal-$profile.ap
 abis="$(unzip -Z1 "$apk" | awk -F/ '/^lib\/.*\.so$/ {print $2}' | sort -u)"
 [[ "$abis" == arm64-v8a ]] || { echo "APK ABI 不符合预期 ($abis)" >&2; exit 1; }
 "$signer" verify --print-certs "$apk"
-version="$(node -p 'require("./src-tauri/tauri.conf.json").version')"
+# 文件名用对外显示的版本号（package.json 的 displayVersion），没有就退回 Tauri 的三段版本号。
+version="$(node -p 'require("./package.json").displayVersion || require("./src-tauri/tauri.conf.json").version')"
 name="AIOlist-$version-arm64"
 if (( ! engine )); then name="$name-no-engine"; fi
 if [[ "$profile" == debug ]]; then name="$name-debug"; fi

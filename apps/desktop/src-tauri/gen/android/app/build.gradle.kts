@@ -1,3 +1,4 @@
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -12,6 +13,10 @@ val tauriProperties = Properties().apply {
         propFile.inputStream().use { load(it) }
     }
 }
+
+// Tauri 的版本号只能写三段。对外显示的四段版本号（如 0.0.3.1）写在 package.json 的 displayVersion。
+val displayVersion: String? = file("../../../../package.json").takeIf { it.isFile }
+    ?.let { (JsonSlurper().parse(it) as Map<*, *>)["displayVersion"] as? String }
 
 val signingFile = file(System.getenv("AIOLIST_ANDROID_SIGNING")
     ?: "${System.getProperty("user.home")}/.config/aiolist/android-signing.properties")
@@ -67,7 +72,7 @@ android {
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+        versionName = displayVersion ?: tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
     buildTypes {
         getByName("debug") {

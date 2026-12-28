@@ -2,6 +2,7 @@
   "name": "aiodashboard-desktop",
   "private": true,
   "version": "0.0.3",
+  "displayVersion": "0.0.3.1",
   "type": "module",
   "scripts": {
     "dev": "vite",

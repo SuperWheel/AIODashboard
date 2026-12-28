@@ -61,13 +61,17 @@ function push(): Promise<void> {
   return saving;
 }
 
+declare const __APP_VERSION__: string | undefined;
+/** 构建时写入的四段版本号（如 0.0.3.1）；没有时退回 Tauri 的三段版本号 */
+const SHOWN_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "";
+
 /** 导出还没有后端命令。 */
 export const tauriSettingsSource: SettingsSource = {
   syncConfig: () => invoke("sync_config_get"),
   saveSyncConfig: (url, token) => invoke("sync_config_set", { url, token }),
   syncStatus: () => invoke("sync_status"),
   syncNow: () => invoke("sync_run"),
-  version: getVersion,
+  version: () => (SHOWN_VERSION ? Promise.resolve(SHOWN_VERSION) : getVersion()),
   readPreferences,
   savePreferences(next) {
     const patch = changedPreferences(readPreferences(), next);
