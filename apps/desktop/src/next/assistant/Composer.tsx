@@ -1,5 +1,8 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { DURATION, EASE, useReducedMotion } from "../motion";
+import { ComposerSheet } from "./ComposerSheet";
 import { Icon } from "./icons";
+import { LINE, fitComposer } from "./layout";
 import { usePress } from "./usePress";
 import type { PressOutput } from "./gesture";
 
@@ -11,7 +14,7 @@ interface Props {
   historyOpen: boolean;
   /** 听写时整行隐藏但保留，避免丢掉手指下的元素 */
   hidden: boolean;
-  /** 文字超过一行时，输入框比一行高出多少 px */
+  /** 输入框比一行时高出多少 px */
   onGrow(extra: number): void;
   onChange(value: string): void;
   onSubmit(): void;
@@ -20,12 +23,23 @@ interface Props {
   onVoice(output: Exclude<PressOutput, { type: "tap" }>): void;
 }
 
-const LINE = 21;
-const MAX_HEIGHT = LINE * 5;
+// 测量框和输入框共用排版，避免字宽、内边距或发送钮占位不一致。
+const row = "flex min-w-0 items-end gap-[10px] pr-[7px] pl-[20px]";
+const text = "as-scroll block min-w-0 resize-none border-0 bg-transparent p-0 text-[16px] leading-[21px]";
+const action = "size-[40px] flex-none";
 
 export function Composer(props: Props) {
   const { value, focus, historyOpen, hidden, onFocused, onGrow } = props;
+  const reduced = useReducedMotion();
+  // 正看着会话列表时留着圆钮，否则没有地方退回对话
+  const wide = value !== "" && !historyOpen;
   const input = useRef<HTMLTextAreaElement>(null);
+  const mirror = useRef<HTMLTextAreaElement>(null);
+  const sheetInput = useRef<HTMLTextAreaElement>(null);
+  const [fit, setFit] = useState(() => fitComposer(LINE));
+  const { height, over, grow } = fit;
+  const [expanded, setExpanded] = useState(false);
+  const caret = useRef<readonly [number, number]>([0, 0]);
   const press = usePress((output) => {
     if (output.type === "tap") {
       input.current?.focus();
@@ -35,14 +49,33 @@ export function Composer(props: Props) {
     props.onVoice(output);
   });
 
+  const measure = useCallback(() => {
+    const el = mirror.current;
+    if (!el) return;
+    const next = fitComposer(el.scrollHeight);
+    setFit(prev => prev.height === next.height && prev.over === next.over ? prev : next);
+  }, []);
+  useLayoutEffect(measure, [value, wide, measure]);
+  // 每帧回报会让整段对话重渲染，还会反复触发贴底滚动。
+  useLayoutEffect(() => onGrow(grow), [grow, onGrow]);
+
   useLayoutEffect(() => {
     const el = input.current;
-    if (!el) return;
-    el.style.height = `${LINE}px`;
-    const height = Math.min(el.scrollHeight, MAX_HEIGHT);
-    el.style.height = `${height}px`;
-    onGrow(height - LINE);
-  }, [value, onGrow]);
+    const probe = mirror.current;
+    if (!el || !probe) return;
+    const observer = new ResizeObserver(entries => {
+      for (const { target } of entries) {
+        if (target === probe) measure();
+        // 折行变化时只跟随末尾光标，编辑中间的文字时保留系统的选区滚动。
+        if (target === el && el.selectionStart === el.value.length && el.scrollHeight > el.clientHeight) {
+          el.scrollTop = el.scrollHeight;
+        }
+      }
+    });
+    observer.observe(probe);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [measure]);
 
   useEffect(() => {
     const el = input.current;
@@ -61,21 +94,55 @@ export function Composer(props: Props) {
     props.onSubmit();
   }
 
+  function expand() {
+    const el = input.current;
+    if (el) caret.current = [el.selectionStart, el.selectionEnd];
+    // 先失焦：没选完的词落定后再带过去；抽屉关掉时也不会自动把焦点还回来，发送后键盘才收得住
+    el?.blur();
+    setExpanded(true);
+  }
+
+  function collapse() {
+    const from = sheetInput.current;
+    const el = input.current;
+    setExpanded(false);
+    if (!from || !el) return;
+    const { selectionStart, selectionEnd } = from;
+    const typing = document.activeElement === from;
+    from.blur();
+    // 键盘本来开着才接着打字，已经收起的不再弹出来
+    if (typing) el.focus({ preventScroll: true });
+    el.setSelectionRange(selectionStart, selectionEnd);
+  }
+
+  function submitExpanded() {
+    if (!ready) return;
+    sheetInput.current?.blur();
+    props.onSubmit();
+    setExpanded(false);
+  }
+
   return (
     <div
-      className="absolute right-[16px] bottom-[28px] left-[16px] flex items-end gap-[10px]"
+      className="as-composer absolute right-[16px] bottom-[28px] left-[16px] flex items-end"
+      data-wide={wide || undefined}
+      data-over={over || undefined}
       style={{
+        "--as-resize": `${reduced ? 0 : DURATION.base}ms ${EASE.out}`,
+        "--as-fade": `${reduced ? 0 : DURATION.fast}ms ${EASE.out}`,
         opacity: hidden ? 0 : 1,
         pointerEvents: hidden ? "none" : "auto",
-        transition: "opacity 120ms ease",
-      }}
+        transition: reduced ? "none" : "opacity 120ms ease",
+      } as CSSProperties}
     >
       <button
         type="button"
         aria-label="以前的会话"
         aria-pressed={historyOpen}
+        tabIndex={wide ? -1 : 0}
+        aria-hidden={wide || undefined}
         onClick={props.onHistory}
-        className="as-glass as-rise flex size-[54px] flex-none items-center justify-center rounded-full"
+        className="as-composer-history as-glass as-rise flex size-[54px] flex-none items-center justify-center rounded-full"
         style={
           historyOpen
             ? {
@@ -87,25 +154,49 @@ export function Composer(props: Props) {
       >
         <Icon name="history" size={22} weight={2} />
       </button>
-      <div className="as-glass as-rise relative flex min-h-[54px] min-w-0 flex-1 items-end gap-[10px] rounded-[27px] py-[6px] pr-[7px] pl-[20px]">
-        <textarea
-          ref={input}
-          aria-label="告诉助手"
-          placeholder="写下来，或长按说话"
-          rows={1}
-          value={value}
-          enterKeyHint="send"
-          onChange={(e) => props.onChange(e.target.value)}
-          onKeyDown={(e) => {
-            // 输入法选词时的回车不是发送。WebKit 先结束组字再派发回车，只能靠 229 认出来
-            if (e.key !== "Enter" || e.shiftKey) return;
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-            e.preventDefault();
-            submit();
-          }}
-          className="as-scroll my-[9.5px] block h-[21px] min-w-0 flex-1 resize-none border-0 bg-transparent p-0 text-[16px] leading-[21px] outline-none placeholder:text-[#646B78]"
-          style={{ caretColor: "var(--as-ac)" }}
-        />
+      <div
+        className={`as-composer-field as-glass as-rise relative min-h-[54px] flex-1 rounded-[27px] pb-[6px] ${row} ${over ? "pt-[8px]" : "pt-[6px]"}`}
+      >
+        <button
+          type="button"
+          data-press-scope="on"
+          data-press="button"
+          aria-label="展开成整屏输入"
+          aria-hidden={!over || undefined}
+          disabled={!over}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={expand}
+          className="as-composer-expand absolute top-0 left-1/2 z-1 flex h-[44px] -translate-x-1/2 items-center"
+        >
+          <span className="as-expand-pill flex h-[34px] items-center gap-[5px] rounded-[17px] pr-[10px] pl-[14px] text-[13px] leading-none font-semibold text-[#2E3542]">
+            展开
+            <Icon name="up" size={16} weight={2.4} />
+          </span>
+        </button>
+        <div
+          className={`as-composer-text relative flex min-w-0 flex-1 items-end mb-[9.5px] ${over ? "mt-0" : "mt-[9.5px]"}`}
+          style={{ height }}
+        >
+          <textarea
+            ref={input}
+            aria-label="告诉助手"
+            placeholder="写下来，或长按说话"
+            rows={1}
+            value={value}
+            enterKeyHint="send"
+            onChange={(e) => props.onChange(e.target.value)}
+            onKeyDown={(e) => {
+              // 输入法选词时的回车不是发送。WebKit 先结束组字再派发回车，只能靠 229 认出来
+              if (e.key !== "Enter" || e.shiftKey) return;
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              e.preventDefault();
+              submit();
+            }}
+            className={`${text} h-full w-full outline-none placeholder:text-[#646B78]`}
+            // 删除多行时文字和占位符仍贴着底边，不能先跳到原来的第一行。
+            style={{ maxHeight: height, caretColor: "var(--as-ac)" }}
+          />
+        </div>
         {/* 有文字时让位给系统自带的光标与选词，长按说话只在空输入框上生效 */}
         {value === "" && (
           <div
@@ -121,16 +212,25 @@ export function Composer(props: Props) {
           // 按下时先不失焦：键盘一收页面就变高，手指抬起时按钮已经不在原处
           onMouseDown={(e) => e.preventDefault()}
           onClick={ready ? submit : props.onAdd}
-          className="flex size-[40px] flex-none items-center justify-center rounded-full"
-          style={{
-            background: ready ? "var(--as-ac)" : "color-mix(in srgb, var(--as-ac) 16%, #fff)",
-            color: ready ? "#fff" : "var(--as-aci)",
-            transition: "background-color 160ms ease, color 160ms ease",
-          }}
+          className={`flex ${action} items-center justify-center rounded-full ${ready ? "as-btn-solid" : "as-btn-add"}`}
         >
           <Icon name={ready ? "enter" : "plus"} size={18} weight={2.4} />
         </button>
       </div>
+      {/* 只按最终宽度折行，测量时不改正在输入的文本框高度和滚动位置。 */}
+      <div aria-hidden="true" className={`as-composer-measure invisible pointer-events-none absolute right-0 bottom-0 border ${row}`}>
+        <textarea ref={mirror} readOnly tabIndex={-1} rows={1} value={value} className={`${text} flex-1`} style={{ height: LINE }} />
+        <span className={action} />
+      </div>
+      <ComposerSheet
+        open={expanded}
+        value={value}
+        caret={caret.current}
+        input={sheetInput}
+        onChange={props.onChange}
+        onSubmit={submitExpanded}
+        onCollapse={collapse}
+      />
     </div>
   );
 }

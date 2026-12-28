@@ -1,0 +1,135 @@
+/*
+ * 助手回复里的 Markdown。字号、行高、颜色跟着回复正文（16px / 1.45 / #141821），
+ * 次要的地方用界面里已有的 #646B78，底色和线都是正文色加透明度。
+ */
+.as-md {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.as-md :is(p, h1, h2, h3, ul, ol, li, blockquote, pre, hr) {
+  margin: 0;
+}
+.as-md :is(.as-md-line, h1, h2, h3, th, td) {
+  white-space: pre-wrap;
+}
+.as-md strong {
+  font-weight: 600;
+}
+.as-md :is(h1, h2, h3) {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.as-md h1 {
+  font-size: 18px;
+}
+.as-md h2 {
+  font-size: 17px;
+}
+.as-md > * + :is(h1, h2, h3) {
+  margin-top: 4px;
+}
+
+.as-md :is(ul, ol) {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+.as-md li {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 16px;
+}
+.as-md ol > li {
+  padding-left: 22px;
+}
+.as-md ol[data-wide] > li {
+  padding-left: 30px;
+}
+.as-md li::before {
+  content: attr(data-mark);
+  position: absolute;
+  left: 2px;
+  color: #646b78;
+  font-variant-numeric: tabular-nums;
+}
+
+.as-md blockquote {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 3px solid rgb(20 24 33 / 0.14);
+  color: #646b78;
+}
+.as-md hr {
+  height: 1px;
+  margin: 4px 0;
+  border: 0;
+  background: rgb(20 24 33 / 0.1);
+}
+.as-md a {
+  color: var(--as-aci);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.as-md code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgb(20 24 33 / 0.06);
+  font-family: ui-monospace, "SF Mono", Menlo, "Roboto Mono", monospace;
+  font-size: 0.875em;
+}
+.as-md pre {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgb(20 24 33 / 0.05);
+  line-height: 1.55;
+}
+.as-md pre code {
+  padding: 0;
+  background: none;
+  font-size: 13.5px;
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
+/* 表格比屏幕宽时在自己的区域里横向滚动 */
+.as-md-table {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.as-md-table table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.as-md-table :is(th, td) {
+  max-width: 220px;
+  padding: 6px 12px 6px 0;
+  border-bottom: 1px solid rgb(20 24 33 / 0.1);
+  vertical-align: top;
+}
+.as-md-table :is(th, td):last-child {
+  padding-right: 0;
+}
+.as-md-table th {
+  color: #646b78;
+  font-weight: 600;
+}
+.as-md-table tr:last-child > td {
+  border-bottom: 0;
+}
