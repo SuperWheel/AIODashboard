@@ -1,3 +1,5 @@
+import { progress } from "../motion/physics";
+
 // 单周同样保留末行的 2px 行距，图例向上补回这 2px。
 export const ROW_HEIGHT = 46 + 2;
 export const FOOTER_HEIGHT = 24 - 2;
@@ -9,12 +11,53 @@ export const CLIP_BLEED = 9;
 const CARD_TOP = 31;
 const CARD_BOTTOM = 9;
 const FOOT_FULL = 17;
+// 伸到底栏下方的距离等于卡片圆角半径，网格和把手仍停在底栏上方。
+export const CARD_RADIUS = 28;
+const FULL_SETTLED = 1.98;
+
+export function isFullSettled(p: number) {
+  return p >= FULL_SETTLED;
+}
 
 export function fullGrid(rows: number, space: number) {
   const month = CARD_TOP + rows * ROW_HEIGHT + FOOTER_HEIGHT + CARD_BOTTOM;
-  const fullHeight = Math.max(space, month + 1);
-  const height = fullHeight - CARD_TOP - FOOT_FULL - CARD_BOTTOM;
+  const visible = Math.max(space, month + 1);
+  const fullHeight = visible + CARD_RADIUS;
+  const height = visible - CARD_TOP - FOOT_FULL - CARD_BOTTOM;
   return { fullHeight, height, row: (height - (rows - 1) * 2) / rows };
+}
+
+// 网格里始终保留行间的 2px，末行下面的 2px 随展开收掉。
+export function gridRange(rows: number, space: number) {
+  const full = fullGrid(rows, space);
+  const month = rows * ROW_HEIGHT;
+  return { month, growth: full.height - month, fullRow: full.row };
+}
+
+/** 同一组变量驱动整页，回弹越过端点时格子保持静止。长度统一用 px。 */
+export function monthMorph(p: number) {
+  const t = progress(p, 1, 2);
+  return {
+    "--cal-t": t,
+    "--cal-tail": 2 * (1 - t),
+    "--cal-badge-top": 4 * (1 - t),
+    "--cal-badge-width": 38 - 4 * t,
+    "--cal-badge-height": 38 - 12 * t,
+    "--cal-radius": 12 - 3 * t,
+    "--cal-ring": 4 * (1 - t),
+    "--cal-zoom": 1 + t / 15,
+    "--cal-dots": 1 - progress(t, 0, 0.25),
+    "--cal-heat": 1 - 0.4 * progress(t, 0, 0.45),
+    "--cal-heat-opacity": 1 - progress(t, 0.15, 0.45),
+    "--cal-legend": 1 - progress(t, 0, 0.25),
+    "--cal-foot-shift": (FOOTER_HEIGHT - FOOT_FULL) * t,
+    "--cal-extension": CARD_RADIUS * t,
+  };
+}
+
+// 数字和圆点在 38px 内一起居中，间距 4px，特殊日点径 5px，待办点径 4px。
+export function numberLift(open: boolean, special: boolean) {
+  return special ? 4.5 : open ? 4 : 0;
 }
 
 export type WorkLevel = 0 | 1 | 2 | 3 | 4;
