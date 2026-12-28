@@ -48,7 +48,7 @@ export function CreateSheet({
     },
   };
   return (
-    <Sheet open={open} title={title} onClose={shared.onClose}>
+    <Sheet open={open} title={title} onClose={shared.onClose} deferBody={!choice}>
       <SwapView
         key={session}
         swapKey={choice?.turn ?? 0}

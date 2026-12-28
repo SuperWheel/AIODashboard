@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore,
+} from "react";
 import type { AppSources } from "../api/sources";
-import type { Tag, TodoAttachment } from "../api/types";
+import type { TodoAttachment } from "../api/types";
 import { dayChanges, toDayForm, toDayInput } from "../days/form";
 import type { DayKind, SpecialDay } from "../days/types";
 import { currentTime } from "../model/clock";
@@ -12,13 +14,7 @@ import type { DayFormValue, TodoFormValue } from "../sheet";
 import ConfirmDialog from "../todo/ConfirmDialog";
 import { createTodo, saveTodo, toTodoForm } from "../todo/form";
 import { showNotice } from "./Notice";
-
-type Content =
-  | { kind: "newTodo"; initial?: Partial<TodoFormValue> }
-  | { kind: "create"; date: string }
-  | { kind: "editTodo"; id: string; occurrence?: string; before: TodoFormValue; subtask: boolean; question: string }
-  | { kind: "newDay"; day: DayKind; initial?: Partial<DayFormValue> }
-  | { kind: "editDay"; day: SpecialDay };
+import { createSheetStore } from "./sheetStore";
 
 const partly = (failed: number) => showNotice(`已保存，但有 ${failed} 项子任务或附件没存上`);
 
@@ -34,43 +30,22 @@ export function useSheets(
   { todo, days }: Pick<AppSources, "todo" | "days">,
   onSaved: () => void,
 ) {
-  const [sheet, setSheet] = useState<{ seq: number; content: Content } | null>(null);
-  const [saving, setSaving] = useState(false);
-  const seq = useRef(0);
-  const show = useCallback((content: Content) => {
-    seq.current += 1;
-    setSheet({ seq: seq.current, content });
-    setSaving(false);
-  }, []);
+  const [store] = useState(createSheetStore);
+  const { show, confirm, open } = store;
+  const latest = useRef({ todo, days, onSaved });
+  useLayoutEffect(() => {
+    latest.current = { todo, days, onSaved };
+  }, [todo, days, onSaved]);
 
-  const [tags, setTags] = useState<Tag[]>([]);
   const loadTags = useCallback(async () => {
-    const list = await todo.tags();
-    setTags(list);
+    const source = latest.current.todo;
+    const list = await source.tags();
+    if (source === latest.current.todo) store.setTags(list);
     return list;
-  }, [todo]);
+  }, [store]);
   const loadTagsQuietly = useCallback(() => {
     loadTags().catch((e) => console.error("[next] 读取标签失败", e));
   }, [loadTags]);
-  const onCreateTag = useCallback(async ({ name, color }: { name: string; color: string }) => {
-    const tag = await todo.createTag(name, color);
-    setTags((list) => [...list, tag]);
-    return tag;
-  }, [todo]);
-
-  const [question, setQuestion] = useState<{ title: string; answer(yes: boolean): void } | null>(null);
-  const confirm = useCallback(
-    (title: string) => new Promise<boolean>((resolve) => {
-      setQuestion({
-        title,
-        answer: (yes) => {
-          setQuestion(null);
-          resolve(yes);
-        },
-      });
-    }),
-    [],
-  );
 
   /** 打开「新建待办」并预填，仍要用户自己点保存 */
   const fillTodo = useCallback((initial?: Partial<TodoFormValue>) => {
@@ -93,17 +68,25 @@ export function useSheets(
     previews.current.forEach((url) => URL.revokeObjectURL(url));
     previews.current = [];
   }, []);
-  useEffect(() => dropPreviews, [dropPreviews]);
+  const generation = useRef(0);
+  useLayoutEffect(() => () => {
+    generation.current++;
+    dropPreviews();
+  }, [dropPreviews]);
 
   /** 收 TaskItem.id。重复待办改的是以后每一次，所以不论从哪一次点进来，读到的都是现在该做的那次 */
   const editTodo = useCallback(async (key: string) => {
     const { id } = todoRef(key);
-    const started = seq.current;
+    const started = store.seq;
+    const mounted = generation.current;
+    const { todo } = latest.current;
+    const stale = () => store.seq !== started || mounted !== generation.current || todo !== latest.current.todo;
     try {
       const [detail, allTags] = await Promise.all([todo.show(id), loadTags()]);
+      if (stale()) return;
       const images = await readPreviews(detail.attachments, (hash) => todo.readImage(hash));
       // 读取途中又打开了别的面板，就不要再盖上去
-      if (seq.current !== started) {
+      if (stale()) {
         images.forEach((url) => URL.revokeObjectURL(url));
         return;
       }
@@ -118,41 +101,63 @@ export function useSheets(
         question: deleteQuestion([toTaskItem(detail, allTags)]),
       });
     } catch (e) {
+      if (stale()) return;
       console.error("[next] 打开编辑面板失败", e);
       showNotice("没能打开这条待办");
     }
-  }, [todo, loadTags, dropPreviews, show]);
+  }, [store, loadTags, dropPreviews, show]);
 
-  const layer = useMemo(() => {
+  const layer = useMemo(() => <SheetLayer store={store} latest={latest} />, [store]);
+  return { open, newTodo, fillTodo, newEvent, editTodo, newDay, editDay, confirm, layer };
+}
+
+function SheetLayer({ store, latest }: {
+  store: ReturnType<typeof createSheetStore>;
+  latest: { current: Pick<AppSources, "todo" | "days"> & { onSaved(): void } };
+}) {
+  const { sheet, saving, tags: loaded, question } = useSyncExternalStore(
+    store.subscribe, store.getSnapshot, store.getSnapshot,
+  );
+  // 新建时标签晚到不阻塞进场，编辑时首屏要能定位已选标签。
+  const deferred = useDeferredValue(loaded);
+  const tags = sheet?.content.kind === "editTodo" ? loaded : deferred;
+  const onCreateTag = useCallback(async ({ name, color }: { name: string; color: string }) => {
+    const { todo } = latest.current;
+    const tag = await todo.createTag(name, color);
+    if (todo === latest.current.todo) store.setTags([...store.getSnapshot().tags, tag]);
+    return tag;
+  }, [store, latest]);
+
+  return useMemo(() => {
     const which = sheet?.seq;
     const content = sheet?.content;
-    const close = () => setSheet((now) => (now?.seq === which ? null : now));
+    const close = () => store.close(which);
     /** 写入失败时面板留着，填的内容不丢 */
     const write = async (run: () => Promise<number | void>, sorry: string) => {
-      setSaving(true);
+      store.setSaving(which, true);
       try {
         const failed = await run();
         if (failed) partly(failed);
         close();
-        onSaved();
+        latest.current.onSaved();
       } catch (e) {
         console.error("[next] 保存失败", e);
         showNotice(sorry);
       } finally {
-        if (seq.current === which) setSaving(false);
+        store.setSaving(which, false);
       }
     };
 
     const save = (run: () => Promise<number | void>) => void write(run, "没能保存，请再试一次");
     const askDelete = async (title: string, run: () => Promise<unknown>) => {
-      if (await confirm(title)) {
+      if (await store.confirm(title)) {
         void write(async () => void (await run()), "没能删除，请再试一次");
       }
     };
     const shared = { session: which, saving, now: currentTime(), onClose: close };
     const todoProps = { ...shared, tags, onCreateTag };
-    const saveNew = (value: TodoFormValue) => save(() => createTodo(todo, value));
-    const saveNewDay = (value: DayFormValue) => save(() => days.create(toDayInput(value)));
+    const saveNew = (value: TodoFormValue) => save(() => createTodo(latest.current.todo, value));
+    const saveNewDay = (value: DayFormValue) => save(() => latest.current.days.create(toDayInput(value)));
     const edit = content?.kind === "editTodo" ? content : null;
     const day = content?.kind === "editDay" ? content.day : null;
     const dayKind = content?.kind === "newDay" ? content.day : day?.kind;
@@ -165,8 +170,8 @@ export function useSheets(
           mode={edit ? "edit" : "new"}
           initial={edit?.before ?? (content?.kind === "newTodo" ? content.initial : undefined)}
           subtask={edit?.subtask}
-          onSave={edit ? (value) => save(() => saveTodo(todo, edit.id, edit.before, value, edit.occurrence)) : saveNew}
-          onDelete={edit ? () => void askDelete(edit.question, () => todo.setDeleted(edit.id, true)) : undefined}
+          onSave={edit ? (value) => save(() => saveTodo(latest.current.todo, edit.id, edit.before, value, edit.occurrence)) : saveNew}
+          onDelete={edit ? () => void askDelete(edit.question, () => latest.current.todo.setDeleted(edit.id, true)) : undefined}
         />
         <CreateSheet
           {...todoProps}
@@ -183,9 +188,9 @@ export function useSheets(
           initial={day ? toDayForm(day) : content?.kind === "newDay" ? content.initial : undefined}
           onSave={day ? (value) => save(async () => {
             const patch = dayChanges(day, value);
-            if (Object.keys(patch).length > 0) await days.edit(day.id, patch);
+            if (Object.keys(patch).length > 0) await latest.current.days.edit(day.id, patch);
           }) : saveNewDay}
-          onDelete={day ? () => void askDelete(dayDeleteQuestion(1), () => days.remove([day.id])) : undefined}
+          onDelete={day ? () => void askDelete(dayDeleteQuestion(1), () => latest.current.days.remove([day.id])) : undefined}
         />
         <ConfirmDialog
           open={!!question}
@@ -195,9 +200,7 @@ export function useSheets(
         />
       </>
     );
-  }, [sheet, saving, tags, question, todo, days, onCreateTag, confirm, onSaved]);
-
-  return { open: sheet !== null, newTodo, fillTodo, newEvent, editTodo, newDay, editDay, confirm, layer };
+  }, [sheet, saving, tags, question, store, latest, onCreateTag]);
 }
 
 /** 没读出来的图片不挡着打开面板，只是没有预览。 */
