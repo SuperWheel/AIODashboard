@@ -68,13 +68,18 @@ export function useLinks(source: TodoSource, shell: Shell) {
       case "special_day":
         if (!openDay(target.id)) showNotice("没找到这个特殊日，可能已经删了");
         break;
-      case "new_todo":
-        fillTodo({
-          title: target.title,
-          ...(target.schedule && { schedule: target.schedule }),
-          ...(target.repeat && { repeat: target.repeat }),
-        });
+      case "new_todo": {
+        const { title, schedule, repeat, tag } = target;
+        const initial = { title, ...(schedule && { schedule }), ...(repeat && { repeat }) };
+        if (!tag) {
+          fillTodo(initial);
+          break;
+        }
+        // 卡片放了一会儿，标签可能已经删了，带着它会存不进去
+        source.tags().then((tags) => tags.some((t) => t.id === tag), () => false)
+          .then((known) => mine === turn.current && fillTodo({ ...initial, ...(known && { tag_id: tag }) }));
         break;
+      }
       case "new_day":
         newDay(target.kind, {
           title: target.name,
@@ -83,7 +88,7 @@ export function useLinks(source: TodoSource, shell: Shell) {
         });
     }
     return true;
-  }, [navigate, openAllDays, openDay, fillTodo, newDay, readTask]);
+  }, [source, navigate, openAllDays, openDay, fillTodo, newDay, readTask]);
 
   const loadDetail = useCallback((key: string) => source.show(todoRef(key).id), [source]);
   const loadImage = useCallback((sha256: string) => source.readImage(sha256), [source]);

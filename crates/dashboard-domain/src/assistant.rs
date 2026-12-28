@@ -36,6 +36,8 @@ pub struct CardItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResultRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     pub title: String,
     pub text: Option<String>,
     pub url: Option<String>,
@@ -52,6 +54,8 @@ pub struct ResultCard {
     pub title: String,
     pub headline: Option<ResultHeadline>,
     pub rows: Vec<ResultRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<usize>,
     pub more: usize,
     pub url: Option<String>,
 }
@@ -126,7 +130,15 @@ pub struct UndoResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreatedTag {
+    pub id: String,
+    pub clocks: BTreeMap<String, Hlc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UndoItem {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_tag: Option<CreatedTag>,
     pub item_id: String,
     pub entity_id: String,
     pub written_at: BTreeMap<String, DateTime<Utc>>,

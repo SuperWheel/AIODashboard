@@ -39,6 +39,7 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
             title: Some("title".into()),
             ..Default::default()
         },
+        None,
         Actor::User,
     )
     .unwrap();
@@ -49,6 +50,7 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
             notes: Some(Some("note".into())),
             ..Default::default()
         },
+        None,
         Actor::User,
     )
     .unwrap();
@@ -59,7 +61,7 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
     assert_eq!(merged, get_todo(&b, id).unwrap());
     assert_eq!(merged.title, "title");
     assert_eq!(merged.notes, "note");
-    set_done(&a, id, true, Actor::User).unwrap();
+    set_done(&a, id, true, None, Actor::User).unwrap();
     move_todo(&b, id, Some("2027-01-02"), Actor::User).unwrap();
     sync_b();
     sync_a();
@@ -77,6 +79,7 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
             notes: Some(Some("offline".into())),
             ..Default::default()
         },
+        None,
         Actor::User,
     )
     .unwrap();
@@ -380,7 +383,7 @@ fn concurrent_parent_completion_keeps_new_child_open() {
     let existing = create(&a, &child("existing", &parent.id), Actor::User).unwrap();
     sync_agenda(PLAN_DAY);
 
-    set_done(&a, &parent.id, true, Actor::User).unwrap();
+    set_done(&a, &parent.id, true, None, Actor::User).unwrap();
     let added = create(&b, &child("new", &parent.id), Actor::User).unwrap();
     let day = sync_agenda(PLAN_DAY);
     assert_eq!((day.done_count, day.total_count), (1, 1));
@@ -461,6 +464,7 @@ fn parent_restore_reveals_child_renamed_during_deletion() {
             title: Some("renamed".into()),
             ..Default::default()
         },
+        None,
         Actor::User,
     )
     .unwrap();
@@ -499,6 +503,7 @@ fn concurrent_title_and_time_edits_preserve_both_fields() {
             title: Some("renamed".into()),
             ..Default::default()
         },
+        None,
         Actor::User,
     )
     .unwrap();
@@ -510,6 +515,7 @@ fn concurrent_title_and_time_edits_preserve_both_fields() {
             schedule: Some(Some(time.clone())),
             ..Default::default()
         },
+        None,
         Actor::User,
     )
     .unwrap();
@@ -547,10 +553,11 @@ fn h7_tagged_interval_and_concurrent_completion_converge() {
             schedule: Some(Some(later.clone())),
             ..Default::default()
         },
+        None,
         Actor::Cli,
     )
     .unwrap();
-    set_done(&a, &t.id, true, Actor::Cli).unwrap();
+    set_done(&a, &t.id, true, None, Actor::Cli).unwrap();
     let day = sync_agenda(PLAN_DAY);
     assert_eq!((day.done_count, day.total_count), (1, 1));
     let result = &day.planned[0].todo;
@@ -597,4 +604,44 @@ fn t12_special_days_sync_across_two_clients() {
     assert!(sync_agenda(PLAN_DAY).special_days.is_empty());
     days::set_deleted(&b, &ids, false, Actor::User).unwrap();
     assert_eq!(sync_agenda(PLAN_DAY).special_days.len(), 1);
+}
+
+#[test]
+fn h6_repeat_completion_and_time_sync() {
+    two_clients!(a, b, sync_agenda);
+    let d = "2099-12-28";
+    let mut input = planned("例会");
+    input.repeat = dashboard_domain::TodoRepeat::Weekly;
+    input.schedule = Schedule::on(d);
+    let id = create(&a, &input, Actor::User).unwrap().id;
+    sync_agenda(d);
+    set_done(&b, &id, true, Some(d), Actor::User).unwrap();
+    let mut s = Schedule::on(d);
+    s.start.as_mut().unwrap().time = Some("10:00".into());
+    edit(
+        &a,
+        &id,
+        &EditTodo {
+            schedule: Some(Some(s)),
+            ..Default::default()
+        },
+        Some(d),
+        Actor::User,
+    )
+    .unwrap();
+    let day = sync_agenda(d);
+    assert_eq!(day.done_count, 1);
+    assert_eq!(day.planned[0].todo.schedule, Schedule::on(d));
+    let next = sync_agenda("2100-01-04");
+    assert_eq!(
+        next.planned[0]
+            .todo
+            .schedule
+            .start
+            .as_ref()
+            .unwrap()
+            .time
+            .as_deref(),
+        Some("10:00")
+    );
 }

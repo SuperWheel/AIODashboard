@@ -7,13 +7,16 @@ use crate::{
     special_day,
     special_day_service::{self as days, CreateSpecialDayInput},
     sync_merge::{decode_schedule, todo_title, Author},
+    tag_service,
     todo_service::{self as todos, CreateTodoInput},
     todo_view::TodoView,
     CoreError, CoreResult,
 };
 use chrono::Utc;
-use dashboard_domain::{id_prefix, new_id, CardField, CardItem, Schedule, TodoStatus, UndoItem};
-use dashboard_storage::{settings_repo, special_day_repo, sync_repo, todo_repo};
+use dashboard_domain::{
+    id_prefix, new_id, CardField, CardItem, CreatedTag, Schedule, Tag, TodoStatus, UndoItem,
+};
+use dashboard_storage::{settings_repo, special_day_repo, sync_repo, tag_repo, todo_repo};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
@@ -62,6 +65,7 @@ fn record(item: &CardItem, id: String) -> UndoItem {
     UndoItem {
         item_id: item.item_id.clone(),
         entity_id: id,
+        created_tag: None,
         clocks: Default::default(),
         written_at: Default::default(),
     }
@@ -99,23 +103,105 @@ fn check_move(c: &Connection, v: &TodoView, s: &Schedule) -> CoreResult<()> {
     check_time(v, todos::parent_of(c, &v.todo)?.as_ref(), s)
 }
 
-pub(super) fn todo(c: &Connection, name: &str, args: Value) -> CoreResult<CardItem> {
+const COLORS: [&str; 6] = [
+    "#4C97D8", "#C7772B", "#6A4FBE", "#C4588F", "#A3912C", "#109E94",
+];
+pub(super) type NewTags = Vec<(String, &'static str)>;
+
+fn find_tag<'a>(tags: &'a [Tag], name: &str) -> Option<&'a Tag> {
+    tags.iter().find(|t| t.name == name).or_else(|| {
+        let lower = name.to_lowercase();
+        tags.iter().find(|t| t.name.to_lowercase() == lower)
+    })
+}
+
+fn existing(tag: &Tag) -> Value {
+    json!({"id":tag.id,"name":tag.name,"color":tag.color,"is_new":false})
+}
+
+fn tag_value(tags: &[Tag], input: &Value, new_tags: &mut NewTags) -> CoreResult<Value> {
+    if input.is_null() {
+        return Ok(Value::Null);
+    }
+    let name = input.as_str().unwrap_or_default().trim();
+    if !(1..=20).contains(&name.chars().count()) || name.starts_with("tag_") {
+        return Err(invalid("请填写 1–20 字的标签名称，不能使用标签编号"));
+    }
+    if let Some(tag) = find_tag(tags, name) {
+        return Ok(existing(tag));
+    }
+    let lower = name.to_lowercase();
+    let (name, color) =
+        if let Some((first, color)) = new_tags.iter().find(|(n, _)| n.to_lowercase() == lower) {
+            (first.as_str(), *color)
+        } else {
+            let color = COLORS
+                .into_iter()
+                .filter(|c| !new_tags.iter().any(|(_, used)| used == c))
+                .min_by_key(|c| tags.iter().any(|t| t.color.eq_ignore_ascii_case(c)))
+                .ok_or_else(|| invalid("一张卡片最多建议 6 个新标签，请优先用已有标签"))?;
+            new_tags.push((name.to_owned(), color));
+            (name, color)
+        };
+    Ok(json!({"id":null,"name":name,"color":color,"is_new":true}))
+}
+
+fn tag_field(
+    c: &Connection,
+    args: &Value,
+    old: Option<&str>,
+    new_tags: &mut NewTags,
+) -> CoreResult<Option<CardField>> {
+    let Some(input) = args.get("tag") else {
+        return Ok(None);
+    };
+    let tags = tag_service::list(c)?;
+    let before = tags.iter().find(|t| Some(t.id.as_str()) == old);
+    let value = tag_value(&tags, input, new_tags)?;
+    if value["is_new"] != true && value["id"].as_str() == before.map(|t| t.id.as_str()) {
+        return Ok(None);
+    }
+    let mut text = value["name"].as_str().unwrap_or("没有标签").to_owned();
+    if value["is_new"] == true {
+        text.push_str("（新标签）");
+    }
+    Ok(Some(changed(
+        field("tag", "标签", "tag", value, &text),
+        before.map(existing).unwrap_or_default(),
+        before.map_or("没有标签", |t| &t.name),
+    )))
+}
+
+pub(super) fn todo(
+    c: &Connection,
+    name: &str,
+    args: Value,
+    new_tags: &mut NewTags,
+) -> CoreResult<CardItem> {
     if name == "todo.create" {
         let title = todo_title(args["title"].as_str().unwrap_or_default())?;
         let s = parse_time(&args["schedule"])?;
         schedule::validate(&s, false)?;
+        let tag = tag_field(c, &args, None, new_tags)?;
+        let tag_id = tag.as_ref().and_then(|f| f.value["id"].as_str());
         let mut row = item(
             name,
             "待办",
             "新建",
             title.clone(),
             json!({"title":title,"schedule":s}),
-            navigation::new_todo(Some(&title), &s),
+            navigation::new_todo(Some(&title), &s, tag_id),
         );
         row.fields = vec![
             field("title", "标题", "text", json!(title), &title),
             time_field(&s),
         ];
+        if let Some(f) = tag {
+            row.args["tag"] = f.value["name"].clone();
+            row.fields.push(f);
+        } else if args.get("tag").is_some() {
+            row.args["tag"] = Value::Null;
+        }
         return Ok(row);
     }
     let id = args["target"]
@@ -177,10 +263,53 @@ pub(super) fn todo(c: &Connection, name: &str, args: Value) -> CoreResult<CardIt
         row.before["schedule"] = json!(t.schedule);
         row.before["effective"] = json!(v.effective);
     }
+    if let Some(f) = tag_field(c, &args, t.tag_id.as_deref(), new_tags)? {
+        row.args["tag"] = f.value["name"].clone();
+        row.before["tag"] = f.before["id"].clone();
+        row.fields.push(f);
+    }
     if row.fields.is_empty() {
-        return Err(invalid("请提供有变化的 title 或 schedule"));
+        return Err(invalid("请提供有变化的 title、schedule 或 tag"));
     }
     Ok(row)
+}
+
+fn check_tag(tx: &Connection, value: &Value) -> CoreResult<()> {
+    if let Some(id) = value["id"].as_str() {
+        if tag_repo::get(tx, id)?.is_none_or(|t| t.deleted_at.is_some() || value["name"] != t.name)
+        {
+            return Err(stale("标签已删除或改名"));
+        }
+    }
+    Ok(())
+}
+
+fn apply_tag(
+    tx: &Connection,
+    row: &CardItem,
+    author: &Author<'_>,
+    created: &mut Option<CreatedTag>,
+) -> CoreResult<Option<String>> {
+    let Some(f) = row.fields.iter().find(|f| f.key == "tag") else {
+        return Ok(None);
+    };
+    check_tag(tx, &f.before)?;
+    let v = &f.value;
+    if v["is_new"] != true {
+        check_tag(tx, v)?;
+        return Ok(v["id"].as_str().map(String::from));
+    }
+    let name = v["name"].as_str().ok_or_else(|| invalid("缺少标签名称"))?;
+    if let Some(tag) = find_tag(&tag_service::list(tx)?, name) {
+        return Ok(Some(tag.id.clone()));
+    }
+    let color = v["color"].as_str().ok_or_else(|| invalid("缺少标签颜色"))?;
+    let tag = tag_service::insert(tx, name, color, author.clone())?;
+    *created = Some(CreatedTag {
+        id: tag.id.clone(),
+        clocks: sync_repo::clocks(tx, &tag.id)?,
+    });
+    Ok(Some(tag.id))
 }
 
 pub(super) fn apply_todo(
@@ -189,6 +318,7 @@ pub(super) fn apply_todo(
     author: Author<'_>,
 ) -> CoreResult<(Value, UndoItem)> {
     let args = &row.args;
+    let mut created_tag = None;
     let t = if row.action == "todo.create" {
         let s = decode_schedule(&args["schedule"])?;
         schedule::validate(&s, false)?;
@@ -196,6 +326,7 @@ pub(super) fn apply_todo(
             tx,
             &CreateTodoInput {
                 title: todo_title(&row.title)?,
+                tag_id: apply_tag(tx, row, &author, &mut created_tag)?,
                 schedule: s,
                 ..Default::default()
             },
@@ -234,10 +365,17 @@ pub(super) fn apply_todo(
                 })?;
                 patch["schedule"] = s.clone();
             }
+            if let Some(old) = row.before.get("tag") {
+                if old != &json!(v.todo.tag_id) {
+                    return Err(stale("待办的标签已变化"));
+                }
+                patch["tag_id"] = json!(apply_tag(tx, row, &author, &mut created_tag)?);
+            }
             todos::save_edit(tx, v.todo, patch, author, "todo.edit")?
         }
     };
     let mut undo = record(row, t.id.clone());
+    undo.created_tag = created_tag;
     undo.clocks = sync_repo::clocks(tx, &t.id)?;
     Ok((json!(t), undo))
 }
@@ -304,11 +442,31 @@ pub(super) fn undo_todo(
             }
         }
     }
+    if let Some(field) = row.fields.iter().find(|f| f.key == "tag") {
+        // 以提议时可见的标签为准，忽略当时已经失效的编号。
+        let old = &field.before["id"];
+        if !unchanged("tag_id") {
+            reasons.push("标签已被修改".into());
+        } else if let Some(id) = old.as_str() {
+            if tag_repo::get(tx, id)?.is_none_or(|t| t.deleted_at.is_some()) {
+                reasons.push("原来的标签已删除".into());
+            } else {
+                patch["tag_id"] = old.clone();
+            }
+        } else {
+            patch["tag_id"] = Value::Null;
+        }
+    }
     todos::save_edit(tx, v.todo, patch, author, "todo.edit")?;
     Ok((!reasons.is_empty()).then(|| reasons.join("，")))
 }
 
-pub(super) fn special(_: &Connection, name: &str, mut args: Value) -> CoreResult<CardItem> {
+pub(super) fn special(
+    _: &Connection,
+    name: &str,
+    mut args: Value,
+    _: &mut NewTags,
+) -> CoreResult<CardItem> {
     let input: CreateSpecialDayInput = decode(&args)?;
     schedule::validate_day(&input.day)?;
     let title = special_day::name(&input.name)?;
@@ -406,7 +564,12 @@ fn preference_field(key: &str, v: &Value) -> CardField {
     };
     field(key, label, "choice", v.clone(), text)
 }
-pub(super) fn settings(c: &Connection, name: &str, mut args: Value) -> CoreResult<CardItem> {
+pub(super) fn settings(
+    c: &Connection,
+    name: &str,
+    mut args: Value,
+    _: &mut NewTags,
+) -> CoreResult<CardItem> {
     preferences::validate(&args, true)?;
     let mut before = preferences::effective(c, &args)?;
     if let (Some(new), Some(old)) = (args.as_object_mut(), before.as_object_mut()) {

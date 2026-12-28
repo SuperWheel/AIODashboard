@@ -1,10 +1,29 @@
 use crate::timeutil::{read_time, read_time_opt, write_time};
-use dashboard_domain::{DayPeriod, Schedule, ScheduleEnd, ScheduleStart, Todo, TodoStatus};
+use dashboard_domain::{
+    DayPeriod, Schedule, ScheduleEnd, ScheduleStart, Todo, TodoRepeat, TodoStatus,
+};
 use rusqlite::{params, Connection, OptionalExtension, Result, Row};
 
 const COLS: &str = "id,title,notes,parent_id,status,completed_at,completed_day,sort_order,
     created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,
-    location,remind_minutes,tag_id";
+    location,remind_minutes,tag_id,repeat";
+
+/// 数据库中的起点行，不能直接作为列表中某一次返回。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TodoRow(pub Todo);
+
+impl std::ops::Deref for TodoRow {
+    type Target = Todo;
+    fn deref(&self) -> &Todo {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for TodoRow {
+    fn deref_mut(&mut self) -> &mut Todo {
+        &mut self.0
+    }
+}
 
 fn period(v: &str) -> Result<DayPeriod> {
     match v {
@@ -63,7 +82,7 @@ pub fn legacy(c: &Connection, id: &str) -> Result<Option<LegacyFields>> {
     .optional()
 }
 
-pub fn save_legacy(c: &Connection, t: &Todo, old: &LegacyFields) -> Result<()> {
+pub fn save_legacy(c: &Connection, t: &TodoRow, old: &LegacyFields) -> Result<()> {
     let (kind, value) = match &old.time {
         None => (None, None),
         Some(LegacyTime::At(v)) => (Some("at"), Some(v.as_str())),
@@ -81,7 +100,7 @@ pub fn save_legacy(c: &Connection, t: &Todo, old: &LegacyFields) -> Result<()> {
     Ok(())
 }
 
-fn map(r: &Row) -> Result<Todo> {
+pub(super) fn map(r: &Row) -> Result<TodoRow> {
     let start = ScheduleStart {
         day: r.get(11)?,
         time: r.get(12)?,
@@ -95,7 +114,7 @@ fn map(r: &Row) -> Result<Todo> {
         day: r.get(14)?,
         time: r.get(15)?,
     };
-    Ok(Todo {
+    Ok(TodoRow(Todo {
         id: r.get(0)?,
         title: r.get(1)?,
         notes: r.get(2)?,
@@ -119,10 +138,18 @@ fn map(r: &Row) -> Result<Todo> {
         location: r.get(17)?,
         remind_minutes: r.get(18)?,
         tag_id: r.get(19)?,
-    })
+        repeat: match r.get::<_, String>(20)?.as_str() {
+            "none" => TodoRepeat::None,
+            "daily" => TodoRepeat::Daily,
+            "weekly" => TodoRepeat::Weekly,
+            "monthly" => TodoRepeat::Monthly,
+            "yearly" => TodoRepeat::Yearly,
+            _ => return Err(rusqlite::Error::InvalidQuery),
+        },
+    }))
 }
 
-pub fn save(c: &Connection, t: &Todo) -> Result<()> {
+pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
     let status = match t.status {
         TodoStatus::Open => "open",
         TodoStatus::Done => "done",
@@ -130,13 +157,13 @@ pub fn save(c: &Connection, t: &Todo) -> Result<()> {
     let s = t.schedule.start.as_ref();
     let e = t.schedule.end.as_ref();
     let sql=format!("INSERT INTO todos ({COLS},planned_day,day_inherited)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,1)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,1)
         ON CONFLICT(id) DO UPDATE SET title=excluded.title,notes=excluded.notes,parent_id=excluded.parent_id,
         status=excluded.status,completed_at=excluded.completed_at,completed_day=excluded.completed_day,
         sort_order=excluded.sort_order,created_at=excluded.created_at,updated_at=excluded.updated_at,
         deleted_at=excluded.deleted_at,start_day=excluded.start_day,start_time=excluded.start_time,
         start_period=excluded.start_period,end_day=excluded.end_day,end_time=excluded.end_time,
-        all_day=excluded.all_day,location=excluded.location,remind_minutes=excluded.remind_minutes,tag_id=excluded.tag_id");
+        all_day=excluded.all_day,location=excluded.location,remind_minutes=excluded.remind_minutes,tag_id=excluded.tag_id,repeat=excluded.repeat");
     c.execute(
         &sql,
         params![
@@ -160,13 +187,20 @@ pub fn save(c: &Connection, t: &Todo) -> Result<()> {
             t.location,
             t.remind_minutes,
             t.tag_id,
+            match t.repeat {
+                TodoRepeat::None => "none",
+                TodoRepeat::Daily => "daily",
+                TodoRepeat::Weekly => "weekly",
+                TodoRepeat::Monthly => "monthly",
+                TodoRepeat::Yearly => "yearly",
+            },
             t.created_at.date_naive().to_string(),
         ],
     )?;
     Ok(())
 }
 
-pub fn undated(c: &Connection) -> Result<Vec<Todo>> {
+pub fn undated(c: &Connection) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND status='open'
          AND start_day IS NULL AND end_day IS NULL"
@@ -175,7 +209,7 @@ pub fn undated(c: &Connection) -> Result<Vec<Todo>> {
     rows.collect()
 }
 
-pub fn get(c: &Connection, id: &str) -> Result<Option<Todo>> {
+pub fn get(c: &Connection, id: &str) -> Result<Option<TodoRow>> {
     c.query_row(&format!("SELECT {COLS} FROM todos WHERE id=?1"), [id], map)
         .optional()
 }
@@ -192,10 +226,10 @@ pub fn candidates(
     from: &str,
     to: &str,
     open_before: Option<&str>,
-) -> Result<Vec<Todo>> {
+) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND
-        ((COALESCE(start_day,end_day)<=?2 AND COALESCE(end_day,start_day)>=?1)
+        (repeat!='none' OR (COALESCE(start_day,end_day)<=?2 AND COALESCE(end_day,start_day)>=?1)
           OR completed_day BETWEEN ?1 AND ?2 OR (status='open' AND COALESCE(end_day,start_day)<?3))"
     ))?;
     let rows = stmt.query_map(params![from, to, open_before], map)?;
@@ -203,7 +237,7 @@ pub fn candidates(
 }
 
 /// 直接挂在该待办下的未删除条目，顺序由 core 决定。
-pub fn children(c: &Connection, parent_id: &str) -> Result<Vec<Todo>> {
+pub fn children(c: &Connection, parent_id: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM todos WHERE parent_id=?1 AND deleted_at IS NULL"
     ))?;
@@ -211,17 +245,19 @@ pub fn children(c: &Connection, parent_id: &str) -> Result<Vec<Todo>> {
     rows.collect()
 }
 
-/// 截至某日（含）完成的全部未删除条目。
-pub fn completed_through(c: &Connection, to: &str) -> Result<Vec<Todo>> {
+/// 普通完成可直接聚合；可能与某一次重复的旧版完成由 core 按规则核对。
+pub fn legacy_completions_through(c: &Connection, to: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
-        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND status='done' AND completed_day<=?1"
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND title!=''
+        AND status='done' AND completed_day<=?1 AND (repeat!='none' OR parent_id IN
+          (SELECT id FROM todos WHERE parent_id IS NULL AND repeat!='none'))"
     ))?;
     let rows = stmt.query_map([to], map)?;
     rows.collect()
 }
 
 /// 只按完成日拉取，计划日期不限制完成记录。
-pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Vec<Todo>> {
+pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND status='done'
          AND completed_day BETWEEN ?1 AND ?2"
@@ -230,27 +266,44 @@ pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Vec<Tod
     rows.collect()
 }
 
-pub fn open_through(c: &Connection, to: &str) -> Result<Vec<Todo>> {
+pub fn open_roots(c: &Connection) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
-        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND status='open'
-         AND COALESCE(start_day,end_day)<=?1"
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND parent_id IS NULL
+         AND (repeat!='none' OR status='open')"
+    ))?;
+    let rows = stmt.query_map([], map)?;
+    rows.collect()
+}
+
+pub fn open_through(c: &Connection, to: &str) -> Result<Vec<TodoRow>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND (repeat!='none' OR (status='open' AND COALESCE(start_day,end_day)<=?1))"
     ))?;
     let rows = stmt.query_map([to], map)?;
     rows.collect()
 }
 
-/// 窗口以前只需知道哪些天有可见完成，避免读出全部历史正文。
-pub fn active_before(c: &Connection, from: &str) -> Result<Vec<String>> {
-    let mut stmt = c.prepare(
-        "SELECT DISTINCT t.completed_day FROM todos t WHERE t.deleted_at IS NULL
-         AND t.status='done' AND t.completed_day<?1 AND NOT EXISTS (
-         SELECT 1 FROM todos p WHERE p.id=t.parent_id AND p.parent_id IS NULL AND p.deleted_at IS NOT NULL)"
-    )?;
-    let rows = stmt.query_map([from], |r| r.get(0))?;
+pub fn ordinary_counts_through(
+    c: &Connection,
+    to: &str,
+) -> Result<std::collections::BTreeMap<String, usize>> {
+    let mut stmt=c.prepare("SELECT t.completed_day,COUNT(*) FROM todos t WHERE t.deleted_at IS NULL
+         AND t.status='done' AND t.completed_day<=?1 AND t.title!='' AND t.repeat='none'
+         AND NOT EXISTS (SELECT 1 FROM todos p WHERE p.id=t.parent_id AND p.parent_id IS NULL
+         AND (p.deleted_at IS NOT NULL OR p.title='' OR p.repeat!='none')) GROUP BY t.completed_day")?;
+    let rows = stmt.query_map([to], |r| Ok((r.get(0)?, r.get(1)?)))?;
     rows.collect()
 }
 
-pub fn search(c: &Connection, query: &str) -> Result<Vec<Todo>> {
+pub fn uses_tag(c: &Connection, id: &str) -> Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM todos WHERE tag_id=?1 AND deleted_at IS NULL)",
+        [id],
+        |row| row.get(0),
+    )
+}
+
+pub fn search(c: &Connection, query: &str) -> Result<Vec<TodoRow>> {
     // SQLite 的 LIKE 只折叠 ASCII 大小写，其余有大小写的字母由调用方复核。
     let mut escaped = String::new();
     for ch in query.chars() {
@@ -276,7 +329,7 @@ fn id_list(ids: &[&str]) -> Result<String> {
     serde_json::to_string(ids).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
 }
 
-pub fn by_ids(c: &Connection, ids: &[&str]) -> Result<Vec<Todo>> {
+pub fn by_ids(c: &Connection, ids: &[&str]) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM todos WHERE id IN (SELECT value FROM json_each(?1))"
     ))?;
@@ -284,7 +337,7 @@ pub fn by_ids(c: &Connection, ids: &[&str]) -> Result<Vec<Todo>> {
     rows.collect()
 }
 
-pub fn children_many(c: &Connection, ids: &[&str]) -> Result<Vec<Todo>> {
+pub fn children_many(c: &Connection, ids: &[&str]) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND parent_id IN (SELECT value FROM json_each(?1))"
     ))?;

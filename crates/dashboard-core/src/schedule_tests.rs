@@ -40,7 +40,7 @@ fn new(c: &Connection, s: Schedule) -> Todo {
 }
 
 fn patch(c: &Connection, t: &Todo, v: Value) -> CoreResult<Todo> {
-    edit(c, &t.id, &serde_json::from_value(v).unwrap(), CLI)
+    edit(c, &t.id, &serde_json::from_value(v).unwrap(), None, CLI)
 }
 
 fn kid(c: &Connection, p: &Todo, s: Schedule) -> CoreResult<Todo> {
@@ -177,7 +177,7 @@ fn c1_no_schedule_has_no_placement() {
 fn c2_completion_places_only_on_completion_day() {
     let c = db();
     let t = new(&c, Schedule::default());
-    set_done(&c, &t.id, true, CLI).unwrap();
+    set_done(&c, &t.id, true, None, CLI).unwrap();
     for today in [day(0), day(1)] {
         let g = agenda_on(&c, &day(0), &today).unwrap();
         assert_eq!((g.done_count, g.total_count), (1, 1));
@@ -200,15 +200,15 @@ fn c2_completion_places_only_on_completion_day() {
 fn c3_reopen_delete_restore_and_reschedule() {
     let c = db();
     let t = new(&c, Schedule::default());
-    set_done(&c, &t.id, true, CLI).unwrap();
+    set_done(&c, &t.id, true, None, CLI).unwrap();
     set_deleted(&c, &t.id, true, CLI).unwrap();
     assert_eq!(day_agenda(&c, &day(0)).unwrap().total_count, 0);
     set_deleted(&c, &t.id, false, CLI).unwrap();
     assert_eq!(day_agenda(&c, &day(0)).unwrap().total_count, 1);
-    set_done(&c, &t.id, false, CLI).unwrap();
+    set_done(&c, &t.id, false, None, CLI).unwrap();
     assert_eq!(day_agenda(&c, &day(0)).unwrap().total_count, 0);
     assert_eq!(undated(&c).unwrap()[0].todo.id, t.id);
-    set_done(&c, &t.id, true, CLI).unwrap();
+    set_done(&c, &t.id, true, None, CLI).unwrap();
     move_todo(&c, &t.id, Some(&day(1)), CLI).unwrap();
     assert_eq!(day_agenda(&c, &day(0)).unwrap().total_count, 0);
     assert_eq!(day_agenda(&c, &day(1)).unwrap().done_count, 1);
@@ -220,7 +220,7 @@ fn c4_undated_counts_open_roots_only() {
     let t = new(&c, Schedule::default());
     kid(&c, &t, Schedule::default()).unwrap();
     let done = new(&c, Schedule::default());
-    set_done(&c, &done.id, true, CLI).unwrap();
+    set_done(&c, &done.id, true, None, CLI).unwrap();
     let gone = new(&c, Schedule::default());
     set_deleted(&c, &gone.id, true, CLI).unwrap();
     new(&c, Schedule::on(A));
@@ -264,7 +264,7 @@ fn d3_cross_month_counts_each_day() {
         agenda_on(&c, "2026-02-03", "2026-02-03").unwrap().carried[0].overdue_days,
         1
     );
-    set_done(&c, &t.id, true, CLI).unwrap();
+    set_done(&c, &t.id, true, None, CLI).unwrap();
     for d in [A, B, C] {
         let a = day_agenda(&c, d).unwrap();
         assert_eq!((a.total_count, a.done_count), (1, 1));
@@ -281,7 +281,7 @@ fn d3_cross_month_counts_each_day() {
 fn d4_range_and_heatmap_count_once() {
     let c = db();
     let t = new(&c, span(A, C));
-    set_done(&c, &t.id, true, CLI).unwrap();
+    set_done(&c, &t.id, true, None, CLI).unwrap();
     for (l, r) in [(A, C), (B, B)] {
         assert_eq!(list_range(&c, Some(l), Some(r)).unwrap().len(), 1);
     }
@@ -338,7 +338,7 @@ fn d6_calendar_matches_agenda_and_limits_range() {
     let p = new(&c, span(A, C));
     kid(&c, &p, Schedule::on(A)).unwrap();
     let u = new(&c, Schedule::default());
-    set_done(&c, &u.id, true, CLI).unwrap();
+    set_done(&c, &u.id, true, None, CLI).unwrap();
     for (from, to) in [(A.to_owned(), add_days(A, 123).unwrap()), (day(-1), day(1))] {
         let expected: Vec<_> = logical_day::days_inclusive(&from, &to)
             .unwrap()
@@ -371,7 +371,7 @@ fn e3_undated_parent_has_child_due_once() {
         let a = day_agenda(&c, &d).unwrap();
         assert_eq!((a.child_due.len(), a.total_count), (1, 1));
     }
-    set_done(&c, &p.id, true, CLI).unwrap();
+    set_done(&c, &p.id, true, None, CLI).unwrap();
     let a = day_agenda(&c, &day(0)).unwrap();
     assert_eq!((a.planned.len(), a.total_count, a.done_count), (1, 1, 1));
 }
@@ -576,9 +576,9 @@ fn f2_reminders_follow_effective_wall_clock() {
     assert_eq!(at(&t).as_deref(), Some("2026-01-31T23:55"));
     assert!(patch(&c, &t, json!({"remind_minutes":10081})).is_err());
     patch(&c, &t, json!({"remind_minutes":10080})).unwrap();
-    set_done(&c, &t.id, true, CLI).unwrap();
+    set_done(&c, &t.id, true, None, CLI).unwrap();
     assert_eq!(at(&t), None);
-    set_done(&c, &t.id, false, CLI).unwrap();
+    set_done(&c, &t.id, false, None, CLI).unwrap();
     let gone = set_deleted(&c, &t.id, true, CLI).unwrap();
     assert_eq!(schedule::remind_at(&gone, &gone.schedule), None);
 }
@@ -706,7 +706,7 @@ fn g3_audit_per_op_snapshot_per_commit() {
     )
     .unwrap();
     assert_eq!(fixtures::refreshes(&c), 1);
-    set_done(&c, &t.id, true, CLI).unwrap();
+    set_done(&c, &t.id, true, None, CLI).unwrap();
     assert_eq!(fixtures::refreshes(&c), 2);
     let tag = tags::create(&c, "a", "#333333", CLI).unwrap();
     tags::edit(
@@ -722,7 +722,7 @@ fn g3_audit_per_op_snapshot_per_commit() {
     assert_eq!(list_activity(&c, 100, None).unwrap().len(), 8);
     assert_eq!(count(&c), 8);
     assert!(patch(&c, &t, json!({"title":""})).is_err());
-    set_done(&c, &t.id, true, CLI).unwrap();
+    set_done(&c, &t.id, true, None, CLI).unwrap();
     assert_eq!(fixtures::refreshes(&c), 6);
 }
 

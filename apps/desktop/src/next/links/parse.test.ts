@@ -31,7 +31,6 @@ describe("parseLink", () => {
     expect(parseLink("aiolist://new/todo?title=%E5%BC%80%E4%BC%9A+1&start=2026-12-31T15:00&end=2026-12-31T16:00")).toEqual({
       to: "new_todo", title: "开会 1",
       schedule: { start: { day: "2026-12-31", time: "15:00", period: null }, end: { day: "2026-12-31", time: "16:00" }, all_day: false },
-      repeat: null,
     });
     expect(parseLink("aiolist://new/todo?start=2026-12-31T25:00")).toMatchObject({ title: "", schedule: { start: { time: null }, end: null } });
     expect(parseLink("aiolist://new/todo?start=2026-12-31T15:00&end=2026-12-30")).toMatchObject({ schedule: { end: null } });
@@ -39,9 +38,11 @@ describe("parseLink", () => {
     expect(parseLink("aiolist://new/todo?start=2026-12-31&period=evening&all_day=1"))
       .toMatchObject({ schedule: { start: { time: null, period: "evening" }, all_day: true } });
     expect(parseLink("aiolist://new/todo?start=2026-12-31T15:00&period=evening")).toMatchObject({ schedule: { start: { period: null } } });
-    expect(parseLink("aiolist://new/todo")).toEqual({ to: "new_todo", title: "", schedule: null, repeat: null });
+    expect(parseLink("aiolist://new/todo")).toEqual({ to: "new_todo", title: "", schedule: null });
+    expect(parseLink("aiolist://new/todo?tag=tag_019b5f3e-7c1a-7a10-9f00-0123456789ab")).toEqual({ to: "new_todo", title: "", schedule: null, tag: "tag_019b5f3e-7c1a-7a10-9f00-0123456789ab" });
+    for (const bad of ["", "学习", "todo_1", "tag_%2F.."]) expect(parseLink(`aiolist://new/todo?tag=${bad}`)).not.toHaveProperty("tag");
     expect(parseLink("aiolist://new/todo?repeat=weekly")).toMatchObject({ repeat: "weekly" });
-    expect(parseLink("aiolist://new/todo?repeat=hourly")).toMatchObject({ repeat: null });
+    expect(parseLink("aiolist://new/todo?repeat=hourly")).not.toHaveProperty("repeat");
   });
 
   it("新建特殊日预填类型、名称和日期", () => {

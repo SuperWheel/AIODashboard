@@ -115,6 +115,7 @@ fn rename(c: &Connection, id: &str, title: &str) {
             title: Some(title.into()),
             ..Default::default()
         },
+        None,
         Actor::User,
     )
     .unwrap();
@@ -125,7 +126,7 @@ fn created(c: &Connection) -> Vec<Todo> {
         .unwrap()
         .into_iter()
         .filter(|op| op.patch.get("completion").is_some() && op.patch.get("title").is_some())
-        .map(|op| todo_repo::get(c, &op.entity_id).unwrap().unwrap())
+        .map(|op| todo_repo::get(c, &op.entity_id).unwrap().unwrap().0)
         .collect()
 }
 
@@ -446,7 +447,7 @@ fn b7_recheck_edited_deleted_completed_and_new_child() {
                 todo::set_deleted(&c, &p.id, true, Actor::User).unwrap();
             }
             2 => {
-                todo::set_done(&c, &p.id, true, Actor::User).unwrap();
+                todo::set_done(&c, &p.id, true, None, Actor::User).unwrap();
             }
             _ => {
                 add(&c, "子", 0, Some(&p.id));
@@ -778,7 +779,7 @@ fn d2_only_in_range_open_and_redacted() {
         Actor::User,
     )
     .unwrap();
-    todo::set_done(&c, &add(&c, "完成", 0, None).id, true, Actor::User).unwrap();
+    todo::set_done(&c, &add(&c, "完成", 0, None).id, true, None, Actor::User).unwrap();
     todo::set_deleted(&c, &add(&c, "删除", 0, None).id, true, Actor::User).unwrap();
     let brief = todo_brief(&c).unwrap();
     let data = json!(brief.items);
@@ -786,7 +787,7 @@ fn d2_only_in_range_open_and_redacted() {
     for (i, title) in ["边界", "继承", "末尾"].iter().enumerate() {
         assert_eq!(
             data[i],
-            json!({"code":format!("t{}",i+1),"title":title,"effective":Schedule::on(&day(if i==2{14}else{-7}))})
+            json!({"code":format!("t{}",i+1),"title":title,"repeat":"none","effective":Schedule::on(&day(if i==2{14}else{-7}))})
         );
     }
     for secret in ["tdo_", "隐藏", "example.org", "att_"] {
@@ -832,9 +833,9 @@ fn d4_brief_equality() {
     todo::move_todo(&c, &t.id, Some(&day(1)), Actor::User).unwrap();
     let moved = todo_brief(&c).unwrap();
     assert_ne!(before, moved);
-    todo::set_done(&c, &t.id, true, Actor::User).unwrap();
+    todo::set_done(&c, &t.id, true, None, Actor::User).unwrap();
     assert_ne!(moved, todo_brief(&c).unwrap());
-    todo::set_done(&c, &t.id, false, Actor::User).unwrap();
+    todo::set_done(&c, &t.id, false, None, Actor::User).unwrap();
     todo::set_deleted(&c, &t.id, true, Actor::User).unwrap();
     assert_ne!(moved, todo_brief(&c).unwrap());
     let empty = todo_brief(&c).unwrap();
@@ -857,7 +858,7 @@ fn d5_revision_filters_and_remaps() {
     for secret in ["取消", "tdo_", "adi_", "adr_"] {
         assert!(!json!(r).to_string().contains(secret));
     }
-    todo::set_done(&c, &t.id, true, Actor::User).unwrap();
+    todo::set_done(&c, &t.id, true, None, Actor::User).unwrap();
     let r = revise();
     assert_eq!(
         r.draft["actions"],
@@ -995,14 +996,14 @@ fn b7_check_effective_time_and_preserve_unrelated_fields() {
 #[test]
 fn g1_catalog_and_tools() {
     let list = actions::catalog();
-    assert_eq!(list.len(), 14);
+    assert_eq!(list.len(), 15);
     let tools = actions::tool_specs();
     assert_eq!(
         tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
         ["query", "propose"]
     );
     let alt = actions::action_tool_specs();
-    assert_eq!(alt.len(), 15);
+    assert_eq!(alt.len(), 16);
     assert!(alt.iter().any(|t| t.name == "say"));
     let mut seen = std::collections::HashSet::new();
     for a in list {
@@ -1061,7 +1062,7 @@ fn g3_complete_and_clock() {
         assert!(assistant_service::propose(&c, &r, input.clone()).is_err());
         if later {
             for done in [false, true] {
-                todo::set_done(&c, &t.id, done, Actor::User).unwrap();
+                todo::set_done(&c, &t.id, done, None, Actor::User).unwrap();
             }
         }
         assert_eq!(undo(&c, &a).unwrap().kept.len(), usize::from(later));

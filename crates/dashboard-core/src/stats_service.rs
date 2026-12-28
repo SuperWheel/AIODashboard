@@ -63,12 +63,19 @@ fn read(
             rows.extend(todo_repo::open_through(c, to)?);
         }
         let history = if full && to >= today {
-            todo_repo::active_before(c, from)?
+            todo_service::completion_counts(c, &logical_day::add_days(from, -1)?)?
+                .into_keys()
+                .collect()
         } else {
             vec![]
         };
         Ok((
-            todo_service::family_nodes(c, rows)?,
+            todo_service::family_nodes(
+                c,
+                rows,
+                crate::repeat::Window::Stats(from, to.min(today)),
+                today,
+            )?,
             tag_service::list(c)?,
             history,
         ))

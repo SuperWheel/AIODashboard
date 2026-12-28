@@ -22,7 +22,8 @@ pub fn old_rows(c: &Connection) -> Vec<Vec<Value>> {
         let mut stmt = c
             .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
             .unwrap();
-        let n = stmt.column_count();
+        let n = stmt.column_count()
+            - usize::from(table == "todos" && stmt.column_names().contains(&"repeat"));
         let data = stmt
             .query_map([], |r| {
                 (0..n)

@@ -65,6 +65,7 @@ fn update_clock(
             schedule: Some(Some(schedule)),
             ..Default::default()
         },
+        None,
         actor,
     )
 }
@@ -100,7 +101,7 @@ fn child(c: &Connection, p: &Todo, title: &str, on: Option<i64>, time: Option<Sc
 }
 
 fn raw(c: &Connection, t: &Todo) -> Todo {
-    todo_repo::get(c, &t.id).unwrap().unwrap()
+    todo_repo::get(c, &t.id).unwrap().unwrap().0
 }
 
 fn done(c: &Connection, t: &Todo) -> bool {
@@ -183,6 +184,7 @@ fn time_orders_only_until_manual_sort() {
             sort_order: Some(-1.),
             ..Default::default()
         },
+        None,
         CLI,
     )
     .unwrap();
@@ -356,16 +358,16 @@ fn completing_parent_cascades_and_reopen_reverts_only_that_batch() {
     let p = top(&c, "p", 0, None);
     let first = child(&c, &p, "first", None, None);
     let second = child(&c, &p, "second", None, None);
-    set_done(&c, &first.id, true, CLI).unwrap();
+    set_done(&c, &first.id, true, None, CLI).unwrap();
     assert!(!done(&c, &p));
     let count = ops(&c);
-    set_done(&c, &p.id, true, CLI).unwrap();
+    set_done(&c, &p.id, true, None, CLI).unwrap();
     assert_eq!(ops(&c), count + 2);
     assert!(done(&c, &p) && done(&c, &first) && done(&c, &second));
     assert_eq!(raw(&c, &second).completed_at, raw(&c, &p).completed_at);
-    set_done(&c, &p.id, false, CLI).unwrap();
+    set_done(&c, &p.id, false, None, CLI).unwrap();
     assert!(!done(&c, &p) && done(&c, &first) && !done(&c, &second));
-    set_done(&c, &second.id, true, CLI).unwrap();
+    set_done(&c, &second.id, true, None, CLI).unwrap();
     assert!(!done(&c, &p), "子任务全部完成不自动完成父任务");
     let logs = list_activity(&c, 100, None).unwrap();
     assert_eq!(logs.len(), ops(&c), "每条变更各有一条活动记录");
@@ -379,10 +381,10 @@ fn open_child_reopens_done_parent() {
     let gone = child(&c, &p, "gone", None, None);
     set_deleted(&c, &gone.id, true, CLI).unwrap();
     let other = top(&c, "other", 0, None);
-    let finish = || set_done(&c, &p.id, true, CLI).unwrap();
+    let finish = || set_done(&c, &p.id, true, None, CLI).unwrap();
 
     finish();
-    set_done(&c, &k.id, false, CLI).unwrap();
+    set_done(&c, &k.id, false, None, CLI).unwrap();
     assert!(!done(&c, &p));
     finish();
     child(&c, &p, "new", None, None);
@@ -401,6 +403,7 @@ fn open_child_reopens_done_parent() {
             title: Some("改名".into()),
             ..Default::default()
         },
+        None,
         CLI,
     )
     .unwrap();
@@ -413,7 +416,7 @@ fn deleting_parent_hides_children_until_restored() {
     let p = top(&c, "p", 0, None);
     let k = child(&c, &p, "k", None, None);
     let single = child(&c, &p, "single", None, None);
-    set_done(&c, &k.id, true, CLI).unwrap();
+    set_done(&c, &k.id, true, None, CLI).unwrap();
     set_deleted(&c, &single.id, true, CLI).unwrap();
     let link = attach_link(&c, &k.id, "https://example.com", None, CLI).unwrap();
     let count = ops(&c);
@@ -424,7 +427,7 @@ fn deleting_parent_hides_children_until_restored() {
     assert_eq!(heatmap(&c, 20).unwrap().total_done, 0);
     assert!(list_range(&c, None, None).unwrap().is_empty());
     assert!(is_missing(show(&c, &k.id)));
-    assert!(is_missing(set_done(&c, &k.id, false, CLI)));
+    assert!(is_missing(set_done(&c, &k.id, false, None, CLI)));
     assert!(is_missing(set_deleted(&c, &k.id, true, CLI)));
     assert!(is_missing(detach(&c, &link.id, CLI)));
     assert!(is_missing(reorder_attachment(&c, &link.id, 1., CLI)));
@@ -442,7 +445,7 @@ fn deleting_parent_hides_children_until_restored() {
 fn batch_with_invalid_child_rolls_back() {
     let c = db();
     let p = top(&c, "p", 0, None);
-    set_done(&c, &p.id, true, CLI).unwrap();
+    set_done(&c, &p.id, true, None, CLI).unwrap();
     let (count, logs) = (ops(&c), list_activity(&c, 100, None).unwrap().len());
     let kid = |on| CreateTodoInput {
         parent_id: Some(p.id.clone()),
@@ -465,7 +468,7 @@ fn agenda_counts_match_design_example() {
     child(&c, &p, "发出邮件", None, None);
     for title in ["查空档", "写草稿", "附初稿"] {
         let k = child(&c, &p, title, None, None);
-        set_done(&c, &k.id, true, CLI).unwrap();
+        set_done(&c, &k.id, true, None, CLI).unwrap();
     }
     // 新加的未完成子任务应排到最前
     let last = child(&c, &p, "临时", None, None);
@@ -474,7 +477,7 @@ fn agenda_counts_match_design_example() {
     top(&c, "结论", 0, at("16:30"));
     for title in ["体检", "电话", "晨跑", "报销"] {
         let t = top(&c, title, 0, None);
-        set_done(&c, &t.id, true, CLI).unwrap();
+        set_done(&c, &t.id, true, None, CLI).unwrap();
     }
     let a = day_agenda(&c, &local_today()).unwrap();
     assert_eq!((a.done_count, a.total_count), (4, 7));
@@ -511,20 +514,20 @@ fn child_due_counts_parent_as_one_item() {
     assert_eq!(titles(&agenda(0).child_due), ["p"]);
     assert_eq!(counts(0), (1, 0, 1), "两个子任务也只算一件");
     assert_eq!(counts(1), (0, 0, 0));
-    set_done(&c, &also.id, true, CLI).unwrap();
+    set_done(&c, &also.id, true, None, CLI).unwrap();
     assert_eq!(counts(0), (1, 0, 1));
-    set_done(&c, &due.id, true, CLI).unwrap();
+    set_done(&c, &due.id, true, None, CLI).unwrap();
     assert_eq!(counts(0), (1, 1, 1), "当天到期的都做完即算完成");
     assert!(!done(&c, &p));
 
     // 早就到期的：未完成时算在今天，补完后仍留在今天
-    set_done(&c, &due.id, false, CLI).unwrap();
+    set_done(&c, &due.id, false, None, CLI).unwrap();
     set_deleted(&c, &also.id, true, CLI).unwrap();
     move_todo(&c, &due.id, Some(&day(-3)), CLI).unwrap();
     let late = &agenda(0).child_due[0].children[0];
     assert!(late.is_overdue && late.overdue_days == 3);
     assert_eq!((counts(0), counts(-3)), ((1, 0, 1), (1, 0, 1)));
-    set_done(&c, &due.id, true, CLI).unwrap();
+    set_done(&c, &due.id, true, None, CLI).unwrap();
     assert_eq!(counts(0), (1, 1, 1));
 
     // 跟随父任务的、以后的子任务都不影响今天
@@ -532,9 +535,9 @@ fn child_due_counts_parent_as_one_item() {
     child(&c, &p, "tomorrow", Some(1), None);
     assert_eq!((counts(0), counts(1)), ((1, 1, 1), (1, 0, 1)));
     // 直接勾选父任务，已经算进当天的不会消失
-    set_done(&c, &p.id, true, CLI).unwrap();
+    set_done(&c, &p.id, true, None, CLI).unwrap();
     assert_eq!((counts(0), counts(1)), ((1, 1, 1), (1, 1, 1)));
-    set_done(&c, &p.id, false, CLI).unwrap();
+    set_done(&c, &p.id, false, None, CLI).unwrap();
     // 范围列表按父任务日期筛选；父任务当天只算一次
     assert!(list_range(&c, Some(&day(0)), Some(&day(2)))
         .unwrap()
@@ -747,7 +750,7 @@ fn clamped_child_is_not_overdue_and_earlier_group_sorts_by_time() {
     // 模拟并发改期后，子任务自己的日期晚于父任务
     let mut late = raw(&c, &k);
     late.schedule = Schedule::on(&day(1));
-    todo_repo::save(&c, &late).unwrap();
+    todo_repo::save(&c, &todo_repo::TodoRow(late)).unwrap();
     let agenda = day_agenda(&c, &local_today()).unwrap();
     let v = &agenda.carried[0].children[0];
     assert_eq!(
@@ -757,7 +760,7 @@ fn clamped_child_is_not_overdue_and_earlier_group_sorts_by_time() {
 
     for (title, on, time) in [("old-20", -3, at("20:00")), ("new-09", -2, at("09:00"))] {
         let t = top(&c, title, on, time);
-        set_done(&c, &t.id, true, CLI).unwrap();
+        set_done(&c, &t.id, true, None, CLI).unwrap();
     }
     let agenda = day_agenda(&c, &local_today()).unwrap();
     assert_eq!(titles(&agenda.completed_earlier), ["new-09", "old-20"]);
