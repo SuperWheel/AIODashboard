@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildCatalog } from "./catalog";
-import { DEFAULTS, accentCss, parsePreferences } from "./preferences";
+import { ACCENTS, DEFAULTS, accentCss, orbFilter, parsePreferences } from "./preferences";
 import { highlight, searchSettings } from "./match";
 import { describeSync, serverHost, timeAgo } from "./sync";
 
@@ -115,5 +115,25 @@ describe("本机设置", () => {
     expect(css).toContain("--ac: #2F7FD8");
     expect(css).toContain("--aci: rgb(35 94 160)");
     expect(css).toContain("--nx-bg-top: rgb(226 237 250)");
+  });
+
+  it("小球的换色滤镜：翠绿不加，其他颜色各不相同且结果固定", () => {
+    expect(accentCss("green")).not.toContain("--nx-orb-filter");
+    const others = ACCENTS.filter((a) => a.key !== "green");
+    const filters = others.map((a) => orbFilter(a.color));
+    others.forEach((a, i) => expect(accentCss(a.key)).toContain(`--nx-orb-filter: ${filters[i]};`));
+    expect(new Set(filters).size).toBe(others.length);
+    expect(Object.fromEntries(others.map((a, i) => [a.key, filters[i]]))).toMatchInlineSnapshot(`
+      {
+        "amber": "hue-rotate(-122.4deg) saturate(1.115) invert(1) brightness(0.894) invert(1)",
+        "blue": "hue-rotate(60.8deg) saturate(1.094) invert(1) brightness(0.996) invert(1)",
+        "graphite": "hue-rotate(71.4deg) saturate(0.260) invert(1) brightness(1.120) invert(1)",
+      }
+    `);
+  });
+
+  it("小球的换色滤镜：翠绿换算到自己等于不变，纯灰不会带出色相", () => {
+    expect(orbFilter("#059669")).toBe("hue-rotate(0.0deg) saturate(1.000) invert(1) brightness(1.000) invert(1)");
+    expect(orbFilter("#808080")).toContain("saturate(0.000)");
   });
 });

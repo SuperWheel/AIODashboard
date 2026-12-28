@@ -309,7 +309,7 @@ export function ComposerVoiceScreen({ voice, width }: { voice: VoiceState; width
             draggable={false}
             width={40}
             height={40}
-            className="block size-[40px] flex-none"
+            className="as-orb-tint block size-[40px] flex-none"
           />
         </div>
       </div>

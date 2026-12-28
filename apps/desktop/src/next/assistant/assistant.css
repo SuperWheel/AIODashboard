@@ -1,7 +1,7 @@
 /*
  * 助手界面的共用配方：玻璃材质、关键帧、小球动效。数值取自 0.0.4 设计稿的画板。
  * 布局写在组件的 Tailwind 类里，这里只放一条类写不下、或多处共用的样式。
- * --ac / --aci 由外壳定义，这里一律带回退值。
+ * --ac / --aci / --nx-orb-filter 由外壳定义，这里一律带回退值。
  */
 .as-root {
   --as-ac: var(--ac, #059669);
@@ -185,6 +185,11 @@
     animation: none !important;
     transition: none !important;
   }
+}
+
+/* 小球的位图是按翠绿画的，其他主题色由外壳给出换色滤镜；翠绿时没有这个变量，等于不加滤镜 */
+.as-orb-tint {
+  filter: var(--nx-orb-filter, none);
 }
 
 /* 小球：光瓣 ↔ 流动声波。原样取自设计稿 assets/orb-motion-snippet.html */
