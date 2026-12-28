@@ -99,7 +99,7 @@ pub fn with_snapshot<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
-const MAX_VERSION: i64 = 15;
+const MAX_VERSION: i64 = 16;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -244,8 +244,19 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             Ok(())
         })?;
     }
+    if version < 16 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 16 {
+                tx.execute_batch(SCHEMA_V16)?;
+                tx.pragma_update(None, "user_version", 16)?;
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+const SCHEMA_V16: &str = "ALTER TABLE assistant_messages ADD COLUMN process TEXT;";
 
 const SCHEMA_V15: &str = r#"
 ALTER TABLE todos ADD COLUMN repeat TEXT NOT NULL DEFAULT 'none'

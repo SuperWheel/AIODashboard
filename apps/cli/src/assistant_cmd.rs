@@ -1,7 +1,7 @@
 use crate::{util, Out};
 use clap::Subcommand;
 use dashboard_core::{assistant_service, CoreResult};
-use dashboard_domain::{DraftPayload, MessageRole};
+use dashboard_domain::{DraftPayload, MessageRole, ProcessStatus};
 use serde_json::json;
 
 #[derive(Subcommand)]
@@ -52,7 +52,16 @@ pub(super) fn run(cmd: AssistantCmd) -> CoreResult<Out> {
                     MessageRole::User => "你",
                     MessageRole::Assistant => "助手",
                 };
-                lines.push(format!("{role}  {}", m.text));
+                let text = if m.text.trim().is_empty()
+                    && m.process
+                        .as_ref()
+                        .is_some_and(|p| p.status == ProcessStatus::Stopped)
+                {
+                    "已停止"
+                } else {
+                    &m.text
+                };
+                lines.push(format!("{role}  {text}"));
                 for result in &m.results {
                     lines.push(format!("  {}", result.title));
                     if let Some(h) = &result.headline {

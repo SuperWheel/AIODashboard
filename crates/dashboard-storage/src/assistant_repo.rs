@@ -3,7 +3,7 @@ use crate::timeutil::{read_time, read_time_opt, write_time};
 use chrono::{DateTime, Utc};
 use dashboard_domain::{
     AssistantCommit, AssistantDraft, AssistantMessage, AssistantSession, AssistantSource,
-    CommitResult, DraftStatus, MessageRole, UndoResult,
+    CommitResult, DraftStatus, MessageRole, Process, UndoResult,
 };
 use rusqlite::{params, Connection, Error, OptionalExtension, Result, Row};
 use serde::{de::DeserializeOwned, Serialize};
@@ -86,7 +86,7 @@ pub fn delete_session(c: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
-const MESSAGE: &str = "id,session_id,role,source,text,created_at,results";
+const MESSAGE: &str = "id,session_id,role,source,text,created_at,results,process";
 
 pub fn insert_message(c: &Connection, m: &AssistantMessage) -> Result<()> {
     let role = match m.role {
@@ -98,7 +98,7 @@ pub fn insert_message(c: &Connection, m: &AssistantMessage) -> Result<()> {
         AssistantSource::Voice => "voice",
     });
     c.execute(
-        &format!("INSERT INTO assistant_messages ({MESSAGE}) VALUES (?1,?2,?3,?4,?5,?6,?7)"),
+        &format!("INSERT INTO assistant_messages ({MESSAGE}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)"),
         params![
             m.message_id,
             m.session_id,
@@ -106,7 +106,8 @@ pub fn insert_message(c: &Connection, m: &AssistantMessage) -> Result<()> {
             source,
             m.text,
             write_time(m.created_at),
-            encode(&m.results)?
+            encode(&m.results)?,
+            m.process.as_ref().map(encode).transpose()?
         ],
     )?;
     Ok(())
@@ -148,6 +149,7 @@ pub fn messages(c: &Connection, id: &str, limit: Option<usize>) -> Result<Vec<As
             text: r.get(4)?,
             created_at: read_time(r, 5)?,
             results: decode(r, 6)?,
+            process: Process::decode(r.get_ref(7)?.as_str().ok()),
             draft: None,
             commit: None,
         })

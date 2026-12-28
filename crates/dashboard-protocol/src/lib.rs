@@ -31,6 +31,10 @@
 //! - "13"：助手动作（变更包 015），增加 action list/run，assistant show 返回通用卡片和查询结果，数据库 V14。
 //! - "14"：待办重复（变更包 016），数据库 V15。新增 repeat、occurrence、occurrence_day、
 //!   next_day。同一编号可出现多次，以编号和 occurrence.day 区分。done 仅完成指定或当期的一次。
+//! - "14"：助手过程（变更包 017），数据库 V16 给 assistant_messages 增加可空的 process。
+//!   assistant show --json 的 messages[] 有过程时返回 process（version、status、elapsed_ms、steps），
+//!   旧消息和用户消息省略此字段。中途停止且已有内容的回复也存为助手消息，text 可能为空，
+//!   请用 process.status == "stopped" 判断停止。action list --json 增加展示用短名 label，调用仍用 name。
 //! - "14"：助手归类（变更包 019），增加 todo.list、待办动作的 tag 参数和标签卡片字段。
 
 pub mod sync;

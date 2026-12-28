@@ -1,4 +1,4 @@
-use crate::Hlc;
+use crate::{Hlc, Process};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -185,6 +185,8 @@ pub struct AssistantMessage {
     pub source: Option<AssistantSource>,
     pub text: String,
     pub results: Vec<ResultCard>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<Process>,
     pub created_at: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draft: Option<AssistantDraft>,

@@ -47,7 +47,7 @@ fn draft(c: &Connection, rows: Vec<Value>) -> AssistantDraft {
     else {
         panic!()
     };
-    svc::save_reply(c, &turn.message_id, "确认", Some(d), vec![])
+    svc::save_reply(c, &turn.message_id, "确认", Some(d), vec![], None)
         .unwrap()
         .draft
         .unwrap()
@@ -471,7 +471,7 @@ fn t8_list_page_and_codes() {
     else {
         panic!()
     };
-    let d = svc::save_reply(&c, &turn.message_id, "确认", Some(d), vec![])
+    let d = svc::save_reply(&c, &turn.message_id, "确认", Some(d), vec![], None)
         .unwrap()
         .draft
         .unwrap();

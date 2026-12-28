@@ -71,7 +71,7 @@ fn valid(c: &Connection, data: Value) -> bool {
 fn propose(c: &Connection, session: Option<&str>, data: Value) -> AssistantDraft {
     let turn = start_turn(c, session, "梳理一下", AssistantSource::Typed).unwrap();
     let draft = validate_draft(c, &todo_brief(c).unwrap(), data).unwrap();
-    save_reply(c, &turn.message_id, "请确认", Some(draft), vec![])
+    save_reply(c, &turn.message_id, "请确认", Some(draft), vec![], None)
         .unwrap()
         .draft
         .unwrap()
@@ -158,7 +158,7 @@ fn retry_requires_the_same_unanswered_message() {
     assert_ne!(next.message_id, original.message_id);
     assert_ne!(retry("原话").message_id, original.message_id);
     assert_eq!(load_session(&c, id).unwrap().messages.len(), 3);
-    assert!(save_reply(&c, &original.message_id, "迟到的回答", None, vec![]).is_err());
+    assert!(save_reply(&c, &original.message_id, "迟到的回答", None, vec![], None).is_err());
 }
 
 #[test]
@@ -882,8 +882,8 @@ fn e1_session_history_tags_order() {
         AssistantSource::Voice,
     )
     .unwrap();
-    save_reply(&c, &turn.message_id, "好", None, vec![]).unwrap();
-    assert!(save_reply(&c, &turn.message_id, "重复", None, vec![]).is_err());
+    save_reply(&c, &turn.message_id, "好", None, vec![], None).unwrap();
+    assert!(save_reply(&c, &turn.message_id, "重复", None, vec![], None).is_err());
     drop(c);
     let c = dashboard_storage::open_in_dir(dir.path()).unwrap();
     let other = draft(&c, vec![new("另一份")]);
@@ -1008,6 +1008,7 @@ fn g1_catalog_and_tools() {
     let mut seen = std::collections::HashSet::new();
     for a in list {
         assert!(seen.insert(a.name.clone()));
+        assert!(!a.label.trim().is_empty() && !a.label.chars().any(|c| c.is_ascii_alphabetic()));
         assert!(tools.iter().any(|t| t.description.contains(&a.name)));
         assert_eq!(a.parameters["type"], "object");
         assert!(a.parameters["properties"].is_object());
@@ -1250,7 +1251,7 @@ fn g7_queries_and_results() {
     assert_eq!(stats.card.rows[0].text.as_deref(), Some("0 件"));
     assert_eq!(c.total_changes(), before);
     let m = start_turn(&c, None, "查", AssistantSource::Typed).unwrap();
-    let reply = save_reply(&c, &m.message_id, "", None, vec![stats.card, s.card]).unwrap();
+    let reply = save_reply(&c, &m.message_id, "", None, vec![stats.card, s.card], None).unwrap();
     assert_eq!(
         json!(load_session(&c, &m.session_id).unwrap().messages[1].results),
         json!(reply.results)
@@ -1519,7 +1520,7 @@ fn g12_revision_roundtrip_with_query_code() {
         panic!()
     };
     let turn = start_turn(&c, None, "完成", AssistantSource::Typed).unwrap();
-    let d = save_reply(&c, &turn.message_id, "", Some(card), vec![])
+    let d = save_reply(&c, &turn.message_id, "", Some(card), vec![], None)
         .unwrap()
         .draft
         .unwrap();
@@ -1531,4 +1532,26 @@ fn g12_revision_roundtrip_with_query_code() {
     assert_eq!(rev.draft["actions"][2]["args"]["accent"], "graphite");
     assert!(!rev.draft.to_string().contains(&t.id));
     assert!(assistant_service::propose(&c, &r, rev.draft).is_ok());
+}
+
+#[test]
+fn s2_save_reply_limits_process_and_reads_legacy_messages() {
+    let c = db();
+    let user = start_turn(&c, None, "测试", AssistantSource::Typed).unwrap();
+    let old = json!(user);
+    assert!(old.get("process").is_none());
+    let parsed: dashboard_domain::AssistantMessage = serde_json::from_value(old).unwrap();
+    assert!(parsed.process.is_none());
+    let process = serde_json::from_value(json!({
+        "version": 9, "status":"completed", "elapsed_ms":5,
+        "steps":[{"step_id":"s1","kind":"thinking","status":"running","elapsed_ms":3,"text":"想".repeat(8001)}]
+    })).unwrap();
+    let reply = save_reply(&c, &user.message_id, "回答", None, vec![], Some(process)).unwrap();
+    let saved = reply.process.unwrap();
+    assert_eq!(saved.version, 1);
+    assert_eq!(saved.steps[0].text.as_ref().unwrap().chars().count(), 8000);
+    assert!(saved.steps[0].truncated);
+    assert_eq!(saved.steps[0].status, dashboard_domain::StepStatus::Done);
+    let read = load_session(&c, &user.session_id).unwrap();
+    assert_eq!(read.messages[1].process.as_ref(), Some(&saved));
 }

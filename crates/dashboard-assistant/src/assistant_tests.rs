@@ -476,26 +476,46 @@ fn h9_cancel_at_session_text_and_query() {
             .unwrap_err();
         assert_eq!(err.code, ErrorCode::Stopped);
         assert_eq!(count, [1, 3, 3][i]);
-        assert_eq!(svc::load_session(&f.c, &id).unwrap().messages.len(), 1);
+        let messages = svc::load_session(&f.c, &id).unwrap().messages;
+        assert_eq!(messages.len(), if i == 0 { 1 } else { 2 });
+        if i != 0 {
+            let reply = &messages[1];
+            assert_eq!(reply.text, if i == 1 { "一" } else { "" });
+            assert_eq!(reply.results.len(), usize::from(i == 2));
+            assert!(reply.draft.is_none());
+            assert_eq!(json!(reply)["process"]["status"], "stopped");
+        }
     }
 }
-#[test]
-fn h10_second_send_cancels_first() {
-    let f = fixture(None);
+fn paused_turn(f: &Fixture) -> (String, thread::JoinHandle<Reply>) {
     f.fake
         .push(vec![Text("开始".into()), Delay(Duration::from_secs(5))]);
     let (tx, rx) = mpsc::channel();
     let app = f.app.clone();
     let task = thread::spawn(move || {
-        app.send(request(None, "第一条"), &mut |event| {
-            if matches!(event, AssistantEvent::Text { .. }) {
-                tx.send(()).unwrap()
-            }
+        let mut id = String::new();
+        app.send(request(None, "第一条"), &mut |event| match event {
+            AssistantEvent::Session { session_id } => id = session_id,
+            AssistantEvent::Text { .. } => tx.send(id.clone()).unwrap(),
+            _ => {}
         })
     });
-    rx.recv_timeout(Duration::from_secs(3)).unwrap();
-    f.chat(None);
-    assert_eq!(task.join().unwrap().unwrap_err().code, ErrorCode::Stopped)
+    (rx.recv_timeout(Duration::from_secs(3)).unwrap(), task)
+}
+
+#[test]
+fn h10_second_send_cancels_first() {
+    let f = fixture(None);
+    let (id, task) = paused_turn(&f);
+    f.chat(Some(&id));
+    assert_eq!(task.join().unwrap().unwrap_err().code, ErrorCode::Stopped);
+    let messages = svc::load_session(&f.c, &id).unwrap().messages;
+    assert_eq!(
+        messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
+        ["第一条", "开始", "我的问题", "你好"]
+    );
+    assert_eq!(json!(messages[1])["process"]["status"], "stopped");
+    assert!(f.last().1.contains("用户中途停止"));
 }
 #[test]
 fn h11_revision_selected_only_and_stale_conflict() {
@@ -596,7 +616,13 @@ fn stream_turn(official: bool, text: &str) {
         assert!(events
             .iter()
             .any(|e| matches!(e, AssistantEvent::Text { .. })));
-        assert_eq!(history.messages.len(), 1);
+        if text == "流中停止" {
+            assert_eq!(history.messages.len(), 2);
+            assert!(!history.messages[1].text.is_empty());
+            assert_eq!(json!(history.messages[1])["process"]["status"], "stopped");
+        } else {
+            assert_eq!(history.messages.len(), 1);
+        }
         assert_eq!(
             result.unwrap_err().code,
             if text == "中途断流" {
@@ -820,7 +846,7 @@ fn h7_keep_last_six_pairs_across_gaps() {
     for i in 1..=7 {
         let m =
             svc::start_turn(&f.c, Some(&id), &format!("提问{i}"), AssistantSource::Typed).unwrap();
-        svc::save_reply(&f.c, &m.message_id, &format!("回答{i}"), None, vec![]).unwrap();
+        svc::save_reply(&f.c, &m.message_id, &format!("回答{i}"), None, vec![], None).unwrap();
         svc::start_turn(&f.c, Some(&id), "没有回答的提问", AssistantSource::Typed).unwrap();
     }
     svc::set_include_todos(&f.c, false).unwrap();
@@ -1008,12 +1034,20 @@ fn process_stream_full_turn_and_prompt_isolation() {
     assert_eq!(steps[1]["calls"][0]["detail"], json!(detail));
     assert_eq!(steps[1]["calls"][0]["result"], json!(result));
     let id = events[0]["session_id"].as_str().unwrap();
+    let messages = svc::load_session(&f.c, id).unwrap().messages;
+    assert!(json!(messages[0]).get("process").is_none());
+    assert_eq!(json!(messages[1])["process"], events[15]["process"]);
     f.app.shutdown();
     lock(&f.app.context).take();
     f.chat(Some(id));
     let prompt = f.last().1;
     assert!(prompt.contains("答案"));
     assert!(!prompt.contains("仅内部可见") && !prompt.contains("再考虑"));
+    assert!(
+        !prompt.contains("查看统计")
+            && !prompt.contains("call_id")
+            && !prompt.contains("用户中途停止")
+    );
 }
 
 #[test]
@@ -1131,6 +1165,7 @@ fn process_stream_failure_and_stop() {
     for (error, started) in [
         (EngineError::Timeout, true),
         (EngineError::Stopped, true),
+        (EngineError::Service(ErrorCode::Stopped), true),
         (EngineError::Timeout, false),
     ] {
         let f = fixture(None);
@@ -1146,10 +1181,18 @@ fn process_stream_failure_and_stop() {
             .send(request(None, "问"), &mut |e| events.push(json!(e)))
             .unwrap_err();
         assert_eq!(err.code, error.code());
+        let id = events[0]["session_id"].as_str().unwrap();
+        let history = svc::load_session(&f.c, id).unwrap();
+        let stopped = err.code == ErrorCode::Stopped;
+        assert_eq!(
+            history.messages.len(),
+            if stopped && started { 2 } else { 1 }
+        );
         if !started {
             assert_eq!(kinds(&events), ["session"]);
-        } else if error == EngineError::Stopped {
+        } else if stopped {
             assert_eq!(kinds(&events), ["session", "step", "thinking"]);
+            assert_eq!(json!(history.messages[1])["process"]["status"], "stopped");
         } else {
             assert_eq!(
                 kinds(&events),
@@ -1182,7 +1225,15 @@ fn process_stream_cancel_mid_batch() {
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Stopped);
     assert_eq!(kinds(&events), ["session", "step", "thinking", "step"]);
+    let id = events[0]["session_id"].as_str().unwrap();
+    let history = svc::load_session(&f.c, id).unwrap();
+    assert!(history.messages[1].text.is_empty());
+    let steps = &json!(history.messages[1])["process"]["steps"];
+    assert_eq!(steps.as_array().unwrap().len(), 1);
+    assert_eq!(steps[0]["text"], "思考");
 }
 
+#[path = "assistant_persistence_tests.rs"]
+mod persistence;
 #[path = "assistant_tag_tests.rs"]
 mod tag_tests;
