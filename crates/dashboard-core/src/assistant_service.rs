@@ -66,7 +66,7 @@ pub(crate) fn brief_on(c: &Connection, today: &str) -> CoreResult<TodoBrief> {
             let to = logical_day::add_days(today, 14)?;
             let mut rows = Vec::new();
             let candidates = todo_repo::candidates(tx, &from, &to, None)?;
-            for node in todo::family_nodes(tx, candidates)? {
+            for node in todo::family_nodes(tx, candidates, crate::repeat::Window::Current, today)? {
                 let mut root = todo_view::project(&node, today)?;
                 rows.append(&mut root.children);
                 rows.push(root);

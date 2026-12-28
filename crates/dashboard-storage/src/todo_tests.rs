@@ -57,7 +57,7 @@ fn explicit_directory_and_version_ceiling() -> rusqlite::Result<()> {
     assert!(migrate(&c).is_err());
     drop(c);
     let msg = open_in_dir(&dir).unwrap_err().to_string();
-    assert!(msg.contains("15") && msg.contains("14"), "{msg}");
+    assert!(msg.contains("15") && msg.contains("16"), "{msg}");
     std::fs::remove_dir_all(dir).unwrap();
     Ok(())
 }
@@ -105,7 +105,7 @@ fn upgrade_v9_adds_columns_without_touching_rows() -> rusqlite::Result<()> {
         ("2026-12-01", 1.5)
     );
     assert_eq!(t.completed_day.as_deref(), Some("2026-12-02"));
-    assert!(t.schedule.start.unwrap().time.is_none() && t.parent_id.is_none());
+    assert!(t.schedule.start.as_ref().unwrap().time.is_none() && t.parent_id.is_none());
     assert_eq!(
         settings_repo::get(&c, "device_id")?.as_deref(),
         Some("dev_old")
@@ -219,6 +219,10 @@ fn a3_v11_rollback_and_retry() -> rusqlite::Result<()> {
     Ok(())
 }
 
+fn old_todo(c: &Connection) -> rusqlite::Result<Option<todo_repo::TodoRow>> {
+    c.query_row("SELECT id,title,notes,parent_id,status,completed_at,completed_day,sort_order,created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,location,remind_minutes,tag_id,'none' FROM todos WHERE id='tdo_old'",[],todo_repo::map).map(Some)
+}
+
 #[test]
 fn assistant_upgrade_v12_preserves_rows() -> rusqlite::Result<()> {
     let c = Connection::open_in_memory()?;
@@ -234,10 +238,10 @@ fn assistant_upgrade_v12_preserves_rows() -> rusqlite::Result<()> {
     VALUES('tdo_old','原待办','备注','','open',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')")?;
     settings_repo::set(&c, "device_id", "dev_old")?;
     let old = special_day_repo::list(&c, true)?;
-    let todo = todo_repo::get(&c, "tdo_old")?;
+    let todo = old_todo(&c)?;
     migrate(&c)?;
     migrate(&c)?;
-    assert_eq!(checked_version(&c)?, 14);
+    assert_eq!(checked_version(&c)?, 15);
     assert_eq!(special_day_repo::list(&c, true)?, old);
     assert_eq!(todo_repo::get(&c, "tdo_old")?, todo);
     assert_eq!(
@@ -264,10 +268,10 @@ fn g13_upgrade_keeps_history() -> rusqlite::Result<()> {
  INSERT INTO assistant_messages VALUES('m','s','assistant',NULL,'消息','2026-01-01T00:00:00Z');
  INSERT INTO assistant_drafts VALUES('d','s','m','navigate','{}','committed','[]','2026-01-01T00:00:00Z');
  INSERT INTO assistant_commits VALUES('a','d','[]','[]','','2026-01-01T00:00:00Z',NULL,NULL);")?;
-    let old = todo_repo::get(&c, "tdo_old")?;
+    let old = old_todo(&c)?;
     migrate(&c)?;
     migrate(&c)?;
-    assert_eq!(checked_version(&c)?, 14);
+    assert_eq!(checked_version(&c)?, 15);
     assert_eq!(todo_repo::get(&c, "tdo_old")?, old);
     assert_eq!(assistant_repo::session(&c, "s")?.unwrap().title, "旧");
     let m = assistant_repo::messages(&c, "s", None)?;
@@ -275,5 +279,91 @@ fn g13_upgrade_keeps_history() -> rusqlite::Result<()> {
     assert!(m[0].results.is_empty());
     assert!(assistant_repo::draft(&c, "d")?.is_none());
     assert!(assistant_repo::commit(&c, "a")?.is_none());
+    Ok(())
+}
+
+fn v14() -> rusqlite::Result<Connection> {
+    let c = Connection::open_in_memory()?;
+    for schema in [
+        SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
+        SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14,
+    ] {
+        c.execute_batch(schema)?;
+    }
+    c.execute_batch(
+        "PRAGMA user_version=14;
+        INSERT INTO todos(id,title,notes,planned_day,status,sort_order,created_at,updated_at)
+        VALUES ('tdo_a','旧待办','备注','','open',1,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z'),
+               ('tdo_b','另一条','','','open',2,'2026-01-02T00:00:00Z','2026-01-02T00:00:00Z')",
+    )?;
+    Ok(c)
+}
+
+#[test]
+fn repeat_a1_a2_upgrade_and_rollback() -> rusqlite::Result<()> {
+    let c = v14()?;
+    c.execute_batch(
+        "CREATE TEMP TABLE old AS SELECT * FROM todos;
+        CREATE TABLE todo_occurrences(id TEXT)",
+    )?;
+    assert!(migrate(&c).is_err());
+    assert_eq!(checked_version(&c)?, 14);
+    assert!(c.prepare("SELECT repeat FROM todos").is_err());
+    c.execute_batch("DROP TABLE todo_occurrences")?;
+    migrate(&c)?;
+    let n = c.total_changes();
+    migrate(&c)?;
+    assert_eq!(n, c.total_changes());
+    assert_eq!(checked_version(&c)?, 15);
+    assert_eq!(
+        c.query_row(
+            "SELECT count(*) FROM (SELECT *, 'none' FROM old EXCEPT SELECT * FROM todos)",
+            [],
+            |r| r.get::<_, usize>(0)
+        )?,
+        0
+    );
+    assert_eq!(todo_repo::search(&c, "")?.len(), 2);
+    assert!(sync_repo::list(&c)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn repeat_a3_latest_valid_fields() -> rusqlite::Result<()> {
+    let c = v14()?;
+    let done = serde_json::json!({"completed_at":"2026-02-28T00:00:00Z","completed_day":"2026-02-28","schedule":{"start":{"day":"2026-02-28"}}});
+    for (n, patch) in [
+        (
+            2,
+            serde_json::json!({"repeat":"weekly","occurrence:2026-02-21":null,"occurrence:2026-02-28":done}),
+        ),
+        (
+            1,
+            serde_json::json!({"repeat":"daily","occurrence:2026-02-21":done}),
+        ),
+        (
+            3,
+            serde_json::json!({"repeat":"bad","occurrence:2026-02-30":done,"occurrence:2026-02-28":{"schedule":{}}}),
+        ),
+    ] {
+        c.execute("INSERT INTO sync_ops VALUES(?1,'dev',?1,'todo','tdo_a',?2,'remote',NULL,'2026-01-01T00:00:00Z')", [format!("{n:013}:00000:dev"),patch.to_string()])?;
+    }
+    let log = sync_repo::list(&c)?;
+    migrate(&c)?;
+    assert_eq!(sync_repo::list(&c)?, log);
+    assert_eq!(
+        todo_repo::get(&c, "tdo_a")?.unwrap().repeat,
+        dashboard_domain::TodoRepeat::Weekly
+    );
+    assert_eq!(sync_repo::clocks(&c, "tdo_a")?.len(), 3);
+    assert!(occurrence_repo::get(&c, "tdo_a", "2026-02-21")?.is_none());
+    assert_eq!(
+        serde_json::json!(occurrence_repo::get(&c, "tdo_a", "2026-02-28")?),
+        serde_json::json!(dashboard_domain::TodoOccurrence {
+            schedule: dashboard_domain::Schedule::on("2026-02-28"),
+            completed_day: "2026-02-28".into(),
+            completed_at: "2026-02-28T00:00:00Z".parse().unwrap()
+        })
+    );
     Ok(())
 }

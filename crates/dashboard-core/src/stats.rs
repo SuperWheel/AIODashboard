@@ -75,6 +75,7 @@ pub struct StatsReport {
 
 #[derive(Debug, Serialize)]
 pub struct CompletedItem {
+    pub occurrence_day: Option<String>,
     pub id: String,
     pub title: String,
     pub parent_id: Option<String>,
@@ -261,6 +262,7 @@ pub(crate) fn entries(
                 at,
                 CompletedItem {
                     id: t.id.clone(),
+                    occurrence_day: v.occurrence.as_ref().map(|o| o.day.clone()),
                     title: t.title.clone(),
                     parent_id: t.parent_id.clone(),
                     completed_day: day.into(),
@@ -273,7 +275,8 @@ pub(crate) fn entries(
                 },
             ));
         }
-        if root.todo.status == TodoStatus::Open
+        if node.current()
+            && root.todo.status == TodoStatus::Open
             && schedule::placement(&root.todo)
                 .is_some_and(|(a, b)| a <= to && (b >= from || from <= today && today <= to))
         {
@@ -285,7 +288,11 @@ pub(crate) fn entries(
             open.push(root);
         }
     }
-    done.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
+    done.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.id.cmp(&b.1.id))
+            .then_with(|| a.1.occurrence_day.cmp(&b.1.occurrence_day))
+    });
     open.sort_by(|a, b| {
         b.overdue_days
             .cmp(&a.overdue_days)

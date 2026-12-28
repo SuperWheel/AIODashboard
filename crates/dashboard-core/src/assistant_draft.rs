@@ -43,6 +43,7 @@ pub struct BriefItem {
     pub code: String,
     pub title: String,
     pub effective: Schedule,
+    pub repeat: dashboard_domain::TodoRepeat,
     #[serde(skip)]
     pub(crate) id: String,
 }
@@ -73,6 +74,7 @@ pub(crate) fn brief_items(mut rows: Vec<TodoView>, from: &str, to: &str) -> Vec<
             code: format!("t{}", i + 1),
             title: v.todo.title,
             effective: v.effective,
+            repeat: v.todo.repeat,
             id: v.todo.id,
         })
         .collect()

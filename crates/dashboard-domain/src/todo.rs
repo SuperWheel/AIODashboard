@@ -62,12 +62,32 @@ pub struct Tag {
     pub deleted_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TodoRepeat {
+    #[default]
+    None,
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TodoOccurrence {
+    pub completed_at: DateTime<Utc>,
+    pub completed_day: String,
+    pub schedule: Schedule,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Todo {
     pub id: String,
     pub title: String,
     pub notes: String,
     pub schedule: Schedule,
+    #[serde(default)]
+    pub repeat: TodoRepeat,
     pub location: String,
     pub remind_minutes: Option<i64>,
     pub tag_id: Option<String>,

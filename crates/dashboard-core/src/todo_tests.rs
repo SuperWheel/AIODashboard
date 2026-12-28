@@ -60,6 +60,7 @@ fn nodes(rows: &[Todo]) -> Vec<todo_view::TodoNode> {
 fn item(id: &str, planned: &str, done: Option<&str>, order: f64) -> Todo {
     let time = DateTime::UNIX_EPOCH;
     Todo {
+        repeat: Default::default(),
         id: id.into(),
         title: id.into(),
         notes: String::new(),
@@ -432,7 +433,7 @@ fn attachments_validate_deduplicate_and_replay_out_of_order() {
 fn suffix_collision_is_rejected_and_wildcards_are_literal() {
     let c = db();
     for id in ["tdo_a9999", "tdo_b9999"] {
-        todo_repo::save(&c, &item(id, "2026-12-15", None, 0.)).unwrap();
+        todo_repo::save(&c, &todo_repo::TodoRow(item(id, "2026-12-15", None, 0.))).unwrap();
     }
     assert!(matches!(
         set_done(&c, "9999", true, Actor::Cli),

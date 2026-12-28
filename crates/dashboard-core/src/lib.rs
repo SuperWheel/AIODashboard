@@ -23,6 +23,7 @@ pub mod plugin_runtime;
 pub mod plugin_service;
 pub mod preferences;
 pub mod project_service;
+pub mod repeat;
 pub mod schedule;
 pub mod search_service;
 pub mod snapshot;
@@ -154,3 +155,6 @@ mod stats_tests;
 
 #[cfg(test)]
 mod assistant_tests;
+
+#[cfg(test)]
+mod repeat_tests;

@@ -100,7 +100,7 @@ fn child(c: &Connection, p: &Todo, title: &str, on: Option<i64>, time: Option<Sc
 }
 
 fn raw(c: &Connection, t: &Todo) -> Todo {
-    todo_repo::get(c, &t.id).unwrap().unwrap()
+    todo_repo::get(c, &t.id).unwrap().unwrap().0
 }
 
 fn done(c: &Connection, t: &Todo) -> bool {
@@ -747,7 +747,7 @@ fn clamped_child_is_not_overdue_and_earlier_group_sorts_by_time() {
     // 模拟并发改期后，子任务自己的日期晚于父任务
     let mut late = raw(&c, &k);
     late.schedule = Schedule::on(&day(1));
-    todo_repo::save(&c, &late).unwrap();
+    todo_repo::save(&c, &todo_repo::TodoRow(late)).unwrap();
     let agenda = day_agenda(&c, &local_today()).unwrap();
     let v = &agenda.carried[0].children[0];
     assert_eq!(

@@ -125,7 +125,7 @@ fn created(c: &Connection) -> Vec<Todo> {
         .unwrap()
         .into_iter()
         .filter(|op| op.patch.get("completion").is_some() && op.patch.get("title").is_some())
-        .map(|op| todo_repo::get(c, &op.entity_id).unwrap().unwrap())
+        .map(|op| todo_repo::get(c, &op.entity_id).unwrap().unwrap().0)
         .collect()
 }
 
@@ -786,7 +786,7 @@ fn d2_only_in_range_open_and_redacted() {
     for (i, title) in ["边界", "继承", "末尾"].iter().enumerate() {
         assert_eq!(
             data[i],
-            json!({"code":format!("t{}",i+1),"title":title,"effective":Schedule::on(&day(if i==2{14}else{-7}))})
+            json!({"code":format!("t{}",i+1),"title":title,"repeat":"none","effective":Schedule::on(&day(if i==2{14}else{-7}))})
         );
     }
     for secret in ["tdo_", "隐藏", "example.org", "att_"] {

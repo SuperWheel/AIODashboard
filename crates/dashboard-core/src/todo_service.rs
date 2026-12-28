@@ -2,10 +2,11 @@
 use chrono::{DateTime, Utc};
 use dashboard_domain::{
     id_prefix, new_id, Actor, AttachmentKind, AttachmentMeta, Recurrence, Schedule, Todo,
-    TodoAttachment, TodoStatus,
+    TodoAttachment, TodoOccurrence, TodoStatus,
 };
 use dashboard_storage::{
-    attachment_repo, tag_repo, task_repo::TaskQuery, todo_repo, with_snapshot, with_tx,
+    attachment_repo, occurrence_repo, tag_repo, task_repo::TaskQuery, todo_repo,
+    todo_repo::TodoRow, with_snapshot, with_tx,
 };
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,8 @@ use std::path::Path;
 use crate::{
     blob_store,
     context_service::local_today,
-    logical_day,
+    logical_day::{self, parse_day},
+    repeat::{self, Family, Records, Rule, Window},
     schedule::{self, validate_day},
     snapshot,
     sync_merge::{local_change, Author, ATTACHMENT, TODO},
@@ -114,7 +116,7 @@ fn unique(ids: Vec<String>, kind: &str, input: &str) -> CoreResult<String> {
     }
 }
 
-fn lookup(conn: &Connection, input: &str) -> CoreResult<Todo> {
+fn lookup(conn: &Connection, input: &str) -> CoreResult<TodoRow> {
     if let Some(t) = todo_repo::get(conn, input)? {
         return Ok(t);
     }
@@ -127,7 +129,9 @@ pub(crate) fn parent_of(conn: &Connection, t: &Todo) -> CoreResult<Option<Todo>>
     let Some(id) = &t.parent_id else {
         return Ok(None);
     };
-    Ok(todo_repo::get(conn, id)?.filter(|p| todo_view::is_child_of(t, p)))
+    Ok(todo_repo::get(conn, id)?
+        .filter(|p| todo_view::is_child_of(t, p))
+        .map(|p| p.0))
 }
 
 /// 未删除的生效子任务。
@@ -135,7 +139,10 @@ fn children_of(conn: &Connection, parent: &Todo) -> CoreResult<Vec<Todo>> {
     if parent.parent_id.is_some() {
         return Ok(vec![]);
     }
-    Ok(todo_repo::children(conn, &parent.id)?)
+    Ok(todo_repo::children(conn, &parent.id)?
+        .into_iter()
+        .map(|r| r.0)
+        .collect())
 }
 
 fn visible(conn: &Connection, id: &str) -> CoreResult<Todo> {
@@ -145,7 +152,7 @@ fn visible(conn: &Connection, id: &str) -> CoreResult<Todo> {
     if hidden {
         return Err(CoreError::NotFound(format!("todo {id}")));
     }
-    Ok(t)
+    Ok(t.0)
 }
 
 fn display_tag(conn: &Connection, mut t: Todo) -> CoreResult<Todo> {
@@ -158,31 +165,116 @@ fn display_tag(conn: &Connection, mut t: Todo) -> CoreResult<Todo> {
 }
 
 pub fn get_todo(conn: &Connection, id: &str) -> CoreResult<Todo> {
-    display_tag(conn, visible(conn, id)?)
+    with_snapshot(conn, |conn| Ok(current_view(conn, id)?.todo))
 }
 
-fn leaf(conn: &Connection, todo: Todo) -> CoreResult<TodoNode> {
-    let (link_count, image_count) = attachment_repo::counts(conn, &todo.id)?;
-    Ok(TodoNode {
-        link_count,
-        image_count,
-        ..display_tag(conn, todo)?.into()
-    })
-}
-
-fn node(conn: &Connection, todo: Todo) -> CoreResult<TodoNode> {
-    let children = children_of(conn, &todo)?
+fn current_view(conn: &Connection, id: &str) -> CoreResult<TodoView> {
+    let row = lookup(conn, id)?;
+    let id = row.id.clone();
+    let today = local_today();
+    let nodes = top_level(conn, vec![row], Window::Current, &today)?;
+    let root = nodes
+        .first()
+        .ok_or_else(|| CoreError::NotFound(id.clone()))?;
+    let view = todo_view::project(root, &today)?;
+    if view.todo.id == id {
+        return Ok(view);
+    }
+    view.children
         .into_iter()
-        .map(|c| leaf(conn, c))
-        .collect::<CoreResult<_>>()?;
-    Ok(TodoNode {
-        children,
-        ..leaf(conn, todo)?
-    })
+        .find(|v| v.todo.id == id)
+        .ok_or(CoreError::NotFound(id))
+}
+
+fn load_records(
+    conn: &Connection,
+    window: Window<'_>,
+    rows: &mut Vec<TodoRow>,
+) -> CoreResult<Records> {
+    let values = match window {
+        Window::Current => return Ok(Records::new()),
+        Window::Calendar(a, b) | Window::Range(a, b) => occurrence_repo::between(conn, a, b)?,
+        Window::Stats(a, b) => occurrence_repo::completed_between(conn, a, b)?,
+    };
+    let mut records = Records::new();
+    for (id, d, v) in values {
+        if valid_record(&v) && validate_day(&d).is_ok() {
+            records.entry(id).or_default().insert(parse_day(&d)?, v);
+        }
+    }
+    let known: HashSet<_> = rows.iter().map(|r| r.id.as_str()).collect();
+    let missing: Vec<_> = records
+        .keys()
+        .map(String::as_str)
+        .filter(|id| !known.contains(id))
+        .collect();
+    if !missing.is_empty() {
+        rows.extend(todo_repo::by_ids(conn, &missing)?);
+    }
+    Ok(records)
+}
+
+fn valid_record(v: &TodoOccurrence) -> bool {
+    validate_day(&v.completed_day).is_ok() && schedule::validate(&v.schedule, true).is_ok()
+}
+
+fn ensure_record(
+    conn: &Connection,
+    records: &mut Records,
+    id: &str,
+    day: chrono::NaiveDate,
+) -> CoreResult<bool> {
+    if records.get(id).is_some_and(|m| m.contains_key(&day)) {
+        return Ok(true);
+    }
+    if let Some(v) = occurrence_repo::get(conn, id, &day.to_string())?.filter(valid_record) {
+        records.entry(id.into()).or_default().insert(day, v);
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn expand_family(
+    conn: &Connection,
+    family: Family,
+    window: Window<'_>,
+    today: chrono::NaiveDate,
+    records: &mut Records,
+) -> CoreResult<Vec<TodoNode>> {
+    let current = if let Some(rule) = Rule::of(&family.root) {
+        for row in family.rows() {
+            if let Some((day, v)) = repeat::legacy(row, rule)? {
+                if !ensure_record(conn, records, &row.id, day)? {
+                    records.entry(row.id.clone()).or_default().insert(day, v);
+                }
+            }
+        }
+        rule.current(today, |day| {
+            ensure_record(conn, records, &family.root.id, day)
+        })?
+    } else {
+        None
+    };
+    let days = family.days(window, current, records)?;
+    // 补齐同一次的父子记录，完成日或计划日可能在窗口外。
+    if !family.children.is_empty() {
+        for &day in &days {
+            for row in family.rows() {
+                ensure_record(conn, records, &row.id, day)?;
+            }
+        }
+    }
+    family.expand(window, current, days, records)
 }
 
 /// 同组子任务共同决定生效时间，命中任意一条都要补齐整组。
-pub(crate) fn family_nodes(conn: &Connection, rows: Vec<Todo>) -> CoreResult<Vec<TodoNode>> {
+pub(crate) fn family_nodes(
+    conn: &Connection,
+    mut rows: Vec<TodoRow>,
+    window: Window<'_>,
+    today: &str,
+) -> CoreResult<Vec<TodoNode>> {
+    let mut records = load_records(conn, window, &mut rows)?;
     if rows.is_empty() {
         return Ok(vec![]);
     }
@@ -194,52 +286,66 @@ pub(crate) fn family_nodes(conn: &Connection, rows: Vec<Todo>) -> CoreResult<Vec
             .collect();
     let mut roots = HashMap::new();
     for t in rows {
+        if t.deleted_at.is_some() || t.title.is_empty() {
+            continue;
+        }
         let parent = t
             .parent_id
             .as_ref()
             .and_then(|id| parents.get(id))
             .filter(|p| todo_view::is_child_of(&t, p));
-        if let Some(p) = parent {
-            if p.deleted_at.is_none() {
-                roots
-                    .entry(p.id.clone())
-                    .or_insert_with(|| TodoNode::from(p.clone()));
-            }
-        } else if t.deleted_at.is_none() {
-            roots.insert(t.id.clone(), TodoNode::from(t));
+        let root = parent.cloned().unwrap_or(t);
+        if root.deleted_at.is_none() && !root.title.is_empty() {
+            roots.entry(root.id.clone()).or_insert(Family {
+                root,
+                children: vec![],
+            });
         }
     }
     let ids = roots
         .values()
-        .filter(|r| r.todo.parent_id.is_none())
-        .map(|r| r.todo.id.as_str())
+        .filter(|r| r.root.parent_id.is_none())
+        .map(|r| r.root.id.as_str())
         .collect::<Vec<_>>();
     for child in todo_repo::children_many(conn, &ids)? {
+        if child.title.is_empty() {
+            continue;
+        }
         if let Some(p) = child.parent_id.as_ref().and_then(|id| roots.get_mut(id)) {
-            p.children.push(child.into());
+            p.children.push(child);
         }
     }
     let ids = roots
         .values()
-        .flat_map(|r| std::iter::once(r).chain(&r.children))
-        .map(|v| v.todo.id.as_str())
+        .flat_map(Family::rows)
+        .map(|r| r.id.as_str())
         .collect::<Vec<_>>();
     let counts = todo_repo::attachment_counts(conn, &ids)?;
+    let today = parse_day(today)?;
+    let mut nodes = vec![];
+    for family in roots.into_values() {
+        nodes.extend(expand_family(conn, family, window, today, &mut records)?);
+    }
     let attach = |v: &mut TodoNode| {
         if let Some(&pair) = counts.get(&v.todo.id) {
             (v.link_count, v.image_count) = pair;
         }
     };
-    for root in roots.values_mut() {
+    for root in &mut nodes {
         attach(root);
         root.children.iter_mut().for_each(attach);
     }
-    Ok(roots.into_values().collect())
+    Ok(nodes)
 }
 
-fn top_level(conn: &Connection, rows: Vec<Todo>) -> CoreResult<Vec<TodoNode>> {
+fn top_level(
+    conn: &Connection,
+    rows: Vec<TodoRow>,
+    window: Window<'_>,
+    today: &str,
+) -> CoreResult<Vec<TodoNode>> {
     let active: HashSet<_> = tag_repo::list(conn)?.into_iter().map(|t| t.id).collect();
-    let mut nodes = family_nodes(conn, rows)?;
+    let mut nodes = family_nodes(conn, rows, window, today)?;
     for root in &mut nodes {
         for t in
             std::iter::once(&mut root.todo).chain(root.children.iter_mut().map(|v| &mut v.todo))
@@ -252,19 +358,8 @@ fn top_level(conn: &Connection, rows: Vec<Todo>) -> CoreResult<Vec<TodoNode>> {
 
 pub fn show(conn: &Connection, id: &str) -> CoreResult<TodoDetail> {
     with_snapshot(conn, |conn| {
-        let t = visible(conn, id)?;
-        let attachments = attachment_repo::list(conn, &t.id)?;
-        let id = t.id.clone();
-        // 子任务的生效时间可能取决于同级，所以从父任务整组投影。
-        let root = parent_of(conn, &t)?.unwrap_or(t);
-        let mut view = todo_view::project(&node(conn, root)?, &local_today())?;
-        if view.todo.id != id {
-            view = view
-                .children
-                .into_iter()
-                .find(|c| c.todo.id == id)
-                .ok_or(CoreError::NotFound(id))?;
-        }
+        let view = current_view(conn, id)?;
+        let attachments = attachment_repo::list(conn, &view.todo.id)?;
         Ok(TodoDetail { view, attachments })
     })
 }
@@ -272,7 +367,12 @@ pub fn show(conn: &Connection, id: &str) -> CoreResult<TodoDetail> {
 fn load_range(conn: &Connection, from: &str, to: &str, today: &str) -> CoreResult<Vec<TodoNode>> {
     with_snapshot(conn, |conn| {
         let before = (from <= today && today <= to).then_some(today);
-        top_level(conn, todo_repo::candidates(conn, from, to, before)?)
+        top_level(
+            conn,
+            todo_repo::candidates(conn, from, to, before)?,
+            Window::Calendar(from, to),
+            today,
+        )
     })
 }
 
@@ -323,10 +423,13 @@ pub fn calendar(conn: &Connection, from: &str, to: &str) -> CoreResult<Vec<DayAg
         .collect()
 }
 
-fn undated_roots(conn: &Connection) -> CoreResult<Vec<Todo>> {
+fn undated_roots(conn: &Connection) -> CoreResult<Vec<TodoRow>> {
     let mut roots = Vec::new();
     for t in todo_repo::undated(conn)? {
-        if schedule::placement(&t).is_none() && parent_of(conn, &t)?.is_none() {
+        if !t.title.is_empty()
+            && schedule::placement(&t).is_none()
+            && parent_of(conn, &t)?.is_none()
+        {
             roots.push(t);
         }
     }
@@ -340,9 +443,9 @@ pub(crate) fn undated_count(conn: &Connection) -> CoreResult<usize> {
 pub fn undated(conn: &Connection) -> CoreResult<Vec<TodoView>> {
     let today = local_today();
     let mut rows = with_snapshot(conn, |conn| {
-        undated_roots(conn)?
-            .into_iter()
-            .map(|t| todo_view::project(&node(conn, t)?, &today))
+        top_level(conn, undated_roots(conn)?, Window::Current, &today)?
+            .iter()
+            .map(|n| todo_view::project(n, &today))
             .collect::<CoreResult<Vec<_>>>()
     })?;
     todo_view::by_day(&mut rows);
@@ -354,19 +457,44 @@ pub fn heatmap(conn: &Connection, weeks: u32) -> CoreResult<TodoHeatmap> {
     heatmap_on(conn, weeks, &local_today())
 }
 pub(crate) fn heatmap_on(conn: &Connection, weeks: u32, today: &str) -> CoreResult<TodoHeatmap> {
-    let mut done = BTreeMap::new();
-    with_snapshot(conn, |conn| -> CoreResult<()> {
-        for t in todo_repo::completed_through(conn, today)? {
-            if parent_of(conn, &t)?.is_some_and(|p| p.deleted_at.is_some()) {
-                continue;
-            }
-            if let Some(day) = t.completed_day {
-                *done.entry(day).or_insert(0) += 1;
+    let done = with_snapshot(conn, |conn| completion_counts(conn, today))?;
+    todo_view::heatmap(&done, weeks, today)
+}
+
+pub(crate) fn completion_counts(
+    conn: &Connection,
+    to: &str,
+) -> CoreResult<BTreeMap<String, usize>> {
+    let mut done = occurrence_repo::counts_through(conn, to)?;
+    for (day, count) in todo_repo::ordinary_counts_through(conn, to)? {
+        *done.entry(day).or_default() += count;
+    }
+    for row in todo_repo::legacy_completions_through(conn, to)? {
+        let parent = match &row.parent_id {
+            Some(id) => todo_repo::get(conn, id)?.filter(|p| todo_view::is_child_of(&row, p)),
+            None => None,
+        };
+        if parent
+            .as_ref()
+            .is_some_and(|p| p.deleted_at.is_some() || p.title.is_empty())
+        {
+            continue;
+        }
+        if let Some(rule) = Rule::of(parent.as_ref().unwrap_or(&row)) {
+            if let Some((day, _)) = repeat::legacy(&row, rule)? {
+                if occurrence_repo::get(conn, &row.id, &day.to_string())?
+                    .filter(valid_record)
+                    .is_some()
+                {
+                    continue;
+                }
             }
         }
-        Ok(())
-    })?;
-    todo_view::heatmap(&done, weeks, today)
+        if let Some(d) = row.0.completed_day {
+            *done.entry(d).or_default() += 1;
+        }
+    }
+    Ok(done)
 }
 
 pub fn day_agenda(conn: &Connection, day: &str) -> CoreResult<DayAgenda> {
@@ -418,7 +546,12 @@ pub fn list_range(
     }
     let today = local_today();
     let nodes = with_snapshot(conn, |conn| {
-        top_level(conn, todo_repo::candidates(conn, from, to, None)?)
+        top_level(
+            conn,
+            todo_repo::candidates(conn, from, to, None)?,
+            Window::Range(from, to),
+            &today,
+        )
     })?;
     let mut rows = nodes
         .iter()
@@ -438,6 +571,7 @@ fn change<'a>(
 ) -> CoreResult<Todo> {
     local_change(tx, TODO, id, patch, actor, action)?
         .todo
+        .map(|t| t.0)
         .ok_or_else(|| CoreError::NotFound(id.into()))
 }
 
@@ -729,7 +863,7 @@ pub fn move_todo(conn: &Connection, id: &str, day: Option<&str>, actor: Actor) -
 /// 删除父任务只写父任务一条变更，子任务的可见性由父任务推出。
 pub fn set_deleted(conn: &Connection, id: &str, deleted: bool, actor: Actor) -> CoreResult<Todo> {
     write(conn, |tx| {
-        delete_one(tx, lookup(tx, id)?, deleted, actor.into())
+        delete_one(tx, lookup(tx, id)?.0, deleted, actor.into())
     })
 }
 
@@ -777,7 +911,7 @@ pub fn set_deleted_many(
         for id in ids {
             let t = lookup(tx, id)?;
             if seen.insert(t.id.clone()) {
-                selected.push(t);
+                selected.push(t.0);
             }
         }
         let roots: HashSet<_> = selected
@@ -1007,7 +1141,7 @@ pub(crate) fn search_all(conn: &Connection, query: &str, today: &str) -> CoreRes
                 .any(|field| field.to_lowercase().contains(query))
         });
         let hits: HashSet<_> = rows.iter().map(|t| t.id.clone()).collect();
-        Ok((top_level(conn, rows)?, hits))
+        Ok((top_level(conn, rows, Window::Current, today)?, hits))
     })?;
     let mut results = vec![];
     for node in nodes {

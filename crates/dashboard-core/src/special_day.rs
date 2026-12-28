@@ -76,7 +76,7 @@ pub(crate) fn reminders(
 }
 
 // 每次从起始日推算，避免平年取月末后丢失闰日。
-fn anniversary(start: NaiveDate, year: i32) -> Option<NaiveDate> {
+pub(crate) fn anniversary(start: NaiveDate, year: i32) -> Option<NaiveDate> {
     let years = u32::try_from(year - start.year()).ok()?;
     start.checked_add_months(Months::new(years * 12))
 }

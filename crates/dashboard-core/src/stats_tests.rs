@@ -33,6 +33,7 @@ fn open(id: &str, s: Schedule) -> Todo {
         .unwrap()
         .and_utc();
     Todo {
+        repeat: Default::default(),
         id: format!("tdo_{id}"),
         title: id.into(),
         schedule: s,
@@ -73,7 +74,7 @@ fn span(a: &str, b: &str) -> Schedule {
 }
 
 fn save(c: &Connection, t: &Todo) {
-    todo_repo::save(c, t).unwrap();
+    todo_repo::save(c, &todo_repo::TodoRow(t.clone())).unwrap();
 }
 
 fn week(c: &Connection) -> StatsReport {
