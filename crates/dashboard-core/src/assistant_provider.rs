@@ -61,7 +61,7 @@ impl ErrorCode {
             ModelMissing => "没有找到这个模型。",
             Incompatible => "请检查接口地址、协议和模型支持的思考强度。",
             Unreachable => "连不上模型服务，请检查网络。",
-            Timeout => "请求超时，请重试。",
+            Timeout => "模型一直没有回应，已停止等待。请重试，或换一个模型、调低思考强度。",
             ServerError => "模型服务暂时不可用。",
             Certificate => "无法验证模型服务的证书。",
             Redirected => "服务要求跳转，已停止请求。",
