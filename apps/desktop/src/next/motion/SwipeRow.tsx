@@ -2,6 +2,7 @@ import {
   useCallback, useLayoutEffect, useRef, type ComponentPropsWithoutRef, type CSSProperties,
   type KeyboardEvent, type MouseEvent, type ReactNode,
 } from "react";
+import { EditIcon, TrashIcon } from "../home/icons";
 import { useReducedMotion } from "./MotionRoot";
 import { clamp } from "./physics";
 import { buttonMetrics, maskStops, swipeOffset, swipeSettle } from "./swipe";
@@ -15,18 +16,20 @@ const MAX_RELEASE_SPEED = 1400;
 export type SwipeDeleteOptions = {
   open: boolean;
   onOpenChange(open: boolean): void;
+  onEdit?(): void;
   onDelete(via: "tap" | "swipe"): void;
   disabled?: boolean;
   onOffset(offset: number, width: number): void;
 };
 
-/** 自定义卡面时分发手势。例：const { rowProps, deleteProps } = useSwipeDelete(options) */
-export function useSwipeDelete({ open, onOpenChange, onDelete, onOffset, disabled }: SwipeDeleteOptions) {
+/** 自定义卡面时分发手势。例：const { rowProps, editProps, deleteProps } = useSwipeDelete(options) */
+export function useSwipeDelete({ open, onOpenChange, onEdit, onDelete, onOffset, disabled }: SwipeDeleteOptions) {
   const width = useRef(0);
   const start = useRef(0);
   const dragging = useRef(false);
   const crossed = useRef(false);
-  const target = open ? SWIPE.reveal : 0;
+  const thresholds = onEdit ? SWIPE : SWIPE.single;
+  const target = open ? thresholds.reveal : 0;
   const x = useSpringValue(target, value => onOffset(value, width.current));
 
   const drag = useDrag({
@@ -40,7 +43,7 @@ export function useSwipeDelete({ open, onOpenChange, onDelete, onOffset, disable
     },
     onMove({ offset }) {
       const value = swipeOffset(start.current - offset, width.current);
-      const full = value >= SWIPE.full;
+      const full = value >= thresholds.full;
       if (full && !crossed.current) navigator.vibrate?.(8);
       crossed.current = full;
       x.set(value);
@@ -49,7 +52,7 @@ export function useSwipeDelete({ open, onOpenChange, onDelete, onOffset, disable
       dragging.current = false;
       if (cancelled) return x.to(target);
       const value = swipeOffset(start.current - offset, width.current);
-      const outcome = swipeSettle(value, -velocity);
+      const outcome = swipeSettle(value, -velocity, thresholds);
       x.set(value);
       // 先回到受控位置，父级接受新状态时沿用松手速度改道。
       x.to(target, { velocity: clamp(-velocity, -MAX_RELEASE_SPEED, MAX_RELEASE_SPEED) });
@@ -80,10 +83,10 @@ export function useSwipeDelete({ open, onOpenChange, onDelete, onOffset, disable
   }, [x]);
   useLayoutEffect(() => {
     if (!dragging.current) x.to(target);
-  }, [target, x, disabled]);
+  }, [target, x, disabled, thresholds]);
 
   function onClickCapture(event: MouseEvent<HTMLElement>) {
-    if (!open || disabled || (event.target as Element).closest("[data-mo-delete]")) return;
+    if (!open || disabled || (event.target as Element).closest("[data-mo-edit], [data-mo-delete]")) return;
     event.preventDefault();
     event.stopPropagation();
     onOpenChange(false);
@@ -100,18 +103,22 @@ export function useSwipeDelete({ open, onOpenChange, onDelete, onOffset, disable
       onOpenChange(false);
     }
   }
+  function actionProps(action?: () => void) {
+    return {
+      type: "button" as const, disabled: disabled || !open || !action,
+      "aria-hidden": !open || !action, onClick(event: MouseEvent<HTMLElement>) {
+        event.stopPropagation();
+        if (open && !disabled) action?.();
+      },
+    };
+  }
   return {
     rowProps: {
       ref, "data-mo-swipe": "", tabIndex: disabled ? undefined : 0,
       style: { touchAction: "pan-y" }, onClickCapture, onKeyDown,
     },
-    deleteProps: {
-      type: "button" as const, "data-mo-delete": "", disabled: disabled || !open,
-      "aria-hidden": !open, onClick(event: MouseEvent<HTMLElement>) {
-        event.stopPropagation();
-        if (open && !disabled) onDelete("tap");
-      },
-    },
+    editProps: { ...actionProps(onEdit), "data-mo-edit": "" },
+    deleteProps: { ...actionProps(() => onDelete("tap")), "data-mo-delete": "" },
   };
 }
 
@@ -119,40 +126,54 @@ export type SwipeRowProps = ComponentPropsWithoutRef<"div"> & Omit<SwipeDeleteOp
   radius?: number;
   plateClassName?: string;
   plateStyle?: CSSProperties;
+  editLabel?: string;
   label?: string;
   fullLabel?: string;
   behind?: ReactNode;
 };
 
-/** 左滑露出删除钮。例：<SwipeRow open={open} onOpenChange={setOpen} onDelete={confirmDelete}>{row}</SwipeRow> */
+/** 左滑露出操作钮。传入 onEdit 时，在删除钮左侧显示编辑钮。 */
 export function SwipeRow({
-  open, onOpenChange, onDelete, disabled, radius = 14, plateClassName = "", plateStyle,
-  label = "删除", fullLabel = "松手删除", behind, children, className = "", style,
+  open, onOpenChange, onEdit, onDelete, disabled, radius = 14, plateClassName = "", plateStyle,
+  editLabel = "编辑", label = "删除", fullLabel = "松手删除", behind, children, className = "", style,
   onClickCapture, onKeyDown, ...props
 }: SwipeRowProps) {
   const reduced = useReducedMotion();
+  const thresholds = onEdit ? SWIPE : SWIPE.single;
   const plate = useRef<HTMLDivElement>(null);
+  const edit = useRef<HTMLButtonElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLDivElement>(null);
   const onOffset = useCallback((offset: number, width: number) => {
     const front = plate.current;
     const action = button.current;
     if (!front || !action) return;
-    const metrics = buttonMetrics(offset, width);
-    const stops = maskStops(offset, width);
+    const metrics = buttonMetrics(offset, width, thresholds);
+    const stops = maskStops(offset, width, thresholds);
     front.style.setProperty("--mo-offset", offset + "px");
     front.toggleAttribute("data-shifted", offset !== 0);
     front.toggleAttribute("data-masked", !!stops);
-    front.style.setProperty("--mo-swipe-mask", stops
-      ? `linear-gradient(90deg, transparent, rgb(0 0 0 / .18) ${stops[0]}%, rgb(0 0 0 / .66) ${stops[1]}%, #000 ${stops[2]}%)`
-      : "none");
+    if (stops) {
+      const { first, second, end, firstAlpha, secondAlpha, blur } = stops;
+      front.style.setProperty("--mo-swipe-mask",
+        `linear-gradient(90deg, transparent 0%, rgb(0 0 0 / ${firstAlpha}) ${first}%, rgb(0 0 0 / ${secondAlpha}) ${second}%, #000 ${end}%)`);
+      front.style.setProperty("--mo-swipe-blur", blur + "%");
+    } else {
+      front.style.setProperty("--mo-swipe-mask", "none");
+    }
+    if (edit.current) {
+      edit.current.style.scale = metrics.editScale === 1 ? "" : String(metrics.editScale);
+      edit.current.style.opacity = metrics.editOpacity === 1 ? "" : String(metrics.editOpacity);
+    }
     action.style.width = metrics.width + "px";
     action.style.scale = metrics.scale === 1 ? "" : String(metrics.scale);
     action.style.opacity = metrics.opacity === 1 ? "" : String(metrics.opacity);
     action.toggleAttribute("data-full", metrics.full);
     if (back.current) back.current.style.opacity = metrics.opacity ? String(1 - 0.4 * metrics.opacity) : "";
-  }, []);
-  const { rowProps, deleteProps } = useSwipeDelete({ open, onOpenChange, onDelete, disabled, onOffset });
+  }, [thresholds]);
+  const { rowProps, editProps, deleteProps } = useSwipeDelete({
+    open, onOpenChange, onEdit, onDelete, disabled, onOffset,
+  });
 
   return (
     <div {...rowProps} {...props} className={"mo-swipe " + className} style={{ ...rowProps.style, ...style }}
@@ -162,13 +183,16 @@ export function SwipeRow({
       }}
       onKeyDown={event => { onKeyDown?.(event); rowProps.onKeyDown(event); }}>
       {behind && <div aria-hidden="true" {...{ inert: "" }} className="mo-swipe-behind" ref={back}>{behind}</div>}
+      {onEdit && (
+        <button {...editProps} ref={edit} aria-label={editLabel} className="mo-swipe-edit"
+          style={{ right: SWIPE.buttonSize + 2 * SWIPE.inset, width: SWIPE.buttonSize, height: SWIPE.buttonSize }}>
+          <EditIcon size={22} />
+        </button>
+      )}
       <button {...deleteProps} ref={button} aria-label={label} className="mo-swipe-delete"
         data-instant={reduced || undefined} style={{ right: SWIPE.inset, height: SWIPE.buttonSize }}>
         <span>{fullLabel}</span>
-        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M10.5 2.75h3a1.5 1.5 0 0 1 1.5 1.5V5h3.75a1.25 1.25 0 0 1 0 2.5H5.25a1.25 1.25 0 0 1 0-2.5H9v-.75a1.5 1.5 0 0 1 1.5-1.5z"/>
-          <path fillRule="evenodd" d="M6 9h12l-.82 10.2a2.25 2.25 0 0 1-2.24 2.05H9.06a2.25 2.25 0 0 1-2.24-2.05L6 9zm4 2.75a.8.8 0 0 0-.8.8v5.2a.8.8 0 0 0 1.6 0v-5.2a.8.8 0 0 0-.8-.8zm4 0a.8.8 0 0 0-.8.8v5.2a.8.8 0 0 0 1.6 0v-5.2a.8.8 0 0 0-.8-.8z"/>
-        </svg>
+        <TrashIcon size={22} />
       </button>
       <div ref={plate} className={"mo-swipe-plate " + plateClassName} style={{ borderRadius: radius, ...plateStyle }}>
         <div className="mo-swipe-mask">

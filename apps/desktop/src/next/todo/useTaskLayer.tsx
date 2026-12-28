@@ -9,7 +9,7 @@ import ConfirmDialog from "./ConfirmDialog";
 import { useSwipeDelete } from "./useSwipeDelete";
 
 /**
- * 有任务卡片的页面共用的两样弹层：长按看详情、左滑删除前的确认。
+ * 有任务卡片的页面共用的两样弹层：长按看详情、左滑删除前的确认。左滑的「编辑」直接走 onEditTodo。
  */
 export function useTaskLayer({
   source,
@@ -35,7 +35,7 @@ export function useTaskLayer({
   const loadDetail = useCallback((id: string) => source.show(id), [source]);
   const loadImage = useCallback((sha256: string) => source.readImage(sha256), [source]);
 
-  const swipe = useSwipeDelete(useCallback((id: string) => remove([id]), [remove]));
+  const swipe = useSwipeDelete(useCallback((id: string) => remove([id]), [remove]), onEditTodo);
   const target = tasks && swipe.targetId ? findTask(tasks, swipe.targetId) : null;
 
   const layer = (
