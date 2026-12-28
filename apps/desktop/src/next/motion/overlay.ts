@@ -1,4 +1,4 @@
-import { clamp } from "./physics";
+import { clamp, progress, rubberBand } from "./physics";
 import { DURATION } from "./tokens";
 
 export type Point = { left: number; top: number };
@@ -9,6 +9,8 @@ export type Placement = "center" | "top" | "top-start" | "top-end" | "bottom" | 
 const DISMISS_FRACTION = 0.4;
 const DISMISS_SPEED = 900;
 const MIN_CELL_SCALE = 0.3;
+const FROST_RANGE = 0.12;
+const RESISTANCE = 0.55;
 
 export function clampToBounds(point: Point, size: Size, bounds: Rect): Point {
   return {
@@ -49,4 +51,20 @@ export function cellScale(anchor: Size, panel: Size) {
 
 export function shouldDismiss(offset: number, velocity: number, height: number) {
   return velocity > DISMISS_SPEED || offset + velocity * DURATION.projection / 1000 > height * DISMISS_FRACTION;
+}
+
+// 从回弹中的位置接手，先还原橡皮筋前的距离，避免二次压缩。
+export function sheetDrag(start: number, offset: number, height: number) {
+  const distance = start < 0 ? start / (RESISTANCE * Math.max(0.001, 1 + start)) : start;
+  const y = distance + offset / height;
+  return y < 0 ? rubberBand(y, 1, RESISTANCE) : y;
+}
+
+export function sheetLayers(fraction: number) {
+  return {
+    panel: `translate3d(0, ${fraction * 100}%, 0)`,
+    tail: `translate3d(0, ${Math.min(0, fraction) * 100}%, 0)`,
+    dim: 1 - clamp(fraction),
+    frost: progress(fraction, FROST_RANGE, 0),
+  };
 }

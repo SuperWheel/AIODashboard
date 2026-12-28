@@ -1,11 +1,12 @@
-import { useCallback, useLayoutEffect, useRef, type ComponentPropsWithoutRef, type CSSProperties, type RefObject } from "react";
-import { clamp, rubberBand } from "./physics";
-import { shouldDismiss } from "./overlay";
+import { useCallback, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type RefObject } from "react";
+import { flushSync } from "react-dom";
+import { useReducedMotion } from "./MotionRoot";
+import { sheetDrag, sheetLayers, shouldDismiss } from "./overlay";
 import { useOverlay } from "./Popup";
 import { SPRING } from "./tokens";
 import { useDrag } from "./useDrag";
 import { usePresence } from "./usePresence";
-import { useSpringValue } from "./useSpring";
+import { createSpringAnimation } from "./useSpring";
 import "./overlays.css";
 
 const DRAG_ZONE = 72;
@@ -39,17 +40,30 @@ export function BottomSheet({ open, onClose, ...props }: BottomSheetProps) {
   const tail = useRef<HTMLDivElement>(null);
   const close = dismissible ? onClose : undefined;
   const { host, render } = useOverlay({ open, panel, close, zIndex: zIndex ?? style?.zIndex, initialFocusRef });
-  // 归一化位移让自适应高度的面板也能在内容改变时完全退场。
-  const motion = useSpringValue(1, fraction => {
+  const frost = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
+  const [motion] = useState(() => createSpringAnimation(1));
+  const split = scrimClassName == null;
+
+  function settle(show: boolean) {
     const el = panel.current;
     if (!el || !scrim.current || !tail.current) return;
-    el.style.translate = fraction ? `0 ${fraction * 100}%` : String(style?.translate ?? "");
-    scrim.current.style.opacity = fraction > 0 ? String(1 - clamp(fraction)) : "";
-    // 即使面板本身裁切溢出内容，向上拉时底部也有同色延伸。
-    tail.current.style.height = fraction < 0 ? Math.ceil(-fraction * el.offsetHeight) + 1 + "px" : "";
-  });
+    el.style.transform = style?.transform ?? "";
+    tail.current.style.transform = "";
+    scrim.current.style.opacity = "";
+    if (frost.current) frost.current.style.opacity = "";
+    motion.to(show ? 0 : 1, SPRING.sheet, reduced, [
+      [el, t => ({ transform: sheetLayers(t).panel })],
+      [scrim.current, t => ({ opacity: sheetLayers(t).dim })],
+      [tail.current, t => ({ transform: sheetLayers(t).tail })],
+      [frost.current, t => ({ opacity: sheetLayers(t).frost })],
+    ], show ? undefined : animated => {
+      if (animated) flushSync(onExitComplete);
+      else onExitComplete();
+    });
+  }
 
-  const drag = useRef({ zone: false, scroll: null as Element | null, start: 0, height: 1 });
+  const drag = useRef({ zone: false, scroll: null as Element | null, start: 0, height: 1, origin: 0 as number | undefined });
   const bind = useDrag({
     axis: "y", enabled: open && dismissible,
     canStart(event) {
@@ -65,19 +79,29 @@ export function BottomSheet({ open, onClose, ...props }: BottomSheetProps) {
     onStart() {
       const height = panel.current?.offsetHeight || 1;
       drag.current.height = height;
-      drag.current.start = motion.get() * height;
-      motion.stop();
+      const { value, velocity } = motion.stop();
+      drag.current.start = value;
+      // 动画中接管时，判向前手指走过的距离不能再叠到当前画面。
+      drag.current.origin = value || velocity ? undefined : 0;
     },
-    onMove({ offset }) {
+    onMove({ offset, velocity }) {
       const { start, height } = drag.current;
-      const y = start + offset;
-      motion.set((y < 0 ? rubberBand(y, height) : y) / height);
+      drag.current.origin ??= offset;
+      const value = sheetDrag(start, offset - drag.current.origin, height);
+      motion.set(value, velocity / height);
+      const frame = sheetLayers(value);
+      if (panel.current) panel.current.style.transform = frame.panel;
+      if (tail.current) tail.current.style.transform = frame.tail;
+      if (scrim.current) scrim.current.style.opacity = String(frame.dim);
+      if (frost.current) frost.current.style.opacity = String(frame.frost);
     },
     onEnd({ velocity, cancelled }) {
       const { height } = drag.current;
       // 先以回弹为默认目标。父级接受关闭时，退出弹簧会继承当前速度。
-      const dismiss = !cancelled && shouldDismiss(motion.get() * height, velocity, height);
-      motion.to(0, { spring: SPRING.sheet, velocity: velocity / height });
+      const { value } = motion.stop();
+      const dismiss = !cancelled && shouldDismiss(value * height, velocity, height);
+      motion.set(value, velocity / height);
+      settle(true);
       if (dismiss) onClose();
     },
   });
@@ -86,21 +110,41 @@ export function BottomSheet({ open, onClose, ...props }: BottomSheetProps) {
     bind(node);
   }, [bind]);
 
+  const sampled = useRef<HTMLElement>();
   useLayoutEffect(() => {
-    if (panel.current && tail.current) tail.current.style.background = getComputedStyle(panel.current).background;
-  });
+    const el = panel.current;
+    if (!open) sampled.current = undefined;
+    else if (el && tail.current && sampled.current !== el) {
+      tail.current.style.background = getComputedStyle(el).background;
+      sampled.current = el;
+    }
+  }, [open, host]);
+
   useLayoutEffect(() => {
-    if (mounted) motion.set(motion.get());
-  }, [mounted, motion, host]);
+    const el = panel.current;
+    const extension = tail.current;
+    const blur = frost.current;
+    if (!el || !extension) return;
+    // 两层都以面板的静态高度为准，百分比位移随尺寸自动更新。
+    const observer = new ResizeObserver(([entry]) => {
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? el.offsetHeight;
+      extension.style.height = height + "px";
+      if (blur) blur.style.height = `clamp(0px, calc(100% - ${height}px + var(--mo-radius)), 100%)`;
+    });
+    observer.observe(el, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [mounted, host, split]);
+
   useLayoutEffect(() => {
-    if (!panel.current) return;
-    motion.to(open ? 0 : 1, { spring: SPRING.sheet, onRest: open ? undefined : onExitComplete });
-  }, [open, motion, host, onExitComplete]);
+    if (mounted) settle(open);
+    return () => { motion.stop(); };
+  }, [mounted, open, motion, host, reduced, split, dismissible, onExitComplete]);
 
   if (!mounted) return null;
   return render(<>
+    {split && <div ref={frost} aria-hidden="true" className="mo-sheet-frost" />}
     <div ref={scrim} aria-hidden="true" onMouseDown={event => event.preventDefault()}
-      className={"mo-scrim " + (scrimClassName ?? "mo-sheet-scrim")} onClick={close} />
+      className={"mo-scrim " + (scrimClassName ?? "mo-sheet-scrim mo-sheet-dim")} onClick={close} />
     <div ref={tail} aria-hidden="true" className="mo-sheet-tail" />
     <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}
       {...rest} className={"mo-sheet " + (className ?? "")} style={style}>
