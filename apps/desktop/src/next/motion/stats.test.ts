@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countAt, nearestIndex, sliceOffset, slicePath, smoothLine } from "./stats";
+import { canPage, registerScrub, scrubOwner, countAt, nearestIndex, sliceOffset, slicePath, smoothLine } from "./stats";
 
 describe("countAt", () => {
   it("钳制首尾，保留小数，减速到达目标", () => {
@@ -61,5 +61,39 @@ describe("smoothLine", () => {
   it("峰顶两边的控制点水平", () => {
     expect(smoothLine([{ x: 0, y: 3 }, { x: 3, y: 0 }, { x: 6, y: 3 }]))
       .toBe("M0 3 C1 2 2 0 3 0 C4 0 5 2 6 3");
+  });
+});
+
+describe("折线与翻页共用的指针", () => {
+  it("触摸在 160ms 前保持待定，超过 8px 才按主方向分配", () => {
+    expect(scrubOwner("touch", 159, 8, 0)).toBe("pending");
+    expect(scrubOwner("touch", 159, -7, 5)).toBe("page");
+    expect(scrubOwner("touch", 100, 3, 10)).toBe("scroll");
+    expect(scrubOwner("touch", 120, 6, 6)).toBe("scroll");
+    expect(scrubOwner("touch", 160, 2, 1)).toBe("chart");
+    expect(scrubOwner("touch", 180, 30, 2)).toBe("chart");
+    expect(scrubOwner("mouse", 0, 0, 0)).toBe("chart");
+  });
+
+  it("先按下外层再注册内层，横移时只能有一个接管者", () => {
+    const pointer = (timeStamp: number, clientX = 0, clientY = 0) =>
+      ({ timeStamp, clientX, clientY, pointerType: "touch" }) as PointerEvent;
+    const down = pointer(0);
+    const move = pointer(50, 18);
+    expect(canPage(down, move)).toBe(true);
+    const early = registerScrub(down);
+    expect(canPage(down, move)).toBe(true);
+    expect(early()).toBe("page");
+    expect(early(pointer(300, 1))).toBe("page");
+
+    const hold = pointer(0);
+    const late = registerScrub(hold);
+    expect(late(pointer(100, 3))).toBe("pending");
+    expect(late()).toBe("chart");
+    expect(canPage(hold, pointer(220, 60))).toBe(false);
+
+    const scroll = registerScrub(pointer(0));
+    expect(scroll(pointer(100, 2, 30))).toBe("scroll");
+    expect(scroll()).toBe("scroll");
   });
 });

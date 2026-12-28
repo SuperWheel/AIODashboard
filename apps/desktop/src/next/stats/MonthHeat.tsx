@@ -1,7 +1,5 @@
 import type { MouseEvent } from "react";
 import { heatLevel } from "../model/heatmap";
-import { StaggerCells } from "../motion";
-import { usePlayKey } from "./playback";
 import { HeatLegend } from "./Card";
 import { daySelection } from "./DayPopover";
 import { calendarCells } from "./heat";
@@ -26,7 +24,6 @@ export function MonthHeat({
   weekStart: WeekStart;
   loadDay: (day: string) => Promise<DoneItem[]>;
 }) {
-  const playKey = usePlayKey();
   const counts = new Map(days.map((d) => [d.day, d.done_count]));
   const hasToday = period.from <= today && today <= period.to;
 
@@ -39,11 +36,7 @@ export function MonthHeat({
 
   return (
     <>
-      <StaggerCells
-        playKey={playKey}
-        order="diagonal"
-        columns={7}
-        inView
+      <div
         role="group"
         aria-label="每天完成的件数，颜色越深完成得越多"
         className="relative grid grid-cols-7 gap-[5px]"
@@ -89,7 +82,7 @@ export function MonthHeat({
             </button>
           );
         })}
-      </StaggerCells>
+      </div>
       <div className="flex items-center gap-[6px] text-[11px] leading-none text-[var(--nx-ink-3)]">
         {hasToday && (
           <span aria-hidden="true" className="size-[6px] rounded-full bg-[var(--aci)]" />
