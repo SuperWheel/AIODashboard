@@ -1,5 +1,5 @@
 import {
-  createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
+  Children, createContext, startTransition, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
   type ReactNode, type RefObject, type SetStateAction,
 } from "react";
 import { BottomSheet, ChevronTurn, Collapse, SwitchKnob, useReducedMotion } from "../motion";
@@ -20,7 +20,25 @@ export function useSheetValue<T>(initial: () => T) {
   return [value, update] as const;
 }
 
-export function Sheet({ open = true, title, onClose, children }: {
+const BodyReady = createContext(true);
+
+// 跟抽屉一起挂载，切换表单时不重新等待进场。
+function SheetEntrance({ defer, children }: { defer: boolean; children: ReactNode }) {
+  const reduced = useReducedMotion();
+  const [complete, setComplete] = useState(() => typeof window === "undefined" || reduced || !defer);
+  useEffect(() => {
+    if (complete) return;
+    // 第一次回调仍可能在首帧绘制前。
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => startTransition(() => setComplete(true)));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [complete]);
+  return <BodyReady.Provider value={complete || reduced || !defer}>{children}</BodyReady.Provider>;
+}
+
+export function Sheet({ open = true, title, onClose, children, deferBody = true }: {
+  deferBody?: boolean;
   open?: boolean;
   title: string;
   onClose(): void;
@@ -54,9 +72,17 @@ export function Sheet({ open = true, title, onClose, children }: {
       style={{ top: "max(54px, calc(env(safe-area-inset-top) + 10px))" }}
       onChangeCapture={markEdited}
     >
-      <MarkEdited.Provider value={markEdited}>{children}</MarkEdited.Provider>
+      <MarkEdited.Provider value={markEdited}>
+        <SheetEntrance defer={deferBody}>{children}</SheetEntrance>
+      </MarkEdited.Provider>
     </BottomSheet>
   );
+}
+
+export function sheetItems(children: ReactNode, ready: boolean) {
+  // 两次都用同一套 key，补挂时保留前两项的输入和焦点。
+  const items = Children.toArray(children);
+  return ready ? items : items.slice(0, 2);
 }
 
 export function SheetContent({ title, canSave, saving, onSave, onClose, children }: {
@@ -67,6 +93,7 @@ export function SheetContent({ title, canSave, saving, onSave, onClose, children
   onClose(): void;
   children: ReactNode;
 }) {
+  const ready = useContext(BodyReady);
   const round = "flex size-[44px] flex-none items-center justify-center rounded-full bg-white";
   return (
     <>
@@ -93,7 +120,7 @@ export function SheetContent({ title, canSave, saving, onSave, onClose, children
         className="nxs-body nx-scroll -mx-[14px] flex min-h-0 flex-1 flex-col gap-[12px] overflow-y-auto overscroll-contain px-[14px] pt-[12px]"
         style={{ paddingBottom: "calc(24px + env(safe-area-inset-bottom))" }}
       >
-        {children}
+        {sheetItems(children, ready)}
       </div>
     </>
   );
@@ -265,11 +292,12 @@ export function Switch({ label, checked, onChange }: { label: string; checked: b
 }
 
 export function Reveal({ open, last, children }: { open: boolean; last?: boolean; children: ReactNode }) {
+  const ready = useContext(BodyReady);
   const box = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
   useEffect(() => {
     const el = box.current;
-    if (!open || !el) return;
+    if (!ready || !open || !el) return;
     // 等展开完成再滚动，途中切到别的行就取消。
     let active = true;
     const moving = el.closest(".mo-collapse")?.getAnimations() ?? [];
@@ -277,7 +305,7 @@ export function Reveal({ open, last, children }: { open: boolean; last?: boolean
       if (active) el.scrollIntoView({ block: "nearest", behavior: reduced ? "instant" : "smooth" });
     });
     return () => { active = false; };
-  }, [open, reduced]);
+  }, [ready, open, reduced]);
   return (
     <Collapse open={open} className="flex-none">
       <div ref={box} className="scroll-my-[16px]">
@@ -391,6 +419,10 @@ export function GrowingText({
   useLayoutEffect(() => {
     const el = area.current;
     if (!el) return;
+    if (!value) {
+      el.style.height = "";
+      return;
+    }
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [value]);

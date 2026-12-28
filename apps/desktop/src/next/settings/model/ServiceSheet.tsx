@@ -80,7 +80,7 @@ export default function ServiceSheet({ open, session, settings, ...props }: Omit
   const turn = useRequestTurn(open, session);
   const title = props.service ? "编辑第三方服务" : "添加第三方服务";
   return (
-    <Sheet open={open} title={title} onClose={props.onClose}>
+    <Sheet open={open} title={title} onClose={props.onClose} deferBody={!props.openModel}>
       {settings && (
         <ServiceForm key={session} settings={settings} sheetTitle={title} turn={turn} {...props} />
       )}
