@@ -66,8 +66,9 @@ cd apps/desktop && npx vite --port 1438
 | 周 / 月 / 年、标签筛选的滑块 | `GlideThumb` | `demo/Stats.tsx` |
 | 周 / 月 / 年内容切换 | 图表传新的 `playKey` 重画；版面整块换掉的部分用 `SwapView` | `demo/Stats.tsx`、`demo/Enter.tsx` |
 | 设置里的开关 | `SwitchKnob` | `demo/Stats.tsx` |
-| 页面第一次进来，卡片依次上浮 | `EnterStagger` | `demo/Enter.tsx` |
-| 「删除 N 项」浮动按钮、勾选圈、搜索结果的出现和消失 | `Presence` | 见下文 |
+| 页面第一次进来，卡片依次进场 | `EnterStagger` | `demo/Enter.tsx` |
+| 「删除 N 项」这类从下方浮上来的操作条 | `FloatBar`、`FloatCount` | 见下文 |
+| 勾选圈、搜索结果的出现和消失 | `Presence` | 见下文 |
 
 助手小球（`next/assistant`）有自己的动效，这里不处理。它的根节点 `.as-root` 已经排除在全局按下反馈之外。
 
@@ -88,7 +89,8 @@ cd apps/desktop && npx vite --port 1438
 ### 页面
 
 **`PageSwitch`** `page` `order` `render(key)` `keepAlive?`
-按 `order` 的先后决定往左还是往右移。每一层铺满父容器，滚动写在页面自己里面。不在 `keepAlive` 的页面切走即卸载。
+新旧两页并排整屏平移 400ms：目标页在 `order` 里靠右就从右边进、旧页从左边出，靠左则反过来，跨几页也一样。滑到一半又点别的页，从当前位置接着走。每一层铺满父容器，滚动写在页面自己里面。不在 `keepAlive` 的页面切走即卸载。
+滑动期间两页都点不了，页内的毛玻璃暂时关掉（每一帧重算模糊太贵），停下后恢复。
 
 **`PageStack`** `open` `base`（下面那一层，连同底栏）`children`（子页）`onBack?`
 从左边缘 24px 内右滑可以返回；不传 `onBack` 就没有这个手势。子页要自己带背景，否则会透出下层：全局背景写在 `.nx` 上，所以传 `className="nx"`。
@@ -104,7 +106,7 @@ cd apps/desktop && npx vite --port 1438
 `swapKey` 变了就把旧内容移出、新内容移入，容器高度一起过渡。白玻璃卡片的类名直接写在它身上，不要在外面再包一层卡片。`0` 是只淡入淡出。往后一天传 `1`，往前传 `-1`。
 
 **`EnterStagger`** `id` `ready?` `selector?`
-子元素依次上浮，同一个 `id` 在一次运行里只播一次，所以 **`id` 要全应用唯一**（用页面名即可）。数据还没到时传 `ready={false}`，到了再播。`resetEnter(id?)` 用来重播，只给演示用。
+子元素依次进场：应用启动的第一页从下方上浮 14px；换页带进来的页面跟着换页方向横移 28px，不淡入。同一个 `id` 在一次运行里只播一次，所以 **`id` 要全应用唯一**（用页面名即可）。数据还没到时传 `ready={false}`，到了再播。`resetEnter(id?)` 用来重播，只给演示用。
 
 ### 按下反馈
 
@@ -120,6 +122,7 @@ cd apps/desktop && npx vite --port 1438
 
 **`BottomSheet`** `open` `onClose` `label` `dismissible?` `scrimClassName?` `initialFocusRef?` `zIndex?`
 高度跟内容走，往下拖或点遮罩关闭；里面有滚动区时，滚到顶再往下拉才会拖动面板。有没保存的内容时传 `dismissible={false}`，自己决定何时关。
+开合交给浏览器合成线程播放，开始动以后主线程再忙也不影响。背景模糊只画面板上方露出来的那一段，并且等面板快到位才出现；所以面板底色要接近不透明，不要给它加 `backdrop-filter`。
 
 **`Popup`** `open` `onClose` `label` `variant` `anchor?` `placement?` `scrim?` `halo?` `liner?` `zIndex?`
 
@@ -178,7 +181,8 @@ cd apps/desktop && npx vite --port 1438
 松手的那一刻就调用 `onPrev` / `onNext`，页面要**同步**换掉 `pageKey` 和三份内容；新月份的数据可以晚到，格子先画出来。点箭头换月时传 `direction`，否则不知道往哪边滑。放在 `SnapCalendar` 的 `month` 和 `full` 里，横竖方向会自己区分。
 
 **`PullRow`** `onPullEnd` `threshold?` `renderHint?`
-已经滚到最右边，再拉过 56px 松手才触发。一次快滑到头不会误触发。「全部 >」按钮仍要保留。
+正常拉、松手，最后一张都会弹回右端，右边留 33px（和「今天」卡片里的任务卡对齐，改 `pull.css` 的 `--pull-right`）。
+手指越过末尾 140px（带阻尼，画面上约 80px）才出现「继续拉 查看全部」，这时松手触发 `onPullEnd`；拉回去 12px 以上又收起来。靠惯性冲到头不会触发。「全部 >」按钮仍要保留。
 
 **`SortableGrid`** `ids` `onReorder(ids)` `renderItem(id, { lifted, index })` `columns?` `gap?` `disabled?` `onLift?` `onHover?`
 按住 350ms 拎起。卡片要等宽等高。放下时只调用一次 `onReorder`，页面要立即更新 `ids`，保存到后端可以放后面。键盘是 Alt 加方向键。选择模式下传 `disabled`。
@@ -198,15 +202,15 @@ cd apps/desktop && npx vite --port 1438
 ### 其他
 
 **`Presence`** `open` `preset?`（`"fade" | "rise" | "scale" | "slide-left" | "slide-right"`）`appear?` `as?`
-给零散的出现和消失用，例如批量删除时的浮动按钮：
+给零散的出现和消失用，例如勾选圈、搜索结果。
 
-```tsx
-<Presence open={picked.length > 0} preset="rise" className="absolute inset-x-6 bottom-28">
-  <button>删除 {picked.length} 项</button>
-</Presence>
-```
+**`FloatBar`** `open`；**`FloatCount`** `value`
+批量操作条：从屏幕下沿外用弹簧浮上来（500ms，略微冲过头再落稳），退出时下沉淡出（180ms）。数字变化时滚动 220ms，整枚轻弹一下。
+待办页和全部特殊日共用的成品是 `shell/DeleteBar.tsx`，删除类直接用它。
 
-要写新动画时：`animateTo`（带打断的 WAAPI）、`useSpringValue`（跟手后松开的弹簧）、`useDrag`（判定方向再接管的拖动）、`usePresence`（退场期间留住内容）。
+要写新动画时：`animateTo`（带打断的 WAAPI）、`useSpringValue`（跟手后松开的弹簧，从第一帧开始计时，主线程卡住时不会跳过去）、`useDrag`（判定方向再接管的拖动）、`usePresence`（退场期间留住内容）。
+
+性能注意：能用 `transform`、`opacity` 就走 `animateTo` 或 `createSpringAnimation`，不要每帧 `setState`；动画过程中不要让大面积的 `backdrop-filter` 跟着重算。
 
 ## 手势放在一起时
 

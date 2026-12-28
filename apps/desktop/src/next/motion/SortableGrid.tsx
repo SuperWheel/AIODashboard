@@ -7,6 +7,10 @@ import { DRAG_SLOP, LONG_PRESS_MS } from "./tokens";
 import { useSpringValue } from "./useSpring";
 import "./calendar.css";
 
+const LIFT_SCALE = 0.05;
+const LIFT_ANGLE = 2;
+const SHADOW = "0 18px 42px rgb(24 39 75 / 0.19)";
+
 export type SortableGridProps<T extends string | number = string> =
   Omit<ComponentPropsWithoutRef<"div">, "children"> & {
     ids: readonly T[];
@@ -19,7 +23,8 @@ export type SortableGridProps<T extends string | number = string> =
     renderItem(id: T, state: { lifted: boolean; index: number }): ReactNode;
   };
 
-type Drag = { from: number; to: number; offset: Point; size: GridSize };
+type Pointer = { offset: Point; move?: (point: Point) => void };
+type Drag = { from: number; to: number; pointer: Pointer; size: GridSize };
 
 function scrollParent(el: HTMLElement) {
   for (let node = el.parentElement; node; node = node.parentElement) {
@@ -28,28 +33,50 @@ function scrollParent(el: HTMLElement) {
   return document.scrollingElement ?? document.documentElement;
 }
 
-function Tile({ index, target, offset, size, children, disabled }: {
-  index: number; target: number; offset?: Point; size?: GridSize; children: ReactNode; disabled: boolean;
+function Tile({ index, target, pointer, size, children, disabled }: {
+  index: number; target: number; pointer?: Pointer; size?: GridSize; children: ReactNode; disabled: boolean;
 }) {
   const node = useRef<HTMLDivElement>(null);
   const previous = useRef(index);
-  const [x, setX] = useState(0);
-  const [y, setY] = useState(0);
-  const [amount, setAmount] = useState(0);
-  const sx = useSpringValue(0, setX);
-  const sy = useSpringValue(0, setY);
-  const lift = useSpringValue(0, setAmount);
+  const shadow = useRef<HTMLDivElement>(null);
+  const position = useRef({ x: 0, y: 0 });
   const reduced = useReducedMotion();
-  const lifted = !!offset;
+  const lifted = !!pointer;
+
+  function translate() {
+    const { x, y } = position.current;
+    if (node.current) node.current.style.translate = x || y ? `${x}px ${y}px` : "";
+  }
+  const sx = useSpringValue(0, x => { position.current.x = x; translate(); });
+  const sy = useSpringValue(0, y => { position.current.y = y; translate(); });
+  const lift = useSpringValue(0, amount => {
+    const el = node.current;
+    const shade = shadow.current;
+    if (!el || !shade) return;
+    el.style.scale = !reduced && amount ? String(1 + amount * LIFT_SCALE) : "";
+    el.style.rotate = !reduced && amount ? `${amount * LIFT_ANGLE}deg` : "";
+    el.style.zIndex = lifted || amount > 0 ? "1" : "";
+    if (shade.hidden !== (amount <= 0)) shade.hidden = amount <= 0;
+    shade.style.opacity = amount > 0 && amount < 1 ? String(amount) : "";
+  });
 
   useLayoutEffect(() => {
+    if (lifted) node.current!.style.zIndex = "1";
     lift.to(lifted ? 1 : 0);
-  }, [lifted, lift]);
+  }, [lifted, lift, reduced]);
 
   useLayoutEffect(() => {
-    if (offset) {
-      sx.set(offset.x);
-      sy.set(offset.y);
+    if (pointer) {
+      pointer.move = ({ x, y }) => {
+        sx.set(x);
+        sy.set(y);
+      };
+      pointer.move(pointer.offset);
+      return () => { pointer.move = undefined; };
+    }
+    if (!size && previous.current === index) {
+      sx.to(0);
+      sy.to(0);
       return;
     }
     const grid = size ?? {
@@ -69,19 +96,17 @@ function Tile({ index, target, offset, size, children, disabled }: {
     }
     move(sx, old.x - base.x, dest.x - base.x);
     move(sy, old.y - base.y, dest.y - base.y);
-  }, [index, target, offset, size, sx, sy]);
+  }, [index, target, pointer, size, sx, sy]);
 
-  const raised = lifted || amount > 0;
   return (
     <div ref={node} data-mo-slot={index} tabIndex={disabled ? undefined : 0}
       className="mo-sort-tile" aria-keyshortcuts={disabled ? undefined : "Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"}
-      style={{
-        translate: x || y ? `${x}px ${y}px` : undefined,
-        scale: !reduced && amount ? 1 + amount * 0.05 : undefined,
-        rotate: !reduced && amount ? `${amount * 2}deg` : undefined,
-        boxShadow: raised ? `0 18px 42px rgb(24 39 75 / ${amount * 0.19})` : undefined,
-        zIndex: raised ? 1 : undefined,
-      }}>{children}</div>
+    >
+      <div ref={shadow} hidden aria-hidden="true" style={{
+        position: "absolute", inset: 0, borderRadius: "inherit", pointerEvents: "none", boxShadow: SHADOW,
+      }} />
+      {children}
+    </div>
   );
 }
 
@@ -119,7 +144,9 @@ export function SortableGrid<T extends string | number>({
       const active = new AbortController();
       const options = { capture: true, signal: active.signal };
       const scroller = scrollParent(el);
-      const origin = el.getBoundingClientRect();
+      const origin = { x: scroller.scrollLeft, y: scroller.scrollTop };
+      const pointer: Pointer = { offset: { x: 0, y: 0 } };
+      let published = false;
       const size = { columns, gap, width: tile.offsetWidth, height: tile.offsetHeight };
       const slots = latest.current.ids.map((_, i) => slotRect(i, size));
       const base = slots[from];
@@ -127,26 +154,37 @@ export function SortableGrid<T extends string | number>({
       let x = clientX;
       let y = clientY;
       let frame = 0;
-      let last = performance.now();
+      let last = 0;
+      let top = 0;
+      let bottom = 0;
+
+      function measureEdges() {
+        const rect = scroller === document.scrollingElement ? null : scroller.getBoundingClientRect();
+        top = Math.max(0, rect?.top ?? 0);
+        bottom = Math.min(innerHeight, rect?.bottom ?? innerHeight);
+      }
 
       function update() {
-        const bounds = el.getBoundingClientRect();
-        const offset = { x: x - clientX + origin.x - bounds.x, y: y - clientY + origin.y - bounds.y };
+        const offset = { x: x - clientX + scroller.scrollLeft - origin.x, y: y - clientY + scroller.scrollTop - origin.y };
+        pointer.offset = offset;
+        pointer.move?.(offset);
         const next = hoverIndex({
           x: base.x + offset.x + size.width / 2, y: base.y + offset.y + size.height / 2,
         }, slots, to);
+        if (published && to === next) return;
+        published = true;
         if (to !== next) latest.current.onHover?.(next);
         to = next;
-        setDrag({ from, to, size, offset });
+        setDrag({ from, to, size, pointer });
       }
 
       function autoScroll(now: number) {
-        const rect = scroller.getBoundingClientRect();
-        const speed = scroller === document.scrollingElement ? edgeScroll(y, 0, innerHeight)
-          : edgeScroll(y, Math.max(0, rect.top), Math.min(innerHeight, rect.bottom));
-        const before = scroller.scrollTop;
-        if (speed) scroller.scrollTop += speed * Math.min(32, now - last) / 1000;
-        if (before !== scroller.scrollTop) update();
+        const speed = edgeScroll(y, top, bottom);
+        if (speed) {
+          const before = scroller.scrollTop;
+          scroller.scrollTop += speed * Math.max(0, Math.min(32, now - last)) / 1000;
+          if (before !== scroller.scrollTop) update();
+        }
         last = now;
         frame = requestAnimationFrame(autoScroll);
       }
@@ -170,6 +208,9 @@ export function SortableGrid<T extends string | number>({
       const timer = window.setTimeout(() => {
         try { el.setPointerCapture(pointerId); } catch { return end(false); }
         lifted = suppress.current = true;
+        last = performance.now();
+        measureEdges();
+        window.addEventListener("resize", measureEdges, options);
         navigator.vibrate?.(10);
         latest.current.onLift?.(latest.current.ids[from]);
         latest.current.onHover?.(from);
@@ -240,7 +281,7 @@ export function SortableGrid<T extends string | number>({
         const lifted = drag?.from === index;
         return (
           <Tile key={id} index={index} target={target} size={drag?.size}
-            offset={lifted ? drag.offset : undefined} disabled={disabled}>
+            pointer={lifted ? drag.pointer : undefined} disabled={disabled}>
             {renderItem(id, { lifted, index: target })}
           </Tile>
         );

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SPRING } from "./tokens";
 import {
-  clamp, diagonalOrder, lerp, mix, progress, rubberBand, snapTarget,
+  advanceClock, clamp, diagonalOrder, lerp, mix, progress, rubberBand, snapTarget,
   springAt, springDuration, springKeyframes, staggerDelay,
 } from "./physics";
 
@@ -91,4 +91,14 @@ it("线性插值、反向映射和零区间", () => {
   expect(progress(2, 5, 1)).toBe(0.75);
   expect(progress(6, 5, 1)).toBe(0);
   expect(progress(2, 2, 2)).toBe(1);
+});
+
+it("首帧不计挂载耗时，长帧封顶后不补时，重启独立计时", () => {
+  let clock = advanceClock(undefined, 180);
+  expect(clock.elapsed).toBe(0);
+  for (const [now, elapsed] of [[196, 16], [396, 48], [412, 64], [410, 64], [420, 72]]) {
+    clock = advanceClock(clock, now);
+    expect(clock.elapsed).toBe(elapsed);
+  }
+  expect(advanceClock(undefined, 500).elapsed).toBe(0);
 });

@@ -6,8 +6,8 @@ import { flushSync } from "react-dom";
 import { animateTo, type MotionHandle } from "./animate";
 import { flipOffsets, retainExits, type FlipEntry } from "./flip";
 import { useReducedMotion } from "./MotionRoot";
-import { EASE } from "./tokens";
-import { useSpringValue } from "./useSpring";
+import { EASE, SPRING } from "./tokens";
+import { createSpringAnimation } from "./useSpring";
 import "./list.css";
 
 const RESIZE_MS = 240;
@@ -79,30 +79,37 @@ function FlipItem({ row, entering, items, withGap, remove }: {
   const reduced = useReducedMotion();
   const resize = useRef<MotionHandle>();
   const delayId = useRef<number>();
-  const y = useSpringValue(0, value => {
-    if (ref.current) ref.current.style.transform = value ? `translateY(${value}px)` : "";
-  });
+  const [y] = useState(() => createSpringAnimation(0));
   useLayoutEffect(() => {
     const el = ref.current!;
     items.set(key, {
       el,
       shift(delta, delay, primary) {
         window.clearTimeout(delayId.current);
-        const speed = y.velocity();
-        const moving = y.get() !== 0 || speed !== 0;
-        y.set(y.get() + delta);
+        const { value, velocity } = y.stop();
+        const from = value + delta;
+        y.set(from, velocity);
         el.style.zIndex = primary ? "2" : "1";
-        const play = () => y.to(0, { velocity: speed, onRest: () => { el.style.zIndex = ""; } });
-        if (moving || delay <= 0) play();
-        else delayId.current = window.setTimeout(play, delay);
+        const play = () => {
+          el.style.transform = "";
+          y.to(0, SPRING.snappy, reduced, [
+            [el, t => ({ transform: `translateY(${t}px)` })],
+          ], () => { el.style.zIndex = ""; });
+        };
+        if (value || velocity || delay <= 0) play();
+        else {
+          el.style.transform = `translateY(${from}px)`;
+          delayId.current = window.setTimeout(play, delay);
+        }
       },
     });
     return () => {
       items.delete(key);
+      y.stop();
       window.clearTimeout(delayId.current);
       resize.current?.cancel();
     };
-  }, [items, key, y]);
+  }, [items, key, y, reduced]);
 
   const wasHidden = useRef(entering);
   useLayoutEffect(() => {
@@ -112,6 +119,7 @@ function FlipItem({ row, entering, items, withGap, remove }: {
     if (reduced) {
       window.clearTimeout(delayId.current);
       y.set(0);
+      el.style.transform = "";
       el.style.zIndex = "";
       resize.current?.cancel();
       el.style.overflow = "";

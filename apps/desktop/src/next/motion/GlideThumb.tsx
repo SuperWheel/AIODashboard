@@ -32,17 +32,21 @@ export function GlideThumb({
       // offset 不含按压缩放。平移配合真实宽高过渡，圆角不会被拉长。
       const left = active.offsetLeft, width = active.offsetWidth;
       const initial = indicator.hidden;
+      const top = active.offsetTop, height = active.offsetHeight;
+      const scroll = el.scrollLeft;
+      let target = scroll;
+      if (el.scrollWidth > el.clientWidth) {
+        const right = left + width - el.clientWidth;
+        const padding = getComputedStyle(el);
+        if (left < scroll) target = left - parseFloat(padding.paddingLeft);
+        else if (right > scroll) target = right + parseFloat(padding.paddingRight);
+      }
       indicator.style.transitionDuration = (initial || reduced ? 0 : GLIDE_MS) + "ms";
-      indicator.style.translate = `${left}px ${active.offsetTop}px`;
+      indicator.style.translate = `${left}px ${top}px`;
       indicator.style.width = width + "px";
-      indicator.style.height = active.offsetHeight + "px";
+      indicator.style.height = height + "px";
       indicator.hidden = false;
-      if (el.scrollWidth <= el.clientWidth) return;
-      const right = left + width - el.clientWidth;
-      const padding = getComputedStyle(el);
-      const target = left < el.scrollLeft ? left - parseFloat(padding.paddingLeft)
-        : right > el.scrollLeft ? right + parseFloat(padding.paddingRight) : el.scrollLeft;
-      if (target !== el.scrollLeft) el.scrollTo({ left: target, behavior: reduced || initial ? "instant" : "smooth" });
+      if (target !== scroll) el.scrollTo({ left: target, behavior: reduced || initial ? "instant" : "smooth" });
     }
     const resize = new ResizeObserver(place);
     function observe() {

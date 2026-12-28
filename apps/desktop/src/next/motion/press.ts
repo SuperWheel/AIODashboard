@@ -73,11 +73,13 @@ export function attachPress(root: HTMLElement, reduced: boolean) {
       const held = down;
       function back() {
         if (animations.get(el) !== held) return;
-        const css = getComputedStyle(el);
         const first = frame(1);
-        if ("scale" in first) first.scale = css.scale;
-        if ("filter" in first) first.filter = css.filter;
-        if ("opacity" in first) first.opacity = css.opacity;
+        if (aborted && held.playState !== "finished") {
+          const css = getComputedStyle(el);
+          if ("scale" in first) first.scale = css.scale;
+          if ("filter" in first) first.filter = css.filter;
+          if ("opacity" in first) first.opacity = css.opacity;
+        }
         held.cancel();
         if (!root.contains(el)) {
           animations.delete(el);

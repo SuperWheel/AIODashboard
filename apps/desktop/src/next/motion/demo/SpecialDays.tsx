@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Cake, ChevronLeft, ChevronRight, Heart, Hourglass, House } from "lucide-react";
+import "../../days/days.css";
 import Heatmap from "../../home/Heatmap";
 import type { HeatmapModel } from "../../model/types";
 import { PageStack } from "../PageStack";
@@ -97,7 +98,7 @@ export default function SpecialDays() {
           全部<ChevronRight size={16} />
         </button>
       </div>
-      <div className="mo-demo-row">
+      <div className="mx-[-22px] mt-[-16px] mb-[-44px]">
         <PullRow onPullEnd={() => open()} aria-label="最近的特殊日">
           {ids.slice(0, 3).map((id, index) => <Day key={id} id={id} small index={index} onClick={() => open(id)} />)}
         </PullRow>

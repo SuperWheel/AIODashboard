@@ -56,6 +56,14 @@ export function springAt(
 }
 
 const FRAME_MS = 1000 / 60;
+const MAX_STEP_MS = 32;
+
+// 首帧可能在挂载长任务之后。丢掉超时部分，下一帧不追赶。
+export function advanceClock(previous: { time: number; elapsed: number } | undefined, now: number) {
+  if (!previous) return { time: now, elapsed: 0 };
+  const time = Math.max(previous.time, now);
+  return { time, elapsed: previous.elapsed + Math.min(time - previous.time, MAX_STEP_MS) };
+}
 
 export function springDuration(spring: Spring, from: number, to: number, velocity = 0) {
   if (from === to && velocity === 0) return 0;
