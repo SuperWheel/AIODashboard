@@ -157,7 +157,34 @@ fn h13_registered_commands_and_shapes() {
     for text in ["你好", "打开统计", "明天买菜"] {
         assert_eq!(send(text).unwrap(), Value::Null)
     }
-    let events: Vec<_> = rx.try_iter().collect();
+    let mut events: Vec<_> = rx.try_iter().collect();
+    assert_eq!(
+        events
+            .iter()
+            .map(|e| e["type"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        concat!(
+            "session step text step process done ",
+            "session step step navigate process done ",
+            "session step step step text draft step process done"
+        )
+        .split_whitespace()
+        .collect::<Vec<_>>()
+    );
+    for e in &events {
+        match e["type"].as_str().unwrap() {
+            "process" => assert_eq!(e["process"]["status"], "completed"),
+            "step" => {
+                assert!(!e["step"]["step_id"].as_str().unwrap().is_empty());
+                assert!(matches!(
+                    e["step"]["kind"].as_str(),
+                    Some("thinking" | "tools" | "answer")
+                ));
+            }
+            _ => {}
+        }
+    }
+    events.retain(|e| !matches!(e["type"].as_str(), Some("step" | "thinking" | "process")));
     assert_eq!(
         events
             .iter()
