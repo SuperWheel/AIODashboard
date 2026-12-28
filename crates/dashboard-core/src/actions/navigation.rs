@@ -128,7 +128,7 @@ pub(super) fn page(c: &Connection, refs: Option<&Refs>, a: &Value) -> CoreResult
         None,
     ))
 }
-pub(super) fn new_todo(title: Option<&str>, s: &Schedule) -> String {
+pub(super) fn new_todo(title: Option<&str>, s: &Schedule, tag: Option<&str>) -> String {
     let point = |day: &Option<String>, time: &Option<String>| {
         day.as_ref().map(|d| match time {
             Some(t) => format!("{d}T{t}"),
@@ -150,6 +150,7 @@ pub(super) fn new_todo(title: Option<&str>, s: &Schedule) -> String {
             ("end", end.as_deref()),
             ("period", period),
             ("all_day", s.all_day.then_some("1")),
+            ("tag", tag),
         ],
     )
 }
@@ -175,7 +176,7 @@ pub(super) fn new_panel(_: &Connection, _: Option<&Refs>, a: &Value) -> CoreResu
         };
         schedule::validate(&s, false)?;
         Ok(link(
-            new_todo(title.as_deref(), &s),
+            new_todo(title.as_deref(), &s, None),
             title.as_deref().unwrap_or("新建待办"),
             (s != Schedule::default()).then(|| schedule::schedule_text(&s, false)),
         ))

@@ -892,3 +892,6 @@ fn timeout_messages_survive_assistant_conversion() {
     let messages: std::collections::HashSet<_> = errors.iter().map(|e| &e.message).collect();
     assert_eq!(messages.len(), errors.len());
 }
+
+#[path = "assistant_tag_tests.rs"]
+mod tag_tests;

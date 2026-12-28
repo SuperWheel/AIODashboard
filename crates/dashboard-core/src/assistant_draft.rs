@@ -6,7 +6,7 @@ use crate::{
     CoreError, CoreResult,
 };
 use dashboard_domain::{
-    AssistantDraft, CardItem, CommitResult, DraftPayload, DraftStatus, Schedule, SessionTag,
+    AssistantDraft, CardItem, CommitResult, DraftPayload, DraftStatus, Schedule, SessionTag, Tag,
     TagTone, Todo, TodoStatus,
 };
 use serde::Serialize;
@@ -42,6 +42,8 @@ pub(crate) fn dates_from(today: &str) -> CoreResult<Vec<DateRow>> {
 pub struct BriefItem {
     pub code: String,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
     pub effective: Schedule,
     #[serde(skip)]
     pub(crate) id: String,
@@ -52,9 +54,16 @@ pub struct TodoBrief {
     pub today: String,
     pub enabled: bool,
     pub items: Vec<BriefItem>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
-pub(crate) fn brief_items(mut rows: Vec<TodoView>, from: &str, to: &str) -> Vec<BriefItem> {
+pub(crate) fn brief_items(
+    mut rows: Vec<TodoView>,
+    from: &str,
+    to: &str,
+    tags: &[Tag],
+) -> Vec<BriefItem> {
     rows.retain(|v| {
         v.todo.status == TodoStatus::Open
             && !v.todo.title.is_empty()
@@ -72,6 +81,10 @@ pub(crate) fn brief_items(mut rows: Vec<TodoView>, from: &str, to: &str) -> Vec<
         .map(|(i, v)| BriefItem {
             code: format!("t{}", i + 1),
             title: v.todo.title,
+            tag: v
+                .todo
+                .tag_id
+                .and_then(|id| tags.iter().find(|t| t.id == id).map(|t| t.name.clone())),
             effective: v.effective,
             id: v.todo.id,
         })
@@ -184,6 +197,7 @@ pub(crate) fn revision(
 pub(crate) fn tags(cards: &[(AssistantDraft, Option<CommitResult>)]) -> Vec<SessionTag> {
     let (mut todos, mut events) = (0, 0);
     let (mut edited, mut moved, mut pending) = (false, false, false);
+    let mut classified = false;
     let (mut days, mut done, mut settings) = (0, 0, false);
     for (d, commit) in cards {
         pending |= d.status == DraftStatus::Pending && !d.payload.items().is_empty();
@@ -203,7 +217,8 @@ pub(crate) fn tags(cards: &[(AssistantDraft, Option<CommitResult>)]) -> Vec<Sess
                 }
                 "todo.create" => todos += 1,
                 "todo.update" if item.args.get("title").is_some() => edited = true,
-                "todo.update" => moved = true,
+                "todo.update" if item.args.get("schedule").is_some() => moved = true,
+                "todo.update" => classified = true,
                 "todo.complete" => done += 1,
                 "special_day.create" => days += 1,
                 "settings.update" => settings = true,
@@ -230,6 +245,8 @@ pub(crate) fn tags(cards: &[(AssistantDraft, Option<CommitResult>)]) -> Vec<Sess
         status("已修改".into());
     } else if moved {
         status("已改期".into());
+    } else if classified {
+        status("已归类".into());
     }
     if done > 0 {
         status(format!("已完成 {done}"));
