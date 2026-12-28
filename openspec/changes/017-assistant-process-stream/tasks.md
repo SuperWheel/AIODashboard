@@ -102,3 +102,10 @@
 - 短名表先放在 `dashboard-assistant`，因为动作清单正被别的会话改。第二片要输出 `label` 时移进清单。
 - 思考截断在常见组合表情处不会切坏，没有实现完整的字素规则。
 - `tests/process.mjs` 要单独用 `node --test` 跑，不在现有门禁里。
+
+### 停止按钮和第二片里不依赖迁移的部分（2026-12-28，未接线）
+
+- 停止按钮：`ComposerAction.tsx`。单测覆盖 V6 的判断；浏览器里点过：连点两下发送不会误停，停止后马上再点不会打开新建面板。V6 等接线后再勾。
+- 还原过程：`process.ts` 的 `restoreProcess`、`processHasContent`。V7 在单测里已覆盖，等接线后再勾。
+- 存库结构：`dashboard-domain` 的 `assistant_process.rs`（Codex 实现），含 `limited`、`decode`、`has_content`。S4 的读取部分有单测，等迁移后连同整条会话一起验。
+- 记录器收到工具名、说明和结果时就限到 200 字，保证界面看到的和存下来的一致。
