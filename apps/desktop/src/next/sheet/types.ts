@@ -1,7 +1,4 @@
-/**
- * 面板的取值类型。待办的字段名与变更包 012 的接口一致（schedule、remind_minutes、tag_id……），
- * 只有后端这一轮不做的「重复」是本目录自己定的。
- */
+/** 面板的取值类型。待办的字段名与后端接口一致（schedule、repeat、remind_minutes、tag_id……）。 */
 
 export type DayPeriod = "morning" | "afternoon" | "evening";
 

@@ -1,7 +1,8 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { TodoSource } from "../api/source";
 import TaskDetailDialog from "../home/TaskDetailDialog";
-import { toTaskItem } from "../model/tasks";
+import { todoRef } from "../model/repeat";
+import { applyDone, toTaskItem } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import { showNotice } from "../shell/Notice";
 import type { PageKey } from "../shell/pages";
@@ -68,8 +69,8 @@ export function useLinks(source: TodoSource, shell: Shell) {
         if (!openDay(target.id)) showNotice("没找到这个特殊日，可能已经删了");
         break;
       case "new_todo": {
-        const { title, schedule, tag } = target;
-        const initial = { title, ...(schedule && { schedule }) };
+        const { title, schedule, repeat, tag } = target;
+        const initial = { title, ...(schedule && { schedule }), ...(repeat && { repeat }) };
         if (!tag) {
           fillTodo(initial);
           break;
@@ -89,7 +90,7 @@ export function useLinks(source: TodoSource, shell: Shell) {
     return true;
   }, [source, navigate, openAllDays, openDay, fillTodo, newDay, readTask]);
 
-  const loadDetail = useCallback((id: string) => source.show(id), [source]);
+  const loadDetail = useCallback((key: string) => source.show(todoRef(key).id), [source]);
   const loadImage = useCallback((sha256: string) => source.readImage(sha256), [source]);
   const layer = useMemo(() => (
     <TaskDetailDialog
@@ -97,14 +98,19 @@ export function useLinks(source: TodoSource, shell: Shell) {
       today={today}
       loadDetail={loadDetail}
       loadImage={loadImage}
-      onToggleDone={(id, done) => {
+      onToggleDone={(key, done) => {
         const root = detail?.id;
-        source.setDone(id, done).then(
+        const { id, occurrence } = todoRef(key);
+        source.setDone(id, done, occurrence).then(
           async () => {
             onSaved();
             // 等待期间可能已经关掉，或换成了另一条
-            const next = root ? await readTask(root) : null;
-            setDetail((now) => (now && now.id === root ? next : now));
+            const next = root ? await readTask(todoRef(root).id) : null;
+            // 做完一次后读到的是下一次，弹窗仍停在刚才那次
+            setDetail((now) => {
+              if (!now || now.id !== root) return now;
+              return next && next.id !== root ? applyDone([now], key, done)[0] : next;
+            });
           },
           () => showNotice("没能保存，请再试一次"),
         ).catch(() => {});

@@ -1,4 +1,5 @@
 import { addDays, formatShortDay, weekdayIndex } from "../model/day";
+import { REPEAT_TEXT } from "../model/repeat";
 import { addMinutes, diffDays, minutesOf, nextHour, timeOf } from "./dates";
 import type { DayPeriod, RepeatRule, Schedule } from "./types";
 
@@ -215,16 +216,24 @@ export function periodText(period: DayPeriod): string {
   return PERIODS.find((p) => p.value === period)!.label;
 }
 
-export const REPEATS: { value: RepeatRule; label: string }[] = [
-  { value: "none", label: "不重复" },
-  { value: "daily", label: "每天" },
-  { value: "weekly", label: "每周" },
-  { value: "monthly", label: "每月" },
-  { value: "yearly", label: "每年" },
-];
+export const REPEATS: RepeatRule[] = ["none", "daily", "weekly", "monthly", "yearly"];
 
-export function repeatText(rule: RepeatRule): string {
-  return REPEATS.find((r) => r.value === rule)!.label;
+/** 各次都从日期推算，没有日期时补成今天。 */
+export function pickRepeat(d: ScheduleDraft, rule: RepeatRule, today: string): ScheduleDraft {
+  return rule === "none" || d.startDay || d.endDay ? d : setStartDay(d, today);
+}
+
+/** 日期都清掉之后没法重复。 */
+export function repeatAfter(d: ScheduleDraft, rule: RepeatRule): RepeatRule {
+  return d.startDay || d.endDay ? rule : "none";
+}
+
+/** 一次最多几天，与后端 repeat.rs 的限制一致：短于最短的间隔，同一天才不会有两次。 */
+const REPEAT_DAYS: Record<RepeatRule, number> = { none: Infinity, daily: 1, weekly: 7, monthly: 28, yearly: 365 };
+
+export function repeatProblem(d: ScheduleDraft, rule: RepeatRule): string | null {
+  if (!d.startDay || !d.endDay || diffDays(d.startDay, d.endDay) < REPEAT_DAYS[rule]) return null;
+  return `${REPEAT_TEXT[rule]}重复的安排${rule === "daily" ? "不能跨到第二天" : `最长 ${REPEAT_DAYS[rule]} 天`}`;
 }
 
 export const REMIND_CHOICES: (number | null)[] = [null, 0, 5, 15, 60, 1440];

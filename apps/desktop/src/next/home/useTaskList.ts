@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TodoSource } from "../api/source";
 import type { Tag } from "../api/types";
+import { todoIds, todoRef } from "../model/repeat";
 import { applyDeleted, applyDone } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import { showNotice } from "../shell/Notice";
@@ -22,8 +23,9 @@ export interface TaskList {
   /** 每写成功一次加一，依赖写入结果的其他读取可以跟着重读 */
   writes: number;
   reload: () => void;
-  toggleDone: (id: string, done: boolean) => void;
-  remove: (ids: string[]) => void;
+  /** 这两个收的是 TaskItem.id */
+  toggleDone: (key: string, done: boolean) => void;
+  remove: (keys: string[]) => void;
 }
 
 /** 还没被服务端数据确认的改动。settled = 写入已成功，等下一次读取来接手。 */
@@ -128,14 +130,17 @@ export function useTaskList(
   );
 
   const toggleDone = useCallback(
-    (id: string, done: boolean) =>
-      write([id], { done }, () => source.setDone(id, done),
+    (key: string, done: boolean) =>
+      write([key], { done }, () => {
+        const { id, occurrence } = todoRef(key);
+        return source.setDone(id, done, occurrence);
+      },
         done ? "没能标记完成，已恢复原样" : "没能取消完成，已恢复原样"),
     [source, write],
   );
   const remove = useCallback(
-    (ids: string[]) =>
-      write(ids, "deleted", () => source.setDeletedMany(ids, true), "没能删除，已恢复原样"),
+    (keys: string[]) =>
+      write(keys, "deleted", () => source.setDeletedMany(todoIds(keys), true), "没能删除，已恢复原样"),
     [source, write],
   );
 

@@ -109,7 +109,7 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
   }
 
   function add(
-    { title, notes, links, schedule, location, remindMinutes, tagId, parentId, children }: CreateTodoParams,
+    { title, notes, links, schedule, repeat, location, remindMinutes, tagId, parentId, children }: CreateTodoParams,
     options: { doneOn?: string; createdAt?: string } = {},
   ) {
     const todo: Todo = {
@@ -117,6 +117,7 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
       title,
       notes: notes ?? "",
       schedule: structuredClone(schedule ?? NO_SCHEDULE),
+      repeat: repeat ?? "none",
       location: location ?? "",
       remind_minutes: remindMinutes ?? null,
       tag_id: tagId ?? null,
@@ -299,12 +300,13 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
     },
     create: async (params) => add(params),
     createBatch: async (items) => items.map((params) => add(params)),
-    async edit(id, { title, notes, sortOrder, schedule, location, remindMinutes, tagId }) {
+    async edit(id, { title, notes, sortOrder, schedule, repeat, location, remindMinutes, tagId }) {
       const todo = findTodo(id);
       if (title !== undefined) todo.title = title;
       if (notes !== undefined) todo.notes = notes;
       if (sortOrder !== undefined) todo.sort_order = sortOrder;
       if (schedule !== undefined) todo.schedule = structuredClone(schedule);
+      if (repeat !== undefined) todo.repeat = repeat;
       if (location !== undefined) todo.location = location;
       if (remindMinutes !== undefined) todo.remind_minutes = remindMinutes;
       if (tagId !== undefined) todo.tag_id = tagId;
@@ -315,7 +317,8 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
       todo.status = done ? "done" : "open";
       todo.completed_at = done ? now : null;
       todo.completed_day = done ? today : null;
-      return structuredClone(todo);
+      // 示例数据只存规则，不展开以后的每一次
+      return { ...structuredClone(todo), occurrence_day: null, next_day: null };
     },
     async move(id, day) {
       const todo = findTodo(id);

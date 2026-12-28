@@ -5,6 +5,7 @@ import { dayChanges, toDayForm, toDayInput } from "../days/form";
 import type { DayKind, SpecialDay } from "../days/types";
 import { currentTime } from "../model/clock";
 import { deleteQuestion } from "../model/deletion";
+import { todoRef } from "../model/repeat";
 import { toTaskItem } from "../model/tasks";
 import { CreateSheet, DaySheet, TodoSheet } from "../sheet";
 import type { DayFormValue, TodoFormValue } from "../sheet";
@@ -15,7 +16,7 @@ import { showNotice } from "./Notice";
 type Content =
   | { kind: "newTodo"; initial?: Partial<TodoFormValue> }
   | { kind: "create"; date: string }
-  | { kind: "editTodo"; id: string; before: TodoFormValue; subtask: boolean; question: string }
+  | { kind: "editTodo"; id: string; occurrence?: string; before: TodoFormValue; subtask: boolean; question: string }
   | { kind: "newDay"; day: DayKind; initial?: Partial<DayFormValue> }
   | { kind: "editDay"; day: SpecialDay };
 
@@ -94,7 +95,9 @@ export function useSheets(
   }, []);
   useEffect(() => dropPreviews, [dropPreviews]);
 
-  const editTodo = useCallback(async (id: string) => {
+  /** 收 TaskItem.id。重复待办改的是以后每一次，所以不论从哪一次点进来，读到的都是现在该做的那次 */
+  const editTodo = useCallback(async (key: string) => {
+    const { id } = todoRef(key);
     const started = seq.current;
     try {
       const [detail, allTags] = await Promise.all([todo.show(id), loadTags()]);
@@ -109,6 +112,7 @@ export function useSheets(
       show({
         kind: "editTodo",
         id,
+        occurrence: detail.occurrence?.day,
         before: toTodoForm(detail, images),
         subtask: Boolean(detail.parent_id),
         question: deleteQuestion([toTaskItem(detail, allTags)]),
@@ -146,7 +150,7 @@ export function useSheets(
       }
     };
     const shared = { session: which, saving, now: currentTime(), onClose: close };
-    const todoProps = { ...shared, tags, onCreateTag, hideRepeat: true };
+    const todoProps = { ...shared, tags, onCreateTag };
     const saveNew = (value: TodoFormValue) => save(() => createTodo(todo, value));
     const saveNewDay = (value: DayFormValue) => save(() => days.create(toDayInput(value)));
     const edit = content?.kind === "editTodo" ? content : null;
@@ -161,7 +165,7 @@ export function useSheets(
           mode={edit ? "edit" : "new"}
           initial={edit?.before ?? (content?.kind === "newTodo" ? content.initial : undefined)}
           subtask={edit?.subtask}
-          onSave={edit ? (value) => save(() => saveTodo(todo, edit.id, edit.before, value)) : saveNew}
+          onSave={edit ? (value) => save(() => saveTodo(todo, edit.id, edit.before, value, edit.occurrence)) : saveNew}
           onDelete={edit ? () => void askDelete(edit.question, () => todo.setDeleted(edit.id, true)) : undefined}
         />
         <CreateSheet

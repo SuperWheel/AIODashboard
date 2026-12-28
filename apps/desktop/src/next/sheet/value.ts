@@ -1,5 +1,5 @@
 import { EMPTY_SCHEDULE } from "./schedule";
-import type { Schedule, SheetImage, TodoFormValue } from "./types";
+import type { RepeatRule, Schedule, SheetImage, TodoFormValue } from "./types";
 
 export const LOCATION_MAX = 200;
 export const TAG_NAME_MAX = 20;
@@ -48,6 +48,7 @@ export interface TodoCreateParams {
   title: string;
   notes?: string;
   schedule?: Schedule;
+  repeat?: RepeatRule;
   location?: string;
   remindMinutes?: number;
   tagId?: string;
@@ -61,6 +62,7 @@ export function toCreateParams(value: TodoFormValue): TodoCreateParams {
     title: value.title,
     ...(value.notes && { notes: value.notes }),
     ...((schedule.start || schedule.end) && { schedule }),
+    ...(value.repeat !== "none" && { repeat: value.repeat }),
     ...(value.location && { location: value.location }),
     ...(value.remind_minutes !== null && { remindMinutes: value.remind_minutes }),
     ...(value.tag_id && { tagId: value.tag_id }),
@@ -74,6 +76,7 @@ export interface TodoPatch {
   title?: string;
   notes?: string;
   schedule?: Schedule;
+  repeat?: RepeatRule;
   location?: string;
   remindMinutes?: number | null;
   tagId?: string | null;
@@ -95,6 +98,7 @@ export function todoChanges(before: TodoFormValue, after: TodoFormValue): TodoCh
   if (after.notes !== before.notes) patch.notes = after.notes;
   if (JSON.stringify(plain(after.schedule)) !== JSON.stringify(plain(before.schedule)))
     patch.schedule = after.schedule;
+  if (after.repeat !== before.repeat) patch.repeat = after.repeat;
   if (after.location !== before.location) patch.location = after.location;
   if (after.remind_minutes !== before.remind_minutes) patch.remindMinutes = after.remind_minutes;
   if (after.tag_id !== before.tag_id) patch.tagId = after.tag_id;

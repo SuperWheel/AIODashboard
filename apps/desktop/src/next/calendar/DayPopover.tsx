@@ -4,6 +4,7 @@ import type { DayView } from "../days/types";
 import { ProgressBadge } from "../home/GroupCard";
 import { useLongPress } from "../home/useLongPress";
 import { formatWeekday } from "../model/day";
+import { withRepeat } from "../model/repeat";
 import { scheduleText } from "../model/schedule";
 import { summarize } from "../model/tasks";
 import type { TaskItem } from "../model/types";
@@ -27,7 +28,7 @@ function PopoverTask({ task, day, today, onToggleDone, onOpenDetail }: {
   const open = () => onOpenDetail(task);
   const press = useLongPress(open);
   const late = task.overdueDays > 0;
-  const time = scheduleText(task.schedule, today, { hideDay: day });
+  const time = withRepeat(scheduleText(task.schedule, today, { hideDay: day }), task.repeat);
   return (
     <li className="flex flex-none">
       <DoneFade done={task.done}

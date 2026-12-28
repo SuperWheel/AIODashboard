@@ -1,7 +1,7 @@
 import type { SpecialDay } from "../days/types";
 import type { RowKey } from "../settings/catalog";
 import type { PageKey } from "../shell/pages";
-import type { DayPeriod, Schedule } from "../api/types";
+import type { DayPeriod, Schedule, TodoRepeat } from "../api/types";
 import type { StatsScope } from "../stats/types";
 
 /**
@@ -16,7 +16,7 @@ export type LinkTarget =
   | { to: "settings"; row?: RowKey }
   | { to: "todo_detail"; id: string }
   | { to: "special_day"; id: string }
-  | { to: "new_todo"; title: string; schedule: Schedule | null; tag?: string }
+  | { to: "new_todo"; title: string; schedule: Schedule | null; repeat?: TodoRepeat; tag?: string }
   | { to: "new_day"; kind: SpecialDay["kind"]; name: string; day: string | null; repeat: SpecialDay["repeat"] | null };
 
 /** 设置只有「模型服务」是单独一页，其余是同一页里的分组，落在组里的第一行 */
@@ -28,6 +28,7 @@ const SETTING_ROWS = new Map<string, RowKey>([
 ]);
 const SCOPES: readonly StatsScope[] = ["week", "month", "year"];
 const PERIODS: readonly DayPeriod[] = ["morning", "afternoon", "evening"];
+const REPEATS: readonly TodoRepeat[] = ["none", "daily", "weekly", "monthly", "yearly"];
 const DAY_KINDS: readonly SpecialDay["kind"][] = ["birthday", "anniversary", "countdown"];
 
 /** 真实存在的 YYYY-MM-DD，否则为 null */
@@ -96,11 +97,13 @@ export function parseLink(url: string): LinkTarget | null {
     }
     case "new":
       if (rest === "todo") {
+        const repeat = REPEATS.find((r) => r === query.get("repeat"));
         const tag = query.get("tag");
         return {
           to: "new_todo",
           title: query.get("title") ?? "",
           schedule: readSchedule(query),
+          ...(repeat && { repeat }),
           ...(tag && /^tag_[\w-]+$/.test(tag) && { tag }),
         };
       }

@@ -3,6 +3,7 @@ import type { TodoSource } from "../api/source";
 import TaskDetailDialog from "../home/TaskDetailDialog";
 import type { TaskList } from "../home/useTaskList";
 import { deleteQuestion } from "../model/deletion";
+import { todoRef } from "../model/repeat";
 import { findTask } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import ConfirmDialog from "./ConfirmDialog";
@@ -32,7 +33,7 @@ export function useTaskLayer({
   }, [lost]);
   const openDetail = useCallback((task: TaskItem) => setDetailId(task.id), []);
   const closeDetail = useCallback(() => setDetailId(null), []);
-  const loadDetail = useCallback((id: string) => source.show(id), [source]);
+  const loadDetail = useCallback((key: string) => source.show(todoRef(key).id), [source]);
   const loadImage = useCallback((sha256: string) => source.readImage(sha256), [source]);
 
   const swipe = useSwipeDelete(useCallback((id: string) => remove([id]), [remove]), onEditTodo);

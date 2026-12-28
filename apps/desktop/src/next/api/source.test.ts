@@ -36,14 +36,14 @@ describe("tauriTodoSource", () => {
   });
 
   it("编辑的字段放进 patch，null 表示清除，保留零值和布尔值", async () => {
-    await source.edit("t1", { notes: "", sortOrder: 0, tagId: null });
-    await source.setDone("t1", false);
+    await source.edit("t1", { notes: "", sortOrder: 0, tagId: null }, "2026-12-28");
+    await source.setDone("t1", false, "2026-12-28");
     await source.move("t1", day);
     await source.setDeleted("t1", true);
     await source.setDeletedMany(["t1", "t2"], true);
     expect(call.mock.calls).toStrictEqual([
-      ["todo_edit", { id: "t1", patch: { notes: "", sortOrder: 0, tagId: null } }],
-      ["todo_set_done", { id: "t1", done: false }],
+      ["todo_edit", { id: "t1", patch: { notes: "", sortOrder: 0, tagId: null }, occurrence: "2026-12-28" }],
+      ["todo_set_done", { id: "t1", done: false, occurrence: "2026-12-28" }],
       ["todo_move", { id: "t1", day }],
       ["todo_set_deleted", { id: "t1", deleted: true }],
       ["todo_set_deleted_many", { ids: ["t1", "t2"], deleted: true }],

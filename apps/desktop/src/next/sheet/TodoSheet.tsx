@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { holdBytes } from "../api/fileBytes";
 import { localDay, localTime } from "../model/day";
+import { REPEAT_TEXT } from "../model/repeat";
+import { firstDay } from "../model/schedule";
 import { FlipList, Presence } from "../motion";
 import { nextHour } from "./dates";
 import { PlusIcon, TrashIcon } from "./icons";
@@ -35,8 +37,6 @@ export interface TodoSheetProps {
   onDelete?(): void;
   /** 只在 event 里出现那排类型；不传就不显示 */
   onSwitchType?(kind: SheetKind, carry: SheetCarry): void;
-  /** 后端这一轮不做重复，可以先藏起来 */
-  hideRepeat?: boolean;
   hideRemind?: boolean;
   /** 编辑的是子任务：没有自己的子任务，允许只填时间（日期跟随父任务） */
   subtask?: boolean;
@@ -84,7 +84,7 @@ export function TodoForm(props: TodoSheetProps & { title: string }) {
   const ctx: when.ScheduleContext = { today, child: subtask };
 
   const [value, setValue] = useSheetValue(() => initialValue(props, now));
-  const [draft, setDraft] = useSheetValue(() => when.draftOf(value.schedule));
+  const [draft, setDraft] = useSheetValue(() => when.pickRepeat(when.draftOf(value.schedule), value.repeat, today));
   const [newChild, setNewChild] = useState("");
   const [newLink, setNewLink] = useState("");
   const [linkError, setLinkError] = useState(false);
@@ -93,6 +93,11 @@ export function TodoForm(props: TodoSheetProps & { title: string }) {
   const patch = (part: Partial<TodoFormValue>) => setValue((v) => ({ ...v, ...part }));
   const schedule = when.toSchedule(draft);
   const problem = when.scheduleProblem(draft);
+  const tooLong = when.repeatProblem(draft, value.repeat);
+  // 编辑重复待办时改的是以后每一次
+  const { repeat: oldRepeat, schedule: oldSchedule } = props.initial ?? {};
+  const movesAll = mode === "edit" && !subtask && value.repeat !== "none" && value.repeat === oldRepeat
+    && !!oldSchedule && firstDay(oldSchedule) !== firstDay(schedule);
 
   const addLink = (): TodoFormValue["links"] | null => {
     if (!newLink.trim()) return value.links;
@@ -143,14 +148,16 @@ export function TodoForm(props: TodoSheetProps & { title: string }) {
   };
 
   const clear = (side: "start" | "end") => {
-    setDraft(side === "start" ? when.clearStart(draft) : when.clearEnd(draft));
+    const next = side === "start" ? when.clearStart(draft) : when.clearEnd(draft);
+    setDraft(next);
+    patch({ repeat: when.repeatAfter(next, value.repeat) });
     if (panel?.startsWith(side)) setPanel(null);
   };
 
   return (
     <SheetContent
       title={props.title}
-      canSave={Boolean(value.title.trim()) && !problem}
+      canSave={Boolean(value.title.trim()) && !problem && !tooLong}
       saving={props.saving}
       onSave={save}
       onClose={props.onClose}
@@ -282,17 +289,29 @@ export function TodoForm(props: TodoSheetProps & { title: string }) {
       </Card>
 
       <Card>
-        {!props.hideRepeat && (
+        {!subtask && (
           <>
-            <ValueRow label="重复" value={when.repeatText(value.repeat)} open={panel === "repeat"} onClick={() => toggle("repeat")} />
+            <ValueRow label="重复" value={REPEAT_TEXT[value.repeat]} open={panel === "repeat"} onClick={() => toggle("repeat")} />
             <Reveal open={panel === "repeat"}>
               <Choices
                 label="重复"
-                options={when.REPEATS.map((r) => ({ value: r.value, text: r.label }))}
+                options={when.REPEATS.map((r) => ({ value: r, text: REPEAT_TEXT[r] }))}
                 isOn={(v) => v === value.repeat}
-                onPick={(repeat) => patch({ repeat })}
+                onPick={(repeat) => {
+                  patch({ repeat });
+                  setDraft(when.pickRepeat(draft, repeat, today));
+                }}
               />
             </Reveal>
+            {tooLong ? (
+              <p role="alert" className="m-0 px-[18px] pb-[12px] text-right text-[13px] leading-[1.3] text-[var(--nx-late)]">
+                {tooLong}
+              </p>
+            ) : movesAll && (
+              <p role="status" className="m-0 px-[18px] pb-[12px] text-right text-[13px] leading-[1.3] text-[var(--nx-ink-3)]">
+                以后每一次都会改
+              </p>
+            )}
           </>
         )}
         {!props.hideRemind && (

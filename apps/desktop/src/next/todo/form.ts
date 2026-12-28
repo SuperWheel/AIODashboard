@@ -13,7 +13,7 @@ export function toTodoForm(todo: TodoDetail, previews: ReadonlyMap<string, strin
     notes: todo.notes,
     // 编辑的是自己填的时间，不是跟随父任务之后生效的
     schedule: todo.schedule,
-    repeat: "none",
+    repeat: todo.repeat ?? "none",
     remind_minutes: todo.remind_minutes,
     location: todo.location,
     tag_id: todo.tag_id,
@@ -57,9 +57,11 @@ export async function saveTodo(
   id: string,
   before: TodoFormValue,
   after: TodoFormValue,
+  /** 重复待办：面板打开时看到的是哪一次 */
+  occurrence?: string,
 ): Promise<number> {
   const { patch, children, attachments } = todoChanges(before, after);
-  if (Object.keys(patch).length > 0) await source.edit(id, patch);
+  if (Object.keys(patch).length > 0) await source.edit(id, patch, occurrence);
   return countFailures([
     ...children.added.map((title) => () => source.create({ title, parentId: id })),
     ...children.renamed.map((c) => () => source.edit(c.id, { title: c.title })),
