@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TodoSource } from "../api/source";
 import { CountBadge, GroupPresence, ProgressBadge } from "../home/GroupCard";
-import { Plus, Trash } from "../home/icons";
+import { Plus, TrashIcon } from "../home/icons";
 import TaskCard from "../home/TaskCard";
 import { LoadFailed } from "../home/TodayCard";
 import { useClock } from "../home/useClock";
@@ -60,7 +60,7 @@ function TodoHeader({ picking, empty, onSelect, onCancel, onNewTodo }: {
         onClick={onSelect}
         className={`${roundButton} ${picking ? "absolute right-[56px]" : ""}`}
       >
-        <Trash size={22} />
+        <TrashIcon size={22} />
       </Presence>
       <Presence
         open={!picking} preset="scale" as="button" type="button" data-press="icon"
@@ -288,7 +288,7 @@ export default function TodoPage({
           className="flex h-[52px] items-center gap-[8px] rounded-[26px] pr-[24px] pl-[20px] text-[16px] leading-none font-semibold whitespace-nowrap"
           style={DANGER}
         >
-          <Trash size={22} />
+          <TrashIcon size={22} />
           删除 <span className="nx-num font-extrabold">{pickedTasks.length}</span> 项
         </button>
       </Presence>
