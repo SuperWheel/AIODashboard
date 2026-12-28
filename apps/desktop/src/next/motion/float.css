@@ -1,0 +1,29 @@
+.mo-float {
+  position: absolute;
+  inset-inline: 0;
+  margin-inline: auto;
+  width: fit-content;
+  transform-origin: center bottom;
+  pointer-events: none;
+}
+
+.mo-float:not([inert]) button {
+  pointer-events: auto;
+}
+
+.mo-float-count {
+  position: relative;
+  display: inline-grid;
+  line-height: 1.5;
+  /* 收窄到一位时，旧数字仍留出半个字的空间。 */
+  padding-inline: 0.5em;
+  margin-inline: -0.5em;
+  overflow: hidden;
+}
+
+.mo-float-count > [aria-hidden] {
+  position: absolute;
+  inset: 0;
+  width: max-content;
+  margin-inline: auto;
+}

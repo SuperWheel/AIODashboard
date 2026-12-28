@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { EnterStagger, Presence, SortableGrid, SwapView } from "../motion";
+import DeleteBar from "../shell/DeleteBar";
 import { showNotice } from "../shell/Notice";
 import { dropHint, homeIds, MAX_HOME_COUNT, moveTo, pastIds, togglePick } from "./arrange";
 import DayCardDialog from "./DayCardDialog";
@@ -234,22 +235,12 @@ export default function DaysPage({ model, onBack, backRef, onNewDay, onEditDay, 
         </EnterStagger>
       </div>
 
-      <Presence
-        open={chosen.length > 0} preset="rise"
-        className="absolute inset-x-0 bottom-[max(34px,env(safe-area-inset-bottom))] mx-auto w-fit"
-      >
-        <button
-          type="button"
-          aria-label={`删除选中的 ${chosen.length} 个特殊日`}
-          className="box-border flex h-[52px] items-center gap-[8px] rounded-[26px] border border-transparent bg-[#c64f3f] pr-[24px] pl-[20px] text-[16px] leading-none font-semibold whitespace-nowrap text-white shadow-[0_6px_14px_rgb(24_39_75/0.12),inset_0_1px_0_rgb(255_255_255/0.3)]"
-          onClick={() => void removeChosen(chosen)}
-        >
-          <Trash size={22} />
-          <span>删除</span>
-          <span className="nx-num font-extrabold">{chosen.length}</span>
-          <span>个</span>
-        </button>
-      </Presence>
+      <DeleteBar
+        count={chosen.length} unit="个"
+        label={`删除选中的 ${chosen.length} 个特殊日`}
+        onClick={() => void removeChosen(chosen)}
+        className="bottom-[max(34px,env(safe-area-inset-bottom))]"
+      />
 
       <NewDayMenu
         anchor={menu}

@@ -23,6 +23,7 @@ export * from "./Stagger";
 export * from "./BottomSheet";
 export { Popup, type PopupAnchor, type PopupProps } from "./Popup";
 export type { Placement } from "./overlay";
+export * from "./FloatBar";
 
 // 清单
 export * from "./Collapse";

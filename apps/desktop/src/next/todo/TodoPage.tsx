@@ -14,9 +14,9 @@ import { summarize } from "../model/tasks";
 import type { DayLabel, TaskItem } from "../model/types";
 import { Collapse, EnterStagger, FlipList, Presence, SwapView } from "../motion";
 import { useBack } from "../shell/back";
+import DeleteBar from "../shell/DeleteBar";
 import { NewTagFields, useNewTag } from "../sheet";
 import ConfirmDialog from "./ConfirmDialog";
-import { DANGER } from "./danger";
 import PickRow from "./PickRow";
 import TagFilterBar from "./TagFilterBar";
 import { useTaskLayer } from "./useTaskLayer";
@@ -278,20 +278,12 @@ export default function TodoPage({
           <LoadFailed onRetry={list.reload}>没有读到待办。</LoadFailed>
         </Presence>
       </main>
-      <Presence open={pickedTasks.length > 0} preset="rise"
-        className="absolute bottom-[calc(var(--nx-nav-h)+18px)] left-1/2 z-10 -translate-x-1/2">
-        <button
-          type="button"
-          data-press="button"
-          aria-label={`删除选中的 ${pickedTasks.length} 项`}
-          onClick={() => setConfirming(true)}
-          className="flex h-[52px] items-center gap-[8px] rounded-[26px] pr-[24px] pl-[20px] text-[16px] leading-none font-semibold whitespace-nowrap"
-          style={DANGER}
-        >
-          <Trash size={22} />
-          删除 <span className="nx-num font-extrabold">{pickedTasks.length}</span> 项
-        </button>
-      </Presence>
+      <DeleteBar
+        count={pickedTasks.length} unit="项"
+        label={`删除选中的 ${pickedTasks.length} 项`}
+        onClick={() => setConfirming(true)}
+        className="bottom-[calc(var(--nx-nav-h)+18px)] z-10"
+      />
       {layer}
       <ConfirmDialog
         open={confirming && pickedTasks.length > 0}
