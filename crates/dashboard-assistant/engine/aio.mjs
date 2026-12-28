@@ -48,14 +48,36 @@ export function apply(ctx) {
   ctx.on('agent/assistant-stream', ({ agent, frame }) => {
     if (frame.type === 'start') {
       const info = { session: agent.session.id, turn: frame.turn, step: frame.step, attempt: frame.attemptId }
-      attempts.set(frame.attemptId, info)
+      attempts.set(frame.attemptId, { info, tools: new Set(), progress: -Infinity })
       send('aio/start', info)
+      return
     }
-    const info = attempts.get(frame.attemptId)
-    if (!info) return
     if (frame.type === 'end') attempts.delete(frame.attemptId)
-    if (frame.type === 'chunk' && frame.chunk.type === 'text-delta') {
-      send('aio/text', { ...info, index: frame.index, text: frame.chunk.text })
+    const state = attempts.get(frame.attemptId)
+    if (!state || frame.type !== 'chunk') return
+    const { info } = state
+    const { chunk } = frame
+    // 部分适配器最后才发 block-end，以内容切换为准。
+    if (chunk.type === 'reasoning-delta' && chunk.text) {
+      state.text = false
+      send('aio/think', { ...info, text: chunk.text })
+    } else if (chunk.type === 'text-delta') {
+      if (!state.text) send('aio/phase', { ...info, kind: 'text' })
+      state.text = true
+      send('aio/text', { ...info, index: frame.index, text: chunk.text })
+    } else if (chunk.type === 'tool-call-delta') {
+      // frame.index 是分片序号，chunk.index 才是同一次调用共享的块号。
+      const index = chunk.index ?? frame.index
+      if (!state.tools.has(index) && (chunk.name === 'query' || chunk.name === 'propose')) {
+        state.tools.add(index)
+        state.text = false
+        send('aio/phase', { ...info, kind: 'tool', name: chunk.name })
+      }
+      const time = frame.time ?? performance.now()
+      if (chunk.argumentsDelta && time - state.progress >= 1000) {
+        state.progress = time
+        send('aio/progress', info)
+      }
     }
   })
   for (const spec of specs) {

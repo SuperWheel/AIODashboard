@@ -7,9 +7,13 @@ pub use dashboard_core::assistant_provider::{
 mod engine;
 mod model;
 mod process;
+mod process_log;
+mod tool_labels;
 pub use engine::*;
 pub use model::*;
 pub use process::DshEngine;
+pub use process_log::*;
+pub use tool_labels::*;
 mod assistant;
 mod lazy;
 mod prompt;
