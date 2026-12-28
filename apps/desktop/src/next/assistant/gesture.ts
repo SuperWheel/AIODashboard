@@ -5,7 +5,7 @@ export const HOLD_MS = 380;
 /** 长按成立之前，移动超过这个距离就不再算点按或长按 */
 export const HOLD_SLOP = 10;
 
-export type PressPhase = "idle" | "pressing" | "holding";
+export type PressPhase = "idle" | "pressing" | "holding" | "placing" | "discarded";
 export interface PressState {
   phase: PressPhase;
   pointer_id: number;
@@ -25,13 +25,19 @@ export type PressOutput =
   | { type: "release" }
   | { type: "interrupt" };
 
+// 语音的 drag 已有上滑取消的含义，移位不能传给语音处理器。
+export type Placement =
+  | { type: "place"; dy: number }
+  | { type: "drop"; cancelled: boolean };
+
 export const PRESS_IDLE: PressState = { phase: "idle", pointer_id: -1, x: 0, y: 0 };
 
 /** 一次按压的状态流转。elapsed 由外部计时器在 HOLD_MS 后送入。第二根手指一律忽略。 */
 export function pressStep(
   state: PressState,
-  input: PressInput
-): { state: PressState; output?: PressOutput } {
+  input: PressInput,
+  movable = false
+): { state: PressState; output?: PressOutput; placement?: Placement } {
   if (input.type === "down") {
     if (state.phase !== "idle") return { state };
     return { state: { phase: "pressing", pointer_id: input.pointer_id, x: input.x, y: input.y } };
@@ -41,13 +47,23 @@ export function pressStep(
     return { state: { ...state, phase: "holding" }, output: { type: "hold" } };
   }
   if (state.phase === "idle" || input.pointer_id !== state.pointer_id) return { state };
+  // 横移作废后仍要等松手，才能拦住可能落在下面页面上的 click。
+  if (state.phase === "discarded") return { state: input.type === "move" ? state : PRESS_IDLE };
   const holding = state.phase === "holding";
+  if (state.phase === "placing" && input.type !== "move") {
+    return { state: PRESS_IDLE, placement: { type: "drop", cancelled: input.type === "cancel" } };
+  }
   switch (input.type) {
     case "move": {
       const dx = input.x - state.x;
       const dy = input.y - state.y;
       if (holding) return { state, output: { type: "drag", dx, dy } };
-      return Math.hypot(dx, dy) > HOLD_SLOP ? { state: PRESS_IDLE } : { state };
+      if (state.phase === "placing") return { state, placement: { type: "place", dy } };
+      if (Math.hypot(dx, dy) <= HOLD_SLOP) return { state };
+      if (!movable) return { state: PRESS_IDLE };
+      if (Math.abs(dy) <= Math.abs(dx)) return { state: { ...state, phase: "discarded" } };
+      if (Math.abs(dy) <= HOLD_SLOP) return { state };
+      return { state: { ...state, phase: "placing" }, placement: { type: "place", dy } };
     }
     case "up":
       return { state: PRESS_IDLE, output: { type: holding ? "release" : "tap" } };
