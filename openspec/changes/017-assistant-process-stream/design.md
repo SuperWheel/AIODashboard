@@ -74,6 +74,7 @@ type Process = { version: 1; status: "completed" | "stopped"; elapsed_ms: number
 `turn/start`、`aio/start`、`aio/think`、`aio/phase`、`aio/progress`、`aio/text`、`aio/tool`，以及 Rust 交回工具结果。
 
 - 服务端只发保活注释、没有内容时，不会产生上面任何一个。算不算进展由超时那个会话决定。
+- 第一片必须带上这些信号，并用测试证明：思考持续超过无进展时限，但每段间隔在时限内时，不会被判超时。
 - `aio/progress` 专门解决一种误判：一张卡片有 30 条时，写参数可能要很久，中间没有别的事件。
 
 ### 决策 8：界面
@@ -87,11 +88,19 @@ type Process = { version: 1; status: "completed" | "stopped"; elapsed_ms: number
 
 - **选择**：沿用现在的做法，结束引擎进程，下次发送时重新启动。
 - **理由**：SDK 没有取消接口。
+- 界面直接用 `controller.ts` 已有的 `stopReply`，第一片只是给它一个按钮，过程标成「已停止」。存库规则在第二片改。
 - **后果**：停止后的下一句会慢一些，因为要重启引擎。总用时包含这段时间。
 
 ## 数据模型
 
-`SCHEMA_V16`（编号顺延）：`ALTER TABLE assistant_messages ADD COLUMN process TEXT`。V1–V15 不动。
+`SCHEMA_V16`：`ALTER TABLE assistant_messages ADD COLUMN process TEXT`。V1–V15 不动，其中 V15 归 016。
+
+## 协议版本
+
+- 本包的协议变化并入 **14**，和 016 是同一次变更，不另升。涉及 `assistant show --json` 的 `process`、`action list --json` 的 `label`。
+- `SCHEMA_VERSION` 的历史说明里，把这两项写进 14 那一条。
+- 第一片不改 CLI 输出：`label` 标 `#[serde(skip)]`，`process` 只在界面事件里。
+- 前提是 14 还没有随正式版发布。若 016 先单独发布了 14，第二片按架构红线 8 应改用 15，由合并的人核对。
 
 ## 与其他会话的重叠
 
@@ -99,7 +108,7 @@ type Process = { version: 1; status: "completed" | "stopped"; elapsed_ms: number
 |---|---|---|
 | `process.rs`、`aio.mjs` | 超时会话 | 等它合并后再动 |
 | `Conversation.tsx`、`Composer.tsx`、`controller.ts`、`assistant.css` | 助手界面会话 | 等它合并后再动 |
-| `SCHEMA_V*`、协议编号 | 016 | 编号顺延 |
+| `SCHEMA_V*`、协议编号 | 016 | V15 归 016，本包用 V16；协议并入 14 |
 | `actions/mod.rs` | 019 | 新增动作时一并填 `label`，由测试把关 |
 
 ## 红线核对
@@ -113,7 +122,7 @@ type Process = { version: 1; status: "completed" | "stopped"; elapsed_ms: number
 | 5 Domain 零依赖 | `Process` 是纯数据 |
 | 6 时间边界 | 用时是单调时钟的差值，不涉及「今天」 |
 | 7 迁移只增 | 新增一个版本 |
-| 8 AI 协议 | 只增字段，升 `schema_version` |
+| 8 AI 协议 | 只增字段，并入 14，见「协议版本」 |
 | 9 禁 unwrap | 是 |
 
 ## 没有验证的

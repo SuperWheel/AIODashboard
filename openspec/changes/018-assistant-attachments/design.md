@@ -92,13 +92,19 @@ CREATE INDEX idx_assistant_attachments_message ON assistant_attachments(message_
 - A 片没有「最近的照片」，菜单会比画板矮。先补一张没有照片行、有「新建待办」的画板，再实现。
 - 柔光玻璃用现有的材质组件。`e9da59f` 刚去掉对话卡片的实时模糊，菜单不能把同样的卡顿带回来。
 
+## 协议版本
+
+- 本包的协议变化并入 **14**：`assistant show --json` 的 `attachments`，只增不改。写进 14 那一条历史说明。
+- 数据库用 V17。V15 归 016，V16 归 017。
+- 本包在下一版才合并。那时 14 若已经随正式版发布，按架构红线 8 应改用 15，由合并的人核对。
+
 ## 与其他会话的重叠
 
 | 文件 | 谁也在改 | 处理 |
 |---|---|---|
 | `Composer.tsx`、`Assistant.tsx` | 助手界面会话 | 等它合并后再动 |
 | `process.rs`、`guard.mjs` | 超时会话、017 | 排在 017 之后；图片请求首字会更慢，由无进展超时覆盖 |
-| `assistant_messages`、协议编号 | 016、017 | 编号顺延 |
+| 数据库与协议编号 | 016、017 | 本包用 V17；协议并入 14 |
 
 ## 红线核对
 
@@ -111,7 +117,7 @@ CREATE INDEX idx_assistant_attachments_message ON assistant_attachments(message_
 | 5 Domain 零依赖 | 附件类型是纯数据 |
 | 6 时间边界 | 不涉及 |
 | 7 迁移只增 | 新增一个版本 |
-| 8 AI 协议 | 只增字段，升 `schema_version` |
+| 8 AI 协议 | 只增字段，并入 14，见「协议版本」 |
 | 9 禁 unwrap | 是 |
 
 ## 没有验证的

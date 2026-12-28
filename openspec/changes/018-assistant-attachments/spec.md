@@ -1,6 +1,6 @@
 # Spec 018: 给助手发图片和文件
 
-> CLI 协议计划 `"16"`，数据库计划 V17，以合并时可用的编号为准。括号里的 A–D 是所属分片。
+> CLI 协议并入 016 的 `"14"`，数据库 V17。括号里的 A–D 是所属分片，全部在下一版，0.0.3.1 不含。
 
 ## ADDED-1：加号菜单（A）
 
@@ -84,7 +84,7 @@
 - **MODIFIED-1（011 发送）**：发送请求增加可空的 `attachments`；文字和附件不能同时为空。
 - **MODIFIED-2（011 模型服务）**：模型信息增加 `supports_images`，旧配置缺少时当作没测过。
 - **MODIFIED-3（011 启用说明）**：见 ADDED-8。
-- **MODIFIED-4（AI 协议）**：`assistant show --json` 的消息增加 `attachments: [{attachment_id, kind, name, mime, size_bytes, width, height}]`，没有时是空数组。`meta.schema_version` 递增。
+- **MODIFIED-4（AI 协议）**：`assistant show --json` 的消息增加 `attachments: [{attachment_id, kind, name, mime, size_bytes, width, height}]`，没有时是空数组。`meta.schema_version` 为 `"14"`，与 016 同一次变更。
 - **MODIFIED-5（加号按钮）**：由直接打开新建待办，改为打开菜单。
 
 ## 非本变更范围

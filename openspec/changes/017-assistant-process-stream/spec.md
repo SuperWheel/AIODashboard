@@ -1,6 +1,8 @@
 # Spec 017: 助手过程的流式显示
 
-> CLI 协议计划 `"15"`，数据库计划 V16，以合并时可用的编号为准。
+> CLI 协议并入 016 的 `"14"`，数据库 V16。
+> 第一片（0.0.3.1）：ADDED-1 至 5、8 至 10，ADDED-7 的按钮部分，MODIFIED-1，MODIFIED-3 的 `label`（不输出到 CLI）。
+> 第二片（下一版）：ADDED-6，ADDED-7 的保存部分，MODIFIED-2，MODIFIED-3 的 CLI 输出，MODIFIED-4。
 
 ## ADDED-1：过程按步骤显示
 
@@ -87,7 +89,7 @@
 - **MODIFIED-1（011 界面事件）**：新增 `step`、`thinking`、`process` 三种，见 design。原有七种的含义不变。
 - **MODIFIED-2（011 停止）**：停止后由「不保存回复」改为 ADDED-7。
 - **MODIFIED-3（015 动作清单）**：每项增加 `label`；`dashboard action list --json` 一并输出。
-- **MODIFIED-4（AI 协议）**：`assistant show --json` 的消息增加可空的 `process`。`meta.schema_version` 递增。
+- **MODIFIED-4（AI 协议）**：`assistant show --json` 的消息增加可空的 `process`。`meta.schema_version` 为 `"14"`，与 016 同一次变更。
 
 ## 非本变更范围
 
