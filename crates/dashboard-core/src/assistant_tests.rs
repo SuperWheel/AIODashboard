@@ -1532,3 +1532,6 @@ fn g12_revision_roundtrip_with_query_code() {
     assert!(!rev.draft.to_string().contains(&t.id));
     assert!(assistant_service::propose(&c, &r, rev.draft).is_ok());
 }
+
+#[path = "assistant_repeat_tests.rs"]
+mod repeat;

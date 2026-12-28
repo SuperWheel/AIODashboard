@@ -136,7 +136,16 @@ pub struct CreatedTag {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TodoUndo {
+    pub id: String,
+    pub before: Value,
+    pub clocks: BTreeMap<String, Hlc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UndoItem {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub todo_changes: Vec<TodoUndo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_tag: Option<CreatedTag>,
     pub item_id: String,

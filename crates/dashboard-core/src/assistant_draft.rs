@@ -220,6 +220,7 @@ pub(crate) fn tags(cards: &[(AssistantDraft, Option<CommitResult>)]) -> Vec<Sess
                 "todo.create" => todos += 1,
                 "todo.update" if item.args.get("title").is_some() => edited = true,
                 "todo.update" if item.args.get("schedule").is_some() => moved = true,
+                "todo.update" if item.args.get("repeat").is_some() => edited = true,
                 "todo.update" => classified = true,
                 "todo.complete" => done += 1,
                 "special_day.create" => days += 1,

@@ -3,6 +3,7 @@ use crate::{
     assistant_draft::check_time,
     context_service::local_today,
     preferences,
+    repeat::Rule,
     schedule::{self, schedule_text},
     special_day,
     special_day_service::{self as days, CreateSpecialDayInput},
@@ -14,7 +15,8 @@ use crate::{
 };
 use chrono::Utc;
 use dashboard_domain::{
-    id_prefix, new_id, CardField, CardItem, CreatedTag, Schedule, Tag, TodoStatus, UndoItem,
+    id_prefix, new_id, CardField, CardItem, CreatedTag, Schedule, Tag, TodoRepeat, TodoStatus,
+    UndoItem,
 };
 use dashboard_storage::{settings_repo, special_day_repo, sync_repo, tag_repo, todo_repo};
 use rusqlite::Connection;
@@ -22,6 +24,12 @@ use serde_json::{json, Value};
 
 fn stale(reason: &str) -> CoreError {
     CoreError::Conflict(format!("{reason}，请让助手按现状重新提议"))
+}
+fn stale_validation(e: CoreError) -> CoreError {
+    match e {
+        CoreError::Validation(s) => stale(&s),
+        e => e,
+    }
 }
 fn item(
     action: &str,
@@ -66,6 +74,7 @@ fn record(item: &CardItem, id: String) -> UndoItem {
         item_id: item.item_id.clone(),
         entity_id: id,
         created_tag: None,
+        todo_changes: vec![],
         clocks: Default::default(),
         written_at: Default::default(),
     }
@@ -85,6 +94,18 @@ fn time_field(s: &Schedule) -> CardField {
         json!(s),
         &schedule_text(s, false),
     )
+}
+fn repeat_text(rule: TodoRepeat) -> &'static str {
+    match rule {
+        TodoRepeat::None => "不重复",
+        TodoRepeat::Daily => "每天",
+        TodoRepeat::Weekly => "每周",
+        TodoRepeat::Monthly => "每月",
+        TodoRepeat::Yearly => "每年",
+    }
+}
+fn repeat_field(rule: TodoRepeat) -> CardField {
+    field("repeat", "重复", "choice", json!(rule), repeat_text(rule))
 }
 fn parse_time(v: &Value) -> CoreResult<Schedule> {
     if v.is_null() {
@@ -178,10 +199,13 @@ pub(super) fn todo(
     args: Value,
     new_tags: &mut NewTags,
 ) -> CoreResult<CardItem> {
+    let repeat = args.get("repeat").map(decode::<TodoRepeat>).transpose()?;
     if name == "todo.create" {
         let title = todo_title(args["title"].as_str().unwrap_or_default())?;
         let s = parse_time(&args["schedule"])?;
         schedule::validate(&s, false)?;
+        let repeat = repeat.unwrap_or_default();
+        Rule::new(repeat, &s, false)?;
         let tag = tag_field(c, &args, None, new_tags)?;
         let tag_id = tag.as_ref().and_then(|f| f.value["id"].as_str());
         let mut row = item(
@@ -190,12 +214,16 @@ pub(super) fn todo(
             "新建",
             title.clone(),
             json!({"title":title,"schedule":s}),
-            navigation::new_todo(Some(&title), &s, tag_id),
+            navigation::new_todo(Some(&title), &s, tag_id, args["repeat"].as_str()),
         );
         row.fields = vec![
             field("title", "标题", "text", json!(title), &title),
             time_field(&s),
         ];
+        if repeat != TodoRepeat::None {
+            row.args["repeat"] = json!(repeat);
+            row.fields.push(repeat_field(repeat));
+        }
         if let Some(f) = tag {
             row.args["tag"] = f.value["name"].clone();
             row.fields.push(f);
@@ -209,6 +237,9 @@ pub(super) fn todo(
         .ok_or_else(|| invalid("请提供 target"))?;
     let v = current(c, id)?.ok_or_else(|| stale("待办已删除"))?;
     let t = &v.todo;
+    if name == "todo.complete" && v.occurrence.is_some() {
+        todos::check_due(c, &v)?;
+    }
     if t.status != TodoStatus::Open {
         return Err(stale("待办已完成"));
     }
@@ -217,6 +248,11 @@ pub(super) fn todo(
         can_complete(&v)?;
         let mut row = item(name, "待办", "完成", t.title.clone(), args, url);
         row.before = json!({"status":"open"});
+        if let Some(o) = &v.occurrence {
+            row.before["occurrence"] = json!(o.day);
+            row.fields
+                .push(field("occurrence", "日期", "day", json!(o.day), &o.day));
+        }
         row.fields.push(changed(
             field("status", "状态", "choice", json!("done"), "已完成"),
             json!("open"),
@@ -247,12 +283,15 @@ pub(super) fn todo(
         row.before["title"] = json!(t.title);
         row.title = title;
     }
-    if let Some(s) = args
-        .get("schedule")
-        .map(parse_time)
-        .transpose()?
-        .filter(|s| s != &t.schedule)
-    {
+    let submitted = args.get("schedule").map(parse_time).transpose()?;
+    if repeat.is_some() || submitted.is_some() {
+        Rule::new(
+            repeat.unwrap_or(t.repeat),
+            submitted.as_ref().unwrap_or(&t.schedule),
+            t.parent_id.is_some(),
+        )?;
+    }
+    if let Some(s) = submitted.filter(|s| s != &t.schedule) {
         check_move(c, &v, &s)?;
         row.fields.push(changed(
             time_field(&s),
@@ -260,16 +299,32 @@ pub(super) fn todo(
             &schedule_text(&t.schedule, false),
         ));
         row.args["schedule"] = json!(s);
-        row.before["schedule"] = json!(t.schedule);
-        row.before["effective"] = json!(v.effective);
     }
     if let Some(f) = tag_field(c, &args, t.tag_id.as_deref(), new_tags)? {
         row.args["tag"] = f.value["name"].clone();
         row.before["tag"] = f.before["id"].clone();
         row.fields.push(f);
     }
+    if let Some(next) = repeat.filter(|r| *r != t.repeat) {
+        row.fields.push(changed(
+            repeat_field(next),
+            json!(t.repeat),
+            repeat_text(t.repeat),
+        ));
+        row.args["repeat"] = json!(next);
+    }
+    if row.args.get("schedule").is_some() || row.args.get("repeat").is_some() {
+        row.before["schedule"] = json!(t.schedule);
+        row.before["effective"] = json!(v.effective);
+        if let Some(o) = &v.occurrence {
+            row.before["occurrence"] = json!(o.day);
+        }
+        if v.occurrence.is_some() || row.args.get("repeat").is_some() {
+            row.before["repeat"] = json!(t.repeat);
+        }
+    }
     if row.fields.is_empty() {
-        return Err(invalid("请提供有变化的 title、schedule 或 tag"));
+        return Err(invalid("请提供有变化的 title、schedule、repeat 或 tag"));
     }
     Ok(row)
 }
@@ -312,6 +367,22 @@ fn apply_tag(
     Ok(Some(tag.id))
 }
 
+fn todo_clocks(
+    tx: &Connection,
+    row: &CardItem,
+    id: &str,
+) -> CoreResult<std::collections::BTreeMap<String, dashboard_domain::Hlc>> {
+    if row.action == "todo.create" {
+        return Ok(sync_repo::clocks(tx, id)?);
+    }
+    let key = row.before["occurrence"]
+        .as_str()
+        .map(|day| format!("occurrence:{day}"));
+    let mut fields = vec!["title", "tag_id", "schedule", "completion", "parent_id"];
+    fields.extend(key.as_deref());
+    Ok(sync_repo::field_clocks(tx, id, &fields)?)
+}
+
 pub(super) fn apply_todo(
     tx: &Connection,
     row: &CardItem,
@@ -319,6 +390,9 @@ pub(super) fn apply_todo(
 ) -> CoreResult<(Value, UndoItem)> {
     let args = &row.args;
     let mut created_tag = None;
+    let mut changes = vec![];
+    let repeat = args.get("repeat").map(decode::<TodoRepeat>).transpose()?;
+    let occurrence = row.before["occurrence"].as_str();
     let t = if row.action == "todo.create" {
         let s = decode_schedule(&args["schedule"])?;
         schedule::validate(&s, false)?;
@@ -328,6 +402,7 @@ pub(super) fn apply_todo(
                 title: todo_title(&row.title)?,
                 tag_id: apply_tag(tx, row, &author, &mut created_tag)?,
                 schedule: s,
+                repeat: repeat.unwrap_or_default(),
                 ..Default::default()
             },
             author,
@@ -341,10 +416,19 @@ pub(super) fn apply_todo(
         if v.todo.status != TodoStatus::Open {
             return Err(stale("待办已完成"));
         }
+        if (row.action == "todo.complete" || repeat.is_some() || args.get("schedule").is_some())
+            && occurrence != v.occurrence.as_ref().map(|o| o.day.as_str())
+        {
+            return Err(stale("待办的当前日期已变化"));
+        }
         if row.action == "todo.complete" {
             can_complete(&v).map_err(|e| stale(&e.to_string()))?;
-            let patch = todos::completion(Some((Utc::now(), &local_today())));
-            todos::save_edit(tx, v.todo, patch, author, "todo.done")?
+            if let Some(day) = occurrence {
+                todos::complete_once(tx, &v, day, author).map_err(stale_validation)?
+            } else {
+                let patch = todos::completion(Some((Utc::now(), &local_today())));
+                todos::save_edit(tx, v.todo, patch, author, "todo.done")?
+            }
         } else {
             let mut patch = json!({});
             if let Some(title) = args["title"].as_str() {
@@ -353,17 +437,22 @@ pub(super) fn apply_todo(
                 }
                 patch["title"] = json!(todo_title(title)?);
             }
-            if let Some(s) = args.get("schedule") {
-                if row.before["schedule"] != json!(v.todo.schedule)
-                    || row.before["effective"] != json!(v.effective)
-                {
-                    return Err(stale("时间已变化"));
-                }
-                check_move(tx, &v, &decode_schedule(s)?).map_err(|e| match e {
-                    CoreError::Validation(s) => stale(&s),
-                    e => e,
-                })?;
-                patch["schedule"] = s.clone();
+            if row
+                .before
+                .get("repeat")
+                .is_some_and(|old| *old != json!(v.todo.repeat))
+            {
+                return Err(stale("重复规则已变化"));
+            }
+            if row.before.get("schedule").is_some()
+                && (row.before["schedule"] != json!(v.todo.schedule)
+                    || row.before["effective"] != json!(v.effective))
+            {
+                return Err(stale("时间已变化"));
+            }
+            let schedule = args.get("schedule").map(decode_schedule).transpose()?;
+            if let Some(s) = &schedule {
+                check_move(tx, &v, s).map_err(stale_validation)?;
             }
             if let Some(old) = row.before.get("tag") {
                 if old != &json!(v.todo.tag_id) {
@@ -371,12 +460,21 @@ pub(super) fn apply_todo(
                 }
                 patch["tag_id"] = json!(apply_tag(tx, row, &author, &mut created_tag)?);
             }
-            todos::save_edit(tx, v.todo, patch, author, "todo.edit")?
+            let input = todos::EditTodo {
+                schedule: schedule.map(Some),
+                repeat,
+                ..Default::default()
+            };
+            let (todo, undo) = todos::edit_from_card(tx, id, &input, occurrence, patch, author)
+                .map_err(stale_validation)?;
+            changes = undo;
+            todo
         }
     };
     let mut undo = record(row, t.id.clone());
     undo.created_tag = created_tag;
-    undo.clocks = sync_repo::clocks(tx, &t.id)?;
+    undo.todo_changes = changes;
+    undo.clocks = todo_clocks(tx, row, &t.id)?;
     Ok((json!(t), undo))
 }
 
@@ -393,7 +491,7 @@ pub(super) fn undo_todo(
         }
         return Ok(row.target_id.as_ref().map(|_| "待办已删除".into()));
     };
-    let clocks = sync_repo::clocks(tx, id)?;
+    let clocks = todo_clocks(tx, row, id)?;
     let unchanged = |k: &str| {
         r.clocks
             .get(k)
@@ -413,7 +511,15 @@ pub(super) fn undo_todo(
         return Ok(None);
     }
     if row.action == "todo.complete" {
-        if !unchanged("completion") {
+        if let Some(day) = row.before["occurrence"].as_str() {
+            if !unchanged(&format!("occurrence:{day}"))
+                || clocks.get("parent_id") != r.clocks.get("parent_id")
+            {
+                return Ok(Some("这次完成记录已被修改".into()));
+            }
+            return todos::undo_occurrence(tx, id, day, author);
+        }
+        if v.occurrence.is_some() || !unchanged("completion") {
             return Ok(Some("完成状态已被修改".into()));
         }
         if todos::parent_of(tx, &v.todo)?.is_some_and(|p| p.status == TodoStatus::Done) {
@@ -431,8 +537,12 @@ pub(super) fn undo_todo(
             reasons.push("标题已被修改".to_string());
         }
     }
-    if let Some(s) = row.before.get("schedule") {
-        if !unchanged("schedule") {
+    if !r.todo_changes.is_empty() {
+        if let Some(reason) = todos::restore_edit(tx, &r.todo_changes, author.clone())? {
+            return Ok(Some(reason));
+        }
+    } else if let Some(s) = row.before.get("schedule") {
+        if v.occurrence.is_some() || !unchanged("schedule") {
             reasons.push("时间已被修改".into());
         } else {
             match check_move(tx, &v, &decode_schedule(s)?) {
@@ -457,7 +567,9 @@ pub(super) fn undo_todo(
             patch["tag_id"] = Value::Null;
         }
     }
-    todos::save_edit(tx, v.todo, patch, author, "todo.edit")?;
+    if patch != json!({}) {
+        todos::save_edit(tx, v.todo, patch, author, "todo.edit")?;
+    }
     Ok((!reasons.is_empty()).then(|| reasons.join("，")))
 }
 

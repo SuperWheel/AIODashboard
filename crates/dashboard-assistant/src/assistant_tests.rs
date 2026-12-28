@@ -236,6 +236,31 @@ fn h5_navigate_without_draft() {
     assert_eq!(m.text, format!("已打开{label}"))
 }
 #[test]
+fn i3_prompt_includes_weekly_todo() {
+    let f = fixture(None);
+    actions::run(
+        &f.c,
+        "todo.create",
+        json!({"title":"组会","schedule":{"start":{"day":"2000-01-03"}},"repeat":"weekly"}),
+        Actor::User,
+    )
+    .unwrap();
+    f.chat(None);
+    let prompt = f.last().1;
+    let data = prompt
+        .split_once("<近期待办>")
+        .unwrap()
+        .1
+        .split_once("</近期待办>")
+        .unwrap()
+        .0;
+    let items: serde_json::Value = serde_json::from_str(data).unwrap();
+    assert_eq!(items[0]["repeat"], "weekly");
+    assert_eq!(items[0]["title"], "组会");
+    assert!(prompt.split_once("<今天>").unwrap().0.contains("weekly"));
+}
+
+#[test]
 fn explicit_date_first_prompt_keeps_relative_dates_in_table() {
     let f = fixture(None);
     f.chat(None);

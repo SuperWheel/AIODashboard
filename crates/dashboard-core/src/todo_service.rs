@@ -9,6 +9,7 @@ use dashboard_storage::{
     attachment_repo, occurrence_repo, tag_repo, task_repo::TaskQuery, todo_repo,
     todo_repo::TodoRow, with_snapshot, with_tx,
 };
+pub(crate) use repeat_write::{check_due, complete_once, restore_edit, undo_occurrence};
 use repeat_write::{present, Series};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -776,8 +777,27 @@ pub fn edit(
                 patch["tag_id"] = json!(tag);
             }
         }
-        repeat_write::edit(tx, t, input, occurrence, patch, actor, "todo.edit")
+        Ok(repeat_write::edit(tx, t, input, occurrence, patch, actor.into(), "todo.edit")?.0)
     })
+}
+
+pub(crate) fn edit_from_card(
+    tx: &Connection,
+    id: &str,
+    input: &EditTodo,
+    occurrence: Option<&str>,
+    patch: Value,
+    author: Author<'_>,
+) -> CoreResult<(Todo, Vec<dashboard_domain::TodoUndo>)> {
+    repeat_write::edit(
+        tx,
+        visible(tx, id)?,
+        input,
+        occurrence,
+        patch,
+        author,
+        "todo.edit",
+    )
 }
 
 pub(crate) fn save_edit(
@@ -787,13 +807,7 @@ pub(crate) fn save_edit(
     actor: Author<'_>,
     action: &str,
 ) -> CoreResult<Todo> {
-    let row = visible(tx, &t.id)?;
-    if (patch.get("completion").is_some() || patch.get("schedule").is_some())
-        && Series::of(tx, &row)?.is_some()
-    {
-        return Err(CoreError::Validation("重复待办请先到待办页操作".into()));
-    }
-    save_fields(tx, row, patch, actor, action)
+    save_fields(tx, visible(tx, &t.id)?, patch, actor, action)
 }
 
 fn save_fields(
@@ -882,7 +896,7 @@ pub fn set_done(
     write(conn, |tx| {
         let t = visible(tx, id)?;
         if let Some(series) = Series::of(tx, &t)? {
-            return repeat_write::set_done(tx, &t, series, done, occurrence, actor);
+            return repeat_write::set_done(tx, &t, series, done, occurrence, actor.into());
         }
         if occurrence.is_some() {
             return Err(CoreError::Validation("不重复的待办不能指定哪一次".into()));
@@ -928,7 +942,7 @@ pub fn move_todo(conn: &Connection, id: &str, day: Option<&str>, actor: Actor) -
             schedule: Some(Some(s)),
             ..Default::default()
         };
-        repeat_write::edit(tx, t, &edit, None, json!({}), actor, "todo.move")
+        Ok(repeat_write::edit(tx, t, &edit, None, json!({}), actor.into(), "todo.move")?.0)
     })
 }
 

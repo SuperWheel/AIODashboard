@@ -128,7 +128,12 @@ pub(super) fn page(c: &Connection, refs: Option<&Refs>, a: &Value) -> CoreResult
         None,
     ))
 }
-pub(super) fn new_todo(title: Option<&str>, s: &Schedule, tag: Option<&str>) -> String {
+pub(super) fn new_todo(
+    title: Option<&str>,
+    s: &Schedule,
+    tag: Option<&str>,
+    repeat: Option<&str>,
+) -> String {
     let point = |day: &Option<String>, time: &Option<String>| {
         day.as_ref().map(|d| match time {
             Some(t) => format!("{d}T{t}"),
@@ -151,6 +156,7 @@ pub(super) fn new_todo(title: Option<&str>, s: &Schedule, tag: Option<&str>) -> 
             ("period", period),
             ("all_day", s.all_day.then_some("1")),
             ("tag", tag),
+            ("repeat", repeat.filter(|r| *r != "none")),
         ],
     )
 }
@@ -167,7 +173,7 @@ pub(super) fn new_special(a: &Value) -> String {
 }
 pub(super) fn new_panel(_: &Connection, _: Option<&Refs>, a: &Value) -> CoreResult<DraftPayload> {
     if a["type"] == "todo" {
-        only(a, &["type", "title", "schedule"])?;
+        only(a, &["type", "title", "schedule", "repeat"])?;
         let title = a["title"].as_str().map(todo_title).transpose()?;
         let s = if a["schedule"].is_null() {
             Schedule::default()
@@ -176,12 +182,15 @@ pub(super) fn new_panel(_: &Connection, _: Option<&Refs>, a: &Value) -> CoreResu
         };
         schedule::validate(&s, false)?;
         Ok(link(
-            new_todo(title.as_deref(), &s, None),
+            new_todo(title.as_deref(), &s, None, a["repeat"].as_str()),
             title.as_deref().unwrap_or("新建待办"),
             (s != Schedule::default()).then(|| schedule::schedule_text(&s, false)),
         ))
     } else {
         only(a, &["type", "kind", "name", "day", "repeat"])?;
+        if !matches!(a["repeat"].as_str(), None | Some("yearly" | "none")) {
+            return Err(invalid("特殊日只能选择每年重复或不重复"));
+        }
         let title = a["name"].as_str().map(special_day::name).transpose()?;
         if let Some(d) = a["day"].as_str() {
             schedule::validate_day(d)?;

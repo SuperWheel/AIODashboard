@@ -1,6 +1,8 @@
 use super::*;
 use crate::todo_view::OccurrenceState;
 use chrono::NaiveDate;
+use dashboard_domain::TodoUndo;
+use dashboard_storage::sync_repo;
 
 pub(super) struct Series {
     root: TodoRow,
@@ -80,6 +82,44 @@ impl Series {
     }
 }
 
+pub(crate) fn check_due(tx: &Connection, view: &TodoView) -> CoreResult<()> {
+    due_for_card(tx, view).map(|_| ())
+}
+
+pub(crate) fn complete_once(
+    tx: &Connection,
+    view: &TodoView,
+    day: &str,
+    author: Author<'_>,
+) -> CoreResult<Todo> {
+    let (row, series) = due_for_card(tx, view)?;
+    Ok(set_done(tx, &row, series, true, Some(day), author)?.todo)
+}
+
+fn due_for_card(tx: &Connection, view: &TodoView) -> CoreResult<(TodoRow, Series)> {
+    let row = visible(tx, &view.todo.id)?;
+    let series = Series::of(tx, &row)?.ok_or_else(invalid_day)?;
+    let today = parse_day(&series.today)?;
+    let due = series.rule.due(today);
+    if view
+        .occurrence
+        .as_ref()
+        .is_some_and(|o| o.day == due.to_string())
+        && view.todo.status == TodoStatus::Open
+    {
+        return Ok((row, series));
+    }
+    let next = series.rule.current(today, |d| {
+        Ok(record(tx, &series.root, series.rule, d)?.is_some()
+            || row.id != series.root.id && record(tx, &row, series.rule, d)?.is_some())
+    })?;
+    let reason = match next {
+        Some(next) => format!("{due} 这次已完成，下一次是 {next}"),
+        None => format!("{due} 这次已完成"),
+    };
+    Err(CoreError::Validation(reason))
+}
+
 fn invalid_day() -> CoreError {
     CoreError::Validation("这一天没有对应的重复待办".into())
 }
@@ -117,7 +157,7 @@ fn clear(
     row: &TodoRow,
     rule: Rule,
     day: NaiveDate,
-    actor: Actor,
+    actor: Author<'_>,
 ) -> CoreResult<()> {
     let mut patch = json!({});
     put(&mut patch, day, None);
@@ -134,7 +174,7 @@ fn finish(
     day: NaiveDate,
     at: DateTime<Utc>,
     today: &str,
-    actor: Actor,
+    actor: Author<'_>,
 ) -> CoreResult<()> {
     let mut patch = json!({});
     put(
@@ -156,7 +196,7 @@ pub(super) fn set_done(
     series: Series,
     done: bool,
     key: Option<&str>,
-    actor: Actor,
+    actor: Author<'_>,
 ) -> CoreResult<TodoSetDone> {
     let today = &series.today;
     let day = if let Some(d) = key {
@@ -299,15 +339,77 @@ fn preserve_legacy(
     Ok(())
 }
 
+// 只保存这次实际改写的字段。起点、规则和父子关系共同决定能否安全回退。
+fn guard_clocks(
+    tx: &Connection,
+    id: &str,
+    patch: &Value,
+) -> CoreResult<BTreeMap<String, dashboard_domain::Hlc>> {
+    let mut keys = vec!["schedule", "repeat", "parent_id", "completion", "deleted"];
+    if let Some(fields) = patch.as_object() {
+        keys.extend(
+            fields
+                .keys()
+                .filter(|k| k.starts_with("occurrence:"))
+                .map(String::as_str),
+        );
+    }
+    Ok(sync_repo::field_clocks(tx, id, &keys)?)
+}
+
+fn save_change(
+    tx: &Connection,
+    row: &TodoRow,
+    patch: Value,
+    actor: Author<'_>,
+    action: &str,
+    undo: &mut Vec<TodoUndo>,
+) -> CoreResult<TodoRow> {
+    let mut before = json!({});
+    if actor.draft_id.is_some() {
+        if let Some(fields) = patch.as_object() {
+            for key in fields.keys() {
+                before[key] = match key.as_str() {
+                    "schedule" => json!(row.schedule),
+                    "repeat" => json!(row.repeat),
+                    "completion" => completion(row.completed_at.zip(row.completed_day.as_deref()))
+                        ["completion"]
+                        .take(),
+                    _ => {
+                        let Some(day) = key.strip_prefix("occurrence:") else {
+                            continue;
+                        };
+                        json!(occurrence_repo::get(tx, &row.id, day)?)
+                    }
+                };
+            }
+        }
+    }
+    let next = if patch == json!({}) {
+        row.clone()
+    } else {
+        change(tx, &row.id, patch, actor.clone(), action)?
+    };
+    if actor.draft_id.is_some() {
+        undo.push(TodoUndo {
+            id: row.id.clone(),
+            clocks: guard_clocks(tx, &row.id, &before)?,
+            before,
+        });
+    }
+    Ok(next)
+}
+
 pub(super) fn edit(
     tx: &Connection,
     row: TodoRow,
     input: &EditTodo,
     key: Option<&str>,
     mut patch: Value,
-    actor: Actor,
+    actor: Author<'_>,
     action: &str,
-) -> CoreResult<Todo> {
+) -> CoreResult<(Todo, Vec<TodoUndo>)> {
+    let mut undo = vec![];
     let series = Series::of(tx, &row)?;
     if key.is_some() && series.is_none() {
         return Err(invalid_day());
@@ -318,7 +420,7 @@ pub(super) fn edit(
         return Err(CoreError::Validation("子任务不能设置重复".into()));
     }
     if input.schedule.is_none() && input.repeat.is_none() {
-        return save_fields(tx, row, patch, actor.into(), action);
+        return Ok((save_fields(tx, row, patch, actor, action)?, undo));
     }
     let shown = match (&series, day) {
         (Some(r), Some(d)) => r.at(&row, d)?,
@@ -343,14 +445,17 @@ pub(super) fn edit(
     if repeat != row.repeat {
         patch["repeat"] = json!(repeat);
     }
-    if child || (series.is_none() && new.is_none()) {
-        return save_fields(tx, row, patch, actor.into(), action);
+    if series.is_none() && new.is_none() {
+        return Ok((save_fields(tx, row, patch, actor, action)?, undo));
     }
     let start = new.map(|r| r.start);
-    if schedule::dates(&submitted).map(|p| p.0) == schedule::dates(&shown).map(|p| p.0)
-        && repeat == row.repeat
+    if child
+        || (schedule::dates(&submitted).map(|p| p.0) == schedule::dates(&shown).map(|p| p.0)
+            && repeat == row.repeat)
     {
-        return save_fields(tx, row, patch, actor.into(), action);
+        let next = save_change(tx, &row, patch, actor, action, &mut undo)?;
+        check_limit(tx, &next)?;
+        return Ok((present(tx, next)?, undo));
     }
     let target = schedule::dates(&submitted)
         .map(|(d, _)| parse_day(d))
@@ -405,10 +510,83 @@ pub(super) fn edit(
                 transfer(&mut change_set, day, start, &v);
             }
         }
-        if change_set != json!({}) {
-            change(tx, &child.id, change_set, actor.clone(), "todo.move")?;
+        save_change(
+            tx,
+            &child,
+            change_set,
+            actor.clone(),
+            "todo.move",
+            &mut undo,
+        )?;
+    }
+    let updated = save_change(tx, &row, patch, actor, action, &mut undo)?;
+    Ok((present(tx, updated)?, undo))
+}
+
+pub(crate) fn restore_edit(
+    tx: &Connection,
+    changes: &[TodoUndo],
+    author: Author<'_>,
+) -> CoreResult<Option<String>> {
+    let Some((root, children)) = changes.split_last() else {
+        return Ok(None);
+    };
+    for item in changes {
+        if guard_clocks(tx, &item.id, &item.before)? != item.clocks {
+            return Ok(Some("时间、重复规则或关联的完成记录已被修改".into()));
         }
     }
-    let updated = change(tx, &row.id, patch, actor, action)?;
-    present(tx, updated)
+    let row = visible(tx, &root.id)?;
+    if root.before.get("repeat").is_some() {
+        if children_of(tx, &row)?.len() != children.len() {
+            return Ok(Some("子任务已变化".into()));
+        }
+    } else if let Some(s) = root.before.get("schedule") {
+        let original = crate::sync_merge::decode_schedule(s)?;
+        if let Some(parent) = parent_row(tx, &row)? {
+            if schedule::check_child(&original, &parent.schedule).is_err() {
+                return Ok(Some("父任务已改期，不能恢复原来的时间".into()));
+            }
+        } else if children_of(tx, &row)?
+            .iter()
+            .any(|child| schedule::check_child(&child.schedule, &original).is_err())
+        {
+            return Ok(Some("子任务已改期，不能恢复原来的时间".into()));
+        }
+    }
+    for item in changes {
+        if item.before != json!({}) {
+            change(
+                tx,
+                &item.id,
+                item.before.clone(),
+                author.clone(),
+                "todo.edit",
+            )?;
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn undo_occurrence(
+    tx: &Connection,
+    id: &str,
+    day: &str,
+    author: Author<'_>,
+) -> CoreResult<Option<String>> {
+    let row = visible(tx, id)?;
+    let Some(series) = Series::of(tx, &row)? else {
+        return Ok(Some("重复规则已变化".into()));
+    };
+    let day = parse_day(day)?;
+    if row.id != series.root.id && record(tx, &series.root, series.rule, day)?.is_some() {
+        return Ok(Some("父任务这次已完成，不能单独重开子任务".into()));
+    }
+    if repeat::legacy(&row, series.rule)?.is_some_and(|(d, _)| d == day) {
+        return Ok(Some("完成状态已被修改".into()));
+    }
+    let mut patch = json!({});
+    put(&mut patch, day, None);
+    change(tx, id, patch, author, "todo.reopen")?;
+    Ok(None)
 }

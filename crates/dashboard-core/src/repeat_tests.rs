@@ -1020,29 +1020,6 @@ fn d16_d17_promote_delete_restore() {
     }
 }
 
-#[test]
-fn guard_action_save_edit() {
-    let _date = context_service::fixed_day(TODAY);
-    let c = db();
-    let id = add(&c, "2024-01-01", Daily);
-    let k = child(&c, &id, None);
-    for id in [&id, &k] {
-        let t = get_todo(&c, id).unwrap();
-        for patch in [completion(None), json!({"schedule":Schedule::on(TODAY)})] {
-            let err = write(&c, |tx| {
-                save_edit(tx, t.clone(), patch, USER.into(), "todo.edit")
-            })
-            .unwrap_err();
-            assert!(matches!(err,crate::CoreError::Validation(s) if s=="重复待办请先到待办页操作"));
-        }
-        let next = write(&c, |tx| {
-            save_edit(tx, t, json!({"title":"改名"}), USER.into(), "todo.edit")
-        })
-        .unwrap();
-        assert_eq!(next.title, "改名");
-    }
-}
-
 /// 助手的未完成清单：重复待办只列现在该做的那次，旧版本写过的完成状态不能把它藏掉。
 #[test]
 fn action_list_shows_current_once() {

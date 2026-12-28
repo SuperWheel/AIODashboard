@@ -133,6 +133,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let scope = json!({"type":"string","enum":["week","month","year"]});
     let kind = json!({"type":"string","enum":["birthday","anniversary","countdown"]});
     let repeat = json!({"type":"string","enum":["yearly","none"]});
+    let todo_repeat = json!({"type":"string","enum":["none","daily","weekly","monthly","yearly"]});
     let time = json!({"type":["string","null"],"pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"});
     let date = json!({"type":["string","null"],"format":"date"});
     let period = json!({"enum":["morning","afternoon","evening",null]});
@@ -149,21 +150,21 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let create = Write(write::todo, write::apply_todo, write::undo_todo);
     add(
         "todo.create",
-        "新建待办 {title, schedule?, tag?:标签名}",
-        json!({"title":text,"schedule":schedule,"tag":tag}),
+        "新建待办 {title, schedule?, repeat?:none|daily|weekly|monthly|yearly, tag?:标签名}，重复时给出第一次的日期",
+        json!({"title":text,"schedule":schedule,"repeat":todo_repeat,"tag":tag}),
         &["title"],
         create,
     );
     add(
         "todo.update",
-        "修改待办 {target, title?, schedule?, tag?:标签名}，省略不改，null 清除对应的时间或标签",
-        json!({"target":text,"title":text,"schedule":schedule,"tag":tag}),
+        "修改待办 {target, title?, schedule?, repeat?:none|daily|weekly|monthly|yearly, tag?:标签名}，省略不改，null 清除对应的时间或标签，none 停止重复，改时间影响以后每一次",
+        json!({"target":text,"title":text,"schedule":schedule,"repeat":todo_repeat,"tag":tag}),
         &["target"],
         create,
     );
     add(
         "todo.complete",
-        "完成待办 {target}，不能连带完成子任务",
+        "完成待办 {target}，重复待办只完成今天该做的那次，不能连带完成子任务",
         json!({"target":text}),
         &["target"],
         create,
@@ -206,11 +207,11 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     );
     add(
         "open.new",
-        concat!("打开新建面板不保存 {type:todo,title?,schedule?} 或 ",
+        concat!("打开新建面板不保存 {type:todo,title?,schedule?,repeat?:none|daily|weekly|monthly|yearly} 或 ",
                 "{type:special_day,kind?:birthday|anniversary|countdown,name?,day?,repeat?:yearly|none}"),
         json!({
             "type":{"enum":["todo","special_day"]},"title":text,"schedule":schedule,
-            "kind":kind,"name":text,"day":day,"repeat":repeat
+            "kind":kind,"name":text,"day":day,"repeat":todo_repeat
         }),
         &["type"],
         Link(navigation::new_panel),
