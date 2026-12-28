@@ -76,6 +76,8 @@ struct Activity {
     number: u64,
     active: bool,
     session: Option<String>,
+    // 本轮成功或主动停止后清空，仅失败时留给下一次发送核对。
+    message_id: Option<String>,
 }
 
 pub struct Assistant {
@@ -134,6 +136,7 @@ impl Assistant {
     fn stop(&self, a: &mut Activity) {
         if a.active {
             a.active = false;
+            a.message_id = None;
             self.models.engine.cancel()
         }
     }
@@ -193,11 +196,14 @@ impl Assistant {
         let mut ctx = lock(&self.context);
         self.check(n)?;
         let result = self.run(n, request, emit, &mut ctx);
-        if result.is_err() {
+        if let Err(error) = &result {
             let mut a = lock(&self.activity);
             let stopped = a.number != n || !a.active;
             if a.number == n {
-                a.active = false
+                a.active = false;
+                if error.code == ErrorCode::Stopped {
+                    a.message_id = None;
+                }
             }
             drop(a);
             self.forget(&mut ctx);
@@ -219,11 +225,13 @@ impl Assistant {
         self.models.engine.warm(&spec)?;
         self.check(n)?;
         let c = self.connection()?;
-        let user = svc::start_turn(
+        let failed = lock(&self.activity).message_id.clone();
+        let user = svc::start_or_retry_turn(
             &c,
             request.session_id.as_deref(),
             &request.text,
             request.source,
+            failed.as_deref(),
         )?;
         let id = &user.session_id;
         {
@@ -232,6 +240,7 @@ impl Assistant {
                 return Err(ErrorCode::Stopped.into());
             }
             a.session = Some(id.clone());
+            a.message_id = Some(user.message_id.clone());
         }
         emit(AssistantEvent::Session {
             session_id: id.clone(),
@@ -298,6 +307,10 @@ impl Assistant {
                     handler.reset();
                     self.forget(ctx);
                 }
+                Err(EngineError::Service(ErrorCode::KeyRejected)) => {
+                    self.check(n)?;
+                    return Err(self.models.chat_rejection(spec).into());
+                }
                 result => {
                     result?;
                     break;
@@ -323,6 +336,7 @@ impl Assistant {
             }
             let m = svc::save_reply(&c, &user.message_id, &output.text, draft, output.results)?;
             a.active = false;
+            a.message_id = None;
             m
         };
         if let Some(draft) = saved.draft {

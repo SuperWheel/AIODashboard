@@ -259,8 +259,9 @@ fn f9_lists() {
                 .contains("/v1/models?limit=1000"),
             api == AnthropicMessages
         );
-        let result = s.assistant_models_probe(probe(api), vec!["a".into()]);
-        assert_eq!(json!(result)["failure"], "key_rejected");
+        let result = ok_list(s.assistant_models_probe(probe(api), vec!["a".into()]));
+        assert_eq!(result[0].tools_ok, Some(false));
+        assert_eq!(result[0].thinking_levels, models[0].thinking_levels);
         for (code, body) in [
             (200, "{".into()),
             (200, r#"{"data":[]}"#.into()),
@@ -286,6 +287,306 @@ fn f9_lists() {
         assert_eq!(ok_list(s.assistant_models_list(probe(api))).len(), 1000);
     }
 }
+#[test]
+fn regression_probe_only_stops_for_unverified_credentials() {
+    for api in [OpenaiCompletions, AnthropicMessages] {
+        let (srv, s) = Server::start(|r| {
+            if r.line.starts_with("GET") {
+                return (
+                    200,
+                    json!({"data":[{"id":"invalid-key"},{"id":"blocked"},{"id":"all"},{"id":"two"},{"id":"none"}]})
+                        .to_string(),
+                );
+            }
+            if r.body["model"] == "blocked"
+                && r.body
+                    .get("thinking")
+                    .or(r.body.get("reasoning_effort"))
+                    .is_some()
+            {
+                return (403, KEY.into());
+            }
+            response(r)
+        });
+        ok_list(s.assistant_models_list(probe(api)));
+        let ids = ["invalid-key", "blocked", "all", "two", "none"]
+            .map(String::from)
+            .to_vec();
+        let models = ok_list(s.assistant_models_probe(probe(api), ids));
+        assert_eq!(models[0].tools_ok, Some(false));
+        assert_eq!(models[1].tools_ok, Some(false));
+        assert_eq!(models[2].thinking_levels, Some(LEVELS.to_vec()));
+        assert_eq!(models[3].thinking_levels, Some(LEVELS[..2].to_vec()));
+        assert_eq!(models[4].thinking_levels, Some(vec![]));
+        assert_eq!(srv.count(), 1 + 1 + 2 + 3 * 5);
+        let mut changed = probe(api);
+        changed.key = Some(OTHER.into());
+        let mut moved = probe(api);
+        moved.base_url = "https://other.test".into();
+        let switched = probe(if api == OpenaiCompletions {
+            AnthropicMessages
+        } else {
+            OpenaiCompletions
+        });
+        for p in [changed, moved, switched] {
+            ok_list(s.assistant_models_list(probe(api)));
+            let result = s.assistant_models_probe(p, vec!["invalid-key".into()]);
+            assert_eq!(json!(result)["failure"], "key_rejected");
+            let original = s.assistant_models_probe(probe(api), vec!["invalid-key".into()]);
+            assert_eq!(json!(original)["failure"], "key_rejected");
+        }
+    }
+}
+
+#[test]
+#[ignore = "实测等待超过 30 秒后再试探，单独运行"]
+fn confirmed_list_survives_user_selection_delay() {
+    let (srv, s) = Server::start(response);
+    let p = probe(OpenaiCompletions);
+    ok_list(s.assistant_models_list(p.clone()));
+    thread::sleep(Duration::from_secs(31));
+    let result = ok_list(s.assistant_models_probe(p, vec!["invalid-key".into()]));
+    assert_eq!(result[0].tools_ok, Some(false));
+    assert_eq!(srv.count(), 2);
+}
+
+#[test]
+fn confirmed_list_survives_save_and_repeated_calls() {
+    let (srv, s) = Server::start(|r| {
+        if r.line.starts_with("GET") {
+            response(r)
+        } else {
+            (403, String::new())
+        }
+    });
+    let mut p = probe(OpenaiCompletions);
+    ok_list(s.assistant_models_list(p.clone()));
+    let id = s
+        .assistant_provider_save(draft(OpenaiCompletions))
+        .unwrap()
+        .services[1]
+        .id
+        .clone();
+    p.service_id = Some(id.clone());
+    p.key = None;
+    for _ in 0..2 {
+        let result = ok_list(s.assistant_models_probe(p.clone(), vec!["abc".into()]));
+        assert_eq!(result[0].tools_ok, Some(false));
+    }
+    s.assistant_provider_use(&id, true).unwrap();
+    assert_eq!(
+        s.assistant_model_check(&id, "abc").unwrap().services[1].models[0].tools_ok,
+        Some(false)
+    );
+    assert_eq!(srv.count(), 4);
+    s.assistant_key_set(&id, OTHER).unwrap();
+    s.assistant_key_set(&id, KEY).unwrap();
+    let result = ok_list(s.assistant_models_probe(p, vec!["abc".into()]));
+    assert_eq!(result[0].tools_ok, Some(false));
+    assert_eq!(srv.count(), 6);
+}
+
+#[test]
+fn saved_models_recheck_once_after_restart() {
+    for status in [204, 401, 404] {
+        // 同时覆盖批量试探、单个模型先试探强度、单个模型直接检查工具。
+        for (single, known_levels) in [(false, false), (true, false), (true, true)] {
+            let (srv, service) = Server::start(move |r| {
+                if r.line.starts_with("GET") {
+                    (status, String::new())
+                } else {
+                    (401, KEY.into())
+                }
+            });
+            let settings = Arc::new(MemorySettings::default());
+            let secrets = Arc::new(Secrets::default());
+            let restart = || {
+                let mut s = ModelService::new(
+                    settings.clone(),
+                    secrets.clone(),
+                    Arc::new(|_, _| Ok(())),
+                    Arc::new(FakeEngine::default()),
+                );
+                s.http = service.http.clone();
+                s
+            };
+            let api = AnthropicMessages;
+            let id = {
+                let s = restart();
+                let mut saved = draft(api);
+                if !known_levels {
+                    saved.models[0].levels(None);
+                }
+                let id = s.assistant_provider_save(saved).unwrap().services[1]
+                    .id
+                    .clone();
+                s.assistant_provider_use(&id, true).unwrap();
+                id
+            };
+            let s = restart();
+            if single {
+                let checked = s.assistant_model_check(&id, "abc");
+                if status == 204 {
+                    assert_eq!(checked.unwrap().services[1].models[0].tools_ok, Some(false));
+                } else {
+                    assert_eq!(checked.unwrap_err(), KeyRejected);
+                }
+            } else {
+                let mut p = probe(api);
+                p.service_id = Some(id);
+                p.key = None;
+                let result = s.assistant_models_probe(p, vec!["abc".into(), "xyz".into()]);
+                if status == 204 {
+                    let models = ok_list(result);
+                    assert_eq!(models.len(), 2);
+                    assert!(models.iter().all(|m| m.tools_ok == Some(false)));
+                } else {
+                    assert_eq!(json!(result)["failure"], "key_rejected");
+                }
+            }
+            let requests = lock(&srv.requests);
+            let checks: Vec<_> = requests
+                .iter()
+                .filter(|r| r.line.starts_with("GET"))
+                .collect();
+            assert_eq!(checks.len(), 1);
+            assert!(checks[0].line.starts_with("GET /v1/models?limit=1000 "));
+            assert!(checks[0].headers.contains(KEY));
+        }
+    }
+}
+
+#[test]
+fn regression_failed_list_invalidates_previous_success() {
+    let first = AtomicBool::new(true);
+    let (_srv, s) = Server::start(move |r| {
+        if first.swap(false, Ordering::SeqCst) {
+            response(r)
+        } else {
+            (403, KEY.into())
+        }
+    });
+    let p = probe(OpenaiCompletions);
+    ok_list(s.assistant_models_list(p.clone()));
+    assert_eq!(
+        json!(s.assistant_models_list(p.clone()))["failure"],
+        "key_rejected"
+    );
+    assert_eq!(
+        json!(s.assistant_models_probe(p, vec!["abc".into()]))["failure"],
+        "key_rejected"
+    );
+}
+
+fn rejected_turn(server: &Server, models: ModelService) -> AssistantError {
+    let path = server.dir.path().join("assistant.sqlite");
+    let app = Assistant::new(models, move || Ok(dashboard_storage::open(&path)?));
+    let request = SendRequest {
+        session_id: None,
+        text: "BADKEY".into(),
+        source: dashboard_domain::AssistantSource::Typed,
+        revises: None,
+    };
+    app.send(request, &mut |_| {}).unwrap_err()
+}
+
+#[test]
+fn regression_chat_rechecks_same_service_without_reading_body() {
+    for api in [None, Some(OpenaiCompletions), Some(AnthropicMessages)] {
+        let (srv, mut s) = Server::start(|_| (204, String::new()));
+        if let Some(api) = api {
+            let id = s.assistant_provider_save(draft(api)).unwrap().services[1]
+                .id
+                .clone();
+            s.assistant_provider_use(&id, true).unwrap();
+        } else {
+            s.assistant_key_set(OFFICIAL, KEY).unwrap();
+        }
+        s.engine = Arc::new(FakeEngine::new([vec![FakeEvent::Error(
+            EngineError::Service(KeyRejected),
+        )]]));
+        let err = rejected_turn(&srv, s);
+        assert_eq!(json!(err)["code"], "model_rejected");
+        let requests = lock(&srv.requests);
+        assert_eq!(requests.len(), 1);
+        let r = &requests[0];
+        let anth = api == Some(AnthropicMessages);
+        assert!(r.line.starts_with(if anth {
+            "GET /v1/models?limit=1000 "
+        } else {
+            "GET /models "
+        }));
+        assert!(r.headers.contains(KEY));
+        assert_eq!(r.headers.to_lowercase().contains("x-api-key:"), anth);
+        assert_eq!(r.headers.contains("Bearer "), !anth);
+        assert!(r.body.is_null());
+    }
+}
+
+#[test]
+fn regression_chat_recheck_fallback_and_scrubbing() {
+    for status in [200, 401, 403, 404, 500, 307, 408] {
+        let (srv, mut s) = Server::start(move |_| (status, format!("上游原文{KEY}")));
+        s.assistant_key_set(OFFICIAL, KEY).unwrap();
+        s.engine = Arc::new(FakeEngine::new([vec![FakeEvent::Error(
+            EngineError::Service(KeyRejected),
+        )]]));
+        let err = rejected_turn(&srv, s);
+        assert_eq!(srv.count(), 1);
+        assert_eq!(
+            json!(err)["code"],
+            if status == 200 {
+                "model_rejected"
+            } else {
+                "key_rejected"
+            }
+        );
+        for output in [json!(err).to_string(), lock(&srv.log).join("")] {
+            assert!(!output.contains(KEY) && !output.contains("上游原文"));
+        }
+    }
+}
+
+#[test]
+fn regression_only_recheck_chat_auth_errors() {
+    let (srv, mut s) = Server::start(response);
+    s.assistant_key_set(OFFICIAL, KEY).unwrap();
+    s.engine = Arc::new(FakeEngine::new([vec![FakeEvent::Error(
+        EngineError::Service(NoQuota),
+    )]]));
+    assert_eq!(rejected_turn(&srv, s).code, NoQuota);
+    assert_eq!(srv.count(), 0);
+}
+
+#[test]
+fn regression_chat_recheck_deadline_and_connection_failure() {
+    assert!(KEY_CHECK <= Duration::from_secs(5));
+    let (srv, s) = Server::start(|_| {
+        thread::sleep(Duration::from_secs(7));
+        (200, String::new())
+    });
+    s.assistant_key_set(OFFICIAL, KEY).unwrap();
+    let spec = s.launch_spec(vec![]).unwrap();
+    let start = Instant::now();
+    assert_eq!(s.chat_rejection(spec.clone()), KeyRejected);
+    assert!(start.elapsed() < Duration::from_secs(6));
+    assert_eq!(srv.count(), 0);
+    drop(srv);
+    assert_eq!(s.chat_rejection(spec), KeyRejected);
+}
+
+#[test]
+fn regression_dsh_authenticated_list_after_chat_401() {
+    let Some((_dir, engine)) = process::tests::real() else {
+        return;
+    };
+    let (srv, mut s) = Server::start(response);
+    s.assistant_key_set(OFFICIAL, KEY).unwrap();
+    s.engine = Arc::new(engine);
+    assert_eq!(json!(rejected_turn(&srv, s))["code"], "model_rejected");
+    assert_eq!(srv.count(), 1);
+}
+
 #[test]
 fn f12_commands_and_tamper() {
     let (srv, s) = Server::start(response);

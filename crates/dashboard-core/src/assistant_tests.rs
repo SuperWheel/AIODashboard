@@ -138,6 +138,29 @@ fn counts(c: &Connection) -> (usize, usize, usize) {
 }
 
 #[test]
+fn retry_requires_the_same_unanswered_message() {
+    let c = db();
+    let original = start_turn(&c, None, "原话", AssistantSource::Voice).unwrap();
+    let id = &original.session_id;
+    let retry = |text| {
+        start_or_retry_turn(
+            &c,
+            Some(id),
+            text,
+            AssistantSource::Typed,
+            Some(&original.message_id),
+        )
+        .unwrap()
+    };
+    assert_eq!(retry("原话").message_id, original.message_id);
+    let next = retry("换个问题");
+    assert_ne!(next.message_id, original.message_id);
+    assert_ne!(retry("原话").message_id, original.message_id);
+    assert_eq!(load_session(&c, id).unwrap().messages.len(), 3);
+    assert!(save_reply(&c, &original.message_id, "迟到的回答", None, vec![]).is_err());
+}
+
+#[test]
 fn a1_title_and_strict_fields() {
     let c = db();
     for title in ["", "   ", &"字".repeat(501)] {

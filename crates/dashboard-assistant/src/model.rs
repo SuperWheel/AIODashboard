@@ -6,6 +6,7 @@ use crate::{
 use dashboard_core::{CoreError, CoreResult};
 use serde::Serialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs,
@@ -13,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -104,9 +105,10 @@ fn list(result: Net<Vec<ModelOption>>) -> ModelList {
 }
 
 const REQUEST: Duration = Duration::from_secs(20);
+const KEY_CHECK: Duration = Duration::from_secs(5);
 const BATCH: Duration = Duration::from_secs(30);
 const LIMIT: u64 = 4 * 1024 * 1024;
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Http {
     #[cfg(debug_assertions)]
     offline: bool,
@@ -114,6 +116,28 @@ struct Http {
     local: Option<String>,
 }
 impl Http {
+    fn models(&self, t: &Target, timeout: Duration, status_only: bool) -> Net<Value> {
+        let path = match t.protocol {
+            Some(ApiProtocol::AnthropicMessages) => "/v1/models?limit=1000",
+            _ if t.base_url == provider::SILICONFLOW => "/models?sub_type=chat",
+            _ => "/models",
+        };
+        self.send(t, path, None, timeout, status_only)
+    }
+
+    fn accepts_key(&self, target: Target, until: Instant) -> bool {
+        // DNS 和连接可能分段计时，整次自检也受批次剩余时间约束。
+        let deadline = until.min(Instant::now() + KEY_CHECK);
+        let http = self.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let timeout = deadline.saturating_duration_since(Instant::now());
+            let _ = tx.send(http.models(&target, timeout, true).is_ok());
+        });
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or(false)
+    }
+
     fn send(
         &self,
         t: &Target,
@@ -210,6 +234,10 @@ impl Http {
         }
         if headers_only && (200..300).contains(&status) {
             return Ok(Value::Null);
+        }
+        // 密钥自检只看状态码，失败正文也不读取。
+        if headers_only && body.is_none() {
+            return Err(fail(Incompatible));
         }
         let mut data = Vec::new();
         let read = response
@@ -371,6 +399,7 @@ struct Batch<'a> {
     until: Instant,
     stop: Mutex<Option<Failed>>,
     completion: AtomicBool,
+    key_accepted: OnceLock<bool>,
 }
 impl<'a> Batch<'a> {
     fn new(http: &'a Http, target: &'a Target) -> Self {
@@ -380,7 +409,20 @@ impl<'a> Batch<'a> {
             until: Instant::now() + BATCH,
             stop: Mutex::default(),
             completion: AtomicBool::new(target.completion_tokens),
+            key_accepted: OnceLock::new(),
         }
+    }
+    fn with_key_status(mut self, confirmed: bool, saved: bool) -> Self {
+        // 仅已保存且没有列表确认的密钥需要自检。并发试探共用一次结果。
+        if confirmed || !saved {
+            self.key_accepted = OnceLock::from(confirmed);
+        }
+        self
+    }
+    fn key_accepted(&self) -> bool {
+        *self
+            .key_accepted
+            .get_or_init(|| self.http.accepts_key(self.target.clone(), self.until))
     }
     fn attempt(&self, id: &str, level: Option<&str>, completion: bool) -> Net<bool> {
         if let Some(err) = *lock(&self.stop) {
@@ -394,7 +436,10 @@ impl<'a> Batch<'a> {
             Err(f) if matches!(f.http_status, Some(400 | 422)) && f.failure == Incompatible => {
                 Ok(false)
             }
-            Err(f) => {
+            Err(mut f) => {
+                if f.failure == KeyRejected {
+                    f.failure = ErrorCode::rejection(self.key_accepted());
+                }
                 if matches!(
                     f.failure,
                     KeyRejected | NoQuota | RateLimited | Redirected | Certificate
@@ -409,6 +454,15 @@ impl<'a> Batch<'a> {
         }
     }
     fn probe(&self, m: &mut ModelOption) -> Net<()> {
+        match self.probe_levels(m) {
+            Err(f) if f.failure == ModelRejected => {
+                m.tools_ok = Some(false);
+                Ok(())
+            }
+            result => result,
+        }
+    }
+    fn probe_levels(&self, m: &mut ModelOption) -> Net<()> {
         let mut completion = self.completion.load(Ordering::Relaxed);
         let mut accepted = self.attempt(&m.id, None, completion)?;
         if !accepted && !completion && self.target.protocol == Some(ApiProtocol::OpenaiCompletions)
@@ -466,8 +520,21 @@ struct Discovery {
     api: Option<ApiProtocol>,
     models: Vec<ModelOption>,
     completion: bool,
+    // 只在内存中保留密钥摘要。保存草稿时分配的服务编号不影响确认。
+    confirmed: Option<[u8; 32]>,
 }
 impl Discovery {
+    fn fingerprint(key: &str) -> [u8; 32] {
+        Sha256::digest(key).into()
+    }
+
+    fn confirms(&mut self, t: &Target) -> bool {
+        if !self.matches(t) || self.confirmed != Some(Self::fingerprint(t.key.expose())) {
+            self.confirmed = None;
+        }
+        self.confirmed.is_some()
+    }
+
     fn matches(&self, t: &Target) -> bool {
         self.base == t.base_url && self.api == t.protocol
     }
@@ -526,20 +593,39 @@ impl ModelService {
         self.updated(self.providers.thinking(level))
     }
     pub fn assistant_key_set(&self, service_id: &str, key: &str) -> ProviderResult<ModelSettings> {
-        self.updated(self.providers.set_key(service_id, Some(key)))
+        let settings = self.updated(self.providers.set_key(service_id, Some(key)))?;
+        let mut d = lock(&self.discovery);
+        if d.confirmed != Some(Discovery::fingerprint(key)) {
+            d.confirmed = None;
+        }
+        Ok(settings)
     }
     pub fn assistant_key_clear(&self, service_id: &str) -> ProviderResult<ModelSettings> {
-        self.updated(self.providers.set_key(service_id, None))
+        let settings = self.updated(self.providers.set_key(service_id, None))?;
+        lock(&self.discovery).confirmed = None;
+        Ok(settings)
     }
     pub fn assistant_key_hint(&self, service_id: &str) -> ProviderResult<Option<String>> {
         self.providers.hint(service_id)
     }
     pub fn assistant_provider_save(&self, draft: ServiceDraft) -> ProviderResult<ModelSettings> {
-        let d = lock(&self.discovery);
-        self.updated(
+        let mut d = lock(&self.discovery);
+        let id = draft.service_id.clone();
+        let key = draft.key.as_deref().map(Discovery::fingerprint);
+        let settings = self.updated(
             self.providers
                 .save_with_tokens(draft, (&d.base, d.api, d.completion)),
-        )
+        )?;
+        let saved = match id {
+            Some(id) => settings.services.iter().find(|s| s.id == id),
+            None => settings.services.last(),
+        };
+        if saved.is_none_or(|s| s.base_url != d.base || s.protocol != d.api)
+            || key.is_some() && key != d.confirmed
+        {
+            d.confirmed = None;
+        }
+        Ok(settings)
     }
     pub fn assistant_provider_delete(&self, service_id: &str) -> ProviderResult<ModelSettings> {
         self.updated(self.providers.delete(service_id))
@@ -573,17 +659,24 @@ impl ModelService {
     pub fn assistant_models_list(&self, probe: ServiceProbe) -> ModelList {
         list(self.models(&probe))
     }
+    pub(crate) fn chat_rejection(&self, spec: LaunchSpec) -> ErrorCode {
+        // 沿用本轮启动时的服务和密钥，避免自检时读到刚切换的设置。
+        let target = Target {
+            service_id: Some(spec.service_id),
+            protocol: spec.protocol,
+            base_url: spec.base_url,
+            key: spec.key,
+            completion_tokens: spec.completion_tokens,
+        };
+        ErrorCode::rejection(self.http.accepts_key(target, Instant::now() + KEY_CHECK))
+    }
     fn models(&self, probe: &ServiceProbe) -> Net<Vec<ModelOption>> {
+        lock(&self.discovery).confirmed = None;
         if probe.service_id.as_deref() == Some(OFFICIAL) {
             return Ok(provider::official_models());
         }
         let t = self.providers.probe(probe)?;
-        let path = match t.protocol {
-            Some(ApiProtocol::AnthropicMessages) => "/v1/models?limit=1000",
-            _ if t.base_url == provider::SILICONFLOW => "/models?sub_type=chat",
-            _ => "/models",
-        };
-        let response = self.http.send(&t, path, None, REQUEST, false)?;
+        let response = self.http.models(&t, REQUEST, false)?;
         let data = response["data"].as_array().ok_or(Incompatible)?;
         let mut seen = HashSet::new();
         let models: Vec<_> = data
@@ -600,6 +693,7 @@ impl ModelService {
             });
         }
         *lock(&self.discovery) = Discovery {
+            confirmed: Some(Discovery::fingerprint(t.key.expose())),
             base: t.base_url,
             api: t.protocol,
             models: models.clone(),
@@ -616,8 +710,9 @@ impl ModelService {
             return Err(Incompatible.into());
         }
         let mut seen = HashSet::new();
-        let models = {
-            let d = lock(&self.discovery);
+        let (models, key_accepted) = {
+            let mut d = lock(&self.discovery);
+            let key_accepted = d.confirms(&target);
             if d.matches(&target) {
                 target.completion_tokens |= d.completion
             }
@@ -632,14 +727,15 @@ impl ModelService {
                 models.push(
                     d.models
                         .iter()
-                        .find(|m| d.matches(&target) && m.id == id)
+                        .find(|m| key_accepted && m.id == id)
                         .cloned()
                         .unwrap_or_else(|| ModelOption::new(&id)),
                 )
             }
-            models
+            (models, key_accepted)
         };
-        let batch = Batch::new(&self.http, &target);
+        let saved = target.service_id.is_some() && probe.key.as_deref().is_none_or(str::is_empty);
+        let batch = Batch::new(&self.http, &target).with_key_status(key_accepted, saved);
         let result = batch.run(models)?;
         let mut d = lock(&self.discovery);
         if d.matches(&target) || d.base.is_empty() {
@@ -659,7 +755,8 @@ impl ModelService {
             return self.providers.settings();
         };
         let mut m = launch.model.clone();
-        let batch = Batch::new(&self.http, &launch.target);
+        let confirmed = lock(&self.discovery).confirms(&launch.target);
+        let batch = Batch::new(&self.http, &launch.target).with_key_status(confirmed, true);
         if m.thinking_levels.is_none() {
             batch.probe(&mut m).map_err(|f| f.failure)?
         }
@@ -710,6 +807,7 @@ impl ModelService {
                 failure: Incompatible,
                 ..
             }) => false,
+            Err(f) if f.failure == KeyRejected && batch.key_accepted() => false,
             Err(f) => return Err(f.failure),
         };
         self.providers

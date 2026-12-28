@@ -296,6 +296,60 @@ fn h7_no_unanswered_messages() {
     }
 }
 #[test]
+fn regression_retry_reuses_only_last_failed_user_message() {
+    let f = fixture(None);
+    let mut id = None;
+    for text in ["第一句", "第二句", "第三句"] {
+        for source in [AssistantSource::Voice, AssistantSource::Typed] {
+            let mut r = request(id.as_deref(), text);
+            r.source = source;
+            f.fake.push(vec![Error(EngineError::Timeout)]);
+            let error = f
+                .app
+                .send(r, &mut |event| {
+                    if let AssistantEvent::Session { session_id } = event {
+                        id = Some(session_id);
+                    }
+                })
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::Timeout);
+        }
+    }
+    let id = id.unwrap();
+    let history = || svc::load_session(&f.c, &id).unwrap().messages;
+    let failed = history();
+    assert_eq!(failed.len(), 3);
+    assert!(failed
+        .iter()
+        .all(|m| m.source == Some(AssistantSource::Voice)));
+    for _ in 0..2 {
+        f.fake.push(vec![Text("收到".into())]);
+        f.app
+            .send(request(Some(&id), "第三句"), &mut |_| {})
+            .unwrap();
+    }
+    let saved = history();
+    assert_eq!(saved.len(), 6);
+    assert_eq!(saved[2].message_id, failed[2].message_id);
+    assert_ne!(saved[4].message_id, failed[2].message_id);
+    assert_eq!(saved[3].text, "收到");
+    assert_eq!(saved[5].text, "收到");
+}
+
+#[test]
+fn regression_cancel_is_not_a_failed_retry() {
+    let f = fixture(None);
+    let id = f.chat(None);
+    f.fake.push(vec![Error(EngineError::Stopped)]);
+    assert!(f
+        .app
+        .send(request(Some(&id), "我的问题"), &mut |_| {})
+        .is_err());
+    f.chat(Some(&id));
+    assert_eq!(svc::load_session(&f.c, &id).unwrap().messages.len(), 5);
+}
+
+#[test]
 fn h8_retry_session_once() {
     let f = fixture(None);
     let id = f.chat(None);
@@ -600,7 +654,7 @@ fn h4_model_sees_why_a_target_is_stale() {
     *lock(&f.app.activity) = Activity {
         number: 1,
         active: true,
-        session: None,
+        ..Activity::default()
     };
     let reply = Handler {
         assistant: &f.app,

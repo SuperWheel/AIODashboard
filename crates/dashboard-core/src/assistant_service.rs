@@ -91,6 +91,17 @@ pub fn start_turn(
     text: &str,
     source: AssistantSource,
 ) -> CoreResult<AssistantMessage> {
+    start_or_retry_turn(c, session_id, text, source, None)
+}
+
+/// 只有上一轮失败且那条用户消息仍在会话末尾时才复用。语音重试也保留原来源。
+pub fn start_or_retry_turn(
+    c: &Connection,
+    session_id: Option<&str>,
+    text: &str,
+    source: AssistantSource,
+    failed_message_id: Option<&str>,
+) -> CoreResult<AssistantMessage> {
     if text.trim().is_empty() {
         return Err(CoreError::Validation("消息不能为空".into()));
     }
@@ -99,6 +110,16 @@ pub fn start_turn(
         let session_id = if let Some(id) = session_id {
             session(tx, id)?;
             repo::touch(tx, id, now)?;
+            if let Some(failed) = failed_message_id {
+                if let Some(last) = repo::messages(tx, id, Some(1))?.pop() {
+                    if last.message_id == failed
+                        && last.role == MessageRole::User
+                        && last.text == text
+                    {
+                        return Ok(last);
+                    }
+                }
+            }
             id.to_owned()
         } else {
             let title = text

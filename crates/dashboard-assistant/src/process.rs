@@ -498,6 +498,8 @@ impl DshEngine {
         } else {
             result
         };
+        // 只有启动握手成功后才会保存 rpc。先记下阶段，清理后仍按原规则统计崩溃。
+        let startup_crash = state.rpc.is_none() && result == Err(Crashed);
         if result.is_err() {
             self.terminate();
             state.rpc = None;
@@ -508,7 +510,12 @@ impl DshEngine {
         if warm && result.is_ok() {
             return result;
         }
-        state.failures.record(result)
+        let result = state.failures.record(result);
+        if startup_crash {
+            Err(Failed)
+        } else {
+            result
+        }
     }
     fn session_path(&self, id: &str) -> Result<Option<PathBuf>> {
         if id.is_empty()

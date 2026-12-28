@@ -2,6 +2,16 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[test]
+fn regression_model_rejected_wire_code_and_message() {
+    let code: ErrorCode = serde_json::from_str(r#""model_rejected""#).unwrap();
+    assert_eq!(serde_json::json!(code), "model_rejected");
+    assert_eq!(
+        code.message(),
+        "服务接受了密钥，但拒绝了这个模型的请求，可能是它背后的账号失效了。换一个模型试试。"
+    );
+}
+
 #[derive(Default)]
 struct Memory {
     settings: Mutex<Settings>,

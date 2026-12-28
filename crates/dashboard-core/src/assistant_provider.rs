@@ -20,6 +20,7 @@ pub enum ErrorCode {
     EngineMissing,
     EngineFailed,
     KeyRejected,
+    ModelRejected,
     NoQuota,
     RateLimited,
     ModelMissing,
@@ -35,6 +36,15 @@ pub enum ErrorCode {
     Unknown,
 }
 impl ErrorCode {
+    /// 对话接口的 401/403 只有在同一服务接受了这把密钥时才归到模型。
+    pub fn rejection(key_accepted: bool) -> Self {
+        if key_accepted {
+            Self::ModelRejected
+        } else {
+            Self::KeyRejected
+        }
+    }
+
     pub fn message(self) -> &'static str {
         use ErrorCode::*;
         match self {
@@ -43,6 +53,9 @@ impl ErrorCode {
             EngineMissing => "这台设备没有安装助手引擎。",
             EngineFailed => "助手暂时打不开，请稍后再试。",
             KeyRejected => "密钥无效，请检查后再试。",
+            ModelRejected => {
+                "服务接受了密钥，但拒绝了这个模型的请求，可能是它背后的账号失效了。换一个模型试试。"
+            }
             NoQuota => "服务额度不足。",
             RateLimited => "请求太频繁，请稍后再试。",
             ModelMissing => "没有找到这个模型。",

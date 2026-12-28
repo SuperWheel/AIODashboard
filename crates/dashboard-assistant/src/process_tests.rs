@@ -317,6 +317,23 @@ fn f7_dsh_isolate_sessions() {
     );
 }
 #[test]
+fn regression_exit_before_initialize_is_engine_failed() {
+    let Some((dir, mut e)) = real() else { return };
+    // 用独立的空引擎入口模拟进程立即退出，不写入真实引擎目录。
+    e.paths.engine_dir = dir.path().join("broken");
+    let lib = e.paths.engine_dir.join("node_modules/@deepseek-ai/dsh/lib");
+    fs::create_dir_all(&lib).unwrap();
+    fs::write(lib.join("bin.js"), "process.exit(2)").unwrap();
+    let s = spec(None);
+    assert_eq!(e.warm(&s), Err(Failed));
+    assert_eq!(
+        e.turn(&s, &session("new", false), "你好", &mut Handler::default()),
+        Err(Failed)
+    );
+    assert_eq!(Crashed.code(), ErrorCode::Unknown);
+}
+
+#[test]
 fn dsh_lifecycle() {
     let Some((_dir, mut e)) = real() else { return };
     let mut s = spec(None);
