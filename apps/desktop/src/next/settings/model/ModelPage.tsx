@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Collapse, DURATION, FlipList, Presence, SwapView } from "../../motion";
+import { Collapse, DURATION, FlipList, PinHeader, PinPart, Presence, SwapView } from "../../motion";
 import { showNotice } from "../../shell/Notice";
+import { PIN_BLEED, ROUND_SCALE, ROW_LIFT } from "../../shell/PinTitle";
 import { Dialog } from "../Dialog";
 import { RadioRow, Section, SegmentBar } from "./choices";
 import { Back, Edit, Plus } from "./icons";
@@ -92,25 +93,38 @@ export default function ModelPage({
       style={{ outline: "none" }}
     >
       <div
-        className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain px-[22px] pt-[var(--nx-top)] pb-[calc(28px+env(safe-area-inset-bottom))]"
+        className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain scroll-pt-[calc(var(--nx-top)+48px)] px-[22px] pb-[calc(28px+env(safe-area-inset-bottom))]"
       >
         {source.sample && (
           <p className="pointer-events-none absolute inset-x-0 top-[calc(var(--nx-top)-24px)] m-0 text-center text-[12px] leading-none text-[var(--nx-ink-3)]">
             示例数据，不会真的连接
           </p>
         )}
-        <header className="flex flex-none flex-col gap-[14px]">
-          <button
-            type="button"
-            data-press="icon"
-            aria-label="返回设置"
-            onClick={onBack}
-            className="nx-glass flex size-[46px] items-center justify-center rounded-full"
+        <PinHeader className={`${PIN_BLEED} items-start gap-[14px]`}>
+          <PinPart to={{ y: ROW_LIFT, scale: ROUND_SCALE }}>
+            <button
+              type="button"
+              data-press="icon"
+              aria-label="返回设置"
+              onClick={onBack}
+              className="nx-glass flex size-[46px] items-center justify-center rounded-full"
+            >
+              <Back />
+            </button>
+          </PinPart>
+          <PinPart swap="out" range={[0, 0.5]} to={{ y: -32, opacity: 0 }}>
+            <h1 className="m-0 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">模型服务</h1>
+          </PinPart>
+          <PinPart
+            swap="in"
+            range={[0.5, 1]}
+            from={{ y: 8, opacity: 0 }}
+            className="absolute inset-x-[82px] top-[calc(var(--nx-top)-4px)] flex h-[40px] items-center justify-center text-[17px] font-bold"
+            style={{ pointerEvents: "none" }}
           >
-            <Back />
-          </button>
-          <h1 className="m-0 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">模型服务</h1>
-        </header>
+            模型服务
+          </PinPart>
+        </PinHeader>
 
         <Section title="用哪个服务" open={failed && !settings}>
           <p className={`${NOTE} px-[10px] pt-[6px]`}>模型服务没读出来。</p>

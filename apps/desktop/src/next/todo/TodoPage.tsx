@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TodoSource } from "../api/source";
 import { CountBadge, GroupPresence, ProgressBadge } from "../home/GroupCard";
-import { Plus, Trash } from "../home/icons";
+import { Plus, TrashIcon } from "../home/icons";
 import TaskCard from "../home/TaskCard";
 import { LoadFailed } from "../home/TodayCard";
 import { useClock } from "../home/useClock";
@@ -12,9 +12,10 @@ import { deleteQuestion } from "../model/deletion";
 import { groupTodos, searchTasks, tagFilters, tagGroups } from "../model/groups";
 import { summarize } from "../model/tasks";
 import type { DayLabel, TaskItem } from "../model/types";
-import { Collapse, EnterStagger, FlipList, Presence, SwapView } from "../motion";
+import { Collapse, EnterStagger, FlipList, PinHeader, PinPart, Presence, SwapView } from "../motion";
 import { useBack } from "../shell/back";
 import DeleteBar from "../shell/DeleteBar";
+import { PIN_BLEED, PinTitle, ROUND_SCALE, ROW_LIFT } from "../shell/PinTitle";
 import { NewTagFields, useNewTag } from "../sheet";
 import ConfirmDialog from "./ConfirmDialog";
 import PickRow from "./PickRow";
@@ -32,7 +33,10 @@ interface Section {
 
 const roundButton = "nx-glass flex size-[46px] flex-none items-center justify-center rounded-full";
 
-function TodoHeader({ picking, empty, onSelect, onCancel, onNewTodo }: {
+/** 标签胶囊的行中心：--nx-top + 82 → + 62 */
+const TAG_LIFT = -20;
+
+function TodoTitleRow({ picking, empty, onSelect, onCancel, onNewTodo }: {
   picking: boolean;
   empty: boolean;
   onSelect: () => void;
@@ -40,38 +44,44 @@ function TodoHeader({ picking, empty, onSelect, onCancel, onNewTodo }: {
   onNewTodo?: () => void;
 }) {
   return (
-    <header className="relative flex min-h-[46px] flex-none items-center gap-[10px]">
-      <h1 className="m-0 min-w-0 flex-1 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">
+    <div className="flex min-h-[46px] flex-none items-center gap-[10px]">
+      <PinTitle>
         <SwapView swapKey={picking ? "pick" : "todo"} axis="x" direction={0}>
           {picking ? "选择待办" : "待办"}
         </SwapView>
-      </h1>
-      <Presence
-        open={picking} preset="scale" as="button" type="button" data-press="button"
-        onClick={onCancel}
-        className={`nx-glass h-[46px] flex-none rounded-[23px] px-[18px] text-[15px] leading-none font-semibold ${picking ? "" : "absolute right-0"}`}
+      </PinTitle>
+      <PinPart
+        origin="right center"
+        to={{ y: ROW_LIFT, scale: ROUND_SCALE }}
+        className="relative flex flex-none items-center gap-[10px]"
       >
-        取消
-      </Presence>
-      <Presence
-        open={!picking} preset="scale" as="button" type="button" data-press="icon"
-        aria-label="删除待办"
-        disabled={empty}
-        onClick={onSelect}
-        className={`${roundButton} ${picking ? "absolute right-[56px]" : ""}`}
-      >
-        <Trash size={22} />
-      </Presence>
-      <Presence
-        open={!picking} preset="scale" as="button" type="button" data-press="icon"
-        aria-label="添加待办"
-        aria-disabled={!onNewTodo}
-        onClick={onNewTodo}
-        className={`${roundButton} ${picking ? "absolute right-0" : ""}`}
-      >
-        <Plus size={22} />
-      </Presence>
-    </header>
+        <Presence
+          open={picking} preset="scale" as="button" type="button" data-press="button"
+          onClick={onCancel}
+          className={`nx-glass h-[46px] flex-none rounded-[23px] px-[18px] text-[15px] leading-none font-semibold ${picking ? "" : "absolute right-0"}`}
+        >
+          取消
+        </Presence>
+        <Presence
+          open={!picking} preset="scale" as="button" type="button" data-press="icon"
+          aria-label="删除待办"
+          disabled={empty}
+          onClick={onSelect}
+          className={`${roundButton} ${picking ? "absolute right-[56px]" : ""}`}
+        >
+          <TrashIcon size={22} />
+        </Presence>
+        <Presence
+          open={!picking} preset="scale" as="button" type="button" data-press="icon"
+          aria-label="添加待办"
+          aria-disabled={!onNewTodo}
+          onClick={onNewTodo}
+          className={`${roundButton} ${picking ? "absolute right-0" : ""}`}
+        >
+          <Plus size={22} />
+        </Presence>
+      </PinPart>
+    </div>
   );
 }
 
@@ -205,26 +215,29 @@ export default function TodoPage({
 
   return (
     <>
-      <main className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain px-[22px] pt-[var(--nx-top)] pb-[calc(var(--nx-nav-h)+24px)]">
-        <TodoHeader
-          picking={picking}
-          empty={empty}
-          onSelect={() => setPicked(new Set())}
-          onCancel={stopPicking}
-          onNewTodo={onNewTodo}
-        />
-        <Collapse open={!picking}
-          className="-mx-[22px] -mb-[18px] flex-none" innerClassName="flow-root px-[22px] pb-[18px]">
-          <TagFilterBar
-            all={tasks && filters.all}
-            tags={filters.tags}
-            selected={selected?.id ?? null}
-            onSelect={selectTag}
-            canAdd={noTags}
-            adding={addingTag}
-            onAdd={toggleAddTag}
+      <main className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain px-[22px] scroll-pt-[calc(var(--nx-top)+92px)] pb-[calc(var(--nx-nav-h)+24px)]">
+        <PinHeader rows={picking ? 1 : 2} className={`${PIN_BLEED} gap-[18px]`}>
+          <TodoTitleRow
+            picking={picking}
+            empty={empty}
+            onSelect={() => setPicked(new Set())}
+            onCancel={stopPicking}
+            onNewTodo={onNewTodo}
           />
-        </Collapse>
+          <PinPart to={{ y: TAG_LIFT }} className="-mx-[22px] -mb-[18px] flex-none">
+            <Collapse open={!picking} innerClassName="flow-root px-[22px] pb-[18px]">
+              <TagFilterBar
+                all={tasks && filters.all}
+                tags={filters.tags}
+                selected={selected?.id ?? null}
+                onSelect={selectTag}
+                canAdd={noTags}
+                adding={addingTag}
+                onAdd={toggleAddTag}
+              />
+            </Collapse>
+          </PinPart>
+        </PinHeader>
         <Collapse open={!picking && noTags && addingTag}
           className="-mx-[22px] -mb-[18px] flex-none" innerClassName="flow-root px-[22px] pb-[18px]">
           <section aria-label="添加标签" className="nx-glass rounded-[24px]">

@@ -1,4 +1,5 @@
 import type { ComponentPropsWithoutRef, ReactNode } from "react";
+import { TrashIcon } from "../../home/icons";
 
 type DivProps = ComponentPropsWithoutRef<"div">;
 type ButtonProps = ComponentPropsWithoutRef<"button">;
@@ -61,13 +62,13 @@ export function Pill({ active, className = "", ...props }: ButtonProps & { activ
 }
 
 const paths = {
-  trash: "M9 5V4a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 4v1h4a1.25 1.25 0 1 1 0 2.5H5A1.25 1.25 0 1 1 5 5zM6 9h12l-.8 10a2.4 2.4 0 0 1-2.4 2.2H9.2A2.4 2.4 0 0 1 6.8 19zm3.2 2.5v6h1.6v-6zm4 0v6h1.6v-6z",
   plus: "M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z",
   check: "M3 12l2-2 5 5 9-10 2 2-11 12z",
   chevron: "M5 10l1.8-1.8L12 13.4l5.2-5.2L19 10l-7 7z",
 };
 
-export function Glyph({ name, size = 22 }: { name: keyof typeof paths; size?: number }) {
+export function Glyph({ name, size = 22 }: { name: keyof typeof paths | "trash"; size?: number }) {
+  if (name === "trash") return <TrashIcon size={size} />;
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
       <path d={paths[name]} fillRule="evenodd" />

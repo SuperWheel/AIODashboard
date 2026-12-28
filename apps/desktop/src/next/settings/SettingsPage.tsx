@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { PageStack, useOverlayHost } from "../motion";
+import { PageStack, PinHeader, PinPart, useOverlayHost } from "../motion";
 import { useClock } from "../home/useClock";
 import { useBack } from "../shell/back";
 import { showNotice } from "../shell/Notice";
+import { PIN_BLEED, PIN_ROW_OUT, PinCorner, PinTitle } from "../shell/PinTitle";
 import {
   APP_NAME,
   ASSISTANT_RUNS_ON,
@@ -14,6 +15,7 @@ import {
   type RowKey,
 } from "./catalog";
 import { ChoiceDialog } from "./Dialog";
+import { SearchIcon } from "./icons";
 import { describeModel } from "./model/logic";
 import ModelPage from "./model/ModelPage";
 import type { ModelServiceSource } from "./model/types";
@@ -156,6 +158,13 @@ export default function SettingsPage({
     setQuery("");
     input.current?.blur();
   }, []);
+  // 置顶后点搜索圆钮：回到顶上，把光标放进搜索框
+  const openSearch = () => {
+    page.current?.scrollTo({ top: 0 });
+    // 滚动事件下一帧才到，得先解开才能在这次点击里聚焦，不然手机不弹键盘
+    input.current?.closest("[inert]")?.removeAttribute("inert");
+    input.current?.focus({ preventScroll: true });
+  };
   const jump = (row: RowKey) => {
     exitSearch();
     setFlash(row);
@@ -212,12 +221,27 @@ export default function SettingsPage({
     <>
       <main
         ref={page}
-        className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain px-[22px] pt-[var(--nx-top)] pb-[calc(var(--nx-nav-h)+24px)]"
+        className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain scroll-pt-[calc(var(--nx-top)+48px)] px-[22px] pb-[calc(var(--nx-nav-h)+24px)]"
       >
-        <header className="flex min-h-[46px] flex-none items-center">
-          <h1 className="m-0 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">设置</h1>
-        </header>
-        <SearchBox query={query} inputRef={input} onChange={setQuery} onExit={exitSearch} />
+        <PinHeader className={`${PIN_BLEED} gap-[18px]`}>
+          <div className="relative flex min-h-[46px] items-center">
+            <PinTitle>设置</PinTitle>
+            <PinCorner>
+              <button
+                type="button"
+                data-press="icon"
+                aria-label="搜索设置"
+                onClick={openSearch}
+                className="nx-glass flex size-[38px] items-center justify-center rounded-full"
+              >
+                <SearchIcon />
+              </button>
+            </PinCorner>
+          </div>
+          <PinPart {...PIN_ROW_OUT}>
+            <SearchBox query={query} inputRef={input} onChange={setQuery} onExit={exitSearch} />
+          </PinPart>
+        </PinHeader>
         {searching ? (
           <SearchResults query={query} hits={hits} onJump={jump} />
         ) : (

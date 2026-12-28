@@ -4,8 +4,7 @@
 }
 
 /* 点击区高 44，胶囊高 38。 */
-.nx-tag-thumb::before {
-  content: "";
+.nx-tag-face {
   position: absolute;
   inset: 3px 0;
   border-radius: 19px;

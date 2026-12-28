@@ -53,7 +53,8 @@ cd apps/desktop && npx vite --port 1438
 | 「点击展示更多 / 收起」 | `FoldMore` | `demo/List.tsx` |
 | 勾选、完成后变淡 | `CheckDraw`、`DoneFade` | `demo/List.tsx` |
 | 完成后挪到下面、删除后补位、筛选后重排 | `FlipList` | `demo/List.tsx` |
-| 左滑删除 | `SwipeRow`（或 `useSwipeDelete`） | `demo/Swipe.tsx` |
+| 上滑后页头收成贴顶的玻璃条 | `PinHeader`、`PinPart` | `home/Hero.tsx`、`todo/TodoPage.tsx` |
+| 左滑编辑、删除 | `SwipeRow`（或 `useSwipeDelete`） | `demo/Swipe.tsx` |
 | 日历单周 / 月历 / 整月上下拖 | `SnapCalendar` | `demo/Calendar.tsx` |
 | 换月、换周 | `SwipePager` | `demo/Calendar.tsx` |
 | 选中另一天，下面清单切换 | `SwapView axis="x"` | `demo/Calendar.tsx` |
@@ -153,13 +154,19 @@ cd apps/desktop && npx vite --port 1438
 </FlipList>
 ```
 
-**`SwipeRow`** `open` `onOpenChange` `onDelete(via)` `disabled?` `radius?` `plateClassName?` `plateStyle?` `label?` `fullLabel?` `behind?`
+**`PinHeader`** `rows?`；**`PinPart`** `from?` `to?` `range?` `origin?` `swap?` `as?`
+`PinHeader` 放在 `.nx-scroll` 滚动容器里当第一块内容，粘在顶上，自带三层柔光玻璃底；`rows` 是置顶后有几行。里面要变形的每一块套一个 `PinPart`，写清楚上滑 0px 和 64px 时的位移、缩放和透明度，中间跟着手指线性走，不吸附。支持 `ScrollTimeline` 的浏览器由合成线程驱动，不支持的才监听滚动。`swap="out"` / `"in"` 是到一半时互相接替的两份，看不见的那份点不到、也聚焦不到。
+
+**`SwipeRow`** `open` `onOpenChange` `onEdit?()` `onDelete(via)` `disabled?` `radius?` `plateClassName?` `plateStyle?` `editLabel?` `label?` `fullLabel?` `behind?`
 白色卡面由它来画（`plateClassName`），`children` 只放文字和勾选框，这样滑动时卡片外形不动、只有文字滑走。`behind` 放父任务下面斜着的两张底卡。同一时间只开一行：页面存一个 `openedId`。子任务和特殊日传 `disabled`。
+
+传 `onEdit` 时，左滑停在 120px，依次露出编辑和删除，滑到 190px 提示「松手删除」。点编辑只调用 `onEdit`，由页面把 `open` 置为 `false`。不传时只有删除钮，停在 64px，删除阈值为 170px。自定义卡面可用 `useSwipeDelete` 返回的 `editProps` 和 `deleteProps`。
 
 > **删除一律弹确认窗。** 点垃圾桶和「松手删除」都只触发 `onDelete`，它不会真删。页面在 `onDelete` 里打开居中的 `Popup`，不要在这一行下面展开确认区（用户明确要求）。
 
 ```tsx
 <SwipeRow open={openedId === t.id} onOpenChange={v => setOpenedId(v ? t.id : undefined)}
+  onEdit={() => { setOpenedId(undefined); editTask(t); }}
   onDelete={() => { setOpenedId(t.id); setConfirmId(t.id); }}>…</SwipeRow>
 
 <Popup open={confirmId != null} onClose={cancel} variant="dialog" role="alertdialog"

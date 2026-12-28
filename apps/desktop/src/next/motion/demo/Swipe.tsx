@@ -42,7 +42,7 @@ export default function Swipe() {
     <div className="nx-scroll h-full overflow-y-auto px-[22px] pt-6 pb-14">
       <h1 className="text-[32px] font-bold">待办</h1>
       <p className="mt-2 mb-[18px] text-[14px] leading-6 text-[var(--nx-ink-2)]">
-        左滑点垃圾桶，或滑到「松手删除」。长按看详情。
+        左滑露出编辑和删除，继续滑到「松手删除」。示例中点编辑只收回这一行。长按看详情。
       </p>
       <GlassCard>
         <h2 className="mb-2 flex min-h-9 items-center gap-2 pl-2 text-[19px] font-bold">
@@ -56,6 +56,7 @@ export default function Swipe() {
             <SwipeRow key={task.id} open={opened === task.id} aria-label={task.title} role="group"
               behind={task.id === 0 && <UnderCards />} className={task.id === 0 ? "mb-[9px]" : ""}
               onOpenChange={value => setOpened(value ? task.id : undefined)}
+              onEdit={() => setOpened(undefined)}
               onDelete={() => { setOpened(task.id); setConfirm(task.id); }}>
               <Content task={task} onDetail={() => setDetail(task)}
                 toggle={() => setRows(rows.map(t => t.id === task.id ? { ...t, done: !t.done } : t))} />

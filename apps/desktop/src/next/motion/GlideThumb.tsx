@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ComponentPropsWithoutRef } from "react";
+import { useLayoutEffect, useRef, type ComponentPropsWithoutRef, type ReactNode } from "react";
 import { useReducedMotion } from "./MotionRoot";
 import { EASE } from "./tokens";
 import "./stats.css";
@@ -8,12 +8,14 @@ const GLIDE_MS = 240;
 export type GlideThumbProps = ComponentPropsWithoutRef<"div"> & {
   activeKey: string | number;
   thumbClassName?: string;
+  /** 滑块里自己画的底，用来给它再加一层变形 */
+  thumb?: ReactNode;
   variant?: "pill" | "underline";
 };
 
 /** 按 data-thumb-key 对齐滑块，例如 <GlideThumb activeKey="周"><button data-thumb-key="周">周</button></GlideThumb>。 */
 export function GlideThumb({
-  activeKey, thumbClassName = "", variant = "pill", className = "", children, ...props
+  activeKey, thumbClassName = "", thumb: face, variant = "pill", className = "", children, ...props
 }: GlideThumbProps) {
   const root = useRef<HTMLDivElement>(null);
   const thumb = useRef<HTMLSpanElement>(null);
@@ -68,7 +70,7 @@ export function GlideThumb({
   return (
     <div {...props} ref={root} data-reduced={reduced} className={"mo-glide " + className}>
       <span ref={thumb} hidden aria-hidden="true" style={{ transitionTimingFunction: EASE.out }}
-        className={`mo-glide-thumb mo-glide-${variant} ${thumbClassName}`} />
+        className={`mo-glide-thumb mo-glide-${variant} ${thumbClassName}`}>{face}</span>
       {children}
     </div>
   );
