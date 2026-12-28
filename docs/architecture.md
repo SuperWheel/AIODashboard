@@ -39,7 +39,7 @@ CLI 和 Tauri 通过 `stats_service` 按完成日查询统计和明细，桌面�
 
 `assistant sessions | show` 只读查看本机的助手会话，不提供确认或撤销。草稿校验、确认写入、撤销和会话都在 `assistant_service`：草稿只存本机，用户确认后才在一个事务里写成待办，会话不进同步。
 
-助手能做的事由 `dashboard-core` 的 `actions` 统一登记，`dashboard action list | run` 和助手共用；清空数据、退出登录等只给跳转，不代做。规则见 [015](../openspec/changes/015-assistant-actions/design.md)。待办的标签按名称填写，没有的名称在卡片上标为新标签，确认时才创建，见 [019](../openspec/changes/019-assistant-coverage/design.md)。
+助手能做的事由 `dashboard-core` 的 `actions` 统一登记，`dashboard action list | run` 和助手共用；清空数据、退出登录等只给跳转，不代做。规则见 [015](../openspec/changes/015-assistant-actions/design.md)。待办的标签按名称填写，没有的名称在卡片上标为新标签，确认时才创建，见 [019](../openspec/changes/019-assistant-coverage/design.md)。每个动作的中文短名也在这里，过程显示和 `action list` 共用。助手回复的过程（思考、工具、用时）存在本机的 `assistant_messages.process`，不同步，也不再发给模型，见 [017](../openspec/changes/017-assistant-process-stream/design.md)。
 
 `crates/dashboard-assistant` 负责一轮对话：取近期待办、标签名和日期表，启动本机的 DeepSeek Harness（独立 Node 进程，标准输入输出通信），把模型的查询和提议交给 core，再把文字、结果和卡片逐条发给界面。引擎只能读写自己的目录，只能连当前选中的模型服务。模型服务和密钥的规则在 core 的 `assistant_provider`，密钥存系统安全存储，界面拿不到完整密钥。细节见 [011](../openspec/changes/011-assistant-harness/design.md)。
 
