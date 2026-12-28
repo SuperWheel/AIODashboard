@@ -236,6 +236,64 @@ fn h5_navigate_without_draft() {
     assert_eq!(m.text, format!("已打开{label}"))
 }
 #[test]
+fn explicit_date_first_prompt_keeps_relative_dates_in_table() {
+    let f = fixture(None);
+    f.chat(None);
+    let (session, prompt) = f.last();
+    assert!(!session.resume);
+    let (rules, context) = prompt.split_once("<今天>").unwrap();
+    assert!(context.contains("<日期表>"));
+    assert!(rules.contains("相对日期只从日期表选，不自行推算"));
+    assert!(rules.contains("表外就问具体日期或让用户跳转自选"));
+    assert!(rules.contains("明确的月日不限日期表"));
+    assert!(rules.contains("有年份照填，没说年份取今天起最近一次（含今天）"));
+    assert!(rules.contains("生日、纪念日默认每年重复"));
+    assert!(!rules.contains("。日期只从日期表选"));
+}
+
+#[test]
+fn explicit_date_compact_table_preserves_days_and_weekdays() {
+    let f = fixture(None);
+    f.chat(None);
+    let prompt = f.last().1;
+    let table = prompt
+        .split_once("<日期表>")
+        .unwrap()
+        .1
+        .split_once("</日期表>")
+        .unwrap()
+        .0;
+    let rows: Vec<String> = serde_json::from_str(table).unwrap();
+    assert_eq!(rows.len(), 15);
+    for (row, date) in rows.iter().zip(svc::date_table().unwrap()) {
+        assert_eq!(row, &format!("{} {}", date.day, date.weekday));
+    }
+}
+
+#[test]
+fn explicit_date_invalid_feedback_reaches_model() {
+    let f = fixture(None);
+    let events = f.turn(
+        None,
+        vec![
+            Tool(
+                "propose".into(),
+                json!({"actions":[{"action":"special_day.create","args":{
+                    "kind":"birthday","name":"妈妈","day":"2027-02-30"
+                }}]}),
+            ),
+            Text("请确认具体日期".into()),
+        ],
+    );
+    let replies = lock(&f.fake.replies);
+    assert!(replies[0].error && !replies[0].conclude);
+    assert!(replies[0].text.contains("2027-02-30") && replies[0].text.contains("YYYY-MM-DD"));
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e, AssistantEvent::Draft { .. })));
+}
+
+#[test]
 fn h6_session_lifecycle() {
     let f = fixture(None);
     let id = f.chat(None);
@@ -569,6 +627,42 @@ fn real_stream_disconnect() {
 #[test]
 fn real_stream_stop() {
     stream_turn(false, "流中停止")
+}
+
+#[test]
+fn real_explicit_date_birthday_confirm_and_read_back() {
+    let Some((_dir, engine)) = process::tests::real() else {
+        return;
+    };
+    let f = fixture(Some(Arc::new(engine)));
+    let mut events = vec![];
+    f.app
+        .send(request(None, "妈妈的生日是 3 月 12 日"), &mut |e| {
+            events.push(e)
+        })
+        .unwrap();
+    let [AssistantEvent::Session { .. }, AssistantEvent::Text { .. }, AssistantEvent::Draft { draft }, AssistantEvent::Done] =
+        events.as_slice()
+    else {
+        panic!("{events:?}")
+    };
+    let [item] = draft.payload.items() else {
+        panic!("应只有一条生日草稿")
+    };
+    assert_eq!(item.action, "special_day.create");
+    assert_eq!(item.args["day"], "2027-03-12");
+    assert_eq!(item.args["repeat"], "yearly");
+    let list = || dashboard_core::special_day_service::list(&f.c).unwrap();
+    assert!(list().is_empty());
+    svc::confirm(&f.c, &draft.draft_id, std::slice::from_ref(&item.item_id)).unwrap();
+    let rows = list();
+    assert_eq!(rows.len(), 1);
+    let saved = &rows[0].special_day;
+    assert_eq!(saved.name, "妈妈");
+    assert_eq!(json!(saved.kind), "birthday");
+    assert_eq!(saved.day, "2027-03-12");
+    assert_eq!(json!(saved.repeat), "yearly");
+    f.app.shutdown();
 }
 
 #[test]

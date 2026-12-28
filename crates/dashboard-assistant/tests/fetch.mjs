@@ -28,8 +28,10 @@ globalThis.fetch = async (url, init) => {
   const interrupted = last.includes('中途断流') || last.includes('流中停止')
   const e2e = last.includes('查统计再提醒我领包裹') || last.includes('迟关连接查统计')
   const create = (!slowClose && last.includes('件已完成')) || last.includes('迟关连接提草稿')
-  const tool = create ? 'propose' : e2e ? 'query' : last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
-  const args = JSON.stringify(create ? {actions:[{action:'todo.create',args:{title:'领包裹'}}],say:'请确认'}
+  const birthday = last.includes('妈妈的生日是 3 月 12 日')
+  const tool = birthday || create ? 'propose' : e2e ? 'query' : last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
+  const args = JSON.stringify(birthday ? {actions:[{action:'special_day.create',args:{kind:'birthday',name:'妈妈',day:'2027-03-12',repeat:'yearly'}}],say:'请确认'}
+    : create ? {actions:[{action:'todo.create',args:{title:'领包裹'}}],say:'请确认'}
     : e2e ? {action:'stats.summary',args:{}} : {args:{deep:[{ok:true},null,3]}})
   const anth = new URL(r.url).pathname.endsWith('/messages')
   let s = ''

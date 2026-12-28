@@ -323,7 +323,7 @@ const PROPOSE: &str = concat!(
     "提出 1–30 个写入动作，或单个跳转或敏感动作。不能混合。say 可写卡片上方一句话。",
     "仅用户明确要求打开时 direct=true。target 只用 t1、s1 等代号。日期 YYYY-MM-DD。",
     r#"schedule 示例 {"start":{"day":"2026-12-31","time":"09:00"},"end":{"day":"2026-12-31","time":"10:00"}}"#,
-    "，没提到时间就不填 schedule，几点前、某天前只填 end，只说几点只填 start，start.time 可换 period:morning|afternoon|evening，全天加 all_day:true 且不填时刻。"
+    "，日期和时间都没提才省略 schedule。「某天前」只填 schedule.end.day，几点前只填 end，只说几点只填 start，start.time 可换 period:morning|afternoon|evening，全天加 all_day:true 且不填时刻。"
 );
 
 fn tool(query: bool) -> ToolSpec {

@@ -674,6 +674,83 @@ fn d1_calendar_boundaries() {
 }
 
 #[test]
+fn explicit_date_birthday_outside_table() {
+    let c = db();
+    let birthday = day(74);
+    assert!(date_table().unwrap().iter().all(|r| r.day < birthday));
+    let d = propose(
+        &c,
+        None,
+        one(
+            "special_day.create",
+            json!({"kind":"birthday","name":"妈妈","day":birthday,"repeat":"yearly"}),
+        ),
+    );
+    commit(&c, &d);
+    let rows = days::list(&c).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].special_day.day, birthday);
+    assert_eq!(json!(rows[0].special_day.repeat), "yearly");
+}
+
+#[test]
+fn explicit_date_deadline_outside_table() {
+    let c = db();
+    let due = day(82);
+    assert!(date_table().unwrap().iter().all(|r| r.day < due));
+    let d = propose(
+        &c,
+        None,
+        one(
+            "todo.create",
+            json!({"title":"交报告","schedule":{"end":{"day":due}}}),
+        ),
+    );
+    commit(&c, &d);
+    let rows = created(&c);
+    assert_eq!(rows.len(), 1);
+    let schedule = &rows[0].schedule;
+    assert!(schedule.start.is_none());
+    let end = schedule.end.as_ref().unwrap();
+    assert_eq!(end.day.as_ref(), Some(&due));
+    assert!(end.time.is_none());
+}
+
+#[test]
+fn explicit_date_invalid_or_malformed_is_rejected() {
+    let c = db();
+    let brief = todo_brief(&c).unwrap();
+    for day in ["2027-02-30", "2027-3-12", "03/12"] {
+        for data in [
+            one(
+                "special_day.create",
+                json!({"kind":"birthday","name":"妈妈","day":day}),
+            ),
+            one(
+                "todo.create",
+                json!({"title":"交报告","schedule":{"end":{"day":day}}}),
+            ),
+        ] {
+            let Err(CoreError::Validation(reason)) = validate_draft(&c, &brief, data) else {
+                panic!("应拒绝日期 {day}");
+            };
+            assert!(reason.contains(day) && reason.contains("YYYY-MM-DD"));
+        }
+    }
+}
+
+#[test]
+fn explicit_date_deadline_tool_instructions() {
+    let propose = actions::tool_specs()
+        .into_iter()
+        .find(|t| t.name == "propose")
+        .unwrap();
+    assert!(propose
+        .description
+        .contains("「某天前」只填 schedule.end.day"));
+}
+
+#[test]
 fn d2_only_in_range_open_and_redacted() {
     let c = db();
     add(&c, "太早", -8, None);
