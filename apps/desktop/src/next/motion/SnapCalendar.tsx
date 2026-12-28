@@ -170,7 +170,7 @@ export function SnapCalendar({
       <div {...props} ref={card} className={"mo-calendar-card " + className}
         style={{ ...style, height: layout.cardHeight }} data-view={view}>
         <div className="mo-calendar-fixed">{header}</div>
-        <div ref={clip} className="mo-calendar-clip">
+        <div ref={clip} className="mo-calendar-clip" data-moving={moving || undefined}>
           <div ref={grid} {...(fullActive ? { inert: "" } : {})} className="mo-calendar-compact"
             style={{
               top: moving ? 0 : layout.monthOffset,

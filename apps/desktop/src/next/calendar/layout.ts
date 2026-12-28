@@ -1,6 +1,11 @@
 // 单周同样保留末行的 2px 行距，图例向上补回这 2px。
 export const ROW_HEIGHT = 46 + 2;
 export const FOOTER_HEIGHT = 24 - 2;
+/**
+ * 格子外面还能画多远：今天的描边比列宽还宽，选中格也有投影。
+ * 9 正好到卡片外沿（内边距 8 加边框 1），再大就画到卡片外面了。
+ */
+export const CLIP_BLEED = 9;
 const CARD_TOP = 31;
 const CARD_BOTTOM = 9;
 const FOOT_FULL = 17;

@@ -29,7 +29,7 @@ export function SwapView({ swapKey, ...props }: SwapViewProps) {
     if (!el) return;
     if (reduced) {
       height.current?.cancel();
-      el.style.removeProperty("overflow");
+      el.style.removeProperty("overflow-y");
       return;
     }
     if (el.childElementCount !== 2) return;
@@ -39,14 +39,15 @@ export function SwapView({ swapKey, ...props }: SwapViewProps) {
 
     function resize(container: HTMLElement, from: number, to: number) {
       if (from === to && !height.current) return;
-      container.style.overflow = "clip";
+      // 只裁高度，卡片两侧的投影在过渡中照常画
+      container.style.overflowY = "clip";
       const animation = animateTo(container, [{ height: from + "px" }, { height: to + "px" }],
         { duration: DURATION.base, easing: EASE.out });
       height.current = animation;
       void animation.finished.then(() => {
         if (height.current !== animation) return;
         height.current = undefined;
-        container.style.removeProperty("overflow");
+        container.style.removeProperty("overflow-y");
       });
     }
 

@@ -74,7 +74,7 @@ function PeriodRow({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(key)}
-            className={`nx-num relative h-[44px] flex-none text-[15px] whitespace-nowrap ${
+            className={`nx-num relative h-[44px] flex-none text-[15px] whitespace-nowrap -outline-offset-2! ${
               active ? "font-bold text-[var(--aci)]" : "font-medium text-[var(--nx-ink-3)]"
             }`}
           >

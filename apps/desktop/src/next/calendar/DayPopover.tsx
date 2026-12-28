@@ -43,7 +43,7 @@ function PopoverTask({ task, day, today, onToggleDone, onOpenDetail }: {
           aria-checked={task.done}
           aria-label={`${task.done ? "取消完成" : "完成"}：${task.title}`}
           onClick={() => onToggleDone(task.id, !task.done)}
-          className="-m-[10px] flex flex-none border-0 bg-transparent p-[10px]"
+          className="-m-[10px] flex flex-none border-0 bg-transparent p-[10px] -outline-offset-2!"
         >
           <CheckDraw checked={task.done} className="mt-px [&_svg]:size-3 [&_svg]:stroke-current [&_svg]:stroke-[3.4]" style={{
             width: 18, height: 18, borderRadius: 6, color: "var(--aci)",

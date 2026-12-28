@@ -4,7 +4,7 @@ import { formatShortDay, monthOf, weekdayOrder, type WeekStart } from "../model/
 import { SnapCalendar, SwipePager, type CalendarView } from "../motion";
 import DayCell from "./DayCell";
 import { type calendarPages, WEEKDAYS } from "./dates";
-import { FOOTER_HEIGHT, fullGrid, ROW_HEIGHT } from "./layout";
+import { CLIP_BLEED, FOOTER_HEIGHT, fullGrid, ROW_HEIGHT } from "./layout";
 import type { CalendarDay } from "./types";
 
 type Page = ReturnType<typeof calendarPages>["current"];
@@ -34,7 +34,7 @@ const Grid = memo(function Grid({
             top: weekly ? `calc(var(--cal-focus) - ${page.weekIndex * ROW_HEIGHT}px)` : undefined,
           }}
     >
-      {page.days.map(day => (
+      {page.days.map((day, i) => (
         <DayCell
           key={day}
           day={day}
@@ -43,6 +43,7 @@ const Grid = memo(function Grid({
           inMonth={monthOf(day) === page.cursor.month}
           isToday={day === today}
           selected={day === page.cursor.selected}
+          offWeek={weekly && Math.floor(i / 7) !== page.weekIndex}
           fullRow={full ? expanded.row : undefined}
           lineWidth={lineWidth}
           onPick={onPick}
@@ -122,6 +123,7 @@ export default function MonthCard({
         "--cal-focus": `${weekIndex * ROW_HEIGHT}px`,
         "--cal-month": `${days.length / 7 * ROW_HEIGHT}px`,
         "--cal-footer": `${FOOTER_HEIGHT}px`,
+        "--cal-bleed": `${-CLIP_BLEED}px`,
       } as CSSProperties}
       view={view}
       onViewChange={onViewChange}

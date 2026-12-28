@@ -67,12 +67,23 @@
 .nx .cal-card .mo-calendar-handle { display: none; }
 .nx .cal-handle { top: -5.5px; }
 .nx .cal-compact button { height: 46px; }
-.nx .cal-card[data-view="month"] :is(.mo-calendar-clip, .cal-compact) { overflow-clip-margin: 9px; }
+/*
+ * 今天的描边外沿宽 46px，比列宽还宽，选中格的投影也在格子外面：
+ * 裁切范围四边各放宽到卡片外沿，--cal-bleed 是负数，来自 layout.ts 的 CLIP_BLEED。
+ * 用 clip-path，不用 overflow-clip-margin：后者要看 WebView 版本，也不能分边设置。
+ */
+.nx .cal-card :is(.mo-calendar-clip, .mo-pager) {
+  overflow: visible;
+  clip-path: inset(var(--cal-bleed));
+}
 /* 单周滑到行数不同的月份，仍以当前页的选中行对齐，裁切交给外层。 */
 .nx .cal-card[data-view="week"] .cal-compact {
   height: var(--cal-month) !important;
-  overflow: visible;
+  clip-path: none;
 }
+/* 单周静止时别的周不显示，投影才有地方画；上下拖动时别的周要露出来，上下不留余量。 */
+.nx .cal-card[data-view="week"] .mo-calendar-clip[data-moving] { clip-path: inset(0 var(--cal-bleed)); }
+.nx .cal-card[data-view="week"] .mo-calendar-clip:not([data-moving]) [data-off-week] { visibility: hidden; }
 .nx .cal-card[data-view="full"] {
   border-bottom-color: transparent;
   border-bottom-left-radius: 0;

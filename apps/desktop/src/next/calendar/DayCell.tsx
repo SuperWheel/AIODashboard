@@ -14,6 +14,8 @@ interface DayCellProps {
   inMonth: boolean;
   isToday: boolean;
   selected: boolean;
+  /** 单周视图里不是这一周的格子 */
+  offWeek?: boolean;
   /** 整月展开时的行高，决定写几条 */
   fullRow?: number;
   /** 整月展开时一条的可用文字宽度 */
@@ -53,7 +55,7 @@ function Dots({ open, specials, onJade }: { open: boolean; specials: DayView[]; 
 }
 
 export default memo(function DayCell({
-  day, info, specials = [], inMonth, isToday, selected, fullRow, lineWidth, onPick,
+  day, info, specials = [], inMonth, isToday, selected, offWeek, fullRow, lineWidth, onPick,
 }: DayCellProps) {
   const number = Number(day.slice(8));
   const strong = isToday || selected;
@@ -84,6 +86,7 @@ export default memo(function DayCell({
       aria-pressed={selected}
       onClick={(e) => onPick(day, e.currentTarget)}
       data-press="icon"
+      data-off-week={offWeek || undefined}
       className="relative block min-h-0 min-w-0 border-0 bg-transparent p-0"
     >
       {!fullRow ? (
@@ -108,7 +111,7 @@ export default memo(function DayCell({
           </span>
         </span>
       ) : (
-        <span aria-hidden="true" className="absolute inset-0 overflow-hidden">
+        <span aria-hidden="true" className="absolute inset-0">
           <span className="flex flex-col gap-[2px]" style={{ opacity: inMonth || selected ? undefined : 0.62 }}>
             <span
               className={`nx-num relative isolate mb-[2px] flex h-[26px] w-[34px] flex-none items-center justify-center self-center rounded-[9px] text-[16px] leading-none ${strong ? "font-bold" : "font-semibold"}`}

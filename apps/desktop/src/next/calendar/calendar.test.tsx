@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { daysOn } from "../days/schedule";
 import DayCell from "./DayCell";
 import { DayList, UpcomingList } from "./DayList";
-import { fullGrid } from "./layout";
+import { CLIP_BLEED, fullGrid } from "./layout";
 import type { CalendarDay } from "./types";
 
 // 静态渲染只核对结构，不执行浏览器布局副作用。
@@ -42,6 +42,25 @@ it("月历按条数上色，未完成和特殊日各有标记，选中今天保�
   expect(selected).toContain('aria-pressed="true"');
   expect(selected).toContain("outline:2px solid var(--aci)");
   expect(selected).toContain("cal-jade");
+});
+
+it("单周时标出别的周，整月展开的格子不裁投影", () => {
+  expect(renderToStaticMarkup(<DayCell {...cell} selected={false} offWeek />)).toContain("data-off-week");
+  expect(renderToStaticMarkup(<DayCell {...cell} selected={false} offWeek={false} />)).not.toContain("data-off-week");
+  expect(renderToStaticMarkup(<DayCell {...cell} selected fullRow={114} />)).not.toContain("overflow-hidden");
+});
+
+it("今天的描边在首列和末列都落在裁切余量里", () => {
+  const html = renderToStaticMarkup(<DayCell {...cell} isToday selected={false} />);
+  const box = Number(/size-\[(\d+)px\]/.exec(html)![1]);
+  const [, line, offset] = /outline:(\d+)px[^;]*;outline-offset:(\d+)px/.exec(html)!.map(Number);
+  const ring = box + 2 * (line + offset);
+  expect(ring).toBe(46);
+  // 页边 22×2、卡片边框和内边距 9×2、列间 2×6
+  for (const width of [320, 360, 393, 430]) {
+    const column = (width - 44 - 18 - 12) / 7;
+    expect((ring - column) / 2, `屏宽 ${width}`).toBeLessThanOrEqual(CLIP_BLEED);
+  }
 });
 
 it("整月展开先列特殊日，五行和六行月份各自留出剩余条数", () => {

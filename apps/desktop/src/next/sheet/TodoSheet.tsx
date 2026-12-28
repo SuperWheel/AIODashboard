@@ -533,7 +533,7 @@ function TagRow({
           ref={strip}
           role="group"
           aria-label="选一个标签"
-          className="nx-scroll flex min-w-0 flex-1 items-center gap-[7px] overflow-x-auto py-[4px] pr-[14px] pl-[2px]"
+          className="nx-scroll flex min-w-0 flex-1 items-center gap-[7px] overflow-x-auto py-[4px] pr-[14px] pl-[2px] [&>button]:outline-offset-0!"
           style={{
             WebkitMaskImage: "linear-gradient(90deg, #000 82%, transparent 100%)",
             maskImage: "linear-gradient(90deg, #000 82%, transparent 100%)",
