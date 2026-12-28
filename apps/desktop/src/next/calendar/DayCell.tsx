@@ -1,7 +1,8 @@
 import { memo, type CSSProperties } from "react";
 import { Presence } from "../motion";
 import { dayTitle } from "./dates";
-import { overflowsLine, visibleLines, workLevel } from "./layout";
+import { LINE_ICON, overflowsLine, specialLineWidth, visibleLines, workLevel } from "./layout";
+import { KindIcon } from "../days/icons";
 import { KIND_LABEL } from "../days/text";
 import type { DayView } from "../days/types";
 import type { CalendarDay } from "./types";
@@ -67,8 +68,8 @@ export default memo(function DayCell({
       : inMonth ? "var(--nx-ink-2)" : "var(--nx-ink-done)";
 
   const lines = fullRow ? [
-    ...specials.map(({ day: s }) => ({ id: s.id, label: s.name, kind: "special", color: s.color })),
-    ...(info?.entries ?? []).map((e) => ({ ...e, color: undefined })),
+    ...specials.map(({ day: s }) => ({ id: s.id, label: s.name, kind: "special", special: s })),
+    ...(info?.entries ?? []).map((e) => ({ ...e, special: undefined })),
   ] : [];
   const { shown, more } = visibleLines(lines.length, fullRow ?? 0);
   const todayRing = isToday ? "inset 0 0 0 2px var(--aci)" : undefined;
@@ -126,10 +127,21 @@ export default memo(function DayCell({
             {lines.slice(0, shown).map((line) => (
               <span
                 key={line.id}
-                className={`cal-line cal-line-${line.kind} ${overflowsLine(line.label, lineWidth) ? "cal-line-fade" : ""}`}
-                style={line.color ? ({ "--c": line.color } as CSSProperties) : undefined}
+                className={`cal-line cal-line-${line.kind}`}
+                style={line.special ? ({ "--c": line.special.color } as CSSProperties) : undefined}
               >
-                {line.label}
+                {line.special && (
+                  <span className="flex flex-none" style={{ color: line.special.color }}>
+                    <KindIcon kind={line.special.kind} size={LINE_ICON.size} />
+                  </span>
+                )}
+                <span
+                  className={`cal-line-text ${
+                    overflowsLine(line.label, line.special ? specialLineWidth(lineWidth) : lineWidth) ? "cal-line-fade" : ""
+                  }`}
+                >
+                  {line.label}
+                </span>
               </span>
             ))}
             {more > 0 && (

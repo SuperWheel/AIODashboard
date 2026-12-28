@@ -31,11 +31,17 @@
 .nx .cal-line-late { color: var(--nx-late); background: color-mix(in srgb, var(--nx-late-box) 13%, #fff); }
 .nx .cal-line-done { color: var(--nx-ink-3); background: rgb(20 24 33 / 0.055); }
 .nx .cal-line-special {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   font-weight: 700;
   color: color-mix(in srgb, var(--c) 74%, #141821);
   background: color-mix(in srgb, var(--c) 16%, #fff);
 }
+/* 渐隐只加在文字上，色块的底色和圆角保持完整。 */
+.nx .cal-line-text { display: block; flex: 1; min-width: 0; }
 .nx .cal-line-fade {
+  overflow: hidden;
   -webkit-mask-image: linear-gradient(90deg, #000 72%, transparent);
   mask-image: linear-gradient(90deg, #000 72%, transparent);
 }

@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
+import { KindIcon } from "../days/icons";
 import { daysOn } from "../days/schedule";
 import DayCell from "./DayCell";
 import { DayList, UpcomingList } from "./DayList";
@@ -68,10 +69,30 @@ it("整月展开先列特殊日，五行和六行月份各自留出剩余条数"
     <DayCell {...cell} selected fullRow={fullGrid(rows, 638).row} />,
   );
   const five = render(5);
-  expect(five).toMatch(/cal-line-special[^>]*>在一起.*cal-line-timed[^>]*>和导师开会.*cal-line-open cal-line-fade[^>]*>改完开题报告.*>\+2</);
+  expect(five).toMatch(/cal-line-special.*>在一起<.*cal-line-timed.*>和导师开会<.*cal-line-open.*>改完开题报告<.*>\+2</);
   const six = render(6);
   expect(six).not.toContain("改完开题报告");
   expect(six).toContain(">+3<");
+});
+
+it("色块保持完整，只有超长的文字渐隐", () => {
+  const html = renderToStaticMarkup(<DayCell {...cell} selected={false} fullRow={114} />);
+  expect(html).not.toMatch(/cal-line cal-line-\w+[^"]*cal-line-fade/);
+  expect(html).toMatch(/class="cal-line cal-line-open"[^>]*><span class="cal-line-text cal-line-fade">改完开题报告</);
+});
+
+it("特殊日的色块前面是主题色的类型图标，普通条目没有", () => {
+  const render = (kind: "birthday" | "anniversary" | "countdown", name: string) => renderToStaticMarkup(
+    <DayCell {...cell} selected={false} fullRow={114}
+      specials={specials.map(view => ({ ...view, day: { ...view.day, kind, name } }))} />,
+  );
+  for (const kind of ["birthday", "anniversary", "countdown"] as const) {
+    const html = render(kind, "妈妈生日");
+    const icon = renderToStaticMarkup(<KindIcon kind={kind} size={10} />);
+    expect(html).toContain(`style="color:#C4588F">${icon}</span><span class="cal-line-text cal-line-fade">妈妈生日`);
+    expect(html.match(/<svg/g)).toHaveLength(1);
+  }
+  expect(render("anniversary", "在一起")).toMatch(/cal-line-text ?">在一起/);
 });
 
 it("特殊日独占一行且不能左滑，接下来有特殊日时保留区块", () => {
