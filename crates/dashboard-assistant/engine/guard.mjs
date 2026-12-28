@@ -37,6 +37,14 @@ function failure(code) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'aio/error', params: { code } }) + '\n')
   return new Error(code)
 }
+// 适配器收尾也会主动中断请求。只上报明确的超时，不转发调用方的中断原文。
+function interruption(signal) {
+  const reason = signal.reason
+  if ([reason, reason?.name, reason?.code, reason?.message].some(
+    value => typeof value === 'string' && /timeout|timed out/i.test(value)
+  )) return failure('timeout')
+  return new DOMException('Aborted', 'AbortError')
+}
 function classify(status, text) {
   if (/context.{0,20}(length|window)|maximum context|too many tokens/i.test(text)) return 'context_length_exceeded'
   if (status === 402 || /insufficient.{0,10}(quota|balance)|quota.exceeded/i.test(text)) return 'no_quota'
@@ -63,8 +71,9 @@ async function boundedText(response, limit) {
 }
 
 // 先拼完整 SSE 事件。失败时连同 event、data 和其余字段整条丢弃。
-function scrub(body) {
+function scrub(body, signal) {
   let buffer = '', held = []
+  let finished = false
   const encoder = new TextEncoder()
   const emit = (c, s) => c.enqueue(encoder.encode(s))
   function event(raw, c) {
@@ -83,6 +92,8 @@ function scrub(body) {
         return
       }
     }
+    // 只认完整事件，工具调用的 finish_reason 和普通文字都不代表流已结束。
+    if (data === '[DONE]' || msg?.type === 'message_stop') finished = true
     // 同一把密钥可能跨多个文本增量。仅在尾部是密钥前缀时延迟发送。
     const change = msg?.choices?.[0]?.delta ?? msg?.delta
     const delta = change?.tool_calls?.[0]?.function ?? change
@@ -109,6 +120,11 @@ function scrub(body) {
     try {
       yield* body.pipeThrough(new TextDecoderStream())
     } catch {
+      if (finished) {
+        buffer = ''
+        return
+      }
+      if (signal.aborted) throw interruption(signal)
       throw failure('unreachable')
     }
   }
@@ -135,9 +151,10 @@ globalThis.fetch = async (input, init) => {
   try {
     response = await outbound.run(true, () => realFetch(r))
   } catch (err) {
-    const code = err.cause?.code ?? err.name
+    if (r.signal.aborted) throw interruption(r.signal)
+    const code = err?.cause?.code ?? err?.name
     throw failure(/CERT|SELF_SIGNED|ISSUER|TLS/.test(code) ? 'certificate'
-      : /TIMEOUT|Timeout|Abort/.test(code) ? 'timeout' : 'unreachable')
+      : /timeout/i.test(code) ? 'timeout' : 'unreachable')
   }
   const { status } = response
   if (status >= 300 && status < 400) {
@@ -153,5 +170,5 @@ globalThis.fetch = async (input, init) => {
     await response.body?.cancel()
     throw failure('incompatible')
   }
-  return new Response(scrub(response.body), { headers: { 'content-type': 'text/event-stream' } })
+  return new Response(scrub(response.body, r.signal), { headers: { 'content-type': 'text/event-stream' } })
 }

@@ -24,21 +24,27 @@ globalThis.fetch = async (url, init) => {
   if(last.includes('BADKEY'))return Response.json({error:{message:leak}},{status:401})
   if(last.includes('HTML'))return new Response('<html>'+leak,{status:502})
   const id = 'call_'+(++n)
-  const e2e = body.messages.some(m => m.role === 'user' && JSON.stringify(m).includes('查统计再提醒我领包裹'))
-  const create = last.includes('件已完成')
-  const tool = create ? 'propose' : last.includes('查统计再提醒我领包裹') ? 'query' : last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
+  const slowClose = body.messages.some(m => m.role === 'user' && JSON.stringify(m).includes('迟关连接'))
+  const interrupted = last.includes('中途断流') || last.includes('流中停止')
+  const e2e = last.includes('查统计再提醒我领包裹') || last.includes('迟关连接查统计')
+  const create = (!slowClose && last.includes('件已完成')) || last.includes('迟关连接提草稿')
+  const tool = create ? 'propose' : e2e ? 'query' : last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
   const args = JSON.stringify(create ? {actions:[{action:'todo.create',args:{title:'领包裹'}}],say:'请确认'}
     : e2e ? {action:'stats.summary',args:{}} : {args:{deep:[{ok:true},null,3]}})
   const anth = new URL(r.url).pathname.endsWith('/messages')
   let s = ''
   const event = obj => {s+=(anth?'event: '+obj.type+'\n':'')+'data: '+JSON.stringify(obj)+'\n\n'}
-  const delta = (d,finish_reason=null)=>event({id,object:'chat.completion.chunk',model:body.model,choices:[{index:0,delta:d,finish_reason}]})
+  const delta = (d,finish_reason=null)=>event({id,object:'chat.completion.chunk',model:body.model,choices:[{index:0,delta:d,finish_reason}],
+    ...(slowClose && finish_reason ? {usage:{prompt_tokens:3,completion_tokens:5,total_tokens:8}} : {})})
   if(anth)event({type:'message_start',message:{id,role:'assistant',model:body.model,content:[],usage:{input_tokens:3,output_tokens:0}}})
   if(tool){
     if(anth){
       event({type:'content_block_start',index:0,content_block:{type:'tool_use',id,name:tool,input:{}}})
       event({type:'content_block_delta',index:0,delta:{type:'input_json_delta',partial_json:args}})
-    }else delta({role:'assistant',tool_calls:[{index:0,id,type:'function',function:{name:tool,arguments:args}}]})
+    }else {
+      if(slowClose)delta({reasoning_content:'正在整理'})
+      delta({role:'assistant',tool_calls:[{index:0,id,type:'function',function:{name:tool,arguments:args}}]})
+    }
   }else{
     if(anth)event({type:'content_block_start',index:0,content_block:{type:'text',text:''}})
     for(const text of last.includes('ECHO')?[key.slice(0,7),key.slice(7)]:['你','好']){
@@ -47,17 +53,48 @@ globalThis.fetch = async (url, init) => {
     }
   }
   if(last.includes('STREAMERR'))event({type:'error',error:{message:leak,type:'api_error'}})
-  if(anth){
+  if(!interrupted && anth){
     event({type:'content_block_stop',index:0})
     event({type:'message_delta',delta:{stop_reason:tool?'tool_use':'end_turn'},usage:{output_tokens:5}})
     event({type:'message_stop'})
-  }else{
+  }else if(!interrupted){
     delta({},tool?'tool_calls':'stop')
     s+='data: [DONE]\n\n'
   }
   const b=Buffer.from(s)
-  return new Response(new ReadableStream({start(c){
-    for(let i=0;i<b.length;i+=7)c.enqueue(b.subarray(i,i+7))
-    c.close()
-  }}),{headers:{'content-type':'text/event-stream'}})
+  // 模拟结束事件已发出但连接还未关闭。只记录分类，不写入中断原文。
+  let timer
+  const trace = kind => fs.appendFileSync(join(env.HOME,'body-events'),kind+'\n')
+  const release = () => {
+    clearTimeout(timer)
+    r.signal.removeEventListener('abort',abort)
+  }
+  let abort
+  return new Response(new ReadableStream({
+    start(c) {
+      for(let i=0;i<b.length;i+=7)c.enqueue(b.subarray(i,i+7))
+      if(!slowClose && !interrupted) return c.close()
+      abort = () => {
+        release()
+        trace(r.signal.reason === 'pi-ai stream consumer stopped' ? 'pi-ai' : 'abort')
+        c.error(r.signal.reason)
+      }
+      if(r.signal.aborted) return abort()
+      r.signal.addEventListener('abort',abort,{once:true})
+      timer = setTimeout(() => {
+        release()
+        if(interrupted) {
+          trace('disconnect')
+          c.error(new Error(leak))
+        } else {
+          trace('close')
+          c.close()
+        }
+      }, last.includes('流中停止') ? 15000 : 200)
+    },
+    cancel() {
+      release()
+      trace('cancel')
+    },
+  }),{headers:{'content-type':'text/event-stream'}})
 }

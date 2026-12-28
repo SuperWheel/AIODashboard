@@ -469,6 +469,108 @@ fn h12_private_titles_not_forwarded() {
     );
 }
 
+fn stream_turn(official: bool, text: &str) {
+    let Some((dir, engine)) = process::tests::real() else {
+        return;
+    };
+    let engine = Arc::new(engine);
+    let f = fixture(Some(engine.clone()));
+    if !official {
+        f.service();
+    }
+    let mut events = vec![];
+    let result = f.app.send(request(None, text), &mut |event| {
+        if text == "流中停止" && matches!(event, AssistantEvent::Text { .. }) {
+            f.app.cancel();
+        }
+        events.push(event);
+    });
+    let runtime = dir.path().join("state/runtime");
+    let trace = std::fs::read_to_string(runtime.join("body-events")).unwrap_or_default();
+    let stdout = std::fs::read_to_string(runtime.join("stdout")).unwrap();
+    assert!(!stdout.contains("secret-error") && !stdout.contains(KEY));
+    let frames: Vec<_> = stdout
+        .lines()
+        .filter_map(|line| {
+            let v: Value = serde_json::from_str(line).ok()?;
+            match v["method"].as_str()? {
+                "aio/error" => Some(v["params"]["code"].clone()),
+                "aio/tool" => Some(v["params"]["name"].clone()),
+                "session.event" if v["params"]["event"]["type"] == "turn/end" => {
+                    Some(v["params"]["event"]["data"]["reason"]["kind"].clone())
+                }
+                _ => None,
+            }
+        })
+        .collect();
+    eprintln!(
+        "{text} 官方={official} 流结束方式={trace:?} 引擎事件={} 结果={result:?}",
+        json!(frames)
+    );
+    let AssistantEvent::Session { session_id } = &events[0] else {
+        panic!()
+    };
+    let history = svc::load_session(&f.c, session_id).unwrap();
+    if matches!(text, "中途断流" | "流中停止") {
+        assert_eq!(stdout.contains("aio/error"), text == "中途断流");
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, AssistantEvent::Text { .. })));
+        assert_eq!(history.messages.len(), 1);
+        assert_eq!(
+            result.unwrap_err().code,
+            if text == "中途断流" {
+                ErrorCode::Unreachable
+            } else {
+                ErrorCode::Stopped
+            }
+        );
+        return;
+    }
+    result.unwrap();
+    assert_eq!(history.messages.len(), 2);
+    assert!(matches!(events.last(), Some(AssistantEvent::Done)));
+    assert!(!stdout.contains("aio/error"));
+    if text == "迟关连接提草稿" {
+        assert_eq!(process::tests::requests(&engine).len(), 1);
+        assert_eq!(history.messages[1].text, "请确认");
+        let saved = history.messages[1].draft.as_ref().unwrap();
+        assert!(events.iter().any(
+            |e| matches!(e, AssistantEvent::Draft { draft } if draft.draft_id == saved.draft_id)
+        ));
+        assert_eq!(saved.payload.items().len(), 1);
+    } else {
+        assert_eq!(process::tests::requests(&engine).len(), 2);
+        assert_eq!(history.messages[1].results[0].action, "stats.summary");
+        assert_eq!(history.messages[1].text, "你好");
+    }
+}
+
+#[test]
+fn real_stream_openai_propose() {
+    stream_turn(false, "迟关连接提草稿")
+}
+
+#[test]
+fn real_stream_official_propose() {
+    stream_turn(true, "迟关连接提草稿")
+}
+
+#[test]
+fn real_stream_query_then_text() {
+    stream_turn(false, "迟关连接查统计")
+}
+
+#[test]
+fn real_stream_disconnect() {
+    stream_turn(false, "中途断流")
+}
+
+#[test]
+fn real_stream_stop() {
+    stream_turn(false, "流中停止")
+}
+
 #[test]
 fn real_dsh_query_confirm_undo_and_resume() {
     let Some((_dir, engine)) = process::tests::real() else {

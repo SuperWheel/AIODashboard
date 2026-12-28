@@ -41,10 +41,11 @@ assert.equal(results[1].reason.code, 'EEXIST')
 assert.equal(fs.readFileSync(dest, 'utf8'), 'first')
 
 let calls = 0
+let respond = () => Response.redirect('https://other.invalid/')
 globalThis.fetch = async r => {
   calls++
   assert.equal(r.redirect,'manual')
-  return Response.redirect('https://other.invalid/')
+  return respond(r)
 }
 await import('../engine/guard.mjs')
 for (const connect of [
@@ -66,3 +67,63 @@ await assert.rejects(fetch(env.AIO_ENDPOINT,{...init,body:'{"tools":[{"name":"ba
 assert.equal(calls,0)
 await assert.rejects(fetch(env.AIO_ENDPOINT,init), /redirected/)
 assert.equal(calls,1)
+
+// 分别检查响应头到达前、读流中和结束事件后的异常，不让中断原文进入引擎。
+const errors = []
+const write = process.stdout.write
+process.stdout.write = line => {
+  const frame = JSON.parse(line)
+  assert.equal(frame.method, 'aio/error')
+  errors.push(frame.params.code)
+  return true
+}
+function stream(c) {
+  return new Response(new ReadableStream({start:c}), {headers:{'content-type':'text/event-stream'}})
+}
+const bytes = s => new TextEncoder().encode(s)
+try {
+  for (const beforeHeaders of [true, false]) {
+    for (const [reason, timeout] of [
+      [undefined, false], ['pi-ai stream consumer stopped', false],
+      ['LLM_STREAM_IDLE_TIMEOUT', true], [new Error('request timeout'), true],
+      [Object.assign(new Error('MESSAGES_IDLE'), {name:'TimeoutReason'}), true],
+    ]) {
+      const controller = new AbortController()
+      respond = r => {
+        if (beforeHeaders) {
+          controller.abort(reason)
+          throw r.signal.reason
+        }
+        return stream(c => r.signal.addEventListener('abort', () => c.error(r.signal.reason), {once:true}))
+      }
+      const pending = fetch(env.AIO_ENDPOINT, {...init,signal:controller.signal})
+      const reading = beforeHeaders ? pending : (await pending).text()
+      if (!beforeHeaders) controller.abort(reason)
+      await assert.rejects(reading, timeout ? {message:'timeout'} : {name:'AbortError'})
+      assert.deepEqual(errors.splice(0), timeout ? ['timeout'] : [])
+    }
+  }
+  for (const [frame, complete] of [
+    ['data: [DONE]\n\n', true],
+    ['event: message_stop\r\ndata: {"type":"message_stop"}\r\n\r\n', true],
+    ['data: {"choices":[{"delta":{"content":"[DONE]"},"finish_reason":"tool_calls"}]}\n\n', false],
+  ]) {
+    let source
+    respond = () => stream(c => {
+      source = c
+      c.enqueue(bytes(frame.slice(0,7)))
+      c.enqueue(bytes(frame.slice(7)))
+    })
+    const reader = (await fetch(env.AIO_ENDPOINT,init)).body.getReader()
+    assert.equal((await reader.read()).done,false)
+    source.error(new Error('传输层原文'))
+    if (complete) assert.equal((await reader.read()).done,true)
+    else await assert.rejects(reader.read(), {message:'unreachable'})
+    assert.deepEqual(errors.splice(0), complete ? [] : ['unreachable'])
+  }
+  respond = () => stream(c => c.enqueue(bytes('x'.repeat(4194305))))
+  await assert.rejects((await fetch(env.AIO_ENDPOINT,init)).text(), {message:'incompatible'})
+  assert.deepEqual(errors, ['incompatible'])
+} finally {
+  process.stdout.write = write
+}
