@@ -40,8 +40,9 @@
   --mo-pin-end: 56px;
 }
 .mo-pin-c {
-  /* 多画一行，向下移 44px 后顶上仍铺满。 */
-  --mo-pin-top: -44px;
+  /* 向下移 44px 后顶上仍要铺满，再多留 40px：带蒙版的模糊层在自己的上沿
+     会有约 8px 不模糊，安卓 WebView 上能看到字露出来，所以把上沿放到屏幕外。 */
+  --mo-pin-top: -84px;
   --mo-pin-filter: blur(22px) saturate(1.5);
   --mo-pin-solid: 38px;
   --mo-pin-end: 52px;

@@ -8,6 +8,11 @@
   display: none;
 }
 
+/* 页内的层级只在本页里比较：置顶页头的 z-index 不能盖到助手、抽屉这些外壳层上面。 */
+.mo-page {
+  isolation: isolate;
+}
+
 .mo-page-track[data-moving] > .mo-page {
   overflow: clip;
 }
