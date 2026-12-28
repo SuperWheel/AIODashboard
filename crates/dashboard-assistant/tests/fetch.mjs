@@ -18,7 +18,9 @@ globalThis.fetch = async (url, init) => {
   fs.appendFileSync(join(env.HOME,'requests'),JSON.stringify({url:r.url,body,auth,headers:Object.keys(headers),redirect:r.redirect})+'\n')
   const last = JSON.stringify(body.messages.at(-1))
   if(last.includes('CRASH')) process.exit(2)
-  if(last.includes('SLEEP')) await new Promise(res=>setTimeout(res,15000))
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+  if(last.includes('SLEEP')) await delay(15000)
+  if(body.messages.some(m => m.role === 'user' && JSON.stringify(m).includes('慢查询QUERY'))) await delay(3000)
   const leak = 'secret-error '+key+' '+key.slice(-4)+' '+Buffer.from(key).toString('base64')
   if(last.includes('REDIRECT'))return new Response(null,{status:307,headers:{location:'https://invalid.example/redirect'}})
   if(last.includes('BADKEY'))return Response.json({error:{message:leak}},{status:401})
@@ -39,6 +41,21 @@ globalThis.fetch = async (url, init) => {
   const delta = (d,finish_reason=null)=>event({id,object:'chat.completion.chunk',model:body.model,choices:[{index:0,delta:d,finish_reason}],
     ...(slowClose && finish_reason ? {usage:{prompt_tokens:3,completion_tokens:5,total_tokens:8}} : {})})
   if(anth)event({type:'message_start',message:{id,role:'assistant',model:body.model,content:[],usage:{input_tokens:3,output_tokens:0}}})
+  const thinking = last.includes('慢思考')
+  const heartbeat = last.includes('纯心跳')
+  const index = thinking ? 1 : 0
+  const chunks = []
+  if(thinking || heartbeat){
+    if(thinking && anth) event({type:'content_block_start',index:0,content_block:{type:'thinking',thinking:''}})
+    for(let i=0;i<10;i++){
+      if(heartbeat) s+=': keep-alive '+key+'\n\n'
+      else if(anth) event({type:'content_block_delta',index:0,delta:{type:'thinking_delta',thinking:'推理'}})
+      else delta({reasoning_content:'推理'})
+      chunks.push(Buffer.from(s))
+      s=''
+    }
+    if(thinking && anth) event({type:'content_block_stop',index:0})
+  }
   if(tool){
     if(anth){
       event({type:'content_block_start',index:0,content_block:{type:'tool_use',id,name:tool,input:{}}})
@@ -48,15 +65,15 @@ globalThis.fetch = async (url, init) => {
       delta({role:'assistant',tool_calls:[{index:0,id,type:'function',function:{name:tool,arguments:args}}]})
     }
   }else{
-    if(anth)event({type:'content_block_start',index:0,content_block:{type:'text',text:''}})
+    if(anth)event({type:'content_block_start',index,content_block:{type:'text',text:''}})
     for(const text of last.includes('ECHO')?[key.slice(0,7),key.slice(7)]:['你','好']){
-      if(anth)event({type:'content_block_delta',index:0,delta:{type:'text_delta',text}})
+      if(anth)event({type:'content_block_delta',index,delta:{type:'text_delta',text}})
       else delta({content:text})
     }
   }
   if(last.includes('STREAMERR'))event({type:'error',error:{message:leak,type:'api_error'}})
   if(!interrupted && anth){
-    event({type:'content_block_stop',index:0})
+    event({type:'content_block_stop',index})
     event({type:'message_delta',delta:{stop_reason:tool?'tool_use':'end_turn'},usage:{output_tokens:5}})
     event({type:'message_stop'})
   }else if(!interrupted){
@@ -73,7 +90,11 @@ globalThis.fetch = async (url, init) => {
   }
   let abort
   return new Response(new ReadableStream({
-    start(c) {
+    async start(c) {
+      for(const chunk of chunks) {
+        c.enqueue(chunk)
+        await delay(1000)
+      }
       for(let i=0;i<b.length;i+=7)c.enqueue(b.subarray(i,i+7))
       if(!slowClose && !interrupted) return c.close()
       abort = () => {

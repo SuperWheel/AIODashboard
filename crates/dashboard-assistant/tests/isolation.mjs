@@ -70,9 +70,15 @@ assert.equal(calls,1)
 
 // 分别检查响应头到达前、读流中和结束事件后的异常，不让中断原文进入引擎。
 const errors = []
+let progress = 0
 const write = process.stdout.write
 process.stdout.write = line => {
   const frame = JSON.parse(line)
+  if (frame.method === 'aio/progress') {
+    assert.deepEqual(frame, {jsonrpc:'2.0', method:'aio/progress'})
+    progress++
+    return true
+  }
   assert.equal(frame.method, 'aio/error')
   errors.push(frame.params.code)
   return true
@@ -82,6 +88,58 @@ function stream(c) {
 }
 const bytes = s => new TextEncoder().encode(s)
 try {
+  // 用整数毫秒模拟分块间隔，避免浮点舍入让一秒边界略小于 1000。
+  const now = performance.now
+  let time = Math.ceil(now.call(performance)) + 2000
+  performance.now = () => time
+  try {
+    let source
+    respond = () => stream(c => { source = c })
+    const reading = (await fetch(env.AIO_ENDPOINT,init)).text()
+    assert.equal(progress,1)
+    const send = async chunk => {
+      source.enqueue(bytes(chunk))
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    const key = env.AIO_MODEL_KEY
+    await send(': '+key+'\r\n: keep-alive\r\n\r\n')
+    time += 999
+    await send(': ping\n\n')
+    assert.equal(progress,1)
+    time++
+    await send(': '+key+'\n\n')
+    assert.equal(progress,2)
+    time += 1000
+    await send('data: {"delta":')
+    assert.equal(progress,3)
+    time += 1000
+    await send('{"text":"'+key.slice(0,4)+'"}}\n\n')
+    assert.equal(progress,4)
+    await send('data: {"delta":{"text":"'+key.slice(4)+'"}}\n\n')
+    source.close()
+    assert.equal(await reading, ':\n\n'.repeat(3)+'data: {"delta":{"text":""}}\n\ndata: {"delta":{"text":"***"}}\n\n')
+    assert.equal(progress,4)
+    assert.deepEqual(errors,[])
+  } finally {
+    performance.now = now
+  }
+  for (const [code, expected] of [
+    ['UND_ERR_HEADERS_TIMEOUT', 'timeout'],
+    ['UND_ERR_BODY_TIMEOUT', 'timeout'],
+    ['UND_ERR_CONNECT_TIMEOUT', 'unreachable'],
+    ['ETIMEDOUT', 'unreachable'],
+    ['UND_ERR_SOCKET', 'unreachable'],
+  ]) {
+    for (const beforeHeaders of [true, false]) {
+      const err = new TypeError('传输层原文', {cause:{code}})
+      respond = () => {
+        if (beforeHeaders) throw err
+        return stream(c => c.error(err))
+      }
+      await assert.rejects(fetch(env.AIO_ENDPOINT,init).then(r => r.text()), {message:expected})
+      assert.deepEqual(errors.splice(0),[expected])
+    }
+  }
   for (const beforeHeaders of [true, false]) {
     for (const [reason, timeout] of [
       [undefined, false], ['pi-ai stream consumer stopped', false],
