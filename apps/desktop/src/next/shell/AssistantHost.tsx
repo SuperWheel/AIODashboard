@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import {
   Assistant, createAssistantController, SpeechError, type AssistantClient, type SpeechRecognizer,
 } from "../assistant";
+import { browse } from "../assistant/tauri/browse";
 import { tauriAssistantClient } from "../assistant/tauri/client";
 import { useClock } from "../home/useClock";
 import type { AssistantSlot, AssistantSlotProps } from "./slots";
@@ -27,6 +28,7 @@ export function AssistantHost({ client, speech, openLink, onDataChanged, orb, ho
       client,
       speech,
       onOpen: (url) => latest.current.openLink(url),
+      onBrowse: browse,
       onDataChanged: () => latest.current.onDataChanged(),
     }),
   );

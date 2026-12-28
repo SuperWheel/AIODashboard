@@ -22,6 +22,8 @@ export interface ControllerOptions {
   speech: SpeechRecognizer;
   /** 打开一个应用内地址，返回 false 是认不出来 */
   onOpen(url: string): boolean;
+  /** 用系统浏览器打开回复里的网址；返回 null 或不提供时，由链接自己跳转 */
+  onBrowse?(url: string): Promise<void> | null;
   /** 确认或撤销改动了内容（也可能是设置），外壳据此重读 */
   onDataChanged?(): void;
 }
@@ -43,6 +45,7 @@ export function createAssistantController({
   client,
   speech,
   onOpen,
+  onBrowse,
   onDataChanged,
 }: ControllerOptions) {
   let state: AssistantState = INITIAL_STATE;
@@ -334,6 +337,13 @@ export function createAssistantController({
       stopReply();
       set({ messages: state.messages.filter((m) => m.id !== id) });
       void run(asked.text, "typed");
+    },
+    /** 返回 true 表示已经接手，链接自己不用再跳转 */
+    browse(url: string): boolean {
+      const opening = onBrowse?.(url);
+      if (!opening) return false;
+      opening.catch(() => set({ notice: "没能打开这个网址" }));
+      return true;
     },
     /** 点卡片或提示里的去处 */
     follow(url: string) {

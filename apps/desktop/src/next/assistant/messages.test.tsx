@@ -42,6 +42,29 @@ it("复制的是界面上看到的那几句", () => {
   expect(messageText(reply({ text: "", status: "streaming" }), NOW)).toBe("");
 });
 
+const LIST = "**今天（2026-12-28）的待办**\n- 弹窗页和商业化埋点（全天）\n1. 看[文档](https://a.test/x)";
+
+it("助手的回复按 Markdown 显示，自己发的保持原样", () => {
+  const html = render([{ ...asked, text: LIST }, reply({ text: LIST })]);
+  const [mine, theirs] = html.split("as-reply-line");
+  expect(mine).toContain("**今天（2026-12-28）的待办**\n- 弹窗页");
+  expect(theirs).toContain('<p class="as-md-line"><strong>今天（2026-12-28）的待办</strong></p>');
+  expect(theirs).toContain('<li data-mark="•"><div class="as-md-line">弹窗页和商业化埋点（全天）</div></li>');
+  expect(theirs).toMatch(/<a href="https:\/\/a\.test\/x" target="_blank" rel="noreferrer noopener"[^>]*>文档<\/a>/);
+  expect(theirs).not.toMatch(/\*\*|\]\(/);
+});
+
+it("回复里的 HTML 和不安全的链接只显示文字", () => {
+  const html = render([reply({ text: '<img src=x onerror="alert(1)"> [点我](javascript:alert(1))' })]);
+  expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt; 点我");
+  expect(html).not.toMatch(/<img src=x|<a |javascript:/);
+});
+
+it("复制的回复不带 Markdown 符号", () => {
+  expect(messageText(reply({ text: LIST }), NOW)).toBe("今天（2026-12-28）的待办\n弹窗页和商业化埋点（全天）\n1. 看文档");
+  expect(messageText({ ...asked, text: LIST }, NOW)).toBe(LIST);
+});
+
 it("菜单只有复制和选择文本两项", () => {
   const noop = () => {};
   const html = renderToStaticMarkup(

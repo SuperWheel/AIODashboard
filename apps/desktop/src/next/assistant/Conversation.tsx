@@ -6,6 +6,8 @@ import type { Recipient } from "./client";
 import type { AssistantController } from "./controller";
 import { copyText } from "./copyText";
 import { fitCount } from "./layout";
+import { Markdown } from "./Markdown";
+import { parseMarkdown, plainText } from "./parseMarkdown";
 import { MessageMenu } from "./MessageMenu";
 import { OrbAvatar } from "./Orb";
 import { linkLabel } from "./format";
@@ -174,10 +176,12 @@ function UserBubble({ message, holding }: { message: Message; holding: Holding }
   );
 }
 
-/** 复制出去的内容：界面上看到的那几句，不带按钮 */
+/** 复制出去的内容：界面上看到的那几句，不带按钮，也不带 Markdown 符号 */
 export function messageText(message: Message, now: Date): string {
   if (message.role === "user") return message.text;
-  return [lineOf(message, now), message.error?.text].filter(Boolean).join("\n");
+  const line = lineOf(message, now);
+  const said = line === message.text ? plainText(parseMarkdown(line, message.status === "streaming")) : line;
+  return [said, message.error?.text].filter(Boolean).join("\n");
 }
 
 function Reply({
@@ -218,8 +222,13 @@ function Reply({
           {/* 菜单的左边对着文字，不对着头像 */}
           <span ref={anchor} aria-hidden="true" className="pointer-events-none absolute -inset-y-[8px] left-[34px] w-0" />
           <OrbAvatar size={24} />
-          <div ref={words} className="flex min-w-0 flex-col gap-[4px] text-[16px] leading-[1.45]">
-            {text && <p className="m-0 break-words whitespace-pre-wrap">{text}</p>}
+          <div ref={words} className="flex min-w-0 flex-1 flex-col gap-[4px] text-[16px] leading-[1.45]">
+            {/* 界面自己补的那句不是模型写的，照原样显示 */}
+            {text && (text === message.text ? (
+              <Markdown source={text} open={status === "streaming"} onBrowse={controller.browse} />
+            ) : (
+              <p className="m-0 break-words whitespace-pre-wrap">{text}</p>
+            ))}
             {error && (
               <p role="alert" className="m-0">
                 {error.text}
