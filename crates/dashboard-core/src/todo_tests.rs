@@ -168,14 +168,15 @@ fn mutations_have_minimal_patches_and_activity() {
             sort_order: Some(9.),
             ..Default::default()
         },
+        None,
         Actor::Cli,
     )
     .unwrap();
-    let d = set_done(&c, id, true, Actor::Cli).unwrap();
+    let d = set_done(&c, id, true, None, Actor::Cli).unwrap().todo;
     assert_eq!(d.completed_day, Some(local_today()));
-    assert_eq!(d, set_done(&c, id, true, Actor::Cli).unwrap());
-    let r = set_done(&c, id, false, Actor::Cli).unwrap();
-    assert_eq!(r, set_done(&c, id, false, Actor::Cli).unwrap());
+    assert_eq!(d, set_done(&c, id, true, None, Actor::Cli).unwrap().todo);
+    let r = set_done(&c, id, false, None, Actor::Cli).unwrap().todo;
+    assert_eq!(r, set_done(&c, id, false, None, Actor::Cli).unwrap().todo);
     assert!(r.completed_at.is_none() && r.completed_day.is_none());
     move_todo(&c, id, Some("2001-01-01"), Actor::Cli).unwrap();
     assert_eq!(day_agenda(&c, &local_today()).unwrap().carried.len(), 1);
@@ -323,6 +324,7 @@ fn remote_batch_replay_observes_clock() {
             notes: Some(Some("local".into())),
             ..Default::default()
         },
+        None,
         Actor::User,
     )
     .unwrap();
@@ -436,7 +438,7 @@ fn suffix_collision_is_rejected_and_wildcards_are_literal() {
         todo_repo::save(&c, &todo_repo::TodoRow(item(id, "2026-12-15", None, 0.))).unwrap();
     }
     assert!(matches!(
-        set_done(&c, "9999", true, Actor::Cli),
+        set_done(&c, "9999", true, None, Actor::Cli),
         Err(CoreError::Validation(_))
     ));
     assert!(matches!(get_todo(&c, "%9999"), Err(CoreError::NotFound(_))));

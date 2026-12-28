@@ -4,7 +4,7 @@ use dashboard_core::{
     blob_store,
     sync_service::{self as sync, SyncConfig, SyncStatus},
     tag_service::{self as tag, EditTag},
-    todo_service::{self as todo, CreateTodoInput, EditTodo, TodoDetail},
+    todo_service::{self as todo, CreateTodoInput, EditTodo, TodoDetail, TodoSetDone},
     todo_view::{DayAgenda, DayCounts, TodoHeatmap, TodoView},
     CoreError,
 };
@@ -98,8 +98,8 @@ pub(crate) fn todo_create_batch(items: Vec<CreateTodoInput>) -> R<Vec<Todo>> {
 }
 
 #[tauri::command]
-pub(crate) fn todo_edit(id: String, patch: EditTodo) -> R<Todo> {
-    todo::edit(&conn()?, &id, &patch, actor()).map_err(message)
+pub(crate) fn todo_edit(id: String, patch: EditTodo, occurrence: Option<String>) -> R<Todo> {
+    todo::edit(&conn()?, &id, &patch, occurrence.as_deref(), actor()).map_err(message)
 }
 
 /// `parent_id` 传 null 提成顶层。
@@ -109,8 +109,8 @@ pub(crate) fn todo_set_parent(id: String, parent_id: Option<String>) -> R<Todo> 
 }
 
 #[tauri::command]
-pub(crate) fn todo_set_done(id: String, done: bool) -> R<Todo> {
-    todo::set_done(&conn()?, &id, done, actor()).map_err(message)
+pub(crate) fn todo_set_done(id: String, done: bool, occurrence: Option<String>) -> R<TodoSetDone> {
+    todo::set_done(&conn()?, &id, done, occurrence.as_deref(), actor()).map_err(message)
 }
 
 /// day 为 null 时清除日期，子任务恢复跟随。

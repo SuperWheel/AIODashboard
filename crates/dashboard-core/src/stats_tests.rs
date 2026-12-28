@@ -202,7 +202,7 @@ fn t2_effective_deadlines_and_reopen() {
     set_deleted(&c, &p.id, true, CLI).unwrap();
     assert_eq!(week(&c).done_count, 5);
     set_deleted(&c, "tdo_moved", true, CLI).unwrap();
-    set_done(&c, "tdo_cross", false, CLI).unwrap();
+    set_done(&c, "tdo_cross", false, None, CLI).unwrap();
     assert_eq!(week(&c).done_count, 3);
 }
 

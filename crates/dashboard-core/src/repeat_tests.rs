@@ -91,6 +91,7 @@ fn op(n: usize, patch: Value) -> SyncOp {
 
 #[test]
 fn a4_upgrade_matches_replay() {
+    let _date = context_service::fixed_day(TODAY);
     let old = db();
     let new = db();
     let base = op(1, json!({"title":"例会","schedule":Schedule::on(TODAY)}));
@@ -230,6 +231,7 @@ fn b6_invalid_rules() {
 
 #[test]
 fn c1_c2_c3_c4_c5_current() {
+    let _date = context_service::fixed_day(TODAY);
     let w = rule(Weekly, "2026-12-21");
     for (today, done, want) in [
         ("2026-12-14", vec![], "2026-12-21"),
@@ -255,6 +257,7 @@ fn c1_c2_c3_c4_c5_current() {
 
 #[test]
 fn c2_c3_c6_overdue() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     seed(&c, ID, "2026-12-21", Weekly);
     assert_eq!(
@@ -290,6 +293,7 @@ fn c2_c3_c6_overdue() {
 
 #[test]
 fn c7_invalid_fallback() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     change(&c, ID, json!({"title":"家务","repeat":"daily"}));
     assert_eq!(undated(&c).unwrap()[0].todo.repeat, TodoRepeat::None);
@@ -307,6 +311,7 @@ fn c7_invalid_fallback() {
 
 #[test]
 fn e1_e3_e4_groups_and_counts() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     seed(&c, ID, "2026-12-07", Weekly);
     finish(&c, ID, "2026-12-07", TODAY);
@@ -341,6 +346,7 @@ fn e1_e3_e4_groups_and_counts() {
 
 #[test]
 fn e2_e7_calendar_matches_days() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     for (id, r) in [
         (ID, Monthly),
@@ -389,6 +395,7 @@ fn e2_e7_calendar_matches_days() {
 
 #[test]
 fn e5_e6_e7_current_only() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     let today = context_service::local_today();
     let next = add_days(&today, 1).unwrap();
@@ -416,6 +423,7 @@ fn e5_e6_e7_current_only() {
 
 #[test]
 fn e8_plain_views() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     let today = context_service::local_today();
     seed(&c, ID, &today, TodoRepeat::None);
@@ -438,6 +446,7 @@ fn report(c: &Connection) -> crate::stats::StatsReport {
 
 #[test]
 fn f1_f2_f3_f4_stats_and_history() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     seed(&c, ID, "2025-12-28", Daily);
     with_tx(&c, |tx| {
@@ -496,6 +505,7 @@ fn f1_f2_f3_f4_stats_and_history() {
 
 #[test]
 fn f5_stopped_history() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     seed(&c, ID, TODAY, TodoRepeat::None);
     change(
@@ -524,6 +534,7 @@ fn f5_stopped_history() {
 
 #[test]
 fn g1_g2_g3_reminders() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     let set = |time: &str, minutes: i64| {
         change(
@@ -544,6 +555,7 @@ fn g1_g2_g3_reminders() {
 
 #[test]
 fn h3_bad_fields() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     let patch = json!({
         "title":"有效","repeat":"never",
@@ -562,6 +574,7 @@ fn h3_bad_fields() {
 
 #[test]
 fn h4_record_first() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     apply_remote_ops(
         &c,
@@ -584,6 +597,7 @@ fn h4_record_first() {
 
 #[test]
 fn h5_legacy_completion() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     seed(&c, ID, "2025-01-01", Daily);
     change(
@@ -607,6 +621,7 @@ fn h5_legacy_completion() {
 
 #[test]
 fn h5_legacy_child_uses_parent_rule() {
+    let _date = context_service::fixed_day(TODAY);
     let c = db();
     seed(&c, ID, "2026-12-21", Weekly);
     change(
@@ -659,6 +674,7 @@ fn benchmark_db() -> Connection {
 #[test]
 #[ignore]
 fn j1_calendar_124_days() {
+    let _date = context_service::fixed_day(TODAY);
     let c = benchmark_db();
     let start = std::time::Instant::now();
     let days = calendar(&c, "2026-08-30", "2026-12-31").unwrap();
@@ -670,10 +686,493 @@ fn j1_calendar_124_days() {
 #[test]
 #[ignore]
 fn j2_year_stats() {
+    let _date = context_service::fixed_day(TODAY);
     let c = benchmark_db();
     let start = std::time::Instant::now();
     let r = report_on(&c, StatsScope::Year, false, None, None, "2026-12-31").unwrap();
     eprintln!("J2 {:?}", start.elapsed());
     assert_eq!(r.done_count, 20 * 365);
     assert_eq!(r.current_streak, Some(1096));
+}
+
+#[test]
+fn e8_missing_or_hidden_todo_keeps_input() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    change(&c, ID, json!({"title":"隐藏","deleted":true}));
+    for input in ["missing", ID, "_a"] {
+        let message = format!("not found: todo {input}");
+        assert_eq!(show(&c, input).unwrap_err().to_string(), message);
+        assert_eq!(get_todo(&c, input).unwrap_err().to_string(), message);
+    }
+}
+
+const USER: Actor = Actor::User;
+fn input(day: &str, repeat: TodoRepeat) -> CreateTodoInput {
+    CreateTodoInput {
+        title: "读书".into(),
+        schedule: Schedule::on(day),
+        repeat,
+        ..Default::default()
+    }
+}
+fn add(c: &Connection, day: &str, r: TodoRepeat) -> String {
+    create(c, &input(day, r), USER).unwrap().id
+}
+fn child(c: &Connection, id: &str, day: Option<&str>) -> String {
+    create(
+        c,
+        &CreateTodoInput {
+            title: "热身".into(),
+            schedule: day.map(Schedule::on).unwrap_or_default(),
+            parent_id: Some(id.into()),
+            ..Default::default()
+        },
+        USER,
+    )
+    .unwrap()
+    .id
+}
+fn set_rule(c: &Connection, id: &str, r: TodoRepeat) {
+    edit(
+        c,
+        id,
+        &EditTodo {
+            repeat: Some(r),
+            ..Default::default()
+        },
+        None,
+        USER,
+    )
+    .unwrap();
+}
+fn snap(c: &Connection, id: &str, d: &str) -> Option<TodoOccurrence> {
+    occurrence_repo::get(c, id, d).unwrap()
+}
+fn raw(c: &Connection, id: &str) -> todo_repo::TodoRow {
+    todo_repo::get(c, id).unwrap().unwrap()
+}
+
+#[test]
+fn d1_create_batch_atomic() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    let mut batch = [Daily, Weekly, Monthly, Yearly].map(|r| input("2025-12-28", r));
+    batch[0].children.push(CreateChildInput {
+        title: "一章".into(),
+    });
+    let items = create_batch(&c, &batch, USER).unwrap();
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[0].schedule, Schedule::on(TODAY));
+    assert_eq!(show(&c, &items[0].id).unwrap().view.children.len(), 1);
+    let before = sync_repo::list(&c).unwrap();
+    batch[3].schedule = Schedule::default();
+    assert!(create_batch(&c, &batch, USER).is_err());
+    assert!(set_parent(&c, &items[1].id, Some(&items[2].id), USER).is_err());
+    batch[1].parent_id = Some(items[0].id.clone());
+    assert!(create(&c, &batch[1], USER).is_err());
+    assert_eq!(sync_repo::list(&c).unwrap(), before);
+}
+
+#[test]
+fn d2_d3_audit_idempotent() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    let id = add(&c, "2025-12-28", Daily);
+    let before = raw(&c, &id);
+    crate::fixtures::observe_snapshots(&c);
+    let d = set_done(&c, &id, true, None, USER).unwrap();
+    assert_eq!(d.occurrence_day.as_deref(), Some(TODAY));
+    assert_eq!(d.next_day.as_deref(), Some("2026-12-29"));
+    assert_eq!(d.todo.schedule, Schedule::on(TODAY));
+    assert_eq!(d.todo.status, TodoStatus::Done);
+    let after = raw(&c, &id);
+    assert_eq!(after.schedule, before.schedule);
+    assert_eq!(after.status, TodoStatus::Open);
+    assert_eq!(after.repeat, Daily);
+    for key in [Some(TODAY), None] {
+        set_done(&c, &id, true, key, USER).unwrap();
+    }
+    assert_eq!(crate::fixtures::refreshes(&c), 1);
+    assert_eq!(crate::list_activity(&c, 10, None).unwrap().len(), 2);
+    let log = sync_repo::list(&c).unwrap();
+    assert_eq!(log.len(), 2);
+    assert_eq!(log[1].patch.as_object().unwrap().len(), 1);
+    assert!(log[1].patch["occurrence:2026-12-28"].is_object());
+}
+
+#[test]
+fn d4_d5_old_future_and_cancel() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    let id = add(&c, "2026-12-21", Weekly);
+    for d in ["2026-12-21", "2027-01-04"] {
+        set_done(&c, &id, true, Some(d), USER).unwrap();
+        assert_eq!(snap(&c, &id, d).unwrap().completed_day, TODAY);
+    }
+    assert_eq!(report(&c).done_count, 2);
+    assert!(set_done(&c, &id, true, Some("2026-12-22"), USER).is_err());
+    let plain = add(&c, TODAY, TodoRepeat::None);
+    assert!(set_done(&c, &plain, true, Some(TODAY), USER).is_err());
+    set_done(&c, &id, true, None, USER).unwrap();
+    set_done(&c, &id, false, None, USER).unwrap();
+    move_todo(&c, &id, Some("2026-12-30"), USER).unwrap();
+    set_done(&c, &id, false, Some("2026-12-21"), USER).unwrap();
+    assert_eq!(day_agenda(&c, "2026-12-21").unwrap().total_count, 0);
+    assert_eq!(report(&c).done_count, 1);
+}
+
+#[test]
+fn d5_cancel_child_after_parent_rule_changed() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    let id = add(&c, "2026-12-21", Weekly);
+    let k = child(&c, &id, None);
+    let past = Some("2026-12-21");
+    set_done(&c, &k, true, past, USER).unwrap();
+    move_todo(&c, &id, Some("2026-12-30"), USER).unwrap();
+    assert_eq!(report(&c).done_count, 1);
+    set_done(&c, &k, false, past, USER).unwrap();
+    assert_eq!(report(&c).done_count, 0);
+    assert!(set_done(&c, &k, true, past, USER).is_err());
+}
+
+#[test]
+fn d6_d7_d8_children_and_cascade() {
+    let _date = context_service::fixed_day("2026-02-28");
+    let c = db();
+    let id = add(&c, "2026-01-31", Monthly);
+    let first = child(&c, &id, Some("2026-02-27"));
+    let second = child(&c, &id, None);
+    assert_eq!(raw(&c, &first).schedule, Schedule::on("2026-01-30"));
+    assert_eq!(day_agenda(&c, "2026-02-27").unwrap().child_due.len(), 1);
+    set_done(&c, &first, true, None, USER).unwrap();
+    crate::fixtures::observe_snapshots(&c);
+    let n = crate::list_activity(&c, 50, None).unwrap().len();
+    let t = set_done(&c, &id, true, None, USER).unwrap().todo;
+    assert_eq!(crate::fixtures::refreshes(&c), 1);
+    assert_eq!(crate::list_activity(&c, 50, None).unwrap().len(), n + 2);
+    let d = "2026-02-28";
+    assert_eq!(
+        Some(snap(&c, &second, d).unwrap().completed_at),
+        t.completed_at
+    );
+    assert_eq!(show(&c, &id).unwrap().view.child_done_count, 0);
+    assert_eq!(
+        get_todo(&c, &first).unwrap().schedule,
+        Schedule::on("2026-03-30")
+    );
+    let later = child(&c, &id, None);
+    assert_eq!(day_agenda(&c, d).unwrap().planned[0].children.len(), 2);
+    set_done(&c, &id, false, None, USER).unwrap();
+    assert!(snap(&c, &first, d).is_some() && snap(&c, &second, d).is_none());
+    set_done(&c, &id, true, None, USER).unwrap();
+    set_done(&c, &first, false, None, USER).unwrap();
+    assert!(snap(&c, &id, d).is_none());
+    set_deleted(&c, &later, true, USER).unwrap();
+    assert_eq!(show(&c, &id).unwrap().view.children.len(), 2);
+}
+
+fn clocked(d: &str, time: &str) -> Schedule {
+    serde_json::from_value(json!({"start":{"day":d,"time":time}})).unwrap()
+}
+fn timed(d: &str, time: &str) -> EditTodo {
+    EditTodo {
+        schedule: Some(Some(clocked(d, time))),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn d9_d14_clock_only_across_midnight() {
+    let _date = context_service::fixed_day("2026-02-28");
+    let c = db();
+    let id = add(&c, "2026-01-31", Monthly);
+    let d = "2026-02-28";
+    edit(&c, &id, &timed(d, "09:00"), Some(d), USER).unwrap();
+    assert_eq!(raw(&c, &id).schedule, clocked("2026-01-31", "09:00"));
+    set_done(&c, &id, true, None, USER).unwrap();
+    let _next = context_service::fixed_day("2026-03-31");
+    let t = edit(&c, &id, &timed(d, "10:00"), Some(d), USER).unwrap();
+    assert_eq!(t.schedule, clocked("2026-03-31", "10:00"));
+    assert_eq!(raw(&c, &id).schedule, clocked("2026-01-31", "10:00"));
+    assert_eq!(snap(&c, &id, d).unwrap().schedule, clocked(d, "09:00"));
+}
+
+#[test]
+fn d10_d11_move_and_rule() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    let id = add(&c, "2026-12-21", Weekly);
+    let k = child(&c, &id, Some("2026-12-27"));
+    set_done(&c, &k, true, None, USER).unwrap();
+    set_done(&c, &id, true, Some("2027-01-04"), USER).unwrap();
+    let before = report(&c).done_count;
+    assert!(move_todo(&c, &id, Some("2027-01-04"), USER).is_err());
+    move_todo(&c, &id, Some("2026-12-30"), USER).unwrap();
+    assert_eq!(
+        get_todo(&c, &k).unwrap().schedule,
+        Schedule::on("2026-12-29")
+    );
+    assert!(snap(&c, &k, "2026-12-30").is_some() && snap(&c, &k, TODAY).is_none());
+    set_rule(&c, &id, Monthly);
+    assert_eq!(report(&c).done_count, before);
+    for op in sync_repo::list(&c)
+        .unwrap()
+        .iter()
+        .filter(|op| op.entity_id == id && op.patch.get("schedule").is_some())
+    {
+        assert!(op.patch.get("repeat").is_some());
+    }
+}
+
+#[test]
+fn d10_move_and_resize_keeps_child_offset() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    let mut draft = input(TODAY, Weekly);
+    draft.schedule = span(TODAY, "2026-12-29");
+    let id = create(&c, &draft, USER).unwrap().id;
+    let k = child(&c, &id, Some("2026-12-27"));
+    let patch = EditTodo {
+        schedule: Some(Some(span("2026-12-30", "2027-01-01"))),
+        ..Default::default()
+    };
+    edit(&c, &id, &patch, Some(TODAY), USER).unwrap();
+    assert_eq!(
+        get_todo(&c, &k).unwrap().schedule,
+        Schedule::on("2026-12-29")
+    );
+}
+
+#[test]
+fn d12_d13_d15_toggle_and_clear() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    let id = add(&c, TODAY, TodoRepeat::None);
+    let k = child(&c, &id, None);
+    set_done(&c, &k, true, None, USER).unwrap();
+    set_rule(&c, &id, Daily);
+    assert_eq!(show(&c, &id).unwrap().view.child_done_count, 1);
+    assert!(move_todo(&c, &id, None, USER).is_err());
+    assert!(edit(
+        &c,
+        &id,
+        &EditTodo {
+            schedule: Some(None),
+            ..Default::default()
+        },
+        None,
+        USER
+    )
+    .is_err());
+    set_rule(&c, &id, TodoRepeat::None);
+    assert_eq!(get_todo(&c, &k).unwrap().status, TodoStatus::Done);
+    assert_eq!(report(&c).done_count, 1);
+    set_done(&c, &id, true, None, USER).unwrap();
+    set_rule(&c, &id, Weekly);
+    assert_eq!(day(&show(&c, &id).unwrap().view), "2027-01-04");
+    assert_eq!(report(&c).done_count, 2);
+    edit(
+        &c,
+        &id,
+        &EditTodo {
+            repeat: Some(TodoRepeat::None),
+            schedule: Some(None),
+            ..Default::default()
+        },
+        None,
+        USER,
+    )
+    .unwrap();
+    assert_eq!(undated(&c).unwrap().len(), 1);
+    assert_eq!(report(&c).done_count, 2);
+    assert_eq!(
+        day_agenda(&c, TODAY).unwrap().planned[0].child_done_count,
+        1
+    );
+}
+
+#[test]
+fn d16_d17_promote_delete_restore() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    let id = add(&c, "2024-01-01", Daily);
+    let k = child(&c, &id, None);
+    set_done(&c, &k, true, None, USER).unwrap();
+    let t = set_parent(&c, &k, None, USER).unwrap();
+    assert_eq!(t.schedule, Schedule::on(TODAY));
+    assert_eq!(t.status, TodoStatus::Done);
+    assert_eq!(report(&c).done_count, 1);
+    set_done(&c, &id, true, None, USER).unwrap();
+    for many in [false, true] {
+        for deleted in [true, false] {
+            let t = if many {
+                set_deleted_many(&c, std::slice::from_ref(&id), deleted, USER)
+                    .unwrap()
+                    .remove(0)
+            } else {
+                set_deleted(&c, &id, deleted, USER).unwrap()
+            };
+            assert_eq!(t.schedule, Schedule::on("2026-12-29"));
+            assert_eq!(report(&c).done_count, if deleted { 1 } else { 2 });
+        }
+    }
+}
+
+#[test]
+fn guard_action_save_edit() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    let id = add(&c, "2024-01-01", Daily);
+    let k = child(&c, &id, None);
+    for id in [&id, &k] {
+        let t = get_todo(&c, id).unwrap();
+        for patch in [completion(None), json!({"schedule":Schedule::on(TODAY)})] {
+            let err = write(&c, |tx| {
+                save_edit(tx, t.clone(), patch, USER.into(), "todo.edit")
+            })
+            .unwrap_err();
+            assert!(matches!(err,crate::CoreError::Validation(s) if s=="重复待办请先到待办页操作"));
+        }
+        let next = write(&c, |tx| {
+            save_edit(tx, t, json!({"title":"改名"}), USER.into(), "todo.edit")
+        })
+        .unwrap();
+        assert_eq!(next.title, "改名");
+    }
+}
+
+#[test]
+fn h1_concurrent_changes_both_orders() {
+    let _date = context_service::fixed_day(TODAY);
+    let mut done = record(TODAY, TODAY);
+    done.schedule = clocked(TODAY, "09:00");
+    let first = json!({"occurrence:2026-12-28":done});
+    let second = record("2026-12-29", TODAY);
+    for (case, patch) in [
+        json!({"occurrence:2026-12-28":record(TODAY,"2026-12-29")}),
+        json!({"occurrence:2026-12-29":second}),
+        json!({"occurrence:2026-12-28":null}),
+        json!({"schedule":clocked(TODAY,"10:00")}),
+        json!({"schedule":Schedule::on("2026-12-30"),"repeat":"daily"}),
+        json!({"repeat":"none","schedule":Schedule::on(TODAY)}),
+        json!({"deleted":true}),
+        json!({"title":"新增","parent_id":ID}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut other = op(3, patch);
+        other.device_id = "dev_b".into();
+        other.hlc = Hlc("0000000000003:00000:dev_b".into());
+        if case == 7 {
+            other.entity_id = "tdo_k".into();
+        }
+        let mut ops = [
+            op(
+                1,
+                json!({"title":"读书","schedule":clocked(TODAY,"09:00"),"repeat":"daily"}),
+            ),
+            op(2, first.clone()),
+            other,
+        ];
+        let mut previous = None;
+        for _ in 0..2 {
+            let c = db();
+            apply_remote_ops(&c, &ops).unwrap();
+            let a = day_agenda(&c, TODAY).unwrap();
+            if let Some(v) = previous {
+                assert_eq!(json!(a), v);
+            }
+            previous = Some(json!(a));
+            match case {
+                0 => assert_eq!(snap(&c, ID, TODAY).unwrap().completed_day, "2026-12-29"),
+                1 => assert_eq!(report(&c).done_count, 2),
+                2 => assert_eq!(state(&a.planned[0]), "current"),
+                3 => {
+                    assert_eq!(a.planned[0].todo.schedule, clocked(TODAY, "09:00"));
+                    assert_eq!(
+                        get_todo(&c, ID).unwrap().schedule,
+                        clocked("2026-12-29", "10:00")
+                    );
+                }
+                4 => assert_eq!(day(&show(&c, ID).unwrap().view), "2026-12-30"),
+                5 => assert_eq!((a.total_count, a.done_count), (2, 1)),
+                6 => assert_eq!((a.total_count, report(&c).done_count), (0, 0)),
+                _ => {
+                    assert!(a.planned[0].children.is_empty());
+                    assert_eq!(show(&c, ID).unwrap().view.children.len(), 1);
+                }
+            }
+            ops.swap(1, 2);
+        }
+    }
+}
+
+#[test]
+fn h2_shuffled_replay() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    let id = add(&c, TODAY, Daily);
+    set_done(&c, &id, true, None, USER).unwrap();
+    set_done(&c, &id, false, None, USER).unwrap();
+    set_done(&c, &id, true, Some("2026-12-31"), USER).unwrap();
+    move_todo(&c, &id, Some("2026-12-30"), USER).unwrap();
+    set_rule(&c, &id, Weekly);
+    set_deleted(&c, &id, true, USER).unwrap();
+    set_deleted(&c, &id, false, USER).unwrap();
+    let mut ops = sync_repo::list(&c).unwrap();
+    ops.extend(ops.clone());
+    let mut seed = 16u64;
+    for _ in 0..16 {
+        for i in (1..ops.len()).rev() {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ops.swap(i, (seed >> 32) as usize % (i + 1));
+        }
+        let peer = db();
+        apply_remote_ops(&peer, &ops).unwrap();
+        assert_eq!(apply_remote_ops(&peer, &ops).unwrap(), 0);
+        assert_eq!(raw(&peer, &id), raw(&c, &id));
+        assert_eq!(
+            sync_repo::clocks(&peer, &id).unwrap(),
+            sync_repo::clocks(&c, &id).unwrap()
+        );
+        assert_eq!(
+            json!(list_range(&peer, None, None).unwrap()),
+            json!(list_range(&c, None, None).unwrap())
+        );
+    }
+}
+
+#[test]
+#[ignore]
+fn j3_single_change() {
+    let _date = context_service::fixed_day(TODAY);
+    let c = db();
+    seed(&c, ID, "2020-01-01", Daily);
+    with_tx(&c, |tx| -> crate::CoreResult<()> {
+        for n in 0..1000 {
+            let d = add_days("2020-01-01", n)?;
+            local_change(
+                tx,
+                TODO,
+                ID,
+                json!({format!("occurrence:{d}"):record(&d,&d)}),
+                USER,
+                "todo.done",
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let patch = json!({"occurrence:2026-12-28":record(TODAY,TODAY)});
+    let start = std::time::Instant::now();
+    let merged = with_tx(&c, |tx| {
+        local_change(tx, TODO, ID, patch, USER, "todo.done")
+    })
+    .unwrap();
+    eprintln!("J3 {:?}", start.elapsed());
+    assert_eq!((merged.clocks.len(), merged.occurrences.len()), (1, 1));
+    assert!(snap(&c, ID, "2020-01-01").is_some());
 }

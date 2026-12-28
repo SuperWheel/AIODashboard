@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Copy)]
 pub struct Rule {
-    start: NaiveDate,
+    pub(crate) start: NaiveDate,
     length: Days,
     repeat: TodoRepeat,
 }
@@ -219,44 +219,20 @@ impl Family {
             let record = |r: &TodoRow| records.get(&r.id).and_then(|m| m.get(&day));
             let done = record(&self.root);
             let active = rule.filter(|r| r.contains(day));
-            if done.is_none()
-                && Some(day) != current
-                && !matches!(window, Window::Stats(..) | Window::Calendar(..))
-            {
-                continue;
-            }
-            if done.is_none() && active.is_none() && !matches!(window, Window::Stats(..)) {
-                continue;
+            // 改期后可能只剩子任务的完成记录，统计和指定这次的取消操作仍要能取到。
+            if done.is_none() && Some(day) != current {
+                match window {
+                    Window::Stats(..) => {}
+                    Window::Calendar(..) if active.is_some() => {}
+                    _ => continue,
+                }
             }
             let state = match current {
                 Some(d) if day == d => OccurrenceState::Current,
                 Some(d) if day > d => OccurrenceState::Upcoming,
                 _ => OccurrenceState::Missed,
             };
-            let make = |row: &TodoRow| -> CoreResult<TodoNode> {
-                let mut node = plain(row);
-                let t = &mut node.todo;
-                let mut occurrence = Occurrence {
-                    day: day.to_string(),
-                    state,
-                };
-                if let Some(v) = record(row) {
-                    t.status = TodoStatus::Done;
-                    t.schedule = v.schedule.clone();
-                    t.completed_at = Some(v.completed_at);
-                    t.completed_day = Some(v.completed_day.clone());
-                    occurrence.state = OccurrenceState::Done;
-                } else {
-                    t.status = TodoStatus::Open;
-                    t.completed_at = None;
-                    t.completed_day = None;
-                    if let Some(r) = active {
-                        t.schedule = at(&row.schedule, r.start, day)?;
-                    }
-                }
-                node.occurrence = Some(occurrence);
-                Ok(node)
-            };
+            let make = |row: &TodoRow| instance(row, active, day, state, record(row));
             let mut root = make(&self.root)?;
             if rule.is_some() {
                 root.todo.repeat = self.root.repeat;
@@ -271,6 +247,37 @@ impl Family {
         }
         Ok(nodes)
     }
+}
+
+pub(crate) fn instance(
+    row: &TodoRow,
+    active: Option<Rule>,
+    day: NaiveDate,
+    state: OccurrenceState,
+    record: Option<&TodoOccurrence>,
+) -> CoreResult<TodoNode> {
+    let mut node = plain(row);
+    let t = &mut node.todo;
+    let mut occurrence = Occurrence {
+        day: day.to_string(),
+        state,
+    };
+    if let Some(v) = record {
+        t.status = TodoStatus::Done;
+        t.schedule = v.schedule.clone();
+        t.completed_at = Some(v.completed_at);
+        t.completed_day = Some(v.completed_day.clone());
+        occurrence.state = OccurrenceState::Done;
+    } else {
+        t.status = TodoStatus::Open;
+        t.completed_at = None;
+        t.completed_day = None;
+        if let Some(r) = active {
+            t.schedule = at(&row.schedule, r.start, day)?;
+        }
+    }
+    node.occurrence = Some(occurrence);
+    Ok(node)
 }
 
 fn plain(row: &TodoRow) -> TodoNode {

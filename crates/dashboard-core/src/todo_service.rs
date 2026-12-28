@@ -1,13 +1,15 @@
 //! 待办用例。每次本地写入在同一事务内完成实体、字段时钟、变更日志和审计，提交后刷新快照。
+mod repeat_write;
 use chrono::{DateTime, Utc};
 use dashboard_domain::{
     id_prefix, new_id, Actor, AttachmentKind, AttachmentMeta, Recurrence, Schedule, Todo,
-    TodoAttachment, TodoOccurrence, TodoStatus,
+    TodoAttachment, TodoOccurrence, TodoRepeat, TodoStatus,
 };
 use dashboard_storage::{
     attachment_repo, occurrence_repo, tag_repo, task_repo::TaskQuery, todo_repo,
     todo_repo::TodoRow, with_snapshot, with_tx,
 };
+use repeat_write::{present, Series};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -42,6 +44,8 @@ pub struct CreateTodoInput {
     #[serde(default)]
     pub schedule: Schedule,
     #[serde(default)]
+    pub repeat: TodoRepeat,
+    #[serde(default)]
     pub location: String,
     #[serde(alias = "remindMinutes")]
     pub remind_minutes: Option<i64>,
@@ -62,9 +66,15 @@ fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::deserialize(d).map(Some)
 }
 
+fn edit_repeat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<TodoRepeat>, D::Error> {
+    TodoRepeat::deserialize(d).map(Some)
+}
+
 #[derive(Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct EditTodo {
+    #[serde(deserialize_with = "edit_repeat")]
+    pub repeat: Option<TodoRepeat>,
     pub title: Option<String>,
     #[serde(deserialize_with = "nullable")]
     pub notes: Option<Option<String>>,
@@ -78,6 +88,14 @@ pub struct EditTodo {
     pub remind_minutes: Option<Option<i64>>,
     #[serde(alias = "tagId", deserialize_with = "nullable")]
     pub tag_id: Option<Option<String>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TodoSetDone {
+    #[serde(flatten)]
+    pub todo: Todo,
+    pub occurrence_day: Option<String>,
+    pub next_day: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -126,33 +144,34 @@ fn lookup(conn: &Connection, input: &str) -> CoreResult<TodoRow> {
 
 /// 生效的父任务，可能已删除。规则见 [`todo_view::is_child_of`]。
 pub(crate) fn parent_of(conn: &Connection, t: &Todo) -> CoreResult<Option<Todo>> {
+    parent_row(conn, t)?
+        .map(|row| present(conn, row))
+        .transpose()
+}
+
+fn parent_row(conn: &Connection, t: &Todo) -> CoreResult<Option<TodoRow>> {
     let Some(id) = &t.parent_id else {
         return Ok(None);
     };
-    Ok(todo_repo::get(conn, id)?
-        .filter(|p| todo_view::is_child_of(t, p))
-        .map(|p| p.0))
+    Ok(todo_repo::get(conn, id)?.filter(|p| todo_view::is_child_of(t, p)))
 }
 
 /// 未删除的生效子任务。
-fn children_of(conn: &Connection, parent: &Todo) -> CoreResult<Vec<Todo>> {
+fn children_of(conn: &Connection, parent: &TodoRow) -> CoreResult<Vec<TodoRow>> {
     if parent.parent_id.is_some() {
         return Ok(vec![]);
     }
-    Ok(todo_repo::children(conn, &parent.id)?
-        .into_iter()
-        .map(|r| r.0)
-        .collect())
+    Ok(todo_repo::children(conn, &parent.id)?)
 }
 
-fn visible(conn: &Connection, id: &str) -> CoreResult<Todo> {
+fn visible(conn: &Connection, id: &str) -> CoreResult<TodoRow> {
     let t = lookup(conn, id)?;
     let hidden =
-        t.deleted_at.is_some() || parent_of(conn, &t)?.is_some_and(|p| p.deleted_at.is_some());
+        t.deleted_at.is_some() || parent_row(conn, &t)?.is_some_and(|p| p.deleted_at.is_some());
     if hidden {
         return Err(CoreError::NotFound(format!("todo {id}")));
     }
-    Ok(t.0)
+    Ok(t)
 }
 
 fn display_tag(conn: &Connection, mut t: Todo) -> CoreResult<Todo> {
@@ -168,14 +187,13 @@ pub fn get_todo(conn: &Connection, id: &str) -> CoreResult<Todo> {
     with_snapshot(conn, |conn| Ok(current_view(conn, id)?.todo))
 }
 
-fn current_view(conn: &Connection, id: &str) -> CoreResult<TodoView> {
-    let row = lookup(conn, id)?;
+fn current_view(conn: &Connection, input: &str) -> CoreResult<TodoView> {
+    let row = lookup(conn, input)?;
+    let missing = || CoreError::NotFound(format!("todo {input}"));
     let id = row.id.clone();
     let today = local_today();
     let nodes = top_level(conn, vec![row], Window::Current, &today)?;
-    let root = nodes
-        .first()
-        .ok_or_else(|| CoreError::NotFound(id.clone()))?;
+    let root = nodes.first().ok_or_else(missing)?;
     let view = todo_view::project(root, &today)?;
     if view.todo.id == id {
         return Ok(view);
@@ -183,7 +201,7 @@ fn current_view(conn: &Connection, id: &str) -> CoreResult<TodoView> {
     view.children
         .into_iter()
         .find(|v| v.todo.id == id)
-        .ok_or(CoreError::NotFound(id))
+        .ok_or_else(missing)
 }
 
 fn load_records(
@@ -568,16 +586,15 @@ fn change<'a>(
     patch: Value,
     actor: impl Into<Author<'a>>,
     action: &str,
-) -> CoreResult<Todo> {
+) -> CoreResult<TodoRow> {
     local_change(tx, TODO, id, patch, actor, action)?
         .todo
-        .map(|t| t.0)
         .ok_or_else(|| CoreError::NotFound(id.into()))
 }
 
 /// 可以挂子任务的父任务：未删除，且自己不是子任务。
-fn valid_parent(tx: &Connection, id: &str) -> CoreResult<Todo> {
-    let p = get_todo(tx, id)?;
+fn valid_parent(tx: &Connection, id: &str) -> CoreResult<TodoRow> {
+    let p = visible(tx, id)?;
     if p.parent_id.is_some() {
         return Err(CoreError::Validation(
             "只支持一级子任务，不能放到子任务下面".into(),
@@ -591,12 +608,12 @@ pub(crate) fn completion(at: Option<(DateTime<Utc>, &str)>) -> Value {
     json!({"completion":{"status":status,"completed_at":at.map(|v| v.0),"completed_day":at.map(|v| v.1)}})
 }
 
-fn reopen<'a>(tx: &Connection, id: &str, actor: impl Into<Author<'a>>) -> CoreResult<Todo> {
+fn reopen<'a>(tx: &Connection, id: &str, actor: impl Into<Author<'a>>) -> CoreResult<TodoRow> {
     change(tx, id, completion(None), actor, "todo.reopen")
 }
 
-fn check_limit(tx: &Connection, t: &Todo) -> CoreResult<()> {
-    let parent = parent_of(tx, t)?;
+fn check_limit(tx: &Connection, t: &TodoRow) -> CoreResult<()> {
+    let parent = parent_row(tx, t)?;
     schedule::validate(&t.schedule, parent.is_some())?;
     if let Some(p) = parent {
         schedule::check_child(&t.schedule, &p.schedule)?;
@@ -607,11 +624,13 @@ fn check_limit(tx: &Connection, t: &Todo) -> CoreResult<()> {
 /// 新增、移入、重开或恢复了未完成的子任务时，已完成的父任务改回未完成。
 fn reopen_done_parent<'a>(
     tx: &Connection,
-    child: &Todo,
+    child: &TodoRow,
     actor: impl Into<Author<'a>>,
 ) -> CoreResult<()> {
     if child.status == TodoStatus::Open {
-        if let Some(p) = parent_of(tx, child)?.filter(|p| p.status == TodoStatus::Done) {
+        if let Some(p) =
+            parent_row(tx, child)?.filter(|p| p.status == TodoStatus::Done && Rule::of(p).is_none())
+        {
             reopen(tx, &p.id, actor)?;
         }
     }
@@ -631,6 +650,7 @@ pub(crate) fn insert(
     if let Some(id) = &input.tag_id {
         tag_service::require_active(tx, id)?;
     }
+    Rule::new(input.repeat, &input.schedule, parent.is_some())?;
     let mut patch = json!({
         "title": input.title.trim(),
         "notes": input.notes,
@@ -642,7 +662,13 @@ pub(crate) fn insert(
         "sort_order": 0.0,
         "deleted": false
     });
+    if input.repeat != TodoRepeat::None {
+        patch["repeat"] = json!(input.repeat);
+    }
     if let Some(p) = parent {
+        if let Some(series) = Series::of(tx, &p)? {
+            patch["schedule"] = json!(series.anchor(tx, &input.schedule)?);
+        }
         patch["parent_id"] = json!(p.id);
     }
     let t = change(
@@ -665,7 +691,7 @@ pub(crate) fn insert(
         };
         insert(tx, &draft, actor.clone())?;
     }
-    Ok(t)
+    present(tx, t)
 }
 
 pub fn create(conn: &Connection, input: &CreateTodoInput, actor: Actor) -> CoreResult<Todo> {
@@ -699,11 +725,17 @@ pub fn set_parent(
             check_limit(tx, &next)?;
             reopen_done_parent(tx, &next, actor)?;
         }
-        display_tag(tx, next)
+        present(tx, next)
     })
 }
 
-pub fn edit(conn: &Connection, id: &str, input: &EditTodo, actor: Actor) -> CoreResult<Todo> {
+pub fn edit(
+    conn: &Connection,
+    id: &str,
+    input: &EditTodo,
+    occurrence: Option<&str>,
+    actor: Actor,
+) -> CoreResult<Todo> {
     if input == &EditTodo::default() {
         return Err(CoreError::Validation("请提供要修改的字段".into()));
     }
@@ -744,13 +776,7 @@ pub fn edit(conn: &Connection, id: &str, input: &EditTodo, actor: Actor) -> Core
                 patch["tag_id"] = json!(tag);
             }
         }
-        if let Some(s) = &input.schedule {
-            let value = s.clone().unwrap_or_default();
-            if value != t.schedule {
-                patch["schedule"] = json!(value);
-            }
-        }
-        save_edit(tx, t, patch, actor.into(), "todo.edit")
+        repeat_write::edit(tx, t, input, occurrence, patch, actor, "todo.edit")
     })
 }
 
@@ -761,8 +787,24 @@ pub(crate) fn save_edit(
     actor: Author<'_>,
     action: &str,
 ) -> CoreResult<Todo> {
+    let row = visible(tx, &t.id)?;
+    if (patch.get("completion").is_some() || patch.get("schedule").is_some())
+        && Series::of(tx, &row)?.is_some()
+    {
+        return Err(CoreError::Validation("重复待办请先到待办页操作".into()));
+    }
+    save_fields(tx, row, patch, actor, action)
+}
+
+fn save_fields(
+    tx: &Connection,
+    t: TodoRow,
+    patch: Value,
+    actor: Author<'_>,
+    action: &str,
+) -> CoreResult<Todo> {
     if patch == json!({}) {
-        return display_tag(tx, t);
+        return present(tx, t);
     }
     let reschedule = patch.get("schedule").is_some();
     let next = change(tx, &t.id, patch, actor.clone(), action)?;
@@ -785,15 +827,23 @@ pub(crate) fn save_edit(
             }
         }
     }
-    display_tag(tx, next)
+    present(tx, next)
 }
 
-fn reparent(tx: &Connection, t: Todo, parent: Option<&str>, actor: Actor) -> CoreResult<Todo> {
+fn reparent(
+    tx: &Connection,
+    t: TodoRow,
+    parent: Option<&str>,
+    actor: Actor,
+) -> CoreResult<TodoRow> {
     let parent = parent.map(|id| valid_parent(tx, id)).transpose()?;
     let mut patch = json!({"parent_id":parent.as_ref().map(|p| &p.id)});
     match &parent {
         Some(p) if p.id == t.id => {
             return Err(CoreError::Validation("不能把待办放到自己下面".into()));
+        }
+        Some(_) if Rule::of(&t).is_some() => {
+            return Err(CoreError::Validation("重复待办不能放到别的待办下面".into()))
         }
         Some(_) if !children_of(tx, &t)?.is_empty() => {
             return Err(CoreError::Validation(
@@ -803,7 +853,7 @@ fn reparent(tx: &Connection, t: Todo, parent: Option<&str>, actor: Actor) -> Cor
         Some(_) => {}
         // 提成顶层后没有父任务可跟随，把当时的日期写成自己的。
         None => {
-            if let Some(old) = parent_of(tx, &t)? {
+            if let Some(old) = parent_row(tx, &t)? {
                 let promoted = schedule::promoted(&t.schedule, &old.schedule);
                 if promoted != t.schedule {
                     patch["schedule"] = json!(promoted);
@@ -816,16 +866,36 @@ fn reparent(tx: &Connection, t: Todo, parent: Option<&str>, actor: Actor) -> Cor
     if t.parent_id.as_ref() == parent.as_ref().map(|p| &p.id) {
         return Ok(t);
     }
+    repeat_write::reparent(tx, &t, parent.as_ref(), &mut patch)?;
     change(tx, &t.id, patch, actor, "todo.set_parent")
 }
 
 /// 完成父任务连带未完成的子任务，它们的 `completed_at` 与父任务相同；
 /// 取消完成时据此只退回这一批。
-pub fn set_done(conn: &Connection, id: &str, done: bool, actor: Actor) -> CoreResult<Todo> {
+pub fn set_done(
+    conn: &Connection,
+    id: &str,
+    done: bool,
+    occurrence: Option<&str>,
+    actor: Actor,
+) -> CoreResult<TodoSetDone> {
     write(conn, |tx| {
         let t = visible(tx, id)?;
+        if let Some(series) = Series::of(tx, &t)? {
+            return repeat_write::set_done(tx, &t, series, done, occurrence, actor);
+        }
+        if occurrence.is_some() {
+            return Err(CoreError::Validation("不重复的待办不能指定哪一次".into()));
+        }
+        let plain = |row| {
+            Ok(TodoSetDone {
+                todo: present(tx, row)?,
+                occurrence_day: None,
+                next_day: None,
+            })
+        };
         if (t.status == TodoStatus::Done) == done {
-            return display_tag(tx, t);
+            return plain(t);
         }
         let children = children_of(tx, &t)?;
         let next = if done {
@@ -845,25 +915,27 @@ pub fn set_done(conn: &Connection, id: &str, done: bool, actor: Actor) -> CoreRe
             reopen(tx, &t.id, actor.clone())?
         };
         reopen_done_parent(tx, &next, actor)?;
-        display_tag(tx, next)
+        plain(next)
     })
 }
 
 pub fn move_todo(conn: &Connection, id: &str, day: Option<&str>, actor: Actor) -> CoreResult<Todo> {
     write(conn, |tx| {
         let t = visible(tx, id)?;
-        let s = schedule::moved(&t.schedule, day, parent_of(tx, &t)?.is_some())?;
-        if s == t.schedule {
-            return display_tag(tx, t);
-        }
-        save_edit(tx, t, json!({"schedule":s}), actor.into(), "todo.move")
+        let current = present(tx, t.clone())?;
+        let s = schedule::moved(&current.schedule, day, parent_row(tx, &t)?.is_some())?;
+        let edit = EditTodo {
+            schedule: Some(Some(s)),
+            ..Default::default()
+        };
+        repeat_write::edit(tx, t, &edit, None, json!({}), actor, "todo.move")
     })
 }
 
 /// 删除父任务只写父任务一条变更，子任务的可见性由父任务推出。
 pub fn set_deleted(conn: &Connection, id: &str, deleted: bool, actor: Actor) -> CoreResult<Todo> {
     write(conn, |tx| {
-        delete_one(tx, lookup(tx, id)?.0, deleted, actor.into())
+        delete_row(tx, lookup(tx, id)?, deleted, actor.into())
     })
 }
 
@@ -873,7 +945,11 @@ pub(crate) fn delete_one(
     deleted: bool,
     actor: Author<'_>,
 ) -> CoreResult<Todo> {
-    if parent_of(tx, &t)?.is_some_and(|p| p.deleted_at.is_some()) {
+    delete_row(tx, lookup(tx, &t.id)?, deleted, actor)
+}
+
+fn delete_row(tx: &Connection, t: TodoRow, deleted: bool, actor: Author<'_>) -> CoreResult<Todo> {
+    if parent_row(tx, &t)?.is_some_and(|p| p.deleted_at.is_some()) {
         return Err(if deleted {
             CoreError::NotFound(format!("todo {}", t.id))
         } else {
@@ -881,7 +957,7 @@ pub(crate) fn delete_one(
         });
     }
     if t.deleted_at.is_some() == deleted {
-        return display_tag(tx, t);
+        return present(tx, t);
     }
     let action = if deleted {
         "todo.delete"
@@ -892,7 +968,7 @@ pub(crate) fn delete_one(
     if !deleted {
         reopen_done_parent(tx, &next, actor)?;
     }
-    display_tag(tx, next)
+    present(tx, next)
 }
 
 pub fn set_deleted_many(
@@ -911,7 +987,7 @@ pub fn set_deleted_many(
         for id in ids {
             let t = lookup(tx, id)?;
             if seen.insert(t.id.clone()) {
-                selected.push(t.0);
+                selected.push(t);
             }
         }
         let roots: HashSet<_> = selected
@@ -922,7 +998,7 @@ pub fn set_deleted_many(
         selected
             .into_iter()
             .filter(|t| t.parent_id.as_ref().is_none_or(|p| !roots.contains(p)))
-            .map(|t| delete_one(tx, t, deleted, actor.clone().into()))
+            .map(|t| delete_row(tx, t, deleted, actor.clone().into()))
             .collect()
     })
 }

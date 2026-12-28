@@ -29,12 +29,14 @@
 //!   日汇总增 total_count、level、has_open、special_days。
 //! - "12"：助手会话（变更包 011），只新增只读 assistant 命令组，已有字段不变，数据库 V13。
 //! - "13"：助手动作（变更包 015），增加 action list/run，assistant show 返回通用卡片和查询结果，数据库 V14。
+//! - "14"：待办重复（变更包 016），数据库 V15。新增 repeat、occurrence、occurrence_day、
+//!   next_day。同一编号可出现多次，以编号和 occurrence.day 区分。done 仅完成指定或当期的一次。
 
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "13";
+pub const SCHEMA_VERSION: &str = "14";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
