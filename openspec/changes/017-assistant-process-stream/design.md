@@ -79,10 +79,12 @@ type Process = { version: 1; status: "completed" | "stopped"; elapsed_ms: number
 
 ### 决策 8：界面
 
-- 新组件 `Process.tsx` 放在 `apps/desktop/src/next/assistant/`，替换现在的三点动画。第一个步骤到来之前仍显示三点动画，因为引擎第一次启动时还没开始想。
+- 新组件 `ProcessView.tsx`（界面）和 `process.ts`（状态、用时、按帧合并）放在 `apps/desktop/src/next/assistant/`，替换现在的三点动画。第一个步骤到来之前仍显示三点动画，因为引擎第一次启动时还没开始想。
 - 尺寸照画板：圆点 24px，图标 13px，连线 1.5px，每行高 24px、字号 14px；思考文字 14/21px，颜色 `rgba(74,82,98,0.64)`。
 - 展开收起的动效用统一的动效组件，不另写一套。
 - 思考内容先放进缓冲，每帧取一次。
+- 生成中，一步做完就收起；整轮结束后点开时，各步默认展开（画板 GlassStreamOpen）。两个阶段分别记用户点过什么。
+- 停止时前端已断开，收不到最后一份 `process`，由 `settleProcess` 用本地时间收尾。
 
 ### 决策 9：停止
 
