@@ -67,6 +67,8 @@ type Process = { version: 1; status: "completed" | "stopped"; elapsed_ms: number
 - **后果**：以后改形状时靠 `version` 区分，旧的读不懂就当空。
 - 给模型的历史走 `HistoryMessage`，它只有角色和文字，所以过程不会混进提示词。停止标记在 `recent_messages` 里补到文字末尾。
 
+- 类型和限长规则放在 `dashboard-domain` 的 `assistant_process.rs`，记录器和存库入口共用一份。`Process::limited` 在存库前再检查一次，`Process::decode` 读不懂就返回空。
+
 ### 决策 7：进展信号
 
 给「按无进展时间判断超时」用。下面每一个都算有进展：
@@ -90,19 +92,39 @@ type Process = { version: 1; status: "completed" | "stopped"; elapsed_ms: number
 
 - **选择**：沿用现在的做法，结束引擎进程，下次发送时重新启动。
 - **理由**：SDK 没有取消接口。
-- 界面直接用 `controller.ts` 已有的 `stopReply`，第一片只是给它一个按钮，过程标成「已停止」。存库规则在第二片改。
+- 界面直接用 `controller.ts` 已有的 `stopReply`，过程标成「已停止」。存库规则在第二片改。
+- 按钮是独立组件 `ComposerAction.tsx`，三种样子：
+
+| | 加号 | 停止 | 发送 |
+|---|---|---|---|
+| 什么时候 | 空着，没在生成 | 空着，正在生成 | 有字 |
+| 大小 | 40×40px 圆 | 同左 | 同左 |
+| 底色 | 主题色 16% 混白（`.as-btn-add`） | 同加号 | 主题色 62% 混 `#4A5A66`（`.as-btn-solid`） |
+| 图形 | 18px 加号，线宽 2.4 | 12×12px 实心方块，圆角 3px，深主题色 `--as-aci` | 18px 回车箭头，线宽 2.4，白色 |
+
+- 切换：图形交叉淡入淡出并从 0.6 倍放大到 1 倍，底色一起变，都是 160ms，`cubic-bezier(0.2, 0.8, 0.2, 1)`。系统开了「减少动态效果」时直接切换。按下的反馈沿用统一的按钮按压。
+
 - **后果**：停止后的下一句会慢一些，因为要重启引擎。总用时包含这段时间。
 
 ## 数据模型
 
 `SCHEMA_V16`：`ALTER TABLE assistant_messages ADD COLUMN process TEXT`。V1–V15 不动，其中 V15 归 016。
 
-## 协议版本
+## 协议版本与迁移说明
 
-- 本包的协议变化并入 **14**，和 016 是同一次变更，不另升。涉及 `assistant show --json` 的 `process`、`action list --json` 的 `label`。
-- `SCHEMA_VERSION` 的历史说明里，把这两项写进 14 那一条。
-- 第一片不改 CLI 输出：`label` 标 `#[serde(skip)]`，`process` 只在界面事件里。
-- 前提是 14 还没有随正式版发布。若 016 先单独发布了 14，第二片按架构红线 8 应改用 15，由合并的人核对。
+本包的协议变化并入 **14**，和 016 是同一次变更，不另升。下面的内容供开发日志和 `SCHEMA_VERSION` 的历史说明使用：
+
+- `assistant show --json`：`messages[]` 的助手消息多一个可空的 `process`。没有过程的消息（用户消息、0.0.3.1 之前的回复）不输出这个字段。
+  - `process = {version: 1, status: "completed" | "stopped", elapsed_ms, steps[]}`
+  - `steps[] = {step_id, kind: "thinking" | "tools" | "answer", status: "done" | "failed" | "stopped", elapsed_ms, text?, truncated?, calls?, call_count?}`
+  - `calls[] = {call_id, label, detail?, result?, status: "done" | "failed"}`
+- `action list --json`：每个动作多一个 `label`，是给人看的中文短名，不能用来调用。
+- 停下的回复现在会存成一条助手消息，`process.status` 是 `stopped`，`text` 可能只有半句，也可能为空（只出现过思考、工具或结果卡时）。以前这种情况没有助手消息。
+- **怎么迁移**：都是新增，按字段名读取的调用方不用改。按「最后一条是用户消息」判断没有回复的，要改成看 `process.status`。
+- **数据库**：V16 给 `assistant_messages` 加一个可空列 `process`，旧行为空，不补数据。
+- 前提是 14 还没有随正式版发布；0.0.3.1 同时带上 016 和本包，满足这个前提。
+
+第一片单独存在时不改 CLI 输出，`process` 只在界面事件里。
 
 ## 与其他会话的重叠
 
