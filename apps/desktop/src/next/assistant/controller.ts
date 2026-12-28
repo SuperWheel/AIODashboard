@@ -323,6 +323,7 @@ export function createAssistantController({
     submit: () => send(state.composer, "typed", ""),
     focused: () => set({ focus: false }),
     suggest: (text: string) => send(text, "typed"),
+    notify: (notice: string) => set({ notice }),
     dismissNotice: () => set({ notice: null }),
     /** 重发失败的那条，不重复显示用户的消息。只有最后一条可以重试，否则回复会接错位置 */
     retry(id: string) {

@@ -61,6 +61,74 @@
     inset 0 26px 40px rgb(255 255 255 / 0.5),
     inset 0 -20px 32px rgb(255 255 255 / 0.32);
 }
+/* 长按菜单打开时，被按住的那条不变，其余退到后面 */
+.as-log [data-part] {
+  transition: opacity 180ms ease;
+}
+.as-log[data-menu] [data-part]:not([data-held]) {
+  opacity: 0.34;
+}
+/* 整个应用默认不能选字，消息要单独放开 */
+.as-msg {
+  -webkit-user-select: text;
+  user-select: text;
+}
+/* 触屏上长按归我们的菜单，点了「选择文本」才交给系统选字；鼠标照常可以拖选 */
+@media (pointer: coarse) {
+  .as-msg:not([data-selecting]) {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
+/* 自己发的气泡被按住：放大一点、浮起来 */
+.as-bubble {
+  transform-origin: right bottom;
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    box-shadow 180ms ease;
+}
+[data-held] > .as-bubble {
+  transform: scale(1.02);
+  box-shadow: 0 10px 26px rgb(24 39 75 / 0.12);
+}
+/* 助手的回复被按住：垫一层白的圆角底，占位不变 */
+.as-reply-line {
+  isolation: isolate;
+}
+.as-reply-line::before {
+  content: "";
+  position: absolute;
+  inset: -8px -6px;
+  z-index: -1;
+  border-radius: 18px;
+  background: rgb(255 255 255 / 0.66);
+  box-shadow: inset 0 1px 0 #fff;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.as-reply-line[data-held]::before {
+  opacity: 1;
+}
+/* 菜单是临时浮层，用实时模糊 */
+.as-menu {
+  background: linear-gradient(168deg, rgb(255 255 255 / 0.94), rgb(255 255 255 / 0.76));
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  backdrop-filter: blur(24px) saturate(1.6);
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow:
+    0 16px 40px rgb(24 39 75 / 0.16),
+    0 2px 6px rgb(24 39 75 / 0.06),
+    inset 0 1px 0 #fff;
+}
+/* 菜单和抽屉的容器只是程序聚焦的落点，不画焦点框 */
+.as-root.as-menu:focus,
+.as-root.as-sheet:focus {
+  outline: none;
+}
+.as-root ::selection {
+  background: color-mix(in srgb, var(--as-ac) 26%, transparent);
+}
 /* 卡片里的浅灰玻璃面板 */
 .as-panel {
   background: linear-gradient(180deg, rgb(112 122 138 / 0.07), rgb(112 122 138 / 0.12));

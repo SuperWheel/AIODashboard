@@ -7,7 +7,7 @@ const GHOST_CLICK_MS = 400;
  * 松手后浏览器还会补一次 click，触屏上按手指位置重新命中元素。
  * 这时画面往往已经换了，点会落到刚出现的背景层上，把面板又关掉。
  */
-function swallowClick() {
+export function swallowClick() {
   const stop = () => {
     clearTimeout(timer);
     window.removeEventListener("click", onClick, true);
