@@ -10,6 +10,8 @@ export interface Todo {
   notes: string;
   /** 自己填的时间；列表显示用 TodoView.effective */
   schedule: Schedule;
+  /** 子任务恒为 none。后端总会给，测试可以不写 */
+  repeat?: TodoRepeat;
   /** 空字符串 = 没有 */
   location: string;
   /** 提前几分钟提醒，0 = 到点时，null = 不提醒 */
@@ -24,6 +26,8 @@ export interface Todo {
   updated_at: string;
   deleted_at: string | null;
 }
+
+export type TodoRepeat = "none" | "daily" | "weekly" | "monthly" | "yearly";
 
 export type DayPeriod = "morning" | "afternoon" | "evening";
 
@@ -49,7 +53,22 @@ export interface Tag {
   deleted_at: string | null;
 }
 
+export interface Occurrence {
+  /** 哪一次，用它第一天的日期表示；子任务与父任务相同 */
+  day: string;
+  /** current = 现在该做的，只有它会延期；missed = 过去没做、已被后面的一次取代 */
+  state: "done" | "current" | "missed" | "upcoming";
+}
+
+/** 勾选的返回：操作的是哪一次，和之后该做的是哪天。 */
+export interface TodoSetDone extends Todo {
+  occurrence_day: string | null;
+  next_day: string | null;
+}
+
 export interface TodoView extends Todo {
+  /** 重复待办的哪一次，不重复为 null；同一编号会有好几次，时间和完成状态都是这一次的 */
+  occurrence?: Occurrence | null;
   /** 跟随父任务、借用子任务之后实际生效的时间，列表显示用这个 */
   effective: Schedule;
   effective_from: "self" | "parent" | "children";
@@ -118,6 +137,7 @@ export interface CreateTodoParams {
   notes?: string;
   links?: string[];
   schedule?: Schedule;
+  repeat?: TodoRepeat;
   location?: string;
   remindMinutes?: number | null;
   tagId?: string | null;
@@ -131,6 +151,7 @@ export interface TodoPatch {
   notes?: string;
   sortOrder?: number;
   schedule?: Schedule;
+  repeat?: TodoRepeat;
   location?: string;
   remindMinutes?: number | null;
   tagId?: string | null;

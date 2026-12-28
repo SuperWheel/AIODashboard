@@ -1,5 +1,6 @@
 import type { DayAgenda, Tag, TodoView } from "../api/types";
 import { formatShortDay } from "./day";
+import { taskKey, todoIds, todoRef, withRepeat } from "./repeat";
 import {
   firstDay,
   hasDay,
@@ -13,6 +14,8 @@ export function openFirst<T extends { done: boolean }>(items: T[]): T[] {
   return [...items].sort((a, b) => Number(a.done) - Number(b.done));
 }
 
+const keyOf = (view: TodoView) => taskKey(view.id, view.occurrence);
+
 function mapSingle(view: TodoView, tags: readonly Tag[]): TaskItem {
   const done = view.status === "done";
   // 指向已删除或还没同步到的标签时，按没有标签处理
@@ -20,11 +23,12 @@ function mapSingle(view: TodoView, tags: readonly Tag[]): TaskItem {
     ? tags.find((t) => t.id === view.tag_id && t.deleted_at === null)
     : undefined;
   return {
-    id: view.id,
+    id: keyOf(view),
     title: view.title,
     notes: view.notes,
     done,
     schedule: view.effective,
+    repeat: view.repeat === "none" ? undefined : view.repeat,
     completedDay: done ? view.completed_day : null,
     tag: tag ? { id: tag.id, name: tag.name, color: tag.color } : null,
     overdueDays: !done && view.is_overdue ? view.overdue_days : 0,
@@ -57,36 +61,36 @@ function dueToday(view: TodoView, today: string): string[] {
         && (hasDay(own, today)
           || (last < today && (child.completed_day === today || child.is_overdue)));
     })
-    .map((child) => child.id);
+    .map(keyOf);
 }
 
-/** 把几次查询的结果合成卡片：同一条只留第一次出现的，子任务收进父任务。 */
+/** 把几次查询的结果合成卡片：同一张只留第一次出现的，子任务收进父任务。 */
 export function buildTasks(views: TodoView[], tags: readonly Tag[] = []): TaskItem[] {
-  const byId = new Map<string, TodoView>();
+  const byKey = new Map<string, TodoView>();
   for (const view of views) {
-    if (view.deleted_at == null && !byId.has(view.id)) byId.set(view.id, view);
+    if (view.deleted_at == null && !byKey.has(keyOf(view))) byKey.set(keyOf(view), view);
   }
 
   // 父卡可能排在子任务之后，且旧接口不一定返回 children。
   const cards: TodoView[] = [];
   const childrenByParent = new Map<string, Map<string, TodoView>>();
-  for (const view of byId.values()) {
-    const parent = view.parent_id ? byId.get(view.parent_id) : undefined;
+  for (const view of byKey.values()) {
+    const parent = view.parent_id ? byKey.get(taskKey(view.parent_id, view.occurrence)) : undefined;
     if (!Array.isArray(parent?.children)) {
       cards.push(view);
       continue;
     }
     // 父卡的列表可能不完整，保留日程中单独返回的子任务。
-    let children = childrenByParent.get(parent.id);
+    let children = childrenByParent.get(keyOf(parent));
     if (!children) {
-      children = new Map(parent.children.map((child) => [child.id, child]));
-      childrenByParent.set(parent.id, children);
+      children = new Map(parent.children.map((child) => [keyOf(child), child]));
+      childrenByParent.set(keyOf(parent), children);
     }
-    if (!children.has(view.id)) children.set(view.id, view);
+    if (!children.has(keyOf(view))) children.set(keyOf(view), view);
   }
 
   return openFirst(cards.map((card) => {
-    const children = childrenByParent.get(card.id);
+    const children = childrenByParent.get(keyOf(card));
     return toTaskItem(children ? { ...card, children: [...children.values()] } : card, tags);
   }));
 }
@@ -97,7 +101,7 @@ export function buildTodayTasks(
   tags: readonly Tag[] = [],
   more: TodoView[] = [],
 ): TaskItem[] {
-  const due = new Map(agenda.child_due.map((view) => [view.id, dueToday(view, agenda.day)]));
+  const due = new Map(agenda.child_due.map((view) => [keyOf(view), dueToday(view, agenda.day)]));
   return buildTasks(
     [
       ...agenda.carried, ...agenda.planned, ...agenda.child_due, ...agenda.completed_earlier,
@@ -156,13 +160,16 @@ export function applyDone(tasks: TaskItem[], id: string, done: boolean): TaskIte
   return found ? openFirst(updated) : tasks;
 }
 
-export function applyDeleted(tasks: TaskItem[], ids: ReadonlySet<string>): TaskItem[] {
-  if (ids.size === 0) return tasks;
+/** 删除作用于整条，重复待办的几次一起消失。 */
+export function applyDeleted(tasks: TaskItem[], keys: ReadonlySet<string>): TaskItem[] {
+  if (keys.size === 0) return tasks;
+  const ids = new Set(todoIds(keys));
+  const gone = (task: TaskItem) => ids.has(todoRef(task.id).id);
   return tasks
-    .filter((task) => !ids.has(task.id))
+    .filter((task) => !gone(task))
     .map((task) =>
-      task.children.some((c) => ids.has(c.id))
-        ? { ...task, children: task.children.filter((c) => !ids.has(c.id)) }
+      task.children.some(gone)
+        ? { ...task, children: task.children.filter((c) => !gone(c)) }
         : task,
     );
 }
@@ -186,9 +193,9 @@ export function taskChips(
   } else {
     const text = dayLabel === "completed"
       ? relativeDay(task.completedDay ?? today, today)
-      : scheduleText(task.schedule, today, {
+      : withRepeat(scheduleText(task.schedule, today, {
         hideDay: onDay ?? (dayLabel === "today" ? today : undefined),
-      });
+      }), task.repeat);
     if (text) chips.push({ kind: "time", text });
   }
   if (task.tag && !hideTag) {
@@ -202,8 +209,10 @@ export function taskChips(
 /** 详情弹窗里的时间；没有日期为空字符串。 */
 export function whenLabel(task: TaskItem, today: string): string {
   const last = lastDay(task.schedule);
-  if (task.overdueDays > 0 && last) return `${formatShortDay(last)} · 延期 ${task.overdueDays} 天`;
-  return firstDay(task.schedule) ? scheduleText(task.schedule, today) : "";
+  if (task.overdueDays > 0 && last) {
+    return withRepeat(`${formatShortDay(last)} · 延期 ${task.overdueDays} 天`, task.repeat);
+  }
+  return firstDay(task.schedule) ? withRepeat(scheduleText(task.schedule, today), task.repeat) : "";
 }
 
 export function linkHost(url: string): string {

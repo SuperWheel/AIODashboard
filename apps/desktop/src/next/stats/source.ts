@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { TodoView } from "../api/types";
 import { weekdayIndex } from "../model/day";
+import { taskKey } from "../model/repeat";
 import { firstDay } from "../model/schedule";
 import type {
   BandStat,
@@ -34,6 +35,7 @@ interface ReportRecord {
 }
 
 interface CompletedRecord extends DoneItem {
+  occurrence_day?: string | null;
   band: DayBand;
   /** 已按父任务补上，和 tags 的归类一致 */
   tag_id: string | null;
@@ -48,8 +50,13 @@ function reportArgs({ key, scope, from }: StatsPeriod) {
   return { scope, anchor: from, weekStart: weekdayIndex(from) === SUNDAY ? "sunday" : "monday" };
 }
 
-const completed = (from: string, to: string) =>
-  invoke<CompletedRecord[]>("stats_completed", { from, to });
+async function completed(from: string, to: string): Promise<CompletedRecord[]> {
+  const items = await invoke<CompletedRecord[]>("stats_completed", { from, to });
+  // 重复待办的几次编号相同，小窗里要各算一行
+  return items.map((item) => ({
+    ...item, id: taskKey(item.id, item.occurrence_day ? { day: item.occurrence_day } : null),
+  }));
+}
 
 function toBands(items: CompletedRecord[]): BandStat[] {
   const cells = new Map<string, BandStat>();

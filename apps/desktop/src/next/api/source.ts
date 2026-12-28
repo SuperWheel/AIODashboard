@@ -10,12 +10,13 @@ import type {
   TodoDetail,
   TodoHeatmap,
   TodoPatch,
+  TodoSetDone,
   TodoView,
 } from "./types";
 
 export interface TodoSource {
   dayAgenda(day: string): Promise<DayAgenda>;
-  /** 日期落在区间内的顶层待办，每条只列一次；缺省的一头不限 */
+  /** 日期落在区间内的顶层待办；缺省的一头不限。重复的列出现在该做的一次和做过的每一次 */
   range(from?: string, to?: string): Promise<TodoView[]>;
   /** 没有日期、也没完成的顶层待办 */
   undated(): Promise<TodoView[]>;
@@ -28,8 +29,9 @@ export interface TodoSource {
   show(id: string): Promise<TodoDetail>;
   create(params: CreateTodoParams): Promise<Todo>;
   createBatch(items: CreateTodoParams[]): Promise<Todo[]>;
-  edit(id: string, patch: TodoPatch): Promise<Todo>;
-  setDone(id: string, done: boolean): Promise<Todo>;
+  /** occurrence：面板打开时看到的是哪一次，免得开着时换了一次被当成改日期 */
+  edit(id: string, patch: TodoPatch, occurrence?: string): Promise<Todo>;
+  setDone(id: string, done: boolean, occurrence?: string): Promise<TodoSetDone>;
   move(id: string, day: string): Promise<Todo>;
   setDeleted(id: string, deleted: boolean): Promise<Todo>;
   /** 一次最多 500 条，有一条不成就全部不改 */
@@ -53,8 +55,8 @@ export const tauriTodoSource: TodoSource = {
   show: (id) => invoke("todo_show", { id }),
   create: (params) => invoke("todo_create", { params }),
   createBatch: (items) => invoke("todo_create_batch", { items }),
-  edit: (id, patch) => invoke("todo_edit", { id, patch }),
-  setDone: (id, done) => invoke("todo_set_done", { id, done }),
+  edit: (id, patch, occurrence) => invoke("todo_edit", { id, patch, occurrence }),
+  setDone: (id, done, occurrence) => invoke("todo_set_done", { id, done, occurrence }),
   move: (id, day) => invoke("todo_move", { id, day }),
   setDeleted: (id, deleted) => invoke("todo_set_deleted", { id, deleted }),
   setDeletedMany: (ids, deleted) => invoke("todo_set_deleted_many", { ids, deleted }),

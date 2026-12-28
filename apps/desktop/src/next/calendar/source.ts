@@ -3,6 +3,7 @@ import type { TodoSource } from "../api/source";
 import type { DayAgenda } from "../api/types";
 import { addDays } from "../model/day";
 import { byTime } from "../model/groups";
+import { todoRef } from "../model/repeat";
 import { buildTasks, buildTodayTasks } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import type { CalendarDay, CalendarSource, EntryKind } from "./types";
@@ -45,7 +46,10 @@ export function createCalendarSource(todo: TodoSource): CalendarSource {
       const [views, tags] = await Promise.all([todo.range(from, to), loadTags(todo)]);
       return byTime(buildTasks(views, tags)).filter((task) => !task.done);
     },
-    setDone: async (id, done) => void (await todo.setDone(id, done)),
-    remove: async (id) => void (await todo.setDeleted(id, true)),
+    async setDone(key, done) {
+      const { id, occurrence } = todoRef(key);
+      await todo.setDone(id, done, occurrence);
+    },
+    remove: async (key) => void (await todo.setDeleted(todoRef(key).id, true)),
   };
 }

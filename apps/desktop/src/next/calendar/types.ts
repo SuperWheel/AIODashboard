@@ -32,6 +32,7 @@ export interface CalendarSource {
   plan(day: string): Promise<DayPlan>;
   /** 首尾都含；只要没做完的，按日期排好 */
   upcoming(from: string, to: string): Promise<TaskItem[]>;
-  setDone(id: string, done: boolean): Promise<void>;
-  remove(id: string): Promise<void>;
+  /** 这两个收的是 TaskItem.id */
+  setDone(key: string, done: boolean): Promise<void>;
+  remove(key: string): Promise<void>;
 }

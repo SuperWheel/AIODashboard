@@ -1,4 +1,4 @@
-import type { Schedule } from "../api/types";
+import type { Schedule, TodoRepeat } from "../api/types";
 
 export interface TaskTag {
   id: string;
@@ -8,12 +8,15 @@ export interface TaskTag {
 
 /** 总览、待办页的视图模型：组件只认这里的类型，不直接碰线上类型。 */
 export interface TaskItem {
+  /** 见 repeat.ts 的 taskKey：重复待办的每一次各不相同 */
   id: string;
   title: string;
   notes: string;
   done: boolean;
   /** 实际生效的时间安排；start 与 end 都为 null = 没有日期 */
   schedule: Schedule;
+  /** 不重复时没有 */
+  repeat?: TodoRepeat;
   /** 完成那天的逻辑日；没完成，或刚勾选还没重新读取时为 null */
   completedDay: string | null;
   tag: TaskTag | null;

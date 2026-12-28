@@ -86,7 +86,8 @@ describe("createDemoSource", () => {
     const source = createDemoSource(today);
     const initial = await source.dayAgenda(today);
     const { id } = initial.carried[0];
-    const done = await source.setDone(id, true);
+    const { occurrence_day, next_day, ...done } = await source.setDone(id, true);
+    expect([occurrence_day, next_day]).toEqual([null, null]);
     expect(done.completed_at).toEqual(expect.any(String));
     expect(done.completed_day).toBe(today);
     const agenda = await source.dayAgenda(today);

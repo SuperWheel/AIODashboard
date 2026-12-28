@@ -39,6 +39,15 @@ describe("编辑面板和待办来源之间", () => {
     expect(after.images.map((i) => i.title)).toEqual(["习题 第 42 页", "新.png"]);
   });
 
+  it("重复待办带着面板打开时的那一次去保存", async () => {
+    const { source, id, form } = await cpa();
+    const edit = vi.spyOn(source, "edit");
+    const detail = { ...(await source.show(id)), repeat: "weekly" as const, occurrence: { day: today, state: "current" as const } };
+    expect(toTodoForm(detail, none).repeat).toBe("weekly");
+    await saveTodo(source, id, form, { ...form, notes: "改了" }, today);
+    expect(edit).toHaveBeenCalledWith(id, { notes: "改了" }, today);
+  });
+
   it("图片没传上时待办已经建好，报出张数", async () => {
     const source = createDemoSource(today);
     source.attachImage = () => Promise.reject(new Error("不支持"));
