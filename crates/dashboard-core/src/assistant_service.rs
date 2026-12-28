@@ -5,7 +5,7 @@ use crate::{
     context_service::local_today,
     logical_day,
     sync_merge::Author,
-    todo_service as todo, todo_view, CoreError, CoreResult,
+    tag_service, todo_service as todo, todo_view, CoreError, CoreResult,
 };
 use chrono::Utc;
 use dashboard_domain::{
@@ -14,7 +14,8 @@ use dashboard_domain::{
     SessionSummary, StoredSession, UndoResult,
 };
 use dashboard_storage::{
-    activity_repo, assistant_repo as repo, settings_repo, todo_repo, with_snapshot, with_tx,
+    activity_repo, assistant_repo as repo, settings_repo, sync_repo, todo_repo, with_snapshot,
+    with_tx,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -60,6 +61,7 @@ pub(crate) fn brief_on(c: &Connection, today: &str) -> CoreResult<TodoBrief> {
             today: today.into(),
             enabled,
             items: vec![],
+            tags: vec![],
         };
         if enabled {
             let from = logical_day::add_days(today, -7)?;
@@ -71,7 +73,9 @@ pub(crate) fn brief_on(c: &Connection, today: &str) -> CoreResult<TodoBrief> {
                 rows.append(&mut root.children);
                 rows.push(root);
             }
-            brief.items = rules::brief_items(rows, &from, &to);
+            let tags = tag_service::list(tx)?;
+            brief.items = rules::brief_items(rows, &from, &to, &tags);
+            brief.tags = tags.into_iter().take(50).map(|t| t.name).collect();
         }
         Ok(brief)
     })
@@ -321,6 +325,18 @@ pub fn undo(c: &Connection, commit_id: &str) -> CoreResult<UndoResult> {
                     title: item.title.clone(),
                     reason,
                 });
+            }
+        }
+        // 同一标签可能由多条待办共用，全部撤完再判断。
+        for tag in commit.undo.iter().filter_map(|r| r.created_tag.as_ref()) {
+            if !todo_repo::uses_tag(tx, &tag.id)? && sync_repo::clocks(tx, &tag.id)? == tag.clocks {
+                tag_service::change(
+                    tx,
+                    &tag.id,
+                    json!({"deleted":true}),
+                    author(&d.draft_id),
+                    "tag.delete",
+                )?;
             }
         }
         let settled = matches!(&d.payload, DraftPayload::Items { items,.. }

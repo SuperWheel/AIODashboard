@@ -118,6 +118,45 @@ describe("单项卡", () => {
   });
 });
 
+describe("标签", () => {
+  const study = { id: "tag_1", name: "学习", color: "#4C97D8", is_new: false };
+  const life = { id: null, name: "生活", color: "#C7772B", is_new: true };
+  const tag = (value: unknown, before: unknown = null, text = "", before_text: string | null = null) =>
+    field({ key: "tag", label: "标签", type: "tag", value, text, before, before_text });
+  const moved = (item_id: string, title: string, f: CardField) => item({ item_id, title, verb: "修改", target_id: item_id, fields: [f] });
+
+  it("批量归类逐条写待办和标签，新标签写明，换标签写改前改后", () => {
+    const html = card({ draft: { ...draft, items: [
+      moved("a", "复习审计", tag(study, null, "学习", "没有标签")),
+      moved("b", "买洗衣液", tag(life, null, "生活（新标签）", "没有标签")),
+      moved("c", "交房租", tag(life, study, "生活（新标签）", "学习")),
+      moved("d", "看展", tag(null, study, "没有标签", "学习")),
+    ] } });
+    expect(html).toMatch(/复习审计.*#4C97D8.*>学习<.*买洗衣液.*#C7772B.*>生活<.*>新标签<.*交房租.*>学习<.*aria-label="改成".*>生活<.*>新标签<.*看展.*>学习<.*aria-label="改成".*>没有标签</);
+    expect(html.match(/>新标签</g)).toHaveLength(2);
+    expect(html.match(/aria-label="改成"/g)).toHaveLength(2);
+    expect(html).not.toContain("原来");
+    expect(html).toMatch(/共 <span[^>]*>4<\/span> 项/);
+    button(html, "确认修改");
+  });
+
+  it("时间和标签一起改时，「原来」只写时间", () => {
+    const both = item({ item_id: "a", title: "去体检", verb: "修改", target_id: "t", fields: [
+      field({ key: "schedule", label: "时间", type: "schedule", text: "周六", before_text: "周五" }),
+      tag(study, life, "学习", "生活"),
+    ] });
+    expect(card({ draft: { ...draft, items: [both, meeting] } })).toMatch(/原来<\/span><span[^>]*>周五</);
+  });
+
+  it("单项卡多一行标签；写法不对的只看文字", () => {
+    const single = (f: CardField) => card({ draft: { ...draft, template: "single", items: [
+      item({ title: "复习审计", fields: [field({ text: "复习审计" }), f] }),
+    ] } });
+    expect(single(tag(life, null, "生活（新标签）"))).toMatch(/新建待办.*标题.*复习审计.*标签.*background:#C7772B.*生活（新标签）/);
+    expect(single(tag({ name: "学习", color: "red" }, null, "学习"))).not.toContain("background:red");
+  });
+});
+
 describe("写入之后", () => {
   const commit = { commit_id: "c", item_ids: ["b", "c", "d"], message: "加好了。" };
   it("收成一行摘要，只列写入的；撤销失败时写出原因", () => {

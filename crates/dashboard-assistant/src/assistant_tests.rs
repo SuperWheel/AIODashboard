@@ -1183,3 +1183,6 @@ fn process_stream_cancel_mid_batch() {
     assert_eq!(err.code, ErrorCode::Stopped);
     assert_eq!(kinds(&events), ["session", "step", "thinking", "step"]);
 }
+
+#[path = "assistant_tag_tests.rs"]
+mod tag_tests;

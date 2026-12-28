@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { CheckDraw, SwapView } from "../motion";
-import type { BlockedDraft, CardItem, ItemsDraft, LinkDraft, ResultCard } from "./client";
+import type { BlockedDraft, CardField, CardItem, CardTag, ItemsDraft, LinkDraft, ResultCard } from "./client";
 import {
   committedTitle,
   confirmLabel,
@@ -16,6 +16,7 @@ import {
   linkLabel,
   pickedItems,
   readable,
+  tagOf,
 } from "./format";
 import { Icon } from "./icons";
 import type { DraftState } from "./state";
@@ -78,6 +79,36 @@ function Chip({ tone, children }: { tone: "tag" | "verb"; children: ReactNode })
   );
 }
 
+/** 样子和待办卡片上的标签一致，见 home/TaskChips */
+function TagPill({ tag }: { tag: CardTag }) {
+  return (
+    <span
+      className="inline-flex h-[22px] max-w-full min-w-0 items-center gap-[5px] rounded-[11px] pr-[8px] pl-[7px] text-[12px] leading-none font-semibold text-[#4A5262]"
+      style={{ background: `color-mix(in srgb, ${tag.color} 10%, #fff)` }}
+    >
+      <span aria-hidden="true" className="size-[6px] flex-none rounded-full" style={{ background: tag.color }} />
+      <span className="truncate leading-[1.3]">{tag.name}</span>
+    </span>
+  );
+}
+
+/** 标题下面的标签。换标签、去掉标签时写「改前 → 改后」。 */
+function TagLine({ field, className }: { field: CardField; className: string }) {
+  const [before, after] = [tagOf(field.before), tagOf(field.value)];
+  return (
+    <div className={`-mt-[4px] flex flex-wrap items-center gap-[6px] pb-[11px] pl-[33px] text-[12px] leading-[1.3] text-[#646B78] ${className}`}>
+      {before && (
+        <>
+          <TagPill tag={before} />
+          <span aria-label="改成" className="flex-none"><Icon name="arrow" size={13} weight={1.8} /></span>
+        </>
+      )}
+      {after ? <TagPill tag={after} /> : <span>{field.text}</span>}
+      {after?.is_new && <span>新标签</span>}
+    </div>
+  );
+}
+
 function ItemRow({ item, now, first, checked, disabled, kept, onToggle }: {
   item: CardItem;
   now: Date;
@@ -93,6 +124,7 @@ function ItemRow({ item, now, first, checked, disabled, kept, onToggle }: {
   const range = itemRange(item, now);
   const time = range?.duration ?? itemTime(item, now);
   const before = itemBefore(item, now);
+  const tag = item.fields.find((f) => f.type === "tag");
   const dim = `transition-opacity ${checked ? "" : "opacity-45"}`;
   const note = "-mt-[6px] flex gap-[6px] pb-[11px] pl-[33px] text-[13px] leading-[1.3] text-[#646B78]";
 
@@ -130,6 +162,7 @@ function ItemRow({ item, now, first, checked, disabled, kept, onToggle }: {
           {time && <span className="as-num max-w-[55%] flex-none text-right text-[14px] leading-[1.3] font-semibold">{time}</span>}
         </div>
       </div>
+      {tag && <TagLine field={tag} className={dim} />}
       {range && (
         <div className={`flex items-center gap-[12px] pt-[2px] pb-[12px] pl-[33px] ${dim}`}>
           <Endpoint label="开始" value={range.start} />
@@ -199,8 +232,9 @@ function ListBody({ draft, selected, state, now, disabled, onToggle }: {
 }
 
 function Swatch({ value }: { value: unknown }) {
-  return isColor(value) ? (
-    <span aria-hidden="true" className="size-[12px] flex-none rounded-full" style={{ background: value }} />
+  const color = tagOf(value)?.color ?? value;
+  return isColor(color) ? (
+    <span aria-hidden="true" className="size-[12px] flex-none rounded-full" style={{ background: color }} />
   ) : null;
 }
 
