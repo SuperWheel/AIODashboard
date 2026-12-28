@@ -268,7 +268,8 @@ OpenRouter 是实际读到的，其余来自官方文档；阿里云百炼、火
 - 每个请求只有一句固定的英文问候，输出上限 16，一收到成功的响应头就断开。`max_tokens` 被拒绝时改用 `max_completion_tokens` 再试一次，并记住这个服务用哪个。
 - **数量**：通常每个模型 2 到 5 次，最多 6 次。一次获取自动试探列表里的前 12 个，同时最多 4 个请求，总时间 30 秒；没轮到的保持「强度未知」，等用户选中它时再试。
 - **时间**：用假服务测过，假设每次响应 1 秒，12 个模型 60 次请求约 16 秒，100 个模型 500 次约 128 秒，所以必须限量。真实服务的响应时间还没测。
-- **密钥是否有效以第 2 步为准**：有的服务不带密钥也能读列表。所以没有需要试探的模型时，也对第一个模型发一次第 2.1 步的请求；返回密钥无效时，整次获取算失败。
+- **区分密钥和模型被拒**：读到有效列表后，在内存里按规范化地址、协议和密钥摘要核对后续试探。确认不设过期时间，首次保存时分配的编号不参与判断。更换上述任一项或重新开始读取列表时，撤销旧确认。匹配时，任一档位的 401 或 403 都只结束这个模型的试探，保留已知档位并记 `tools_ok: false`。公开提供列表的服务也按此规则处理，可能把无效密钥判为模型被拒。
+- **跨命令和重启**：Tauri 将 `Arc<Host>` 注册为应用状态。读列表和批量试探共用 `host.assistant.models` 的 `Discovery`，不向磁盘写入确认记录。重启后直接使用已保存的密钥，批量试探和单模型检查遇到 401 或 403 且缺少确认记录时，复用对话自检。同批并发请求通过 `OnceLock` 共享一次结果，等待上限取 5 秒和本批剩余时间中较短者。仅 2xx 可将拒绝归为该模型未通过。临时填写且未确认的密钥仍直接报 `key_rejected`。
 - **费用**（按常见计费方式估计，没有实测）：被拒绝的请求一般不计费；被接受的会计入很少的输入和最多 16 个输出。按次收费的服务，每次都算一次。
 - 遇到限流（429）、额度用完或密钥失效立即停止全部试探；超时和 5xx 只把这个模型记为未知。
 - 被接受不等于真的生效，界面只写支持哪几档，不承诺效果。
@@ -317,6 +318,7 @@ OpenRouter 是实际读到的，其余来自官方文档；阿里云百炼、火
 DeepSeek 的报错带密钥末四位；第三方的报错格式不可控，可能带完整密钥。实测第三方在报错里带回完整密钥时，DSH 会把它**写进会话文件**，并从标准输出交给我们。只在显示前抹掉已经晚了。
 
 - **在进入 DSH 之前就换掉**：`aio-guard` 读到失败响应后，丢弃原文，只交出「状态码加归类」。保留两类 DSH 要用的归类：上下文太长、额度用完。流式回复中途的错误同样处理。
+- **流结束与中断**　`guard.mjs` 识别完整 SSE 事件中的 `[DONE]` 或 `message_stop`，之后的传输异常按正常结束处理。收到响应头前或读流中，若请求信号已中断，只对明确超时上报 `timeout`，其他中断仅向调用方返回去掉原文的 `AbortError`。没有结束标记且请求未中断的读流异常才报 `unreachable`。Rust 仍要求本轮完成且没有已记录的错误。
 - **不靠识别来抹**：末四位、打码、编码过的密钥认不全，所以原文一律不要。
 - 正常回复里如果出现完整密钥，替换成 `***`，跨数据块也能认出。
 - **Rust 再守一层**：界面、日志和诊断信息只用错误代码对应的自写文案，不用 DSH 给的文字。代价是第三方特有的报错细节看不到，只能看到状态码。
@@ -403,6 +405,10 @@ type Failure =
   | "no_quota" | "incompatible" | "unknown"
   | "rate_limited" | "redirected" | "certificate" | "server_error";
 
+// 对话错误码。批量检查只在单个模型的既有字段上标记未通过。
+type AssistantErrorCode = Failure | "model_rejected" | "no_key" | "notice_required"
+  | "engine_missing" | "engine_failed" | "conflict" | "invalid" | "stopped";
+
 type Failed = { ok: false; failure: Failure; http_status: number | null };
 type TestResult = { ok: true; tools_ok: boolean; thinking_levels: ThinkingLevel[] | null } | Failed;
 type ModelList = { ok: true; models: ModelOption[] } | Failed;
@@ -430,7 +436,7 @@ type ModelList = { ok: true; models: ModelOption[] } | Failed;
 - **切换**：没有密钥的服务也可以选中，助手会提示去填，不发请求。第三方的 `notice_accepted` 为 `false` 时，`acceptNotice` 必须为 `true`，否则拒绝。
 - **思考强度**是全局的一个值。换服务或模型后，如果新模型没有当前这一档，就改成它支持的、不超过当前的最高一档（都超过时取最低一档），新的值随返回的设置一起给界面。模型不支持或还不知道时保留原值，但不发送。选不支持的档位会被拒绝。
 - 测试连接和读模型列表失败也正常返回，不抛错。地址不对和格式不兼容都归为 `incompatible`，因为从响应里分不清。
-- **获取**：界面先调 `assistant_models_list`，显示结果后，把前 12 个强度未知的模型传给 `assistant_models_probe`；没有未知的就传第一个模型，用来确认密钥有效。返回 `key_rejected` 时整次获取算失败，不显示「读到 N 个模型」。中途限流时，已经试出来的照常返回，其余仍为未知。地址或密钥改了，界面丢弃还没回来的结果。试出来的强度随 `draft.models` 一起保存。
+- **获取**：界面先调 `assistant_models_list`，显示结果后，把前 12 个强度未知的模型传给 `assistant_models_probe`。没有未知的就试第一个。按 MODIFIED-19 区分单个模型未通过与整批失败。中途限流时，已经试出来的照常返回，其余仍为未知。地址或密钥改了，界面丢弃还没回来的结果。试出来的强度随 `draft.models` 一起保存。
 - **检查**：当前服务是第三方，且当前模型的 `tools_ok` 为 `null` 时，界面调一次 `assistant_model_check`。检查没做成（断网、限流）时保持 `null`，不改设置，抛出错误代码。
 - 获取、检查和测试连接都由 `dashboard-assistant` 用 Rust 直接请求，不启动引擎，也信同一套公共根证书。同样只收 https、不跟随重定向、最多读 4 MB、20 秒超时。
 - **测试连接**只留给官方，查一次余额接口 `GET https://api.deepseek.com/user/balance`：能区分密钥无效和额度不足，不调用模型，不花额度。官方两个模型的能力是固定的，`tools_ok` 恒为 `true`，档位恒为三档。
@@ -596,10 +602,12 @@ system_calendar_links(entity_type, entity_id, system_event_id, content_hash, sta
 `dashboard-assistant` 的 `Assistant::send` 编排一轮，外壳只负责转发事件：
 
 1. `launch_spec` 检查服务和密钥，缺了直接返回错误，此时还没写任何东西。
-2. `start_turn` 存下用户的话，发 `session`。
+2. 引擎预热并完成握手。握手前退出报 `engine_failed`。随后 `start_or_retry_turn` 在事务中核对上一轮失败消息的编号、会话末条角色和原文，匹配时复用原消息，否则新增。发 `session`。目前重试与失败后手动发送同文的请求相同，后端按重试处理。
 3. 取近期待办、日期表，决定用原来的引擎会话还是新开一个。
 4. 执行引擎的一轮。文字逐段转发；`query` 直接执行并发 `result`；`propose` 校验合格就结束这一轮，不合格把原因告诉模型，最多退回两次。
 5. `save_reply` 一次存下文字、卡片、查询结果，再发 `draft` 或 `navigate`，最后发 `done`。
+
+引擎报告 `key_rejected` 时按 ADDED-20 处理。Rust 直接沿用本轮启动参数发送一次模型列表 GET，最多等待 5 秒，只取状态码。官方也请求 `/models`，不使用设置页的本地固定名单。2xx 改报 `model_rejected`，其余保留 `key_rejected`。自检不更新批量试探的列表记录。
 
 ### 引擎会话
 
