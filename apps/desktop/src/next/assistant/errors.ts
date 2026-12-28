@@ -8,6 +8,7 @@ const FIXES = new Map([
   ["key_rejected", "去换密钥"],
   ["no_quota", "去看模型服务"],
   ["model_missing", "去换模型"],
+  ["model_rejected", "去换模型"],
   ["incompatible", "去看模型服务"],
 ]);
 

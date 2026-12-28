@@ -9,6 +9,7 @@ import {
   type SpeechHandlers,
 } from "./client";
 import { createAssistantController } from "./controller";
+import { sendError } from "./errors";
 import type { AssistantMessage } from "./state";
 
 const item = (item_id: string, title: string): CardItem =>
@@ -368,6 +369,16 @@ describe("结果与出错", () => {
     t.replies[1].fail({ code: "stopped", message: "停了" });
     await t.tick();
     expect(t.c.getState().messages.map((m) => m.role)).toEqual(["user"]);
+  });
+
+  it("服务接受密钥但拒绝模型时去换模型，密钥无效时才去换密钥", () => {
+    const url = "aiolist://settings/model";
+    const rejected = "服务接受了密钥，但拒绝了这个模型的请求，可能是它背后的账号失效了。换一个模型试试。";
+    expect(sendError({ code: "model_rejected", message: rejected })).toEqual({ text: rejected, fix: { label: "去换模型", url } });
+    expect(sendError({ code: "key_rejected", message: "密钥无效，请检查后再试。" })).toEqual({
+      text: "密钥无效，请检查后再试。",
+      fix: { label: "去换密钥", url },
+    });
   });
 
   it("什么都没回也算没成功，可以重试", async () => {
