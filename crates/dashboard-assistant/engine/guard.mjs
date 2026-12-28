@@ -33,6 +33,26 @@ for (const api of [dns, dns.promises, dns.Resolver.prototype, dns.promises.Resol
 }
 syncBuiltinESMExports()
 
+let lastProgress = -Infinity
+function progress() {
+  const now = performance.now()
+  if (now - lastProgress < 1000) return
+  lastProgress = now
+  process.stdout.write('{"jsonrpc":"2.0","method":"aio/progress"}\n')
+}
+// 解码和脱敏都可能暂扣数据，不能靠完整的文本增量判断连接是否活跃。
+function decoded(body) {
+  return body.pipeThrough(new TransformStream({
+    transform(chunk, c) {
+      progress()
+      c.enqueue(chunk)
+    },
+  })).pipeThrough(new TextDecoderStream())
+}
+function isTimeout(err) {
+  const code = err?.cause?.code ?? err?.code
+  return code === 'UND_ERR_HEADERS_TIMEOUT' || code === 'UND_ERR_BODY_TIMEOUT'
+}
 function failure(code) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'aio/error', params: { code } }) + '\n')
   return new Error(code)
@@ -63,7 +83,7 @@ function errorBody(code) {
 async function boundedText(response, limit) {
   if (!response.body) return ''
   let text = ''
-  for await (const part of response.body.pipeThrough(new TextDecoderStream())) {
+  for await (const part of decoded(response.body)) {
     text += part
     if (text.length >= limit) break
   }
@@ -80,7 +100,11 @@ function scrub(body, signal) {
     const lines = raw.split(/\r\n|\n|\r/)
     const data = lines.filter(x => x.startsWith('data:')).map(x => x.slice(5).trimStart()).join('\n')
     const type = lines.find(x => x.startsWith('event:'))?.slice(6).trim()
-    if (!data && type !== 'error') return
+    if (!data && type !== 'error') {
+      // 心跳注释也可能带有密钥，只保留空注释。
+      if (lines.every(x => x.startsWith(':'))) emit(c, ':\n\n')
+      return
+    }
     let msg
     if (data !== '[DONE]') {
       try { msg = JSON.parse(data) } catch { throw failure('incompatible') }
@@ -118,14 +142,14 @@ function scrub(body, signal) {
   // 底层流也可能以异常结束，丢弃传输层提供的错误对象。
   async function* chunks() {
     try {
-      yield* body.pipeThrough(new TextDecoderStream())
-    } catch {
+      yield* decoded(body)
+    } catch (err) {
       if (finished) {
         buffer = ''
         return
       }
       if (signal.aborted) throw interruption(signal)
-      throw failure('unreachable')
+      throw failure(isTimeout(err) ? 'timeout' : 'unreachable')
     }
   }
   return ReadableStream.from(chunks()).pipeThrough(new TransformStream({
@@ -154,8 +178,9 @@ globalThis.fetch = async (input, init) => {
     if (r.signal.aborted) throw interruption(r.signal)
     const code = err?.cause?.code ?? err?.name
     throw failure(/CERT|SELF_SIGNED|ISSUER|TLS/.test(code) ? 'certificate'
-      : /timeout/i.test(code) ? 'timeout' : 'unreachable')
+      : isTimeout(err) ? 'timeout' : 'unreachable')
   }
+  progress()
   const { status } = response
   if (status >= 300 && status < 400) {
     await response.body?.cancel()

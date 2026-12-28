@@ -13,7 +13,7 @@ import type { RowActions } from "./DayList";
 import { POPOVER } from "./layout";
 import type { PlanState } from "./useCalendar";
 
-const rowLook = "flex flex-none items-start gap-2 rounded-[14px] bg-white p-[10px] shadow-[inset_0_0_0_1px_var(--nx-line)]";
+const rowLook = "flex flex-none items-center gap-2 rounded-[14px] bg-white p-[10px] shadow-[inset_0_0_0_1px_var(--nx-line)]";
 const titleLook = "block truncate text-[13.5px] font-semibold leading-[1.35]";
 const timeLook = "nx-num mt-[3px] block text-[11px] leading-[1.2] text-[var(--nx-ink-3)]";
 
@@ -45,7 +45,7 @@ function PopoverTask({ task, day, today, onToggleDone, onOpenDetail }: {
           onClick={() => onToggleDone(task.id, !task.done)}
           className="-m-[10px] flex flex-none border-0 bg-transparent p-[10px] -outline-offset-2!"
         >
-          <CheckDraw checked={task.done} className="mt-px [&_svg]:size-3 [&_svg]:stroke-current [&_svg]:stroke-[3.4]" style={{
+          <CheckDraw checked={task.done} className="[&_svg]:size-3 [&_svg]:stroke-current [&_svg]:stroke-[3.4]" style={{
             width: 18, height: 18, borderRadius: 6, color: "var(--aci)",
             backgroundColor: task.done ? "color-mix(in srgb, var(--ac) 30%, #fff)" : "transparent",
             borderWidth: task.done ? 0 : 1.8, borderColor: late ? "var(--nx-late-box)" : "#9AA1AD",
@@ -125,7 +125,7 @@ export default function DayPopover({
               className={`${rowLook} min-w-0 flex-1! text-left`}
               onClick={() => onOpenSpecial(view)}
             >
-              <span className="mt-px flex-none" style={{ color: view.day.color }}>
+              <span className="flex-none" style={{ color: view.day.color }}>
                 <KindIcon kind={view.day.kind} size={18} />
               </span>
               <span className="min-w-0 flex-1">

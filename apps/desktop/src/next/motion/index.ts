@@ -18,11 +18,14 @@ export * from "./PageStack";
 export * from "./NavIconMotion";
 export * from "./SwapView";
 export * from "./Stagger";
+export { PinHeader, PinPart, type PinHeaderProps, type PinPartProps } from "./PinHeader";
+export { PIN_DISTANCE } from "./pin";
 
 // 弹层
 export * from "./BottomSheet";
 export { Popup, type PopupAnchor, type PopupProps } from "./Popup";
 export type { Placement } from "./overlay";
+export * from "./FloatBar";
 
 // 清单
 export * from "./Collapse";

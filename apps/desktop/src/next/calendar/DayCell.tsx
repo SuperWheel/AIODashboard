@@ -1,7 +1,8 @@
 import { memo, type CSSProperties } from "react";
 import { Presence } from "../motion";
 import { dayTitle } from "./dates";
-import { overflowsLine, visibleLines, workLevel } from "./layout";
+import { LINE_ICON, numberLift, overflowsLine, specialLineWidth, visibleLines, workLevel } from "./layout";
+import { KindIcon } from "../days/icons";
 import { KIND_LABEL } from "../days/text";
 import type { DayView } from "../days/types";
 import type { CalendarDay } from "./types";
@@ -39,7 +40,7 @@ function describe(
 function Dots({ open, specials, onJade }: { open: boolean; specials: DayView[]; onJade: boolean }) {
   if (!open && !specials.length) return null;
   return (
-    <span className="flex items-center gap-[3px]">
+    <span className="cal-dots absolute flex items-center gap-[3px]">
       {open && (
         <span className="size-1 rounded-full" style={{ background: onJade ? "#fff" : "var(--nx-ink)" }} />
       )}
@@ -67,16 +68,13 @@ export default memo(function DayCell({
       : inMonth ? "var(--nx-ink-2)" : "var(--nx-ink-done)";
 
   const lines = fullRow ? [
-    ...specials.map(({ day: s }) => ({ id: s.id, label: s.name, kind: "special", color: s.color })),
-    ...(info?.entries ?? []).map((e) => ({ ...e, color: undefined })),
+    ...specials.map(({ day: s }) => ({ id: s.id, label: s.name, kind: "special", special: s })),
+    ...(info?.entries ?? []).map((e) => ({ ...e, special: undefined })),
   ] : [];
   const { shown, more } = visibleLines(lines.length, fullRow ?? 0);
-  const todayRing = isToday ? "inset 0 0 0 2px var(--aci)" : undefined;
-  const highlight = (
-    <Presence as="span" open={selected} preset="scale"
-      className="cal-jade cal-lift absolute inset-0 -z-10 rounded-[inherit]"
-      style={{ boxShadow: fullRow ? todayRing : undefined }} />
-  );
+  const open = (info?.open ?? 0) > 0;
+  const lift = numberLift(open, specials.length > 0);
+  const fullColor = selected ? "#fff" : inMonth || isToday ? "var(--nx-ink)" : "var(--nx-ink-done)";
 
   return (
     <button
@@ -89,47 +87,50 @@ export default memo(function DayCell({
       data-off-week={offWeek || undefined}
       className="relative block min-h-0 min-w-0 border-0 bg-transparent p-0"
     >
-      {!fullRow ? (
-        <span
-          aria-hidden="true"
-          className="absolute inset-x-0 top-0 flex h-[46px] items-center justify-center"
-        >
-          <span className="flex" style={{ opacity: inMonth || selected ? undefined : 0.55 }}>
-            <span
-              className={`relative isolate flex size-[38px] flex-col items-center justify-center gap-1 rounded-[12px] ${level ? `cal-lv-${level}` : ""}`}
-              style={isToday ? { outline: "2px solid var(--aci)", outlineOffset: 2 } : undefined}
-            >
-              {highlight}
-              <span
-                className={`nx-num text-[15px] leading-none ${strong ? "font-bold" : "font-semibold"}`}
-                style={{ color: numberColor }}
-              >
-                {number}
-              </span>
-              <Dots open={(info?.open ?? 0) > 0} specials={specials} onJade={selected} />
-            </span>
+      <span aria-hidden="true" className={`absolute inset-0 flex justify-center ${inMonth || selected ? "" : "cal-neighbor"}`}>
+        <span className="cal-badge relative isolate flex size-[38px] flex-none items-center justify-center rounded-[12px]">
+          {level > 0 && (
+            <span className={`cal-heat cal-lv-${level} absolute inset-0 -z-10 rounded-[inherit]`} />
+          )}
+          <Presence as="span" open={selected} preset="scale"
+            className="cal-jade cal-lift absolute inset-0 -z-10 rounded-[inherit]" />
+          {isToday && (
+            <span className="cal-ring absolute inset-0 rounded-[inherit]"
+              style={{ outline: "2px solid var(--aci)", outlineOffset: 2 }} />
+          )}
+          <span
+            className={`cal-number nx-num text-[15px] leading-none ${strong ? "font-bold" : "font-semibold"}`}
+            style={{
+              color: selected ? "#fff" : undefined,
+              "--cal-lift": `${lift}px`,
+              "--cal-from": numberColor,
+              "--cal-to": fullColor,
+            } as CSSProperties}
+          >
+            {number}
           </span>
+          <Dots open={open} specials={specials} onJade={selected} />
         </span>
-      ) : (
-        <span aria-hidden="true" className="absolute inset-0">
-          <span className="flex flex-col gap-[2px]" style={{ opacity: inMonth || selected ? undefined : 0.62 }}>
-            <span
-              className={`nx-num relative isolate mb-[2px] flex h-[26px] w-[34px] flex-none items-center justify-center self-center rounded-[9px] text-[16px] leading-none ${strong ? "font-bold" : "font-semibold"}`}
-              style={{
-                color: selected ? "#fff" : inMonth || isToday ? "var(--nx-ink)" : "var(--nx-ink-done)",
-                boxShadow: todayRing,
-              }}
-            >
-              {highlight}
-              {number}
-            </span>
+        {(shown > 0 || more > 0) && (
+          <span className="cal-lines absolute inset-x-0 flex flex-col gap-[2px]">
             {lines.slice(0, shown).map((line) => (
               <span
                 key={line.id}
-                className={`cal-line cal-line-${line.kind} ${overflowsLine(line.label, lineWidth) ? "cal-line-fade" : ""}`}
-                style={line.color ? ({ "--c": line.color } as CSSProperties) : undefined}
+                className={`cal-line cal-line-${line.kind}`}
+                style={line.special ? ({ "--c": line.special.color } as CSSProperties) : undefined}
               >
-                {line.label}
+                {line.special && (
+                  <span className="flex flex-none" style={{ color: line.special.color }}>
+                    <KindIcon kind={line.special.kind} size={LINE_ICON.size} />
+                  </span>
+                )}
+                <span
+                  className={`cal-line-text ${
+                    overflowsLine(line.label, line.special ? specialLineWidth(lineWidth) : lineWidth) ? "cal-line-fade" : ""
+                  }`}
+                >
+                  {line.label}
+                </span>
               </span>
             ))}
             {more > 0 && (
@@ -138,8 +139,8 @@ export default memo(function DayCell({
               </span>
             )}
           </span>
-        </span>
-      )}
+        )}
+      </span>
     </button>
   );
 });

@@ -226,13 +226,46 @@ fn install(paths: &RuntimePaths, s: &LaunchSpec) -> Result<(Command, Vec<String>
     Ok((cmd, names))
 }
 
+#[derive(Clone, Copy)]
+enum Deadline {
+    Fixed(Instant, EngineError),
+    Reply {
+        until: Instant,
+        timeout: Duration,
+        limit: Instant,
+    },
+}
+
 struct Running {
     child: Child,
-    until: Instant,
-    busy: bool,
+    deadline: Deadline,
     ended: Option<EngineError>,
 }
 impl Running {
+    // 看门狗可能先关闭管道，接收端仍要拿到同一个停止原因。
+    fn remaining(&self) -> Result<Duration> {
+        if let Some(e) = self.ended {
+            return Err(e);
+        }
+        let (at, why) = match self.deadline {
+            Deadline::Fixed(at, why) => (at, why),
+            Deadline::Reply { until, limit, .. } if limit <= until => (limit, Overlong),
+            Deadline::Reply { until, .. } => (until, Timeout),
+        };
+        let now = Instant::now();
+        if now >= at {
+            return Err(why);
+        }
+        Ok(at - now)
+    }
+    fn progress(&mut self) -> Result<()> {
+        self.remaining()?;
+        if let Deadline::Reply { until, timeout, .. } = &mut self.deadline {
+            *until = Instant::now() + *timeout;
+        }
+        Ok(())
+    }
+
     fn stop(&mut self, why: EngineError) {
         if self.ended.is_none() {
             self.ended = Some(why);
@@ -257,29 +290,31 @@ struct Rpc {
 }
 impl Rpc {
     fn send(&mut self, v: &Value) -> Result<()> {
-        writeln!(self.input, "{v}")?;
+        if writeln!(self.input, "{v}").is_err() {
+            lock(&self.handle).remaining()?;
+            return Err(Crashed);
+        }
         Ok(())
     }
     fn call(
         &mut self,
         method: &str,
         params: Value,
-        deadline: Instant,
         mut on: impl FnMut(&Value) -> Result<Option<Value>>,
     ) -> Result<()> {
         self.id += 1;
         self.send(&json!({"jsonrpc":"2.0","method":method,"id":self.id,"params":params}))?;
         loop {
-            let timeout = deadline
-                .checked_duration_since(Instant::now())
-                .ok_or(Timeout)?;
-            let m = self.lines.recv_timeout(timeout).map_err(|e| match e {
-                mpsc::RecvTimeoutError::Timeout => Timeout,
-                _ => Crashed,
-            })?;
-            if let Some(e) = lock(&self.handle).ended {
-                return Err(e);
-            }
+            let timeout = lock(&self.handle).remaining()?;
+            let m = match self.lines.recv_timeout(timeout) {
+                Ok(m) => m,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    lock(&self.handle).remaining()?;
+                    return Err(Crashed);
+                }
+            };
+            lock(&self.handle).progress()?;
             if m["id"] == self.id && m.get("method").is_none() {
                 if m.get("error").is_some() {
                     return Err(if method == "session/resume" {
@@ -291,7 +326,8 @@ impl Rpc {
                 return Ok(());
             }
             if let Some(reply) = on(&m)? {
-                self.send(&reply)?
+                self.send(&reply)?;
+                lock(&self.handle).progress()?
             }
         }
     }
@@ -307,7 +343,9 @@ pub struct DshEngine {
     state: Mutex<State>,
     running: Mutex<Option<Handle>>,
     generation: AtomicU64,
-    timeout: Duration,
+    startup_timeout: Duration,
+    progress_timeout: Duration,
+    total_timeout: Duration,
     idle: Duration,
 }
 impl DshEngine {
@@ -317,11 +355,13 @@ impl DshEngine {
             state: Mutex::default(),
             running: Mutex::default(),
             generation: AtomicU64::new(0),
-            timeout: Duration::from_secs(120),
+            startup_timeout: Duration::from_secs(120),
+            progress_timeout: PROGRESS_TIMEOUT,
+            total_timeout: TOTAL_TIMEOUT,
             idle: Duration::from_secs(180),
         }
     }
-    fn spawn(&self, s: &LaunchSpec, deadline: Instant, gen: u64) -> Result<Rpc> {
+    fn spawn(&self, s: &LaunchSpec, deadline: Deadline, gen: u64) -> Result<Rpc> {
         let (mut cmd, tools) = install(&self.paths, s)?;
         // rc.5 会自动生成可执行的 profile 补丁。每个进程使用空目录，只共享会话。
         let home = self.paths.state_dir.join("runtime");
@@ -337,8 +377,7 @@ impl DshEngine {
         let stdout = child.stdout.take().ok_or(Failed)?;
         let handle = Arc::new(Mutex::new(Running {
             child,
-            until: deadline,
-            busy: true,
+            deadline,
             ended: None,
         }));
         *slot = Some(handle.clone());
@@ -348,16 +387,12 @@ impl DshEngine {
             thread::sleep(Duration::from_millis(100));
             let Some(h) = weak.upgrade() else { break };
             let mut r = lock(&h);
-            if r.ended.is_some() {
+            if let Err(why) = r.remaining() {
+                r.stop(why);
                 break;
             }
             if r.child.try_wait().ok().flatten().is_some() {
                 r.ended = Some(Crashed);
-                break;
-            }
-            if Instant::now() >= r.until {
-                let why = if r.busy { Timeout } else { Stopped };
-                r.stop(why);
                 break;
             }
         });
@@ -394,7 +429,7 @@ impl DshEngine {
             init["reasoningEffort"] = json!(level)
         }
         let mut verified = false;
-        rpc.call("initialize", init, deadline, |m| {
+        rpc.call("initialize", init, |m| {
             if m["method"] == "aio/tools" {
                 if m["params"] != json!(tools) {
                     return Err(Failed);
@@ -423,7 +458,13 @@ impl DshEngine {
             return Err(Stopped);
         }
         let mut state = lock(&self.state);
-        let deadline = Instant::now() + self.timeout;
+        let start = Instant::now();
+        let limit = start + self.total_timeout;
+        let deadline = if self.startup_timeout < self.total_timeout {
+            Deadline::Fixed(start + self.startup_timeout, Failed)
+        } else {
+            Deadline::Fixed(limit, Overlong)
+        };
         let fingerprint = spec.fingerprint();
         if state.spec != Some(fingerprint) {
             self.terminate();
@@ -435,8 +476,7 @@ impl DshEngine {
         if let Some(rpc) = &state.rpc {
             let ended = {
                 let mut h = lock(&rpc.handle);
-                h.busy = true;
-                h.until = deadline;
+                h.deadline = deadline;
                 h.ended
             };
             if let Some(e) = ended {
@@ -468,20 +508,26 @@ impl DshEngine {
                     return Err(SessionLost);
                 }
                 if session.resume && !rpc.open.contains(id) {
-                    rpc.call("session/resume", json!({"sessionId":id}), deadline, |_| {
-                        Ok(None)
-                    })?
+                    rpc.call("session/resume", json!({"sessionId":id}), |_| Ok(None))?
                 }
                 backup = Some(Backup::new(&self.paths.state_dir, id, path.as_deref())?);
+                {
+                    let mut h = lock(&rpc.handle);
+                    h.remaining()?;
+                    h.deadline = Deadline::Reply {
+                        until: Instant::now() + self.progress_timeout,
+                        timeout: self.progress_timeout,
+                        limit,
+                    };
+                }
                 let mut events = Events::default();
                 let mut on = |m: &Value| events.receive(m, id, &spec.tools, handler);
                 rpc.call(
                     "session/prompt",
                     json!({"sessionId":id,"contentBlocks":[{"type":"text","text":prompt}]}),
-                    deadline,
                     &mut on,
                 )?;
-                rpc.call("session/wait", json!({"sessionId":id}), deadline, &mut on)?;
+                rpc.call("session/wait", json!({"sessionId":id}), &mut on)?;
                 if !events.done || events.error.is_some() {
                     return Err(Service(events.error.unwrap_or(ErrorCode::Incompatible)));
                 }
@@ -489,8 +535,8 @@ impl DshEngine {
                 rpc.open.insert(id.clone());
             }
             let mut h = lock(&rpc.handle);
-            h.busy = false;
-            h.until = Instant::now() + self.idle;
+            h.remaining()?;
+            h.deadline = Deadline::Fixed(Instant::now() + self.idle, Stopped);
             Ok(())
         })();
         let result = if gen != self.generation.load(Ordering::SeqCst) {

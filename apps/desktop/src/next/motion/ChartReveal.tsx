@@ -2,7 +2,7 @@ import {
   Children, useCallback, useId, useLayoutEffect, useRef, type ComponentPropsWithoutRef,
 } from "react";
 import { animateTo } from "./animate";
-import { nearestIndex, type ChartPoint } from "./stats";
+import { nearestIndex, registerScrub, SCRUB_HOLD_MS, type ChartPoint } from "./stats";
 import { DURATION, EASE, SPRING } from "./tokens";
 import { useDrag } from "./useDrag";
 import { useReveal, type RevealOptions } from "./useInViewOnce";
@@ -103,25 +103,27 @@ export function ChartCursor({ active, x, y, top = 0, bottom, ...props }: ChartCu
 
 export type ChartScrubOptions = {
   points: readonly (number | { x: number })[];
-  onIndex(index: number | null): void;
+  onIndex(index: number | null, tap?: boolean): void;
+  deferTouch?: boolean;
   keepOnRelease?: boolean;
 };
 
 /** 坐标使用内层 SVG 的用户单位，例如 <div {...useChartScrub({ points, onIndex })}>{svg}</div>。 */
-export function useChartScrub({ points, onIndex, keepOnRelease }: ChartScrubOptions) {
+export function useChartScrub({ points, onIndex, keepOnRelease, deferTouch }: ChartScrubOptions) {
   const container = useRef<HTMLElement | null>(null);
   const latest = useRef({ onIndex, keepOnRelease });
   useLayoutEffect(() => { latest.current = { onIndex, keepOnRelease }; });
   const pending = useRef<AbortController>();
+  const gesture = useRef<ReturnType<typeof registerScrub>>();
 
-  function pick(event: PointerEvent) {
+  function pick(event: PointerEvent, tap = false) {
     const el = container.current;
     if (!el) return;
     const matrix = el.querySelector("svg")?.getScreenCTM();
     const x = matrix ? new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse()).x
       : event.clientX - el.getBoundingClientRect().left;
     const index = nearestIndex(points, x);
-    if (index >= 0) onIndex(index);
+    if (index >= 0) latest.current.onIndex(index, tap);
   }
 
   const drag = useDrag({
@@ -133,17 +135,37 @@ export function useChartScrub({ points, onIndex, keepOnRelease }: ChartScrubOpti
       const controller = new AbortController();
       pending.current = controller;
       const options = { capture: true, signal: controller.signal };
+      const delayed = deferTouch && event.pointerType === "touch";
+      const decide = deferTouch ? registerScrub(event) : undefined;
+      gesture.current = decide;
+      if (delayed && decide) {
+        // 纵向放弃时 useDrag 不回调 onEnd，计时器也必须作废。
+        let last = event;
+        window.addEventListener("pointermove", move => {
+          if (move.pointerId !== event.pointerId) return;
+          last = move;
+          decide(move);
+        }, options);
+        const timer = window.setTimeout(() => {
+          if (decide() === "chart") pick(last);
+        }, SCRUB_HOLD_MS);
+        controller.signal.addEventListener("abort", () => window.clearTimeout(timer));
+      } else pick(event);
       const release = (up: PointerEvent | Event) => {
         if (up instanceof PointerEvent && up.pointerId !== event.pointerId) return;
         controller.abort();
+        if (delayed && decide && up instanceof PointerEvent && up.type === "pointerup") {
+          const result = decide(up);
+          if (result === "pending" || result === "chart") pick(up, result === "pending");
+        }
         if (!latest.current.keepOnRelease || up.type !== "pointerup") latest.current.onIndex(null);
       };
       window.addEventListener("pointerup", release, options);
       window.addEventListener("pointercancel", release, options);
       window.addEventListener("blur", release, options);
-      pick(event);
       return true;
     },
+    shouldClaim: ({ event }) => !gesture.current || gesture.current(event) === "chart",
     onMove: ({ event }) => pick(event),
     onEnd({ cancelled }) {
       if (cancelled && pending.current && !pending.current.signal.aborted) {

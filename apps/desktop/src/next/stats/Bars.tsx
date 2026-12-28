@@ -1,16 +1,14 @@
 import { useLayoutEffect, useRef } from "react";
-import { animateTo, DURATION, EASE, useInViewOnce, useReducedMotion } from "../motion";
-import { StatNumber, usePlayKey } from "./playback";
+import { animateTo, DURATION, EASE } from "../motion";
+import { StatNumber, usePlayback } from "./playback";
 import { topIndex } from "./describe";
 import { WEEKDAYS, weekdayOrder, type WeekStart } from "./periods";
 
 function useGrowBars(horizontal = false) {
   const ref = useRef<HTMLDivElement>(null);
-  const playKey = usePlayKey();
-  const reduced = useReducedMotion();
-  const visible = useInViewOnce(ref, !reduced, playKey);
+  const status = usePlayback();
   useLayoutEffect(() => {
-    if (!ref.current || reduced || !visible) return;
+    if (!ref.current || status !== "play") return;
     const bars = horizontal ? [ref.current] : Array.from(ref.current.querySelectorAll("[data-bar]"));
     const handles = bars.map((bar) =>
       animateTo(bar, [{ scale: horizontal ? "0 1" : "1 0" }, {}], {
@@ -19,8 +17,8 @@ function useGrowBars(horizontal = false) {
       }),
     );
     return () => handles.forEach((handle) => handle.cancel());
-  }, [horizontal, playKey, reduced, visible]);
-  return { ref, "data-mo-wait": visible ? undefined : "" };
+  }, [horizontal, status]);
+  return { ref, "data-mo-wait": status === "waiting" ? "" : undefined };
 }
 
 /** 完成情况：一整条连起来的分段条，下面三列。 */

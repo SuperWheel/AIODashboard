@@ -7,6 +7,7 @@ import {
   type Draft,
   type SendRequest,
   type SpeechHandlers,
+  type SpeechRecognizer,
 } from "./client";
 import { createAssistantController } from "./controller";
 import { sendError } from "./errors";
@@ -636,4 +637,13 @@ describe("会话与返回", () => {
     await first;
     expect(t.c.getState().sessions?.[0].session_id).toBe("新");
   });
+});
+
+it("回复里的网址：打不开时说一声，没有人接手就由链接自己跳转", async () => {
+  const onBrowse = vi.fn((_: string): Promise<void> | null => Promise.reject(new Error("没有浏览器")));
+  const c = createAssistantController({ client: {} as AssistantClient, speech: {} as SpeechRecognizer, onOpen: () => true, onBrowse });
+  expect(c.browse("https://a.test/")).toBe(true);
+  await vi.waitFor(() => expect(c.getState().notice).toBe("没能打开这个网址"));
+  onBrowse.mockReturnValue(null);
+  expect(c.browse("http://a.test/")).toBe(false);
 });

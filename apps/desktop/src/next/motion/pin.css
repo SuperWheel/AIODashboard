@@ -1,0 +1,51 @@
+.mo-pin-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+.mo-pin-part { pointer-events: auto; }
+:where(span.mo-pin-part) { display: inline-block; }
+
+/* 外层只平移。透明度、蒙版和模糊都留给每一层自己。 */
+.mo-pin-glass {
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--nx-top) + 64px);
+  z-index: -1;
+  pointer-events: none;
+}
+.mo-pin-layer {
+  /* A、B 只画下沿。蒙版停点按页头坐标写，再扣掉各层起点。 */
+  --mo-pin-top: calc(var(--nx-top) + 22px);
+  --mo-pin-mask: linear-gradient(180deg, #000 0,
+    #000 calc(var(--nx-top) + var(--mo-pin-solid) - var(--mo-pin-top)),
+    transparent calc(var(--nx-top) + var(--mo-pin-end) - var(--mo-pin-top)));
+  position: absolute;
+  inset: var(--mo-pin-top) 0 0;
+  pointer-events: none;
+  -webkit-backdrop-filter: var(--mo-pin-filter);
+  backdrop-filter: var(--mo-pin-filter);
+  -webkit-mask-image: var(--mo-pin-mask);
+  mask-image: var(--mo-pin-mask);
+}
+.mo-pin-a {
+  --mo-pin-filter: blur(3px);
+  --mo-pin-solid: 48px;
+  --mo-pin-end: 62px;
+}
+.mo-pin-b {
+  --mo-pin-filter: blur(9px);
+  --mo-pin-solid: 44px;
+  --mo-pin-end: 56px;
+}
+.mo-pin-c {
+  /* 多画一行，向下移 44px 后顶上仍铺满。 */
+  --mo-pin-top: -44px;
+  --mo-pin-filter: blur(22px) saturate(1.5);
+  --mo-pin-solid: 38px;
+  --mo-pin-end: 52px;
+  background: linear-gradient(180deg,
+    color-mix(in srgb, var(--nx-bg-top) 90%, transparent) 0%,
+    rgb(246 247 249 / 0.84) 100%);
+}

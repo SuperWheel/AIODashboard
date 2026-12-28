@@ -31,11 +31,17 @@
 .nx .cal-line-late { color: var(--nx-late); background: color-mix(in srgb, var(--nx-late-box) 13%, #fff); }
 .nx .cal-line-done { color: var(--nx-ink-3); background: rgb(20 24 33 / 0.055); }
 .nx .cal-line-special {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   font-weight: 700;
   color: color-mix(in srgb, var(--c) 74%, #141821);
   background: color-mix(in srgb, var(--c) 16%, #fff);
 }
+/* 渐隐只加在文字上，色块的底色和圆角保持完整。 */
+.nx .cal-line-text { display: block; flex: 1; min-width: 0; }
 .nx .cal-line-fade {
+  overflow: hidden;
   -webkit-mask-image: linear-gradient(90deg, #000 72%, transparent);
   mask-image: linear-gradient(90deg, #000 72%, transparent);
 }
@@ -62,11 +68,96 @@
 }
 
 .nx .cal-list { inset-inline: -22px; padding: 18px 22px 24px; }
-.nx .cal-card .mo-calendar-footer { min-height: 0; height: var(--cal-footer); }
+/* 外边距不计入页脚的 clientHeight，伸到底栏下的部分不挤占网格。 */
+.nx .cal-card .mo-calendar-footer {
+  min-height: 0;
+  height: var(--cal-footer);
+  margin-top: calc(-1px * var(--cal-foot-shift));
+  margin-bottom: calc(1px * var(--cal-extension));
+}
 /* 保留原手柄的点击顺序、热区和读屏提示。 */
 .nx .cal-card .mo-calendar-handle { display: none; }
-.nx .cal-handle { top: -5.5px; }
-.nx .cal-compact button { height: 46px; }
+.nx .cal-handle { top: calc(-5.5px + 4px * var(--cal-t)); }
+/* 展开时只让分页器变高，供吸附测量的外层始终是月历高度。 */
+.nx .cal-card[data-morph] .mo-calendar-compact { height: var(--cal-month); }
+/* 各格按行序绘制，快速收拢时下一行数字盖住上一行正在退场的条目。 */
+.nx .cal-compact button { height: 100%; isolation: isolate; }
+.nx .cal-neighbor { opacity: calc(0.55 + 0.07 * var(--cal-t)); }
+.nx .cal-badge {
+  top: calc(1px * var(--cal-badge-top));
+  width: calc(1px * var(--cal-badge-width));
+  height: calc(1px * var(--cal-badge-height));
+  border-radius: calc(1px * var(--cal-radius));
+}
+.nx .cal-heat {
+  transform: scale(var(--cal-heat));
+  opacity: var(--cal-heat-opacity);
+}
+/* 半像素偏移交给布局，避免静止时平移取整。 */
+.nx .cal-dots {
+  height: 5px;
+  top: calc(50% + 7px);
+  transform: scale(var(--cal-dots));
+}
+.nx .cal-number {
+  position: relative;
+  top: calc(var(--cal-lift) * (var(--cal-t) - 1));
+  color: var(--cal-from);
+  transform: scale(var(--cal-zoom));
+}
+.nx .cal-card[data-morph="partial"] .cal-number {
+  color: color-mix(in srgb, var(--cal-to) calc(100% * var(--cal-t)), var(--cal-from));
+}
+/* 今天被选中时，整月的内描边会替代投影。 */
+.nx .cal-card[data-morph="partial"] [aria-current="date"] .cal-jade {
+  box-shadow:
+    0 6px 14px rgba(24, 39, 75, calc(0.12 * (1 - var(--cal-t)))),
+    inset 0 1px 0 rgba(255, 255, 255, calc(0.3 * (1 - var(--cal-t))));
+}
+/* 到站用原生字号和内描边，文字不再经过缩放。 */
+.nx .cal-card[data-morph="full"] .cal-number {
+  color: var(--cal-to);
+  font-size: 16px;
+  transform: none;
+}
+.nx .cal-ring {
+  inset: calc(4px - 1px * var(--cal-ring));
+  border-radius: calc(1px * (var(--cal-radius) + var(--cal-ring)) - 4px);
+}
+.nx .cal-card[data-morph="full"] :is(.cal-ring, .cal-heat, .cal-dots) { display: none; }
+.nx .cal-card[data-morph="full"] [aria-current="date"] :is(.cal-badge, .cal-jade) {
+  box-shadow: inset 0 0 0 2px var(--aci);
+}
+/* 条目始终在整月的位置。横向换页时新节点直接采用到位样式。 */
+.nx .cal-lines {
+  top: 30px;
+  pointer-events: none;
+  visibility: hidden;
+  transition: visibility 0s linear var(--cal-exit);
+}
+.nx .cal-lines > * {
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity var(--cal-exit) var(--cal-ease), transform var(--cal-exit) var(--cal-ease);
+}
+.nx .cal-card[data-settled] .cal-lines {
+  visibility: visible;
+  transition: none;
+}
+.nx .cal-lines > :nth-child(2) { --cal-delay: 30ms; }
+.nx .cal-lines > :nth-child(3) { --cal-delay: 60ms; }
+.nx .cal-lines > :nth-child(4) { --cal-delay: 90ms; }
+.nx .cal-card[data-settled] .cal-lines > * {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--cal-enter);
+  transition-delay: var(--cal-delay, 0ms);
+}
+.nx .cal-card[data-reduced] .cal-lines,
+.nx .cal-card[data-reduced] .cal-lines > * {
+  transition: none;
+  transform: none;
+}
 /*
  * 今天的描边外沿宽 46px，比列宽还宽，选中格的投影也在格子外面：
  * 裁切范围四边各放宽到卡片外沿，--cal-bleed 是负数，来自 layout.ts 的 CLIP_BLEED。
@@ -84,12 +175,8 @@
 /* 单周静止时别的周不显示，投影才有地方画；上下拖动时别的周要露出来，上下不留余量。 */
 .nx .cal-card[data-view="week"] .mo-calendar-clip[data-moving] { clip-path: inset(0 var(--cal-bleed)); }
 .nx .cal-card[data-view="week"] .mo-calendar-clip:not([data-moving]) [data-off-week] { visibility: hidden; }
-.nx .cal-card[data-view="full"] {
-  border-bottom-color: transparent;
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
+.nx .cal-legend {
+  opacity: var(--cal-legend);
+  transform: translateY(calc(5px * (1 - var(--cal-legend))));
+  pointer-events: none;
 }
-/* 整月展开的图例区只有 17px，负外边距不改变 SnapCalendar 测得的固定高度。 */
-.nx .cal-card[data-view="full"] .mo-calendar-footer { margin-top: -5px; }
-.nx .cal-card[data-view="full"] .cal-handle { top: -1.5px; }
-.nx .cal-card[data-view="full"] .cal-legend { visibility: hidden; }

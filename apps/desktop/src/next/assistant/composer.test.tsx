@@ -1,7 +1,9 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DURATION, EASE } from "../motion";
 import { Composer } from "./Composer";
+import { ComposerSheet } from "./ComposerSheet";
 
 vi.mock("react", async (original) => {
   const react = await original<typeof import("react")>();
@@ -15,7 +17,7 @@ function elements(node: ReactNode): ReactElement[] {
 }
 
 /** 没有 DOM 环境：取出渲染结果里的处理函数直接调用，输入框换成只记录调用的替身 */
-function setup(value: string) {
+function setup(value: string, historyOpen = false) {
   const calls: string[] = [];
   const call = (name: string) => () => void calls.push(name);
   let tree: ReactNode;
@@ -23,7 +25,7 @@ function setup(value: string) {
     tree = Composer({
       value,
       focus: false,
-      historyOpen: false,
+      historyOpen,
       hidden: false,
       onFocused: call("focused"),
       onGrow: () => {},
@@ -37,13 +39,15 @@ function setup(value: string) {
   }
   renderToStaticMarkup(<Probe />);
   const all = elements(tree);
-  const textarea = all.find((e) => e.type === "textarea") as ReactElement & { ref: { current: unknown } };
-  textarea.ref.current = { blur: call("blur"), focus: call("focus") };
+  const textarea = all.find((e) => e.type === "textarea" && !e.props.readOnly) as ReactElement & { ref: { current: unknown } };
+  const selection = vi.fn();
+  textarea.ref.current = { blur: call("blur"), focus: call("focus"), setSelectionRange: selection };
   const button = (label: string) => all.find((e) => e.type === "button" && e.props["aria-label"] === label);
   const preventDefault = vi.fn();
   const enter = ({ isComposing = false, ...over }: { isComposing?: boolean; keyCode?: number; shiftKey?: boolean } = {}) =>
     textarea.props.onKeyDown({ key: "Enter", keyCode: 13, shiftKey: false, nativeEvent: { isComposing }, preventDefault, ...over });
-  return { calls, button, enter, preventDefault };
+  const root = tree as ReactElement;
+  return { calls, button, enter, preventDefault, root, all, selection };
 }
 
 describe("发送后收起键盘", () => {
@@ -85,5 +89,72 @@ describe("发送后收起键盘", () => {
     expect(calls).toEqual([]);
     button("添加图片或链接")!.props.onClick();
     expect(calls).toEqual(["add"]);
+  });
+});
+
+describe("有字就向左铺满", () => {
+  it("有字时「以前的会话」收起，也不能被键盘和读屏碰到；清空后回来", () => {
+    const typed = setup("买");
+    expect(typed.root.props["data-wide"]).toBe(true);
+    expect(typed.button("以前的会话")!.props).toMatchObject({ tabIndex: -1, "aria-hidden": true });
+    const empty = setup("");
+    expect(empty.root.props["data-wide"]).toBeUndefined();
+    expect(empty.button("以前的会话")!.props).toMatchObject({ tabIndex: 0, "aria-hidden": undefined });
+  });
+
+  it("正看着会话列表时圆钮留着，否则退不回对话", () => {
+    expect(setup("买", true).root.props["data-wide"]).toBeUndefined();
+  });
+
+  it("测量框独立于动画中的输入框，共用文字排版，不能接收键盘焦点", () => {
+    const value = "买牛奶\n".repeat(8);
+    const { all, root } = setup(value);
+    const fields = all.filter(e => e.type === "textarea");
+    const mirror = fields.find(e => e.props.readOnly)!;
+    const input = fields.find(e => !e.props.readOnly)!;
+    expect(mirror.props).toMatchObject({ value, rows: 1, tabIndex: -1, style: { height: 21 } });
+    expect(input.props.className).toContain("text-[16px] leading-[21px]");
+    expect(mirror.props.className).toContain("text-[16px] leading-[21px]");
+    expect(root.props.style["--as-resize"]).toBe(`${DURATION.base}ms ${EASE.out}`);
+  });
+});
+
+describe("整屏输入", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const sheet = (value: string) => {
+    const { all, calls, selection } = setup(value);
+    const props = all.find((e) => e.type === ComposerSheet)!.props;
+    props.input.current = { blur: () => calls.push("sheet blur"), selectionStart: 0, selectionEnd: 0 };
+    return { props, calls, selection };
+  };
+
+  it("在抽屉里点发送：同样先失焦再发送", () => {
+    const { props, calls } = sheet("买牛奶");
+    props.onSubmit();
+    expect(calls).toEqual(["sheet blur", "submit"]);
+  });
+
+  it("没有字时发送不了", () => {
+    const { props, calls } = sheet("  ");
+    props.onSubmit();
+    expect(calls).toEqual([]);
+  });
+
+  it.each([true, false])("收回时带回选区，只有还在输入时才聚焦（输入中 %s）", typing => {
+    const { props, calls, selection } = sheet("买牛奶");
+    const from = props.input.current;
+    from.selectionStart = 1;
+    from.selectionEnd = 3;
+    vi.stubGlobal("document", { activeElement: typing ? from : null });
+    props.onCollapse();
+    expect(selection).toHaveBeenCalledWith(1, 3);
+    expect(calls).toEqual(typing ? ["sheet blur", "focus"] : ["sheet blur"]);
+  });
+
+  it("超过 6.5 行之前「展开」不可操作，读屏也碰不到", () => {
+    const { root, button } = setup("买牛奶");
+    expect(root.props["data-over"]).toBeUndefined();
+    expect(button("展开成整屏输入")!.props).toMatchObject({ disabled: true, "aria-hidden": true });
   });
 });

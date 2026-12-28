@@ -49,7 +49,10 @@ impl From<ErrorCode> for AssistantError {
 }
 impl From<EngineError> for AssistantError {
     fn from(e: EngineError) -> Self {
-        e.code().into()
+        Self {
+            code: e.code(),
+            message: e.message().into(),
+        }
     }
 }
 impl From<CoreError> for AssistantError {

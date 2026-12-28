@@ -47,8 +47,8 @@ export function FoldMore({
     }
     const changed = expanded !== wasOpen;
     const scroll = changed && !expanded ? scrollParent(pill) : null;
-    const anchor = pill.getBoundingClientRect().top;
-    const height = rows.current.getBoundingClientRect().height;
+    const anchor = scroll ? pill.getBoundingClientRect().top : 0;
+    const height = changed && !reduced ? rows.current.getBoundingClientRect().height : 0;
     const folded = { height: peek + "px", marginBottom: "-28px", "--mo-fold-alpha": 0 };
     const full = { height: height + "px", marginBottom: "6px", "--mo-fold-alpha": 1 };
     el.style.height = expanded ? "" : folded.height;

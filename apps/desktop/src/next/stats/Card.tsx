@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { StatNumber } from "./playback";
+import { CardFrame, StatNumber } from "./playback";
 
 // 纪录和趋势已拼好日期与单位，只滚动末尾的统计值。
 function StatText({ text }: { text: string }) {
@@ -19,7 +19,7 @@ export function Card({
   children: ReactNode;
 }) {
   return (
-    <section className="nx-glass flex flex-none flex-col gap-[14px] rounded-[28px] p-[16px]">
+    <CardFrame className="nx-glass flex flex-none flex-col gap-[14px] rounded-[28px] p-[16px]">
       <div className="flex items-baseline gap-[8px]">
         <h2 className="m-0 flex-1 text-[17px] leading-[1.2] font-bold">{title}</h2>
         {note && (
@@ -29,7 +29,7 @@ export function Card({
         )}
       </div>
       {children}
-    </section>
+    </CardFrame>
   );
 }
 
@@ -41,7 +41,7 @@ export interface Figure {
 
 export function FiguresCard({ figures }: { figures: Figure[] }) {
   return (
-    <section className="nx-glass flex flex-none rounded-[28px] px-[6px] py-[18px]">
+    <CardFrame className="nx-glass flex flex-none rounded-[28px] px-[6px] py-[18px]">
       {figures.map(({ label, value, unit }) => (
         <div key={label} className="flex min-w-0 flex-1 flex-col items-center gap-[8px]">
           <span className="text-[13px] leading-none text-[var(--nx-ink-3)]">{label}</span>
@@ -53,7 +53,7 @@ export function FiguresCard({ figures }: { figures: Figure[] }) {
           </span>
         </div>
       ))}
-    </section>
+    </CardFrame>
   );
 }
 

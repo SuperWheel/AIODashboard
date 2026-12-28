@@ -6,23 +6,57 @@ import {
   classifyOrbSwipe,
   classifySwipe,
   pressStep,
+  type Placement,
   type PressInput,
   type PressOutput,
   type Release,
 } from "./gesture";
 
-function run(inputs: PressInput[]): PressOutput[] {
+function run(inputs: PressInput[], movable = false) {
   let state = PRESS_IDLE;
-  const out: PressOutput[] = [];
+  const out: (PressOutput | Placement)[] = [];
   for (const input of inputs) {
-    const step = pressStep(state, input);
+    const step = pressStep(state, input, movable);
     state = step.state;
     if (step.output) out.push(step.output);
+    if (step.placement) out.push(step.placement);
   }
   return out;
 }
 const down: PressInput = { type: "down", pointer_id: 1, x: 100, y: 100 };
 const up: PressInput = { type: "up", pointer_id: 1 };
+
+describe("小球按压", () => {
+  const orb = (inputs: PressInput[]) => run(inputs, true);
+  const move = (dy: number, dx = 0) =>
+    ({ type: "move", pointer_id: 1, x: 100 + dx, y: 100 + dy }) as const;
+  const elapsed: PressInput = { type: "elapsed" };
+
+  it("没超过阈值仍能点按，长按成立后只走语音上滑和松手", () => {
+    expect(orb([down, move(HOLD_SLOP), up])).toEqual([{ type: "tap" }]);
+    expect(orb([down, elapsed, move(-90), up])).toEqual([
+      { type: "hold" }, { type: "drag", dx: 0, dy: -90 }, { type: "release" },
+    ]);
+  });
+
+  it("竖向越过阈值后只移位，停留、横移或回到原点都不会转成长按或点按", () => {
+    expect(orb([down, move(-11, 3), elapsed, move(0, 60), up])).toEqual([
+      { type: "place", dy: -11 }, { type: "place", dy: 0 }, { type: "drop", cancelled: false },
+    ]);
+    expect(run([down, move(-11), elapsed, up])).toEqual([]);
+  });
+
+  it("横向为主或两轴相等就作废，之后再竖滑也不接管", () => {
+    for (const dx of [12, -30]) expect(orb([down, move(12, dx), move(-50), elapsed, up])).toEqual([]);
+  });
+
+  it("移位时忽略第二指，系统打断只让小球落下", () => {
+    expect(orb([
+      down, move(30), { ...down, pointer_id: 2 }, { ...move(60), pointer_id: 2 },
+      { ...up, pointer_id: 2 }, { type: "cancel", pointer_id: 1 }, elapsed, up,
+    ])).toEqual([{ type: "place", dy: 30 }, { type: "drop", cancelled: true }]);
+  });
+});
 
 describe("pressStep", () => {
   it("没到时长就松手是点按，到了时长是长按加松手", () => {

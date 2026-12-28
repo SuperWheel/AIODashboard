@@ -17,13 +17,6 @@
   user-select: none;
 }
 
-/* 入口跟着横排滚动，只借用 PullRow 的松手状态，避免出现第二个按钮。 */
-.nx-day-strip .mo-pull-hint,
-.nx-day-strip:has(.mo-pull-hint[data-armed]) [data-ready="false"],
-.nx-day-strip:not(:has(.mo-pull-hint[data-armed])) [data-ready="true"] {
-  display: none;
-}
-
 .nx .nx-day-icon {
   color: var(--day);
 }

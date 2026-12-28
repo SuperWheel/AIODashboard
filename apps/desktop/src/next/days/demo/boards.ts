@@ -1,4 +1,5 @@
 import { LONG_PRESS_MS } from "../../motion";
+import { PULL_THRESHOLD } from "../../motion/pull";
 
 /** 停在某块画板的状态：打开哪个页面、哪一天，再像用户一样点几下。 */
 export interface Board {
@@ -27,7 +28,16 @@ export const BOARDS: Record<string, Board> = {
     name: "拉到最右",
     screen: "home",
     async play(phone) {
-      phone.querySelector('[aria-label="最近的特殊日"] .mo-pull-scroll')!.scrollLeft = 999;
+      // 入口要拉过末尾才出现，这里停在手指按住不放的样子
+      const row = phone.querySelector<HTMLElement>(".mo-pullrow-viewport")!;
+      const fire = (type: string, target: EventTarget, x: number) =>
+        target.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, isPrimary: true, pointerId: 7, pointerType: "touch", clientX: x, clientY: 0,
+        }));
+      const capture = row.setPointerCapture;
+      row.setPointerCapture = (id) => { if (id !== 7) capture.call(row, id); };
+      fire("pointerdown", row, 999);
+      for (const x of [900, 999 - (row.scrollWidth - row.clientWidth) - PULL_THRESHOLD]) fire("pointermove", window, x);
     },
   },
   GlassDaysAll: { name: "全部特殊日", screen: "all" },

@@ -3,6 +3,7 @@ import {
 } from "react";
 import { clamp, snapTarget } from "./physics";
 import { dragStage, stageHeights, stageLayout, type CalendarView } from "./calendarStage";
+import { useReducedMotion } from "./MotionRoot";
 import { DURATION } from "./tokens";
 import { useDrag } from "./useDrag";
 import { useSpringValue } from "./useSpring";
@@ -17,10 +18,15 @@ export type SnapCalendarProps = Omit<ComponentPropsWithoutRef<"div">, "view"> & 
   fullHeight?: number;
   header: ReactNode;
   month: ReactNode;
-  full: ReactNode;
   footer?: ReactNode;
   bodyClassName?: string;
-};
+} & (
+  | { full: ReactNode; morph?: never }
+  | { full?: never; morph: {
+    style(p: number): Record<`--${string}`, string | number>;
+    isSettled(p: number): boolean;
+  } }
+);
 
 const stages: CalendarView[] = ["week", "month", "full"];
 const titles = ["周历", "月历", "整月"];
@@ -49,7 +55,7 @@ function limitTabStops(grid: HTMLElement, clip: HTMLElement) {
  * <SnapCalendar view={view} onViewChange={setView} weekIndex={3} header={days} month={grid} full={big}>{list}</SnapCalendar>
  */
 export function SnapCalendar({
-  view, onViewChange, weekIndex, rowHeight = 48, fullHeight, header, month, full, footer,
+  view, onViewChange, weekIndex, rowHeight = 48, fullHeight, header, month, full, morph, footer,
   bodyClassName = "", className = "", children, style, ...props
 }: SnapCalendarProps) {
   const card = useRef<HTMLDivElement>(null);
@@ -58,12 +64,15 @@ export function SnapCalendar({
   const list = useRef<HTMLDivElement>(null);
   const index = stages.indexOf(view);
   const [p, setP] = useState(index);
+  const reduced = useReducedMotion();
   const spring = useSpringValue(index, setP);
   const [metrics, setMetrics] = useState({ monthHeight: 0, chromeHeight: 0, available: 0 });
   const sizes = { ...metrics, weekIndex, rowHeight, fullHeight: fullHeight ?? metrics.available };
   const layout = stageLayout(p, sizes);
   const [, monthHeight, expanded] = stageHeights(sizes);
-  const fullActive = layout.fullOpacity >= 0.5;
+  const fullActive = !morph && layout.fullOpacity >= 0.5;
+  // 共享网格展开后所有行都可见，避免每帧逐格读取布局。
+  const clipHeight = morph ? Math.min(layout.cardHeight, monthHeight) : layout.cardHeight;
   const gesture = useRef({ fromList: false, top: true, height: 0, index, active: false });
   const [released, setReleased] = useState(0);
   const speed = useRef<number>();
@@ -96,7 +105,7 @@ export function SnapCalendar({
     const observer = new MutationObserver(update);
     observer.observe(compact, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [layout.cardHeight, layout.monthOffset, month]);
+  }, [clipHeight, layout.monthOffset, month]);
 
   useLayoutEffect(() => {
     gesture.current.active = false;
@@ -168,22 +177,25 @@ export function SnapCalendar({
   return (
     <div ref={drag} className="mo-calendar">
       <div {...props} ref={card} className={"mo-calendar-card " + className}
-        style={{ ...style, height: layout.cardHeight }} data-view={view}>
+        style={{ ...style, ...morph?.style(p), height: layout.cardHeight }} data-view={view}
+        data-settled={morph?.isSettled(p) || undefined}
+        data-reduced={morph && reduced || undefined}
+        data-morph={morph && p > 1 ? (p >= 2 ? "full" : "partial") : undefined}>
         <div className="mo-calendar-fixed">{header}</div>
         <div ref={clip} className="mo-calendar-clip" data-moving={moving || undefined}>
           <div ref={grid} {...(fullActive ? { inert: "" } : {})} className="mo-calendar-compact"
             style={{
               top: moving ? 0 : layout.monthOffset,
               transform: moving && layout.monthOffset ? `translateY(${layout.monthOffset}px)` : undefined,
-              opacity: layout.monthOpacity > 0 && layout.monthOpacity < 1 ? layout.monthOpacity : undefined,
-              visibility: layout.monthOpacity ? undefined : "hidden",
+              opacity: !morph && layout.monthOpacity > 0 && layout.monthOpacity < 1 ? layout.monthOpacity : undefined,
+              visibility: morph || layout.monthOpacity ? undefined : "hidden",
             }}>{month}</div>
-          <div {...(!fullActive ? { inert: "" } : {})} className="mo-calendar-full"
+          {!morph && <div {...(!fullActive ? { inert: "" } : {})} className="mo-calendar-full"
             style={{
               height: expanded - metrics.chromeHeight,
               opacity: layout.fullOpacity > 0 && layout.fullOpacity < 1 ? layout.fullOpacity : undefined,
               visibility: layout.fullOpacity ? undefined : "hidden",
-            }}>{full}</div>
+            }}>{full}</div>}
         </div>
         <div className="mo-calendar-fixed mo-calendar-footer">
           {footer}

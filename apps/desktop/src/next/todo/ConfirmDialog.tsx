@@ -1,4 +1,4 @@
-import { Trash } from "../home/icons";
+import { TrashIcon } from "../home/icons";
 import { Popup } from "../motion";
 import { DANGER } from "./danger";
 
@@ -34,7 +34,7 @@ export default function ConfirmDialog({
         className="flex size-[48px] items-center justify-center self-center rounded-full text-[#c2412d]"
         style={{ background: "color-mix(in srgb, #C2412D 11%, #fff)" }}
       >
-        <Trash size={22} />
+        <TrashIcon size={22} />
       </span>
       <h2 className="m-0 text-center text-[19px] leading-[1.3] font-bold">{title}</h2>
       <div className="flex gap-[10px] pt-[2px]">

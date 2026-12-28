@@ -92,8 +92,8 @@ function SwapLayer({
     if (!el || (!changed && !(reduced && running.current))) return;
     const shift = distance * direction + "px";
     const enter = { opacity: 0, translate: axis === "x" ? shift + " 0" : "0 " + shift };
-    const leave = { opacity: 0, translate: getComputedStyle(el).translate };
-    const animation = animateTo(el, active ? [enter, {}] : [{}, leave], {
+    const frames = active ? [enter, {}] : [{}, { opacity: 0, translate: getComputedStyle(el).translate }];
+    const animation = animateTo(el, frames, {
       duration: reduced ? 0 : active ? DURATION.base : DURATION.press, easing: EASE.out,
     });
     running.current = animation;

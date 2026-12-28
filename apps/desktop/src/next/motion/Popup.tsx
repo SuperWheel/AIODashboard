@@ -1,5 +1,5 @@
 import {
-  useLayoutEffect, useRef, type ComponentPropsWithoutRef, type CSSProperties,
+  useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties,
   type ReactNode, type RefObject, type SyntheticEvent,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -9,7 +9,7 @@ import { cellScale, originFor, placeNear, type Placement, type Rect } from "./ov
 import { clamp, lerp, progress } from "./physics";
 import { DURATION, EASE, SPRING } from "./tokens";
 import { usePresence } from "./usePresence";
-import { useSpringValue } from "./useSpring";
+import { createSpringAnimation } from "./useSpring";
 import "./overlays.css";
 
 const STACK_LEVEL = 40;
@@ -139,16 +139,7 @@ export function Popup({ open, onClose, ...props }: PopupProps) {
   });
   const reduced = useReducedMotion();
   const from = useRef({ x: 1, y: 1 });
-  const scale = useSpringValue(0, value => {
-    const el = panel.current;
-    if (!el) return;
-    el.style.scale = value === 1 ? String(style?.scale ?? "") : `${lerp(from.current.x, 1, value)} ${lerp(from.current.y, 1, value)}`;
-    el.style.opacity = value === 1 ? String(style?.opacity ?? "") : String(clamp(value * 2));
-    // 和卡片用同一条弹簧，退场时不会在卡片卸载前提前恢复原始透明度。
-    for (const node of [frost.current, backdrop.current]) {
-      if (node) node.style.opacity = value === 1 ? "" : String(progress(value, HALO_START, 1));
-    }
-  });
+  const [scale] = useState(() => createSpringAnimation(0));
 
   useLayoutEffect(() => {
     const el = panel.current;
@@ -203,12 +194,11 @@ export function Popup({ open, onClose, ...props }: PopupProps) {
       window.removeEventListener("scroll", position, true);
       window.removeEventListener("resize", position);
     };
-  });
+  }, [open, host, anchor, placement, tip, variant, halo, style?.left, style?.top, liner != null]);
 
-  useLayoutEffect(() => {
-    if (mounted && halo) scale.set(scale.get());
-  }, [mounted, host, halo, scale]);
+  useLayoutEffect(() => () => { scale.stop(); }, [host, scale, !!halo]);
 
+  const plainGlass = scrim === true;
   const animations = useRef<MotionHandle[]>([]);
   useLayoutEffect(() => () => animations.current.forEach(handle => handle.cancel()), [host]);
   useLayoutEffect(() => {
@@ -226,17 +216,35 @@ export function Popup({ open, onClose, ...props }: PopupProps) {
       handles.push(handle);
       return handle;
     }
-    if (!halo) fade(backdrop.current);
+    if (!halo && plainGlass && !reduced && backdrop.current) {
+      // 默认磨砂只在进场后段渐显，离场先淡出并保持透明直到弹窗卸载。
+      const hidden = { opacity: 0 };
+      handles.push(animateTo(backdrop.current, open
+        ? [hidden, {}]
+        : [{}, { ...hidden, offset: DURATION.press / duration }, hidden], {
+        duration: open ? DURATION.fast : duration,
+        delay: open ? DURATION.base - DURATION.fast : 0, easing,
+      }));
+    } else if (!halo) fade(backdrop.current);
     fade(paper.current, reduced ? {} : { rotate: "0deg", scale: 0.96 }, DURATION.base);
     if (halo) {
-      scale.to(open ? 1 : 0, { spring: SPRING.snappy, onRest: open ? undefined : onExitComplete });
+      const { x, y } = from.current;
+      const veil = (t: number) => ({ opacity: progress(t, HALO_START, 1) });
+      scale.to(open ? 1 : 0, SPRING.snappy, reduced, [
+        [el, t => ({ scale: `${lerp(x, 1, t)} ${lerp(y, 1, t)}`, opacity: clamp(t * 2) })],
+        [frost.current, veil],
+        [backdrop.current, veil],
+      ], open ? undefined : animated => {
+        if (animated) flushSync(onExitComplete);
+        else onExitComplete();
+      });
     } else {
       const factor = variant === "menu" ? 0.86 : open ? 0.92 : 0.97;
       const handle = fade(el, reduced ? {} : { scale: factor });
       if (!open) void handle?.finished.then(done => { if (done) flushSync(onExitComplete); });
     }
     animations.current = handles;
-  }, [open, host, variant, halo, reduced, scale, onExitComplete]);
+  }, [open, host, variant, halo, reduced, scale, plainGlass, onExitComplete]);
 
   if (!mounted) return null;
   return render(<>

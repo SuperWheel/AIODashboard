@@ -1,15 +1,16 @@
 import {
-  Children, createContext, useContext, useId, useLayoutEffect, useRef, type ComponentPropsWithoutRef,
+  Children, createContext, useContext, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef,
 } from "react";
 import { animateTo } from "./animate";
 import { useReducedMotion } from "./MotionRoot";
 import { sliceOffset, slicePath } from "./stats";
-import { DURATION, EASE } from "./tokens";
+import { DURATION, EASE, SPRING } from "./tokens";
 import { useReveal, type RevealOptions } from "./useInViewOnce";
-import { useSpringValue } from "./useSpring";
+import { createSpringAnimation } from "./useSpring";
 import "./stats.css";
 
 const PIE_MS = 650;
+const SLICE_DISTANCE = 6;
 // 蒙版外缘覆盖画布的半条对角线。
 const MASK_RADIUS = Math.SQRT1_2 / 2;
 const Revealing = createContext(false);
@@ -56,24 +57,19 @@ export function PieSlice({
   const reduced = useReducedMotion();
   const revealing = useContext(Revealing);
   const path = useRef<SVGPathElement>(null);
-  const target = sliceOffset(startAngle, endAngle, active ? 6 : 0);
-  const offset = useRef(target);
-  // 直接改圆心，静止后不占用调用方的 transform。
-  const draw = () => slicePath(startAngle, endAngle, radius, cx + offset.current.x, cy + offset.current.y);
-  const horizontal = useSpringValue(target.x, x => {
-    offset.current.x = x;
-    path.current?.setAttribute("d", draw());
-  });
-  const vertical = useSpringValue(target.y, y => {
-    offset.current.y = y;
-    path.current?.setAttribute("d", draw());
-  });
+  const target = active ? SLICE_DISTANCE : 0;
+  const { x, y } = sliceOffset(startAngle, endAngle, 1);
+  const [distance] = useState(() => createSpringAnimation(target));
+  // 路径直接落在终点，只动画相对于终点的偏移。
+  const d = slicePath(startAngle, endAngle, radius, cx + x * target, cy + y * target);
   useLayoutEffect(() => {
-    horizontal.to(target.x);
-    vertical.to(target.y);
-  }, [horizontal, vertical, target.x, target.y]);
+    if (!path.current) return;
+    distance.to(target, SPRING.snappy, reduced, [
+      [path.current, t => ({ translate: `${x * (t - target)}px ${y * (t - target)}px` })],
+    ]);
+    return () => { distance.stop(); };
+  }, [distance, target, x, y, reduced, !!d]);
 
-  const d = draw();
   if (!d) return null;
   return (
     <path role="button" aria-label={label} aria-pressed={active} tabIndex={revealing ? -1 : tabIndex}
