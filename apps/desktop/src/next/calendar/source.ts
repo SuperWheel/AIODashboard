@@ -18,7 +18,7 @@ function entryKind(task: TaskItem): EntryKind {
 }
 
 function toCalendarDay(agenda: DayAgenda): CalendarDay {
-  const tasks = byTime(buildTodayTasks(agenda));
+  const tasks = byTime(buildTodayTasks(agenda), agenda.day);
   return {
     day: agenda.day,
     total: agenda.total_count,
@@ -40,7 +40,7 @@ export function createCalendarSource(todo: TodoSource): CalendarSource {
     },
     async plan(day) {
       const [agenda, tags] = await Promise.all([todo.dayAgenda(day), loadTags(todo)]);
-      return { day, tasks: byTime(buildTodayTasks(agenda, tags)) };
+      return { day, tasks: byTime(buildTodayTasks(agenda, tags), day) };
     },
     async upcoming(from, to) {
       const [views, tags] = await Promise.all([todo.range(from, to), loadTags(todo)]);

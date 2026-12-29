@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DayAgenda, Schedule, Tag, TodoView } from "../api/types";
-import { NO_SCHEDULE } from "./schedule";
+import type { DayAgenda, EventState, Schedule, Tag, TodoView } from "../api/types";
+import { dueAt as at, NO_SCHEDULE } from "./schedule";
 import type { TaskItem } from "./types";
 import {
   applyDeleted,
@@ -19,16 +19,13 @@ import {
 const today = "2026-12-26";
 const created = "2026-12-24T12:30:00Z";
 
-const at = (day: string, time: string | null = null): Schedule => ({
-  start: { day, time, period: null }, end: null, all_day: false,
-});
 
 /** 只写 schedule 时，生效的就是它。 */
 function view(id: string, fields: Partial<TodoView> = {}): TodoView {
   const schedule = fields.schedule ?? at(today);
   return {
-    id, title: id, notes: "备注", schedule, effective: schedule, effective_from: "self",
-    location: "", remind_minutes: null, remind_at: null, tag_id: null, parent_id: null, status: "open",
+    id, kind: "todo", title: id, notes: "备注", schedule, effective: schedule, effective_from: "self",
+    location: "", color: null, reminders: [], event_state: null, remind_times: [], tag_id: null, parent_id: null, status: "open",
     completed_at: null, completed_day: null, sort_order: 0,
     created_at: created, updated_at: created, deleted_at: null,
     is_overdue: false, overdue_days: 0, carried_forward: false,
@@ -90,6 +87,46 @@ describe("线上字段映射", () => {
     expect(childProgress(parent)).toEqual({ done: 1, total: 2 });
     expect(summarize([parent, task({ done: true })])).toEqual({ total: 2, done: 1, remaining: 1 });
   });
+});
+
+/** 日程的一行；state 是后端给的状态 */
+const event = (id: string, state: EventState, fields: Partial<TodoView> = {}) => view(id, {
+  kind: "event", color: "#087F5B", event_state: state,
+  schedule: { start: { day: today, time: "09:00" }, end: { day: today, time: "10:00" }, all_day: false }, ...fields,
+});
+
+describe("日程", () => {
+  it("只有日程带状态和颜色，没有完成状态", () => {
+    expect(toTaskItem(event("e", "ongoing"))).toMatchObject({ done: false, event: { state: "ongoing", color: "#087F5B" } });
+    expect(toTaskItem(view("a"))).not.toHaveProperty("event");
+  });
+
+  it("今天 2 个已结束、1 个没开始，3 件待办做完 1 件：还剩 3 件，做完 3 件", () => {
+    const tasks = buildTodayTasks(agenda({ planned: [
+      event("站会", "ended"), event("周会", "ended"), event("聚餐", "upcoming"),
+      view("a"), view("b"), view("c", { status: "done" }),
+    ] }));
+    expect(summarize(tasks)).toEqual({ total: 6, done: 3, remaining: 3 });
+    // 首页「今天」里，已结束的日程和做完的待办一起排后面
+    expect(ids(tasks)).toEqual(["聚餐", "a", "b", "站会", "周会", "c"]);
+  });
+
+  it("正在进行的算还剩", () => {
+    expect(summarize([toTaskItem(event("e", "ongoing"))])).toEqual({ total: 1, done: 0, remaining: 1 });
+  });
+
+  it("不能打勾", () => {
+    const tasks = [toTaskItem(event("e", "upcoming")), task()];
+    expect(applyDone(tasks, "e", true)).toBe(tasks);
+    expect(applyDone(tasks, "a", true)[1].done).toBe(true);
+  });
+});
+
+it("今天过了到期钟点：算逾期，不算延期；勾掉后就不算了", () => {
+  const late = toTaskItem(view("a", { schedule: at(today, "09:00"), is_overdue: true, overdue_days: 0 }));
+  expect(late).toMatchObject({ overdue: true, overdueDays: 0 });
+  expect(applyDone([late], "a", true)[0].overdue).toBeUndefined();
+  expect(toTaskItem(view("b", { is_overdue: true, status: "done" })).overdue).toBeUndefined();
 });
 
 describe("今日任务", () => {
@@ -175,7 +212,7 @@ describe("子任务自己的日期", () => {
       children: [
         child("follows", NO_SCHEDULE),
         child("spans", {
-          start: { day: "2026-12-25", time: null, period: null },
+          start: { day: "2026-12-25", time: null },
           end: { day: "2026-12-28", time: null }, all_day: true,
         }),
         child("later", at("2026-12-29")),

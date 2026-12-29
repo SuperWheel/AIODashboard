@@ -1,4 +1,4 @@
-import type { DayPeriod, Schedule } from "../../api/types";
+import type { Schedule } from "../../api/types";
 import { DAY_COLORS } from "../../days/color";
 import { nextOccurrence } from "../../days/schedule";
 import { KIND_LABEL } from "../../days/text";
@@ -30,7 +30,6 @@ export interface FakeContext {
   pending: CardItem[] | null;
 }
 
-const PERIODS: Record<string, DayPeriod> = { 上午: "morning", 下午: "afternoon", 晚上: "evening" };
 const PAGES = [
   ["统计", "stats"], ["日历", "calendar"], ["设置", "settings"], ["待办", "todo"], ["总览", "overview"],
   ["模型服务", "settings/model"], ["特殊日", "days"],
@@ -62,18 +61,18 @@ function hourOf(token: string): number {
   return (tens ? digit(tens) : 1) * 10 + (ones ? digit(ones) : 0);
 }
 
-const at = (day: string, time: string | null, period: DayPeriod | null = null): Schedule =>
-  ({ start: { day, time, period }, end: null, all_day: false });
+const at = (day: string, time: string | null): Schedule => ({ start: { day, time }, end: null, all_day: false });
 
 /** 从一句话里拆出时间，剩下的是要做的事。 */
 function readTime(text: string, now: Date, defaultDay = isoDay(now)) {
   const date = text.match(/今天|明天|后天|周[一二三四五六日天]/)?.[0];
+  // 时段只用来认「下午三点」是几点，光说「上午」的只记日期
   const period = text.match(/上午|下午|晚上/)?.[0];
   const clock = text.match(/(\d{1,2}|[零一二两三四五六七八九十]+)点(半)?/);
   const title = [date, period, clock?.[0]].reduce((s: string, part) => s.replace(part ?? "", ""), text).trim();
   if (!date && !period && !clock) return { title, schedule: null };
   const day = date ? dayOf(date, now) : defaultDay;
-  if (!clock) return { title, schedule: at(day, null, period ? PERIODS[period] : null) };
+  if (!clock) return { title, schedule: at(day, null) };
   let hour = hourOf(clock[1]);
   if ((period === "下午" || period === "晚上") && hour < 12) hour += 12;
   return { title, schedule: at(day, `${pad(hour)}:${clock[2] ? "30" : "00"}`) };
@@ -91,7 +90,7 @@ function todoItem(id: string, title: string, schedule: Schedule | null, now: Dat
       field("title", "标题", "text", title, title),
       ...(schedule ? [field("schedule", "时间", "schedule", schedule, formatSchedule(schedule, now))] : []),
     ],
-    url: link("new/todo", { title, start: side(schedule?.start), end: side(schedule?.end), period: schedule?.start?.period ?? null, all_day: schedule?.all_day ? "1" : null }),
+    url: link("new/todo", { title, start: side(schedule?.start), end: side(schedule?.end), all_day: schedule?.all_day ? "1" : null }),
   };
 }
 
@@ -114,7 +113,7 @@ function hour(schedule: Schedule): Schedule {
 /** 改期：原来有时长的还是一小时，原来是截止的还是截止。 */
 function reschedule(before: Schedule, next: Schedule): Schedule {
   if (before.start?.time && before.end?.time) {
-    return hour({ ...next, start: { ...next.start!, time: next.start!.time ?? before.start.time, period: null } });
+    return hour({ ...next, start: { ...next.start!, time: next.start!.time ?? before.start.time } });
   }
   if (!before.start && before.end && next.start?.time) {
     return { start: null, end: { day: next.start.day, time: next.start.time }, all_day: false };
@@ -222,7 +221,7 @@ function meeting({ now, id }: FakeContext): CardItem[] {
   const day = dayOf("明天", now);
   return [
     todoItem(id(), "改完开题报告", { start: null, end: { day, time: "15:00" }, all_day: false }, now),
-    todoItem(id(), "去体检", at(dayOf("周五", now), null, "morning"), now),
+    todoItem(id(), "去体检", at(dayOf("周五", now), null), now),
     todoItem(id(), "和导师开会", hour(at(day, "15:00")), now),
   ];
 }

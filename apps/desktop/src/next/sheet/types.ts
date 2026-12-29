@@ -1,18 +1,9 @@
-import type { TodoRepeat } from "../api/types";
+import type { Schedule, TodoKind, TodoRepeat } from "../api/types";
 import type { RepeatRule } from "../model/repeat";
 
-/** 面板的取值类型。待办的字段名与后端接口一致（schedule、repeat、remind_minutes、tag_id……）。 */
+/** 面板的取值类型。待办的字段名与后端接口一致（kind、schedule、repeat、reminders、tag_id……）。 */
 
-export type DayPeriod = "morning" | "afternoon" | "evening";
-
-/** 012 ADDED-1：开始、结束、全天。日期是本地日期，时间是钟面时间，都不换算时区。 */
-export interface Schedule {
-  start: { day: string | null; time: string | null; period: DayPeriod | null } | null;
-  end: { day: string | null; time: string | null } | null;
-  all_day: boolean;
-}
-
-export type { RepeatRule };
+export type { RepeatRule, Schedule };
 
 export interface SheetTag {
   id: string;
@@ -43,12 +34,15 @@ export interface SheetImage {
 }
 
 export interface TodoFormValue {
+  kind: TodoKind;
   title: string;
   notes: string;
   schedule: Schedule;
   repeat: RepeatRule;
-  /** null 不提醒，0 到点时，其余是提前的分钟数 */
-  remind_minutes: number | null;
+  /** 日程的 #RRGGBB；待办，或日程没选过颜色时为 null */
+  color: string | null;
+  /** 提前的分钟数，0 是准时，升序；空的是不提醒 */
+  reminders: number[];
   /** "" 表示没有 */
   location: string;
   tag_id: string | null;

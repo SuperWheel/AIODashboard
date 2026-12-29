@@ -1,3 +1,4 @@
+import { dueAt } from "../model/schedule";
 import { DAY_COLORS } from "./days";
 import type { DaySheetProps } from "./DaySheet";
 import type { TodoSheetProps } from "./TodoSheet";
@@ -24,19 +25,20 @@ export async function createSampleTag({ name, color }: { name: string; color: st
 export const SAMPLE_NOW = new Date(2026, 11, 26, 14, 20);
 
 const meeting: Partial<TodoFormValue> = {
+  kind: "event",
   title: "和导师开会",
   schedule: {
-    start: { day: "2026-12-27", time: "15:00", period: null },
+    start: { day: "2026-12-27", time: "15:00" },
     end: { day: "2026-12-27", time: "16:00" },
     all_day: false,
   },
-  remind_minutes: 0,
+  reminders: [0],
 };
 
 const report = (repeat: TodoFormValue["repeat"]): Partial<TodoFormValue> => ({
   title: "改完开题报告",
-  schedule: { start: { day: "2026-12-28", time: "15:00", period: null }, end: null, all_day: false },
-  remind_minutes: 15,
+  schedule: dueAt("2026-12-28", "15:00"),
+  reminders: [15],
   repeat,
 });
 
@@ -70,8 +72,8 @@ export const SAMPLE_BOARDS: Record<string, { name: string; sheet: SampleBoard }>
       initial: {
         title: "CPA 财管：第 6 章习题 30 道",
         notes: "做完对一遍答案，错题抄到错题本。",
-        schedule: { start: { day: "2026-12-26", time: "20:00", period: null }, end: null, all_day: false },
-        remind_minutes: 0,
+        schedule: dueAt("2026-12-26", "20:00"),
+        reminders: [0],
         tag_id: "tag_study",
         links: [{ id: "att_1", url: "https://www.cicpa.org.cn/", title: "第 6 章讲义" }],
         images: [image("att_2", "错题 1", "#D9E6F2"), image("att_3", "错题 2", "#E6DFF3")],

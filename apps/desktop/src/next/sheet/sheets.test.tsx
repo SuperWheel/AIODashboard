@@ -29,7 +29,7 @@ function board(name: string, extra: object = {}) {
 const EVENT = {
   title: "和导师开会",
   schedule: {
-    start: { day: "2026-12-27", time: "15:00", period: null },
+    start: { day: "2026-12-27", time: "15:00" },
     end: { day: "2026-12-27", time: "16:00" },
     all_day: false,
   },
@@ -61,7 +61,7 @@ describe("待办和日程面板", () => {
       initial: {
         title: "开会",
         schedule: {
-          start: { day: "2026-12-27", time: "15:00", period: null },
+          start: { day: "2026-12-27", time: "15:00" },
           end: { day: "2026-12-27", time: "14:00" },
           all_day: false,
         },
@@ -91,7 +91,7 @@ describe("待办和日程面板", () => {
         title: "值夜班",
         repeat: daily,
         schedule: {
-          start: { day: "2026-12-27", time: "23:00", period: null },
+          start: { day: "2026-12-27", time: "23:00" },
           end: { day: "2026-12-28", time: "07:00" },
           all_day: false,
         },

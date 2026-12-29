@@ -3,7 +3,7 @@ import type { TodoSource } from "../../api/source";
 import type { DaysSource, SpecialDay } from "../../days/types";
 import { ACCENTS, DEFAULTS } from "../../settings/preferences";
 import type { Preferences } from "../../settings/types";
-import { NO_SCHEDULE } from "../../model/schedule";
+import { dueAt, NO_SCHEDULE } from "../../model/schedule";
 import type { CardItem } from "../client";
 
 export interface FakeTodo {
@@ -69,9 +69,9 @@ const day = (offset: number) => {
 /** 独立演示页用的几条待办，好让改期、搜索和跳转有东西可找。 */
 export const demoStore = () =>
   memoryStore([
-    { id: "report", title: "改完开题报告", schedule: { start: null, end: { day: day(1), time: "15:00" }, all_day: false } },
-    { id: "exam", title: "去体检", schedule: { start: { day: day(3), time: null, period: "morning" }, end: null, all_day: false } },
-    { id: "exam-report", title: "取体检报告", schedule: { start: { day: day(9), time: null, period: null }, end: null, all_day: false } },
+    { id: "report", title: "改完开题报告", schedule: dueAt(day(1), "15:00") },
+    { id: "exam", title: "去体检", schedule: dueAt(day(3)) },
+    { id: "exam-report", title: "取体检报告", schedule: dueAt(day(9)) },
   ]);
 
 /** 写进外壳正在用的示例数据，确认之后各页都看得到。 */
@@ -115,19 +115,20 @@ export function sourceStore({ todo, days, preferences, savePreferences }: {
       }
       const schedule = (valueOf(item, "schedule") as Schedule | null) ?? NO_SCHEDULE;
       if (!item.target_id) {
-        const { id } = await todo.create({ title: item.title, schedule });
+        // 存进去的写法可能和卡片上的不同，之后有没有改过按存的比
+        const { id, schedule: saved } = await todo.create({ title: item.title, schedule });
         return async () => {
           const now = await todo.show(id);
-          if (now.title !== item.title || !same(now.schedule, schedule)) return CHANGED;
+          if (now.title !== item.title || !same(now.schedule, saved)) return CHANGED;
           await todo.setDeleted(id, true);
           return null;
         };
       }
       const id = item.target_id;
       const before = (await todo.show(id)).schedule;
-      await todo.edit(id, { schedule });
+      const { schedule: saved } = await todo.edit(id, { schedule });
       return async () => {
-        if (!same((await todo.show(id)).schedule, schedule)) return CHANGED;
+        if (!same((await todo.show(id)).schedule, saved)) return CHANGED;
         await todo.edit(id, { schedule: before });
         return null;
       };

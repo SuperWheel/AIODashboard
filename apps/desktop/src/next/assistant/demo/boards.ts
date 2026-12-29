@@ -1,5 +1,6 @@
 import type { SpeechRecognizer, Transcript } from "../client";
 import { createAssistantController } from "../controller";
+import { dueAt } from "../../model/schedule";
 import { createFakeClient } from "../fake/fakeClient";
 import { memoryStore, type FakeTodo } from "../fake/store";
 import { DAILY, EVERYTHING } from "./markdown";
@@ -52,9 +53,9 @@ const SAID: Partial<Record<Board, string[]>> = {
   offline: ["断网了吗"],
 };
 const TODOS: FakeTodo[] = [
-  { id: "report", title: "改完开题报告", schedule: { start: null, end: { day: "2026-12-27", time: "15:00" }, all_day: false } },
-  { id: "exam", title: "去体检", schedule: { start: { day: "2027-01-01", time: null, period: "morning" }, end: null, all_day: false } },
-  { id: "exam-report", title: "取体检报告", schedule: { start: { day: "2027-01-05", time: null, period: null }, end: null, all_day: false } },
+  { id: "report", title: "改完开题报告", schedule: dueAt("2026-12-27", "15:00") },
+  { id: "exam", title: "去体检", schedule: dueAt("2027-01-01") },
+  { id: "exam-report", title: "取体检报告", schedule: dueAt("2027-01-05") },
 ];
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 

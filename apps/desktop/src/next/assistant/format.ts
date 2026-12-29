@@ -1,4 +1,4 @@
-import type { DayPeriod, Schedule } from "../api/types";
+import type { Schedule } from "../api/types";
 import type { CardField, CardItem, CardTag, SessionSummary } from "./client";
 import { scheduleOf } from "./client";
 import type { DraftState } from "./state";
@@ -26,7 +26,9 @@ export function formatDay(day: string, now: Date): string {
   return calendarDate(date, now);
 }
 
-const PERIODS: Record<DayPeriod, string> = { morning: "上午", afternoon: "下午", evening: "晚上" };
+/** 023 去掉了时段，存着的旧卡片里还有。读旧数据只在这里认，新写法里不会出现 */
+const OLD_PERIODS = new Map([["morning", "上午"], ["afternoon", "下午"], ["evening", "晚上"]]);
+const oldPeriod = (start: object) => OLD_PERIODS.get(String((start as { period?: unknown }).period)) ?? "";
 
 /** 时间按今天重新写：后端给的文字是年月日，而且读旧会话时「明天」会过期。 */
 export function formatSchedule({ start, end, all_day }: Schedule, now: Date): string {
@@ -41,7 +43,7 @@ export function formatSchedule({ start, end, all_day }: Schedule, now: Date): st
   if (all_day) return `${name} 全天`;
   if (!start) return end?.time ? `${name} ${end.time} 前` : `${name}截止`;
   if (start.time) return `${name} ${start.time}${end?.time ? `–${end.time}` : ""}`;
-  return start.period ? name + PERIODS[start.period] : name;
+  return name + oldPeriod(start);
 }
 
 export function formatDuration(start: string, end: string): string {

@@ -164,15 +164,15 @@
 
 ### K1 数据层和纯函数
 
-- [ ] K1.1 `api/types.ts` 与 spec 契约的字段逐个对上（类型测试：示例对象能过类型检查）
-- [ ] K1.2 示例数据源（`api/demo.ts`）的逾期、日程状态与 core 用同一组用例（C2、C8 两张表）核对
-- [ ] K1.3 `model/schedule.ts`：待办写「15:00」「12月30日 15:00」，不写「前」；日程写「15:00–16:00」「全天」「12月28日–30日」
-- [ ] K1.4 `model/tasks.ts` 的 `summarize`：先看这几条第 10 条的数字；日程不能 `applyDone`
-- [ ] K1.5 `model/groups.ts`：分组和排序与 E4、E5 一致
-- [ ] K1.6 `sheet/value.ts`：`toCreateParams`、`todoChanges` 在待办、日程、换类型三种情况下给出的参数；没改的字段不出现在变更里
-- [ ] K1.7 `sheet/remind.ts`：面板那一行的写法（0 个、1 个、2 个、3 个以上）；自定义换算（2 小时 → 120，1 周 → 10080）；超过 366 天、到 5 个之后不能再加；说明行按时间先后列出时刻
-- [ ] K1.8 `links/parse.ts`：`aiolist://new/event?…`、`new/todo` 的 `due` 和多个 `remind`；旧地址（单个 `remind`、`start`、`period`）仍能解析；`remind` 超过 527040 或超过 5 个时丢掉并不报错（现在只检查位数）
-- [ ] K1.9 `model/heatmap.ts`：连续天数用后端给的 `streak_days`
+- [x] K1.1 `api/types.ts` 与 spec 契约的字段逐个对上（类型测试：示例对象能过类型检查）
+- [x] K1.2 示例数据源（`api/demo.ts`）的逾期、日程状态与 core 用同一组用例（C2、C8 两张表）核对
+- [x] K1.3 `model/schedule.ts`：待办写「15:00」「12月30日 周三 15:00」（远期日期沿用现有写法带星期），不写「前」；日程写「15:00–16:00」「全天」「12月28日–30日」
+- [x] K1.4 `model/tasks.ts` 的 `summarize`：先看这几条第 10 条的数字；日程不能 `applyDone`
+- [x] K1.5 `model/groups.ts`：分组和排序与 E4、E5 一致
+- [x] K1.6 `sheet/value.ts`：`toCreateParams`、`todoChanges` 在待办、日程、换类型三种情况下给出的参数；没改的字段不出现在变更里
+- [x] K1.7 `sheet/remind.ts`：面板那一行的写法（0 个、1 个、2 个、3 个以上）；自定义换算（2 小时 → 120，1 周 → 10080）；超过 366 天、到 5 个之后不能再加；说明行按时间先后列出时刻
+- [x] K1.8 `links/parse.ts`：`aiolist://new/event?…`、`new/todo` 的 `due` 和多个 `remind`；旧地址（单个 `remind`、`start`、`period`）仍能解析；单个 `remind` 超过 527040 或写错的只丢那一个，去重后超过 5 个的保留地址里靠前的 5 个，都不报错
+- [x] K1.9 `model/heatmap.ts`：连续天数用后端给的 `streak_days`
 
 ### K2 新建和编辑面板
 

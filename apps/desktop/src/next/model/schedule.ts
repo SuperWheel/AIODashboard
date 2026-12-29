@@ -1,13 +1,12 @@
-import type { DayPeriod, Schedule } from "../api/types";
-import { addDays, formatShortDay, formatWeekday } from "./day";
+import type { Schedule } from "../api/types";
+import { addDays, formatShortDay, formatWeekday, monthOf } from "./day";
 
 export const NO_SCHEDULE: Schedule = { start: null, end: null, all_day: false };
 
-const PERIODS: Record<DayPeriod, { text: string; end: string }> = {
-  morning: { text: "上午", end: "12:00" },
-  afternoon: { text: "下午", end: "18:00" },
-  evening: { text: "晚上", end: "24:00" },
-};
+/** 待办的时间：到期日期，钟点可以不填。 */
+export const dueAt = (day: string, time: string | null = null): Schedule => ({
+  start: null, end: { day, time }, all_day: false,
+});
 
 const clockTime = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
 
@@ -28,16 +27,16 @@ export function hasDay(schedule: Schedule, day: string): boolean {
   return first !== null && first <= day && day <= lastDay(schedule)!;
 }
 
-/** 同一天里的先后：开始时刻，只有结束取结束，时段取其结束；同一时刻先开始的、后截止的；没有时间的排最后。 */
-export function sortKey(schedule: Schedule): string {
-  const { start, end } = schedule;
-  const day = firstDay(schedule) ?? "9999-12-31";
-  const time =
-    clock(start?.time) ??
-    (start?.period ? PERIODS[start.period]?.end : null) ??
-    (start ? null : clock(end?.time)) ??
-    "99:99";
-  return `${day} ${time}${start ? "" : " 前"}`;
+/**
+ * 先按日期。同一天里日程在前，全天的最前，再按开始钟点；待办在后，按到期钟点，没有钟点的最后（023 MODIFIED-2）。
+ * onDay 是清单本身的那一天：之前就开始的日程排在这一天里，按全天算。只有日程有 start。
+ */
+export function sortKey(schedule: Schedule, onDay?: string): string {
+  const { start, end, all_day } = schedule;
+  const first = firstDay(schedule) ?? "9999-12-31";
+  if (!start) return `${first} 1 ${clock(end?.time) ?? "99:99"}`;
+  if (onDay && first < onDay) return `${onDay} 0`;
+  return `${first} 0 ${(!all_day && clock(start.time)) || ""}`.trimEnd();
 }
 
 /** 「今天」「明天」「昨天」；再远写日期，往后的带上星期。 */
@@ -49,21 +48,19 @@ export function relativeDay(day: string, today: string): string {
   return day > today ? `${date} ${formatWeekday(day)}` : date;
 }
 
-/** 不带日期的时间：「20:00」「晚上」「15:00 前」「15:00–16:00」「全天」；没有时间为空字符串。 */
+/** 不带日期的时间：待办「15:00」，日程「15:00–16:00」「全天」；没有钟点为空字符串。 */
 export function timeText({ start, end, all_day }: Schedule): string {
   if (all_day) return "全天";
-  const from = clock(start?.time);
-  const to = clock(end?.time);
-  if (from && to) return `${from}–${to}`;
-  if (from) return from;
-  if (start?.period) return PERIODS[start.period]?.text ?? "";
-  return to ? `${to} 前` : "";
+  return [clock(start?.time), clock(end?.time)].filter(Boolean).join("–");
 }
 
-/**
- * 日期加时间。hideDay 是清单本身的那一天（「今天」卡片、日历里选中的那天），再写一遍是多余的。
- * 只有截止日期、没有时间的，写成「明天前」会有歧义，写「明天截止」。
- */
+/** 「12月28日–30日」，跨月时两头都写月份。 */
+function dayRange(first: string, last: string): string {
+  const until = monthOf(first) === monthOf(last) ? `${Number(last.slice(8))}日` : formatShortDay(last);
+  return `${formatShortDay(first)}–${until}`;
+}
+
+/** 日期加时间。hideDay 是清单本身的那一天（「今天」卡片、日历里选中的那天），再写一遍是多余的。 */
 export function scheduleText(
   schedule: Schedule,
   today: string,
@@ -72,14 +69,12 @@ export function scheduleText(
   const first = firstDay(schedule);
   if (!first) return "";
   const last = lastDay(schedule)!;
-  const { start, end } = schedule;
+  const { start, end, all_day } = schedule;
   if (first !== last) {
+    if (all_day) return dayRange(first, last);
     const side = (day: string, time: string | null | undefined) =>
       [relativeDay(day, today), clock(time)].filter(Boolean).join(" ");
     return `${side(first, start?.time)} – ${side(last, end?.time)}`;
   }
-  const time = timeText(schedule);
-  const day = first === hideDay ? "" : relativeDay(first, today);
-  if (!start && !time) return `${day || (first === today ? "今天" : "当天")}截止`;
-  return [day, time].filter(Boolean).join(" ");
+  return [first === hideDay ? "" : relativeDay(first, today), timeText(schedule)].filter(Boolean).join(" ");
 }

@@ -41,15 +41,17 @@ describe("本地日期和时间", () => {
     expect(formatDay("2027-01-08", midnight)).toBe("1月8日");
   });
 
-  it("区分截止、指定时刻、起止、时段和全天", () => {
+  it("区分截止、指定时刻、起止和全天", () => {
     const day = "2026-12-30";
     const text = (start: Schedule["start"], end: Schedule["end"], all_day = false) => formatSchedule({ start, end, all_day }, now);
     expect(text(null, { day, time: "15:00" })).toBe("明天 15:00 前");
     expect(text(null, { day, time: null })).toBe("明天截止");
-    expect(text({ day, time: "15:00", period: null }, null)).toBe("明天 15:00");
-    expect(text({ day, time: "15:00", period: null }, { day, time: "16:00" })).toBe("明天 15:00–16:00");
-    expect(text({ day, time: null, period: "evening" }, null)).toBe("明天晚上");
-    expect(text({ day, time: null, period: null }, null, true)).toBe("明天 全天");
+    expect(text({ day, time: "15:00" }, null)).toBe("明天 15:00");
+    expect(text({ day, time: "15:00" }, { day, time: "16:00" })).toBe("明天 15:00–16:00");
+    // 旧卡片里还存着时段
+    const old = { day, time: null, period: "evening" };
+    expect(text(old, null)).toBe("明天晚上");
+    expect(text({ day, time: null }, null, true)).toBe("明天 全天");
     expect(text(null, null)).toBe("没有日期");
   });
 
@@ -89,7 +91,7 @@ describe("卡片摘要", () => {
   it("起止都有钟点才按日程画，跨天也算得出时长", () => {
     const with_schedule = (value: Schedule) =>
       item("e", "待办", "新建", [{ key: "schedule", label: "时间", type: "schedule", value, text: "", before: null, before_text: null }]);
-    const start = { day: "2026-12-29", time: "23:00", period: null };
+    const start = { day: "2026-12-29", time: "23:00" };
     expect(itemRange(with_schedule({ start, end: { day: "2026-12-30", time: "00:30" }, all_day: false }), now))
       .toEqual({ start: "今天 23:00", end: "明天 00:30", duration: "1 小时 30 分钟" });
     expect(itemRange(with_schedule({ start, end: null, all_day: false }), now)).toBeNull();

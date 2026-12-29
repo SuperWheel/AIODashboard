@@ -100,14 +100,14 @@
 
 测试组 K1。
 
-- [ ] 写 K1 组测试（先失败）
-- [ ] `api/types.ts`、`api/source.ts`、`api/demo.ts`、`api/demoCalendar.ts`
-- [ ] `model/types.ts`、`model/schedule.ts`、`model/tasks.ts`、`model/groups.ts`、`model/heatmap.ts`
-- [ ] `sheet/types.ts`（去掉重复声明的 `Schedule`）、`sheet/schedule.ts`、`sheet/value.ts`、新文件 `sheet/remind.ts`
-- [ ] `links/parse.ts`、`links/useLinks.tsx`
-- [ ] 共用的日历图标（从 `shell/BottomNav.tsx` 提出来）
-- [ ] 清掉四份「上午、下午、晚上」的文字
-- [ ] `check.sh frontend` 通过
+- [x] 写 K1 组测试（先失败）
+- [x] `api/types.ts`、`api/source.ts`、`api/demo.ts`、`api/demoCalendar.ts`
+- [x] `model/types.ts`、`model/schedule.ts`、`model/tasks.ts`、`model/groups.ts`、`model/heatmap.ts`
+- [x] `sheet/types.ts`（去掉重复声明的 `Schedule`）、`sheet/schedule.ts`、`sheet/value.ts`、新文件 `sheet/remind.ts`
+- [x] `links/parse.ts`、`links/useLinks.tsx`
+- [x] 共用的日历图标（从 `shell/BottomNav.tsx` 提出来）
+- [x] 清掉四份「上午、下午、晚上」的文字
+- [x] `check.sh frontend` 通过
 
 ## 切片 8：面板和提醒抽屉（前端 Opus，依赖 7；可与切片 9 并行）
 
@@ -150,6 +150,20 @@
 ## 实施记录
 
 （实施时逐片填写：提交、门禁结果、与 spec 不一致的地方、代定的事项、截图位置。）
+
+### 切片 7（前端数据层，Opus）
+
+- 门禁：`check.sh frontend` 通过，vitest 97 个文件 1089 项（原 1027 项），`tsc && vite build` 通过。实现的会话跑了一次，主导会话核对 diff 后复跑一次。
+- 新增 `api/demoRules.ts`、`sheet/remind.ts`、`home/icons.tsx` 的 `CalendarIcon` 及对应测试；`api/types.ts` 与 spec 契约逐项核对过。
+- **没有严格先失败再实现**：三个新测试文件写在实现之前但没有先跑；K1.3–K1.6、K1.8、K1.9 的测试是实现之后补的。
+- 没有在浏览器或模拟器里看过界面，也没有和真实后端连起来跑。
+- **过渡状态**（切片 8、9 完成前本分支的界面不能单独发出去）：
+  - `sheet/TodoSheet.tsx` 仍是「开始、结束」两行，保存时由 `when.settle()` 定类型；提醒仍是单选，读写 `reminders[0]`，已有多个提醒的在这里重选会覆盖成一个；颜色没有入口。→ 切片 8
+  - `links/useLinks.tsx` 的 `new/event` 打开的还是现有面板。→ 切片 8
+  - 日程行仍有勾选框，点了请求会发出、后端拒绝。→ 切片 9
+  - `stats/describe.ts` 的按时率和顺延件数还在用 `done_count` 当分母，要先减去 `event_count`。→ 切片 9
+  - `calendar/source.ts` 的 `entryKind` 还没认日程状态和当天过钟点的逾期。→ 切片 9
+- 代定（主导会话认可，spec 没写清）：远期日期沿用现有写法带星期；地址里提醒超过 5 个时保留靠前的 5 个；`new/event` 只有开始时补一小时；新建总是写明 `kind`，有日期时总是写明 `reminders`。
 
 ### 切片 0
 

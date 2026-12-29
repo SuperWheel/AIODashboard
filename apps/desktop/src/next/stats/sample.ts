@@ -169,7 +169,7 @@ function buildDays(): Map<string, DayStat> {
     }
     counts.forEach((done_count, i) => {
       const day = `${month}-${String(i + 1).padStart(2, "0")}`;
-      days.set(day, { day, done_count, on_time_count: done_count - lates[i] });
+      days.set(day, { day, done_count, on_time_count: done_count - lates[i], event_count: 0 });
     });
   }
   return days;
@@ -260,7 +260,7 @@ function report(period: StatsPeriod): StatsReport {
   const { scope, from } = period;
   const to = period.to < SAMPLE_TODAY ? period.to : SAMPLE_TODAY;
   const days = daysBetween(from, to).map(
-    (day) => DAYS.get(day) ?? { day, done_count: 0, on_time_count: 0 },
+    (day) => DAYS.get(day) ?? { day, done_count: 0, on_time_count: 0, event_count: 0 },
   );
   const items = days.flatMap((d) => itemsOf(d.day));
   const isBoardMonth = scope === "month" && period.key === "2026-12";
@@ -274,6 +274,7 @@ function report(period: StatsPeriod): StatsReport {
           month,
           done_count: list.reduce((sum, d) => sum + d.done_count, 0),
           on_time_count: list.reduce((sum, d) => sum + d.on_time_count, 0),
+          event_count: 0,
         }))
       : [];
   const bands: BandStat[] =
@@ -293,6 +294,7 @@ function report(period: StatsPeriod): StatsReport {
   return {
     done_count: days.reduce((sum, d) => sum + d.done_count, 0),
     on_time_count: days.reduce((sum, d) => sum + d.on_time_count, 0),
+    event_count: 0,
     // 周数的是整周的剩余；月和年只数到今天为止该做完的
     open_count: scope === "week" ? pending.length : pending.filter((p) => p.day! <= to).length,
     active_days: days.filter((d) => d.done_count > 0).length,

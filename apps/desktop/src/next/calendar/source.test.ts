@@ -35,11 +35,11 @@ describe("由待办换算出日历", () => {
     const { source } = create();
     const titles = async () => (await source.upcoming("2026-12-28", "2027-01-03")).map((t) => t.title);
     expect(await titles()).toEqual(["组会", "交体检表", "跨年聚餐", "年终复盘", "去体检"]);
-    const [meeting] = (await source.plan("2026-12-28")).tasks;
-    await source.setDone(meeting.id, true);
-    expect((await source.days("2026-12-28", "2026-12-28"))[0]).toMatchObject({ total: 1, open: 0 });
-    expect((await source.plan("2026-12-28")).tasks[0].done).toBe(true);
-    await source.remove((await source.plan("2026-12-29")).tasks[0].id);
+    const [form] = (await source.plan("2026-12-29")).tasks;
+    await source.setDone(form.id, true);
+    expect((await source.days("2026-12-29", "2026-12-29"))[0]).toMatchObject({ total: 1, open: 0 });
+    expect((await source.plan("2026-12-29")).tasks[0].done).toBe(true);
+    await source.remove((await source.plan("2026-12-28")).tasks[0].id);
     expect(await titles()).toEqual(["跨年聚餐", "年终复盘", "去体检"]);
   });
 });

@@ -10,12 +10,14 @@ export function toTodoForm(todo: TodoDetail, previews: ReadonlyMap<string, strin
     .filter((a) => !a.deleted_at)
     .sort((a, b) => a.sort_order - b.sort_order);
   return {
+    kind: todo.kind,
     title: todo.title,
     notes: todo.notes,
     // 编辑的是自己填的时间，不是跟随父任务之后生效的
     schedule: todo.schedule,
     repeat: repeatOf(todo),
-    remind_minutes: todo.remind_minutes,
+    color: todo.color,
+    reminders: todo.reminders,
     location: todo.location,
     tag_id: todo.tag_id,
     children: (todo.children ?? []).map(({ id, title }) => ({ id, title })),

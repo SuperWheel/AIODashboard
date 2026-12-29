@@ -1,9 +1,16 @@
-import type { Schedule } from "../api/types";
+import type { EventState, Schedule } from "../api/types";
 import type { RepeatRule } from "./repeat";
 
 export interface TaskTag {
   id: string;
   name: string;
+  color: string;
+}
+
+/** 日程才有的部分。 */
+export interface TaskEvent {
+  state: EventState;
+  /** #RRGGBB */
   color: string;
 }
 
@@ -13,7 +20,10 @@ export interface TaskItem {
   id: string;
   title: string;
   notes: string;
+  /** 打了勾的待办。日程不能打勾，恒为 false；要连已结束的日程一起算，用 tasks.ts 的 isOver */
   done: boolean;
+  /** 有它就是日程，没有就是待办 */
+  event?: TaskEvent;
   /** 实际生效的时间安排；start 与 end 都为 null = 没有日期 */
   schedule: Schedule;
   /** 不重复时没有 */
@@ -21,7 +31,9 @@ export interface TaskItem {
   /** 完成那天的逻辑日；没完成，或刚勾选还没重新读取时为 null */
   completedDay: string | null;
   tag: TaskTag | null;
-  /** 0 = 没延期 */
+  /** 过了到期时间还没做完；今天过了钟点的 overdueDays 是 0 */
+  overdue?: boolean;
+  /** 隔天的才算延期，0 = 没延期 */
   overdueDays: number;
   linkCount: number;
   imageCount: number;

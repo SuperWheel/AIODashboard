@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { TodoView } from "../api/types";
+import type { TodoKind, TodoView } from "../api/types";
 import { weekdayIndex } from "../model/day";
 import { taskKey } from "../model/repeat";
 import { firstDay } from "../model/schedule";
@@ -21,13 +21,14 @@ interface ReportRecord {
   today: string;
   done_count: number;
   on_time_count: number;
+  event_count: number;
   open_count: number;
   active_days: number;
   /** 这段时间不含今天时为 null */
   current_streak: number | null;
   longest_streak: number;
   /** 周、月逐日，年逐月 */
-  series: { key: string; done_count: number; on_time_count: number; is_future: boolean }[];
+  series: { key: string; done_count: number; on_time_count: number; event_count: number; is_future: boolean }[];
   day_heatmap: { day: string; done_count: number; is_future: boolean }[];
   tags: { tag_id: string | null; name: string; color: string; done_count: number }[];
   open_items: TodoView[];
@@ -35,10 +36,13 @@ interface ReportRecord {
 }
 
 interface CompletedRecord extends DoneItem {
+  kind: TodoKind;
   occurrence_day?: string | null;
-  band: DayBand;
+  /** 全天的日程为 null */
+  band: DayBand | null;
   /** 已按父任务补上，和 tags 的归类一致 */
   tag_id: string | null;
+  /** 日程恒为 true，数按时的件数时要先去掉日程 */
   on_time: boolean;
 }
 
@@ -61,6 +65,7 @@ async function completed(from: string, to: string): Promise<CompletedRecord[]> {
 function toBands(items: CompletedRecord[]): BandStat[] {
   const cells = new Map<string, BandStat>();
   for (const item of items) {
+    if (!item.band) continue;
     const key = `${item.completed_day} ${item.band}`;
     const cell = cells.get(key) ?? { day: item.completed_day, band: item.band, items: [] };
     cell.items.push(item);
@@ -69,15 +74,19 @@ function toBands(items: CompletedRecord[]): BandStat[] {
   return [...cells.values()];
 }
 
-/** 全年逐日只给件数，按时的件数从明细里数。 */
+/** 全年逐日只给件数，按时的和日程的件数从明细里数。 */
 function toYearDays(cells: ReportRecord["day_heatmap"], items: CompletedRecord[]): DayStat[] {
   const onTime = new Map<string, number>();
-  for (const { completed_day, on_time } of items) {
-    if (on_time) onTime.set(completed_day, (onTime.get(completed_day) ?? 0) + 1);
+  const events = new Map<string, number>();
+  for (const { completed_day, kind, on_time } of items) {
+    const counts = kind === "event" ? events : on_time ? onTime : null;
+    counts?.set(completed_day, (counts.get(completed_day) ?? 0) + 1);
   }
   return cells
     .filter((cell) => !cell.is_future)
-    .map(({ day, done_count }) => ({ day, done_count, on_time_count: onTime.get(day) ?? 0 }));
+    .map(({ day, done_count }) => ({
+      day, done_count, on_time_count: onTime.get(day) ?? 0, event_count: events.get(day) ?? 0,
+    }));
 }
 
 function toPending({ id, title, overdue_days, effective }: TodoView): PendingItem {
@@ -100,15 +109,16 @@ export const tauriStatsSource: StatsSource = {
     return {
       done_count: record.done_count,
       on_time_count: record.on_time_count,
+      event_count: record.event_count,
       open_count: record.open_count,
       active_days: record.active_days,
       current_streak: record.current_streak ?? 0,
       longest_streak: record.longest_streak,
       days: yearly
         ? toYearDays(record.day_heatmap, items)
-        : reached.map(({ key, done_count, on_time_count }) => ({ day: key, done_count, on_time_count })),
+        : reached.map(({ key, done_count, on_time_count, event_count }) => ({ day: key, done_count, on_time_count, event_count })),
       months: yearly
-        ? reached.map(({ key, done_count, on_time_count }) => ({ month: key, done_count, on_time_count }))
+        ? reached.map(({ key, done_count, on_time_count, event_count }) => ({ month: key, done_count, on_time_count, event_count }))
         : [],
       bands: period.scope === "week" ? toBands(items) : [],
       words: record.words.map(({ word, count }) => ({ text: word, count })),

@@ -1,25 +1,23 @@
 import { describe, expect, it } from "vitest";
-import type { DayAgenda, Schedule, TodoRepeat, TodoView } from "../api/types";
+import type { DayAgenda, TodoRepeat, TodoView } from "../api/types";
 import { beforeRegroup } from "../home/useTaskPositions";
 import { deleteQuestion } from "./deletion";
 import { groupTodos } from "./groups";
 import { repeatText, taskKey, todoIds, todoRef } from "./repeat";
+import { dueAt as at } from "./schedule";
 import { applyDeleted, applyDone, buildTasks, buildTodayTasks, findTask, taskChips, whenLabel } from "./tasks";
 
 const today = "2026-12-28";
 const lastWeek = "2026-12-21";
 const nextWeek = "2027-01-04";
-const at = (day: string, time: string | null = null): Schedule => ({
-  start: { day, time, period: null }, end: null, all_day: false,
-});
 
 function weekly(day: string, state: "done" | "current" | "missed" | "upcoming", fields: Partial<TodoView> = {}): TodoView {
   const schedule = at(day, "09:00");
   const done = state === "done";
   return {
-    id: "tdo_1", title: "组会", notes: "", schedule, effective: schedule, effective_from: "self",
+    id: "tdo_1", kind: "todo", title: "组会", notes: "", schedule, effective: schedule, effective_from: "self",
     repeat: "weekly", occurrence: { day, state },
-    location: "", remind_minutes: null, remind_at: null, tag_id: null, parent_id: null,
+    location: "", color: null, reminders: [], event_state: null, remind_times: [], tag_id: null, parent_id: null,
     status: done ? "done" : "open", completed_at: null, completed_day: done ? today : null, sort_order: 0,
     created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", deleted_at: null,
     is_overdue: false, overdue_days: 0, carried_forward: false,

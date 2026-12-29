@@ -32,7 +32,7 @@ function elements(node: ReactNode): ReactElement[] {
 }
 
 const today = "2026-12-26";
-const sunday: ScheduleDraft = { ...draftOf(EMPTY_SCHEDULE), startDay: "2026-12-27" };
+const sunday: ScheduleDraft = { ...draftOf(EMPTY_SCHEDULE), endDay: "2026-12-27" };
 const rule = (unit: RepeatRule["unit"], interval = 1, weekdays: number[] = []): RepeatRule => ({ unit, interval, weekdays });
 
 function drive(value: RepeatRule, extra: Partial<RepeatFormProps> = {}) {
@@ -111,7 +111,7 @@ describe("重复抽屉", () => {
     expect(form.custom()).toMatchObject({ open: false, active: true, value: "每 2 周 · 周三、周日" });
   });
 
-  it("周几至少留一个，只剩开始日期的周几时记成空", () => {
+  it("周几至少留一个，只剩到期那天的周几时记成空", () => {
     const form = drive(rule("weekly", 2));
     expect(form.days().map((d) => d.on)).toEqual([false, false, false, false, false, false, true]);
     expect(form.days()[6].locked).toBe(true);
@@ -133,14 +133,14 @@ describe("重复抽屉", () => {
   it("没有日期时按今天算，说明里写清楚", () => {
     const form = drive(NO_REPEAT, { schedule: draftOf(EMPTY_SCHEDULE) });
     form.pick("weekly");
-    expect(form.note()).toBe("每周六重复，开始日期会填成今天");
+    expect(form.note()).toBe("每周六重复，到期日期会填成今天");
     form.custom().onClick();
     form.day(1);
     expect(form.confirm()).toEqual(rule("weekly", 1, [1, 6]));
   });
 
   it("一次比间隔长时，说明换成原因", () => {
-    const form = drive(NO_REPEAT, { schedule: { ...sunday, endDay: "2026-12-28" } });
+    const form = drive(NO_REPEAT, { schedule: { ...sunday, kind: "event", startDay: "2026-12-27", endDay: "2026-12-28" } });
     form.pick("daily");
     expect(form.note()).toBe("每天重复的安排不能跨到第二天");
     expect(form.warn()).toBe(true);

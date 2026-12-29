@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { dueAt } from "../model/schedule";
 import { createDemoSource } from "./demo";
 
 const today = "2026-12-26";
@@ -40,7 +41,7 @@ describe("createDemoSource", () => {
     expect(carried).toHaveLength(1);
     expect(carried[0]).toMatchObject({
       title: "回复导师邮件，确认开题时间",
-      effective: { start: { day: earlier } },
+      effective: { start: null, end: { day: earlier } },
       is_overdue: true,
       overdue_days: 2,
       link_count: 1,
@@ -53,7 +54,7 @@ describe("createDemoSource", () => {
       ["附上开题报告初稿", "done"],
     ]);
     expect(completed_earlier).toEqual([]);
-    expect(planned.map((item) => [item.title, item.status, item.effective?.start?.time ?? null])).toEqual([
+    expect(planned.map((item) => [item.title, item.status, item.effective.end?.time ?? null])).toEqual([
       ["CPA 财管：第 6 章习题 30 道", "open", "20:00"],
       ["把评测结果整理成一页结论", "open", "16:30"],
       ["预约周五的体检", "done", null],
@@ -118,14 +119,14 @@ describe("createDemoSource", () => {
     const source = createDemoSource(today);
     const { planned, carried } = await source.dayAgenda(today);
     planned[0].title = "改名";
-    planned[0].effective!.start!.time = "10:00";
+    planned[0].effective.end!.time = "10:00";
     carried[0].children![0].status = "done";
     carried[0].children!.pop();
     const detail = await source.show(planned[0].id);
     detail.attachments[0].title = "改名";
     const fresh = await source.dayAgenda(today);
     expect(fresh.planned[0].title).toBe("CPA 财管：第 6 章习题 30 道");
-    expect(fresh.planned[0].effective?.start?.time).toBe("20:00");
+    expect(fresh.planned[0].effective.end?.time).toBe("20:00");
     expect(fresh.carried[0].children).toHaveLength(4);
     expect(fresh.carried[0].children![0].status).toBe("open");
     expect((await source.show(detail.id)).attachments[0].title).toBe("第 6 章 资本成本 · 习题讲解");
@@ -135,7 +136,7 @@ describe("createDemoSource", () => {
     const source = createDemoSource(today);
     const tomorrow = "2026-12-27";
     const { id } = await source.create({ title: "复习", links: ["https://example.com/a"] });
-    await source.createBatch([{ title: "整理", schedule: { start: { day: tomorrow, time: null, period: null }, end: null, all_day: false } }, { title: "洗衣" }]);
+    await source.createBatch([{ title: "整理", schedule: dueAt(tomorrow) }, { title: "洗衣" }]);
     await source.edit(id, { title: "复习财管", sortOrder: 0 });
     await source.move(id, tomorrow);
     const agenda = await source.dayAgenda(tomorrow);
@@ -172,21 +173,21 @@ describe("createDemoSource", () => {
     expect(await source.undated()).toEqual(undated);
   });
 
-  it("新建和修改认 012 的字段，改期时另一头跟着走", async () => {
+  it("新建和修改认契约里的字段，改期时另一头跟着走", async () => {
     const source = createDemoSource(today);
     const schedule = {
-      start: { day: today, time: "22:00", period: null }, end: { day: "2026-12-27", time: "01:00" }, all_day: false,
+      start: { day: today, time: "22:00" }, end: { day: "2026-12-27", time: "01:00" }, all_day: false,
     };
     const { id } = await source.create({
-      title: "值班", schedule, location: "机房", remindMinutes: 15, tagId: "tag-work", children: [{ title: "交接" }],
+      title: "值班", schedule, location: "机房", reminders: [15], tagId: "tag-work",
     });
     expect(await source.show(id)).toMatchObject({
-      schedule, location: "机房", remind_minutes: 15, tag_id: "tag-work", children: [{ title: "交接" }],
+      schedule, location: "机房", reminders: [15], tag_id: "tag-work", children: [],
     });
     await source.move(id, "2026-12-30");
-    await source.edit(id, { tagId: null, remindMinutes: null });
+    await source.edit(id, { tagId: null, reminders: [] });
     expect(await source.show(id)).toMatchObject({
-      schedule: { start: { day: "2026-12-30" }, end: { day: "2026-12-31" } }, remind_minutes: null, tag_id: null,
+      schedule: { start: { day: "2026-12-30" }, end: { day: "2026-12-31" } }, reminders: [], tag_id: null,
     });
   });
 });

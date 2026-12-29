@@ -1,4 +1,5 @@
 import type { DayAgenda, Tag, TodoView } from "../api/types";
+import { DEFAULT_EVENT_COLOR } from "../days/color";
 import { formatShortDay } from "./day";
 import { repeatOf, taskKey, todoIds, todoRef, withRepeat } from "./repeat";
 import {
@@ -10,8 +11,14 @@ import {
 } from "./schedule";
 import type { DayLabel, TaskChip, TaskItem } from "./types";
 
-export function openFirst<T extends { done: boolean }>(items: T[]): T[] {
-  return [...items].sort((a, b) => Number(a.done) - Number(b.done));
+/** 不用再管的：做完的待办、已结束的日程。 */
+export function isOver({ done, event }: Pick<TaskItem, "done" | "event">): boolean {
+  return done || event?.state === "ended";
+}
+
+/** 不用再管的排到后面，其余保持原来的顺序。 */
+export function openFirst<T extends Pick<TaskItem, "done" | "event">>(items: T[]): T[] {
+  return [...items].sort((a, b) => Number(isOver(a)) - Number(isOver(b)));
 }
 
 const keyOf = (view: TodoView) => taskKey(view.id, view.occurrence);
@@ -27,10 +34,14 @@ function mapSingle(view: TodoView, tags: readonly Tag[]): TaskItem {
     title: view.title,
     notes: view.notes,
     done,
+    ...(view.kind === "event" && {
+      event: { state: view.event_state ?? "upcoming", color: view.color ?? DEFAULT_EVENT_COLOR },
+    }),
     schedule: view.effective,
     repeat: (view.repeat ?? "none") === "none" ? undefined : repeatOf(view),
     completedDay: done ? view.completed_day : null,
     tag: tag ? { id: tag.id, name: tag.name, color: tag.color } : null,
+    ...(!done && view.is_overdue && { overdue: true }),
     overdueDays: !done && view.is_overdue ? view.overdue_days : 0,
     linkCount: view.link_count ?? 0,
     imageCount: view.image_count ?? 0,
@@ -113,10 +124,11 @@ export function buildTodayTasks(
 
 /** 因子任务今天到期才出现的父任务：到期的子任务都做完，今天这件就算完成。 */
 function doneToday(task: TaskItem): boolean {
-  if (task.done || !task.dueToday?.length) return task.done;
+  if (isOver(task) || !task.dueToday?.length) return isOver(task);
   return task.children.every((c) => c.done || !task.dueToday!.includes(c.id));
 }
 
+/** 没结束的日程算「还剩」，已结束的算「做完」（023 U3）。 */
 export function summarize(tasks: TaskItem[]): { total: number; done: number; remaining: number } {
   const done = tasks.filter(doneToday).length;
   return { total: tasks.length, done, remaining: tasks.length - done };
@@ -136,14 +148,16 @@ export function findTask(tasks: TaskItem[], id: string): TaskItem | null {
   return null;
 }
 
+/** 日程不能打勾，原样返回。 */
 export function applyDone(tasks: TaskItem[], id: string, done: boolean): TaskItem[] {
   let found = false;
   const updated = tasks.map((task) => {
-    if (task.id === id) {
+    if (task.id === id && !task.event) {
       found = true;
       return {
         ...task,
         done,
+        overdue: done ? undefined : task.overdue,
         completedDay: done ? task.completedDay : null,
         overdueDays: done ? 0 : task.overdueDays,
       };
