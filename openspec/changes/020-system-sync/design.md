@@ -336,6 +336,55 @@ pub trait SystemCalendarWriter: SystemBridge {
 - `calendarRequest` 多收一个可选的 `write`，为真时连写权限一起申请；`calendarAccess`、`calendarRequest` 都多返回 `write`：`granted` 或 `denied`。
 - 错误代码除了 `calendar_permission`、`calendar_unavailable`，再加 `calendar_guests`（有参与人）和 `calendar_readonly`（只读日历）。
 
+### 写入侧的界面命令（第 2–4 片）
+
+`Item` 是 `{kind: "todo" 或 "special_day", id, title, day, time, repeat}`，`day`、`time` 可为 `null`，`repeat` 是布尔值。给前端看的标题只在内存里传，不进日志。
+
+| 命令 | 参数 | 返回 |
+|---|---|---|
+| `system_export_status` | — | `ExportStatus`，见下 |
+| `system_export_request` | — | `{access, write}`，都是 `Access`。只在用户点「写进系统日历」后调用 |
+| `system_export_preview` | `calendar_id?` | `{token, calendar, choices, write: Item[], with_reminders, skipped: [{item, reason}], duplicates: [{item, matches: [标题]}], claims, remove}`。默认日历定不下来时 `token`、`calendar` 为 `null`，`choices` 给出能选的日历。`remove` 是关闭期间在 AIOlist 删掉、系统里还留着的条数 |
+| `system_export_confirm` | `token`、`include: [{kind, id}]` | `ExportStatus`。清单和当初看到的不一样时报错 `preview_changed`，前端重新取清单 |
+| `system_export_disable` | `mode`：`keep`、`clear` | `ExportStatus` |
+| `system_export_sync` | — | `{deleted: Item[], status: ExportStatus}`。启动、回到前台、收到 `aio-calendar-changed` 后调用；没开启时什么都不做 |
+| `system_export_decide` | `items`、`choice`：`delete`、`rewrite` | `ExportStatus`。处理一次不见了 3 条以上 |
+| `system_export_rewrite` | — | `ExportStatus`。整个日历读到 0 条时，用户确认后解除旧关联并重新写入。没有「一起删掉」的选项 |
+| `system_export_restore` | `items` | `ExportStatus`。恢复跟着删掉的，并重新写入 |
+| `system_export_revert` | `id` | `ExportStatus`。换回冲突里系统那边的值 |
+| `system_export_item` | `kind`、`id` | `{linked, origin, note, alarm, alarm_supported, reminded_by}`。`origin` 是 `aiolist`、`system` 或 `null`；`alarm` 是读回的开关值，`null` 是没有；`reminded_by` 是 `system`、`aiolist`、`none` |
+| `system_calendar_detail` | `event_id`、`calendar_id`、`begin` | `{token, title, day, time, calendar_name, writable, has_guests, repeating, series, can_delete}`。`series` 为假时只能选「只这一次」 |
+| `system_calendar_convert` | `token`、`scope`：`once`、`series` | `{id}`，新待办的编号 |
+| `system_calendar_delete` | `token`、`scope` | `{deleted, reason}` |
+| `system_calendar_confirm_delete` | `items` | `ExportStatus`。处理 `ExportStatus.deletes` 里用户勾选的 |
+
+`ExportStatus`：
+
+| 字段 | 内容 |
+|---|---|
+| `state` | `off`、`on`、`needs_permission`、`paused`、`error`、`mobile_only` |
+| `paused` | `null`、`empty`（读到 0 条）、`disconnected`（日历或账号不在了）、`unavailable`（读取出错） |
+| `calendar` | 写到哪个日历，没开启为 `null` |
+| `linked`、`waiting`、`failed` | 已写好、还在排队、写入失败的条数 |
+| `missing` | 一次不见了 3 条以上，等用户决定的 `Item[]` |
+| `deletes` | 在别的设备上删了、原有日程等本机确认的 `Item[]` |
+| `conflicts` | `[{id, item, field, ours, system, created_at}]`，后两个是能直接显示的文字 |
+| `notes` | `[{item, note}]`，`note` 是关联表里的固定代码 |
+
+- `token` 只在内存里，对应当时看到的内容；应用重启或内容变了就失效，要重新取。清单和待删内容从不由前端传回。
+- 日历页不再显示已经和 AIOlist 关联的、或带 AIOlist 标记且对应条目还在的日程，免得出现两份。
+
+### 执行器要守住的几条
+
+1. 一条关联对不上（标记丢了、编号被占用），只停这一条。日历本身没问题时，其他条目照常新建和修改。
+2. 日历读到 0 条时暂停，不删也不新建。用户可以点「重新写进系统日历」，也可以随时关闭；关闭不要求系统日历可读。
+3. 一条失败不挡后面的。只有没权限、日历不在了、读取出错这类整体问题，才停下整批。
+4. 停止跟踪的条目如果又改了日期、标题或重复，恢复跟踪。系统里原来那条已经不在时，重新写一条，不能当成用户删了。
+5. 关闭期间在 AIOlist 删掉的，重新开启时列进清单的 `remove`，用户确认后删掉系统里写出的那条。
+6. 重复日程被删过某一次之后，其余修改照常同步。
+7. 关闭期间在系统里删掉的，重新开启时不跟着删 AIOlist，按还没写过处理，列进清单。
+8. 合并键 `calendar_owner:<日历散列>` 的值是 `{device, link, takeover}`。系统条目的标记里有关联编号，和 `link` 对上就知道它的先后。
+
 ### 什么时候重算提醒的补充
 
 第 2 片起，写好并读回一致的条目，它的提醒从 AIOlist 的清单里去掉（决策 14）。
