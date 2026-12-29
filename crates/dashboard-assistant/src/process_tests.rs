@@ -11,6 +11,7 @@ fn spec(api: Option<ApiProtocol>) -> LaunchSpec {
             _=>"https://test.example"
         }.into(),
         model:if api.is_none(){"deepseek-flash"}else{"test-model"}.into(),
+        supports_images:false,consented:false,
         thinking:Some(ThinkingLevel::Low),
         context_window:64000,max_output:16000,completion_tokens:false,
         key:Secret::new(KEY).unwrap(),
@@ -24,6 +25,8 @@ fn session(id: &str, resume: bool) -> EngineSession {
     EngineSession {
         id: id.into(),
         resume,
+        images: vec![],
+        has_attachments: false,
     }
 }
 #[derive(Default)]
@@ -829,5 +832,40 @@ fn dsh_thinking_before_answer() {
             "{name}"
         );
         scan(&e.paths.state_dir);
+    }
+}
+
+#[test]
+fn e2_e3_e6_dsh_images_inline_only_and_follow_up() {
+    let Some((_dir, e)) = real() else { return };
+    for api in [
+        None,
+        Some(ApiProtocol::OpenaiCompletions),
+        Some(ApiProtocol::AnthropicMessages),
+    ] {
+        let mut s = spec(api);
+        s.supports_images = true;
+        let mut turn = session("inline-image", false);
+        turn.images
+            .push(include_bytes!("../tests/white.jpg").to_vec());
+        let mut h = Handler::default();
+        let before = requests(&e).len();
+        verify(e.turn(&s, &turn, "看图", &mut h), &e);
+        verify(
+            e.turn(&s, &session("inline-image", true), "再看看", &mut h),
+            &e,
+        );
+        assert_eq!(h.output, "你好你好");
+        let r = requests(&e);
+        assert_eq!(r.len(), before + 2);
+        for req in &r[before..] {
+            assert!(!req["url"].as_str().unwrap().contains("/files"));
+            let messages = req["body"]["messages"].to_string();
+            assert!(
+                messages.contains("/9j/") && messages.contains("image/jpeg"),
+                "{api:?}"
+            );
+        }
+        e.forget("inline-image");
     }
 }

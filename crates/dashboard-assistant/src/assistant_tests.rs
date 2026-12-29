@@ -42,6 +42,7 @@ fn request(id: Option<&str>, text: &str) -> SendRequest {
         session_id: id.map(String::from),
         text: text.into(),
         source: AssistantSource::Typed,
+        attachments: None,
         revises: None,
     }
 }
@@ -370,10 +371,10 @@ fn h6_session_lifecycle() {
     assert!(lock(&f.fake.forgotten).contains(&f.last().0.id))
 }
 #[test]
-fn h7_no_unanswered_messages() {
+fn h7_rebuild_includes_stopped_input_but_skips_failed_input() {
     let f = fixture(None);
     let id = f.chat(None);
-    for e in [EngineError::Stopped, EngineError::Timeout] {
+    for e in [EngineError::Timeout, EngineError::Stopped] {
         f.fake.push(vec![Error(e)]);
         assert_eq!(
             f.app
@@ -384,7 +385,11 @@ fn h7_no_unanswered_messages() {
         );
         f.chat(Some(&id));
         let (session, text) = f.last();
-        assert!(!session.resume && !text.contains("未得到回复") && text.contains("你好"))
+        assert!(!session.resume && text.contains("你好"));
+        assert_eq!(
+            text.matches("未得到回复").count(),
+            usize::from(e == EngineError::Stopped)
+        );
     }
 }
 #[test]
@@ -414,11 +419,16 @@ fn regression_retry_reuses_only_last_failed_user_message() {
     assert!(failed
         .iter()
         .all(|m| m.source == Some(AssistantSource::Voice)));
-    for _ in 0..2 {
+    for attempt in 0..2 {
         f.fake.push(vec![Text("收到".into())]);
         f.app
             .send(request(Some(&id), "第三句"), &mut |_| {})
             .unwrap();
+        if attempt == 0 {
+            let prompt = f.last().1;
+            assert_eq!(prompt.matches("第三句").count(), 1);
+            assert!(!prompt.contains("第一句") && !prompt.contains("第二句"));
+        }
     }
     let saved = history();
     assert_eq!(saved.len(), 6);
@@ -1262,3 +1272,9 @@ fn process_stream_cancel_mid_batch() {
 mod persistence;
 #[path = "assistant_tag_tests.rs"]
 mod tag_tests;
+
+#[path = "attachment_tests.rs"]
+mod attachment_tests;
+
+#[path = "revision_tests.rs"]
+mod revision_tests;

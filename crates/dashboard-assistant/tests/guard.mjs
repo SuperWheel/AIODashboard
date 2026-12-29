@@ -4,6 +4,7 @@ import test from 'node:test'
 const parts = ['fixture-', 'only-', 'marker']
 const endpoint = 'https://example.invalid/v1/messages'
 Object.assign(process.env, { AIO_MODEL_KEY: parts.join(''), AIO_ALLOW: '[]', AIO_ENDPOINT: endpoint })
+process.env.AIO_IMAGE_REJECTIONS = JSON.stringify(['不支持图片'])
 let events
 globalThis.fetch = async () => new Response(events, { headers: { 'content-type': 'text/event-stream' } })
 await import('../engine/guard.mjs')
@@ -76,5 +77,23 @@ test('仅元数据或空字段不解除暂扣，并行参数分别脱敏', async
   const output = await scrub(input)
   for (const index of [0, 1]) {
     assert.equal(output.map(x => x.tool_calls?.[index].function.arguments).join(''), '***')
+  }
+})
+
+test('流中错误的状态码只用于明确拒图，其他错误沿用原分类', async () => {
+  for (const [image, status, expected] of [
+    [true, 422, 'model_cannot_see_images'],
+    [false, 422, 'incompatible'],
+    [true, undefined, 'incompatible'],
+    [true, 401, 'incompatible'],
+    [false, 504, 'incompatible'],
+  ]) {
+    const error = { status, message: '不支持图片' }
+    events = 'event: error\ndata: '+JSON.stringify({ error })+'\n\n'
+    const content = image ? [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,/9j/' } }] : '文字'
+    const body = JSON.stringify({ messages: [{ role: 'user', content }] })
+    const response = await fetch(endpoint, { method: 'POST', body })
+    const data = (await response.text()).split('data: ')[1]
+    assert.equal(JSON.parse(data).error.code, expected)
   }
 })

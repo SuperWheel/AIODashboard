@@ -17,9 +17,13 @@ globalThis.fetch = async (url, init) => {
   const auth = Object.values(headers).some(x=>x===key || x==='Bearer '+key)
   fs.appendFileSync(join(env.HOME,'requests'),JSON.stringify({url:r.url,body,auth,headers:Object.keys(headers),redirect:r.redirect})+'\n')
   const last = JSON.stringify(body.messages.at(-1))
+  if(last.includes('模拟断网')) throw new TypeError('offline')
+  const denied = 'This model DOES NOT SUPPORT IMAGE input'
+  const status = Number(last.match(/模拟响应(\d{3})/)?.[1])
+  if(status) return Response.json({error:{message:last.includes('格式错误')?'Invalid image format':denied}},{status})
   if(last.includes('CRASH')) process.exit(2)
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-  if(last.includes('SLEEP')) await delay(15000)
+  if(last.includes('SLEEP') || (last.includes('每项至少三句话') && !last.includes('用一句话说就行'))) await delay(15000)
   if(body.messages.some(m => m.role === 'user' && JSON.stringify(m).includes('慢查询QUERY'))) await delay(3000)
   const leak = 'secret-error '+key+' '+key.slice(-4)+' '+Buffer.from(key).toString('base64')
   if(last.includes('REDIRECT'))return new Response(null,{status:307,headers:{location:'https://invalid.example/redirect'}})
@@ -31,11 +35,14 @@ globalThis.fetch = async (url, init) => {
   const e2e = last.includes('查统计再提醒我领包裹') || last.includes('迟关连接查统计')
   const create = (!slowClose && last.includes('件已完成')) || last.includes('迟关连接提草稿')
   const birthday = last.includes('妈妈的生日是 3 月 12 日')
+  // 模拟第二轮错误地重提原草稿，只有工具没有结束本轮时才能继续给出文件答案。
+  const course = last.includes('把这张课表里周一的课建成日程') || last.includes('这个文件里提到了哪几件事？只回答，不要建待办')
   const swimming = last.includes('记下周末游泳')
   const classify = last.includes('帮我给练琴和读谱归类')
   const music = last.includes('练琴') && last.includes('读谱') && last.includes('s1') && last.includes('s2')
-  const tool = classify ? 'query' : swimming || music || birthday || create ? 'propose' : e2e ? 'query' : last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
+  const tool = classify ? 'query' : swimming || music || birthday || create || course ? 'propose' : e2e ? 'query' : last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
   const args = JSON.stringify(classify ? {action:'todo.list',args:{}}
+    : course ? {actions:[{action:'todo.create',args:{title:'周一的课',schedule:{start:{day:'2027-01-04'}}}}],say:'周一 1 月 4 日只有 1 项，已放进卡片；周二到周五的没建。'}
     : swimming ? {actions:[{action:'todo.create',args:{title:'游泳',tag:'运动'}}],say:'请确认'}
     : music ? {actions:['s1','s2'].map(target=>({action:'todo.update',args:{target,tag:'音乐'}})),say:'请确认'}
     : birthday ? {actions:[{action:'special_day.create',args:{kind:'birthday',name:'妈妈',day:'2027-03-12',repeat:'yearly'}}],say:'请确认'}
@@ -76,11 +83,14 @@ globalThis.fetch = async (url, init) => {
     }
   }else{
     if(anth)event({type:'content_block_start',index,content_block:{type:'text',text:''}})
-    for(const text of last.includes('ECHO')?[key.slice(0,7),key.slice(7)]:['你','好']){
+    const answer = last.includes('原卡片已保留') ? ['周三前整理数据、','周五交给组长、带学生证续借。'] : ['你','好']
+    for(const text of last.includes('ECHO')?[key.slice(0,7),key.slice(7)]:answer){
       if(anth)event({type:'content_block_delta',index,delta:{type:'text_delta',text}})
       else delta({content:text})
     }
   }
+  if(last.includes('无状态码流中错误')) event({type:'error',error:{message:denied}})
+  if(last.includes('流中拒图')) event({type:'error',error:{status:422,message:'不支持图像'}})
   if(last.includes('STREAMERR'))event({type:'error',error:{message:leak,type:'api_error'}})
   if(!interrupted && anth){
     event({type:'content_block_stop',index})

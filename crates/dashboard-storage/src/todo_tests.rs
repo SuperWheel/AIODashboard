@@ -57,7 +57,7 @@ fn explicit_directory_and_version_ceiling() -> rusqlite::Result<()> {
     assert!(migrate(&c).is_err());
     drop(c);
     let msg = open_in_dir(&dir).unwrap_err().to_string();
-    assert!(msg.contains("16") && msg.contains("17"), "{msg}");
+    assert!(msg.contains("17") && msg.contains("18"), "{msg}");
     std::fs::remove_dir_all(dir).unwrap();
     Ok(())
 }
@@ -241,7 +241,7 @@ fn assistant_upgrade_v12_preserves_rows() -> rusqlite::Result<()> {
     let todo = old_todo(&c)?;
     migrate(&c)?;
     migrate(&c)?;
-    assert_eq!(checked_version(&c)?, 16);
+    assert_eq!(checked_version(&c)?, MAX_VERSION);
     assert_eq!(special_day_repo::list(&c, true)?, old);
     assert_eq!(todo_repo::get(&c, "tdo_old")?, todo);
     assert_eq!(
@@ -271,7 +271,7 @@ fn g13_upgrade_keeps_history() -> rusqlite::Result<()> {
     let old = old_todo(&c)?;
     migrate(&c)?;
     migrate(&c)?;
-    assert_eq!(checked_version(&c)?, 16);
+    assert_eq!(checked_version(&c)?, MAX_VERSION);
     assert_eq!(todo_repo::get(&c, "tdo_old")?, old);
     assert_eq!(assistant_repo::session(&c, "s")?.unwrap().title, "旧");
     let m = assistant_repo::messages(&c, "s", None)?;
@@ -314,7 +314,7 @@ fn repeat_a1_a2_upgrade_and_rollback() -> rusqlite::Result<()> {
     let n = c.total_changes();
     migrate(&c)?;
     assert_eq!(n, c.total_changes());
-    assert_eq!(checked_version(&c)?, 16);
+    assert_eq!(checked_version(&c)?, MAX_VERSION);
     assert_eq!(
         c.query_row(
             "SELECT count(*) FROM (SELECT *, 'none' FROM old EXCEPT SELECT * FROM todos)",
@@ -399,7 +399,7 @@ fn s1_v15_preserves_sessions_and_messages() -> rusqlite::Result<()> {
     old.execute("VACUUM INTO ?1", [path.to_str().unwrap()])?;
     for _ in 0..2 {
         let c = open(&path)?;
-        assert_eq!(checked_version(&c)?, 16);
+        assert_eq!(checked_version(&c)?, MAX_VERSION);
         assert_eq!(rows(&c)?, before);
         assert_eq!(
             c.query_row("SELECT count(process) FROM assistant_messages", [], |r| {
@@ -414,5 +414,34 @@ fn s1_v15_preserves_sessions_and_messages() -> rusqlite::Result<()> {
             .all(|m| serde_json::json!(m).get("process").is_none()));
     }
     std::fs::remove_file(path).unwrap();
+    Ok(())
+}
+
+#[test]
+fn d9_v17_preserves_v16_rows_and_process() -> rusqlite::Result<()> {
+    let c = v14()?;
+    c.execute_batch(SCHEMA_V15)?;
+    c.execute_batch(SCHEMA_V16)?;
+    c.execute_batch("PRAGMA user_version=16;
+      INSERT INTO assistant_sessions VALUES('s','旧','e','2026-01-01T00:00:00Z','2026-01-01T00:01:00Z');
+      INSERT INTO assistant_messages VALUES('m','s','assistant',NULL,'答','2026-01-01T00:00:00Z','[]','{}');")?;
+    let rows = || -> rusqlite::Result<Vec<Vec<rusqlite::types::Value>>> {
+        let mut result = vec![];
+        for table in ["assistant_sessions", "assistant_messages"] {
+            let mut stmt = c.prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))?;
+            let n = stmt.column_count();
+            for row in stmt.query_map([], |r| {
+                (0..n).map(|i| r.get(i)).collect::<rusqlite::Result<_>>()
+            })? {
+                result.push(row?)
+            }
+        }
+        Ok(result)
+    };
+    let before = rows()?;
+    migrate(&c)?;
+    migrate(&c)?;
+    assert_eq!(checked_version(&c)?, 17);
+    assert_eq!(rows()?, before);
     Ok(())
 }

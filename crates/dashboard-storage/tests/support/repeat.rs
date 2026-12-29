@@ -3,7 +3,8 @@ use rusqlite::Connection;
 /// 将测试库还原到 V14，以便用同一批操作对照升级和回放。
 pub fn as_v14(c: &Connection) {
     c.execute_batch(
-        "ALTER TABLE assistant_messages DROP COLUMN process;
+        "DROP TABLE assistant_attachments;
+        ALTER TABLE assistant_messages DROP COLUMN process;
         DROP TABLE todo_occurrences;
         ALTER TABLE todos DROP COLUMN repeat;
         PRAGMA user_version=14;",

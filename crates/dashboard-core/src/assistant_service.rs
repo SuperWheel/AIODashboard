@@ -1,6 +1,7 @@
 //! 助手本机会话、卡片确认与撤销。
 use crate::{
     actions::{self, Refs},
+    assistant_attachments as files,
     assistant_draft::{self as rules, DateRow, Revision, TodoBrief},
     context_service::local_today,
     logical_day,
@@ -14,8 +15,8 @@ use dashboard_domain::{
     ProcessStatus, ResultCard, SessionSummary, StoredSession, UndoResult,
 };
 use dashboard_storage::{
-    activity_repo, assistant_repo as repo, settings_repo, sync_repo, todo_repo, with_snapshot,
-    with_tx,
+    activity_repo, assistant_attachment_repo as attachments, assistant_repo as repo, settings_repo,
+    sync_repo, todo_repo, with_snapshot, with_tx,
 };
 use rusqlite::Connection;
 use serde::Serialize;
@@ -106,33 +107,145 @@ pub fn start_or_retry_turn(
     source: AssistantSource,
     failed_message_id: Option<&str>,
 ) -> CoreResult<AssistantMessage> {
-    if text.trim().is_empty() {
+    start_attached_turn(
+        c,
+        session_id,
+        text,
+        source,
+        failed_message_id,
+        &files::Batch::default(),
+    )
+}
+
+pub fn start_attached_turn(
+    c: &Connection,
+    session_id: Option<&str>,
+    text: &str,
+    source: AssistantSource,
+    failed_message_id: Option<&str>,
+    batch: &files::Batch,
+) -> CoreResult<AssistantMessage> {
+    Ok(begin_attached_turn(c, session_id, text, source, failed_message_id, batch)?.user)
+}
+
+/// 和用户消息在同一事务中取得原状态。模型请求期间不持有事务。
+pub struct StartedTurn {
+    pub user: AssistantMessage,
+    previous: Option<chrono::DateTime<Utc>>,
+    reused: bool,
+}
+
+impl StartedTurn {
+    /// 还没有可展示的回复时，仅在原用户消息上记停止状态，供重建上下文使用。
+    /// 无需插入空的助手消息，也不会把超时等普通失败当成用户主动停止。
+    pub fn mark_stopped_input(&self, c: &Connection) -> CoreResult<()> {
+        let id = &self.user.message_id;
+        todo::write(c, |tx| {
+            if repo::latest_user_session(tx, id)?.is_none() {
+                return Ok(());
+            }
+            let stopped = Process {
+                version: dashboard_domain::PROCESS_VERSION,
+                status: ProcessStatus::Stopped,
+                elapsed_ms: 0,
+                steps: vec![],
+            };
+            repo::set_user_process(tx, id, &stopped)?;
+            activity_repo::record(
+                tx,
+                Utc::now(),
+                Actor::User,
+                "assistant.input_stopped",
+                "assistant_message",
+                Some(id),
+                &json!({}),
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn retract_rejected_image(&self, c: &Connection) -> CoreResult<()> {
+        let m = &self.user;
+        todo::write(c, |tx| {
+            if repo::latest_user_session(tx, &m.message_id)?.as_ref() != Some(&m.session_id) {
+                return Err(CoreError::Conflict("会话已有新消息".into()));
+            }
+            // 点「重试」时这条消息在发送前就已存在，保留原绑定。
+            if !self.reused {
+                repo::retract_user_message(tx, &m.message_id)?;
+            }
+            if let Some(previous) = self.previous {
+                repo::touch(tx, &m.session_id, previous)?;
+            } else {
+                repo::delete_session(tx, &m.session_id)?;
+            }
+            activity_repo::record(
+                tx,
+                Utc::now(),
+                Actor::User,
+                "assistant.image_rejected",
+                "assistant_message",
+                Some(&m.message_id),
+                &json!({}),
+            )?;
+            Ok(())
+        })
+    }
+}
+
+pub fn begin_attached_turn(
+    c: &Connection,
+    session_id: Option<&str>,
+    text: &str,
+    source: AssistantSource,
+    failed_message_id: Option<&str>,
+    batch: &files::Batch,
+) -> CoreResult<StartedTurn> {
+    if text.trim().is_empty() && batch.meta.is_empty() {
         return Err(CoreError::Validation("消息不能为空".into()));
     }
-    with_tx(c, |tx| {
+    let write = |tx: &Connection| {
         let now = Utc::now();
+        let previous = session_id
+            .map(|id| session(tx, id).map(|s| s.updated_at))
+            .transpose()?;
         let session_id = if let Some(id) = session_id {
-            session(tx, id)?;
             repo::touch(tx, id, now)?;
             if let Some(failed) = failed_message_id {
                 if let Some(last) = repo::messages(tx, id, Some(1))?.pop() {
                     if last.message_id == failed
                         && last.role == MessageRole::User
                         && last.text == text
+                        && last
+                            .attachments
+                            .iter()
+                            .map(|a| &a.attachment_id)
+                            .eq(batch.meta.iter().map(|a| &a.attachment_id))
                     {
-                        return Ok(last);
+                        return Ok(StartedTurn {
+                            user: last,
+                            previous,
+                            reused: true,
+                        });
                     }
                 }
             }
             id.to_owned()
         } else {
-            let title = text
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(30)
-                .collect();
+            let title = if text.trim().is_empty() {
+                if batch.images.is_empty() {
+                    "文件".into()
+                } else {
+                    "图片".into()
+                }
+            } else {
+                text.split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(30)
+                    .collect()
+            };
             let s = AssistantSession {
                 session_id: new_id(id_prefix::ASSISTANT_SESSION),
                 title,
@@ -147,6 +260,7 @@ pub fn start_or_retry_turn(
             message_id: new_id(id_prefix::ASSISTANT_MESSAGE),
             session_id,
             role: MessageRole::User,
+            attachments: batch.meta.clone(),
             source: Some(source),
             results: vec![],
             process: None,
@@ -156,8 +270,18 @@ pub fn start_or_retry_turn(
             commit: None,
         };
         repo::insert_message(tx, &m)?;
-        Ok(m)
-    })
+        batch.bind(tx, &m.message_id)?;
+        Ok(StartedTurn {
+            user: m,
+            previous,
+            reused: false,
+        })
+    };
+    if batch.meta.is_empty() {
+        with_tx(c, write)
+    } else {
+        todo::write(c, write)
+    }
 }
 
 /// 只能通过校验构造，不能从界面回传的 JSON 反序列化。
@@ -167,6 +291,21 @@ pub struct ValidatedDraft(DraftPayload);
 impl ValidatedDraft {
     pub fn payload(&self) -> &DraftPayload {
         &self.0
+    }
+
+    /// 只比较本轮仍勾选的动作。重新校验会分配新条目编号，不能用编号判断改动。
+    pub fn repeats(&self, original: &AssistantDraft, selected: &[String]) -> bool {
+        let items = self.0.items();
+        !items.is_empty()
+            && original
+                .payload
+                .items()
+                .iter()
+                .filter(|item| selected.contains(&item.item_id))
+                .map(|item| (&item.action, &item.args, &item.before))
+                .eq(items
+                    .iter()
+                    .map(|item| (&item.action, &item.args, &item.before)))
     }
 }
 
@@ -212,6 +351,7 @@ pub fn save_reply(
             message_id: new_id(id_prefix::ASSISTANT_MESSAGE),
             session_id,
             role: MessageRole::Assistant,
+            attachments: vec![],
             source: None,
             results,
             process: process.map(Process::limited),
@@ -378,6 +518,17 @@ pub fn list_sessions(c: &Connection, limit: usize) -> CoreResult<Vec<SessionSumm
 }
 
 pub fn load_session(c: &Connection, id: &str) -> CoreResult<StoredSession> {
+    let mut session = session_metadata(c, id)?;
+    for a in session.messages.iter_mut().flat_map(|m| &mut m.attachments) {
+        if a.kind == dashboard_domain::AssistantAttachmentKind::Image {
+            a.missing = files::read(c, &a.attachment_id).is_err();
+        }
+    }
+    Ok(session)
+}
+
+/// CLI 只读数据库元数据，不读取文件，也不输出界面使用的 missing。
+pub fn session_metadata(c: &Connection, id: &str) -> CoreResult<StoredSession> {
     with_snapshot(c, |tx| {
         let s = session(tx, id)?;
         let mut messages = repo::messages(tx, id, None)?;
@@ -386,6 +537,10 @@ pub fn load_session(c: &Connection, id: &str) -> CoreResult<StoredSession> {
             .map(|(d, a)| (d.message_id.clone(), (d, a)))
             .collect();
         for m in &mut messages {
+            // 用户消息上的停止标记只给 recent_messages 用，界面和 CLI 不显示空过程。
+            if m.role == MessageRole::User {
+                m.process = None;
+            }
             if let Some((d, commit)) = cards.remove(&m.message_id) {
                 m.draft = Some(d);
                 m.commit = commit;
@@ -399,8 +554,10 @@ pub fn load_session(c: &Connection, id: &str) -> CoreResult<StoredSession> {
     })
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct HistoryMessage {
+    #[serde(skip)]
+    pub attachments: Vec<dashboard_domain::AssistantAttachment>,
     pub role: MessageRole,
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -413,6 +570,7 @@ pub fn recent_messages(c: &Connection, id: &str, limit: usize) -> CoreResult<Vec
         Ok(repo::messages(tx, id, Some(limit))?
             .into_iter()
             .map(|m| HistoryMessage {
+                attachments: m.attachments,
                 role: m.role,
                 text: m.text,
                 note: m
@@ -439,17 +597,23 @@ fn remove(tx: &Connection, id: &str) -> CoreResult<()> {
 }
 
 pub fn delete_session(c: &Connection, id: &str) -> CoreResult<()> {
-    todo::write(c, |tx| {
+    let hashes = todo::write(c, |tx| {
         session(tx, id)?;
-        remove(tx, id)
-    })
+        let hashes = attachments::session_hashes(tx, id)?;
+        remove(tx, id)?;
+        Ok(hashes)
+    })?;
+    files::prune(c, hashes)
 }
 
 pub fn clear_sessions(c: &Connection) -> CoreResult<()> {
-    todo::write(c, |tx| {
+    let hashes = todo::write(c, |tx| {
+        let mut hashes = std::collections::HashSet::new();
         for id in repo::session_ids(tx)? {
+            hashes.extend(attachments::session_hashes(tx, &id)?);
             remove(tx, &id)?;
         }
-        Ok(())
-    })
+        Ok(hashes)
+    })?;
+    files::prune(c, hashes)
 }

@@ -113,6 +113,27 @@ pub fn insert_message(c: &Connection, m: &AssistantMessage) -> Result<()> {
     Ok(())
 }
 
+/// 先解除绑定，避免删除用户消息时级联删除输入框仍在使用的附件。
+pub fn retract_user_message(c: &Connection, id: &str) -> Result<()> {
+    c.execute(
+        "UPDATE assistant_attachments SET message_id=NULL,position=0 WHERE message_id=?1",
+        [id],
+    )?;
+    c.execute(
+        "DELETE FROM assistant_messages WHERE id=?1 AND role='user'",
+        [id],
+    )?;
+    Ok(())
+}
+
+pub fn set_user_process(c: &Connection, message_id: &str, process: &Process) -> Result<()> {
+    c.execute(
+        "UPDATE assistant_messages SET process=?2 WHERE id=?1 AND role='user'",
+        params![message_id, encode(process)?],
+    )?;
+    Ok(())
+}
+
 pub fn latest_user_session(c: &Connection, message_id: &str) -> Result<Option<String>> {
     c.query_row(
         "SELECT session_id FROM assistant_messages m WHERE id=?1 AND role='user'
@@ -142,6 +163,11 @@ pub fn messages(c: &Connection, id: &str, limit: Option<usize>) -> Result<Vec<As
             _ => return Err(Error::InvalidQuery),
         };
         Ok(AssistantMessage {
+            attachments: if role == MessageRole::User {
+                crate::assistant_attachment_repo::list(c, &r.get::<_, String>(0)?)?
+            } else {
+                vec![]
+            },
             message_id: r.get(0)?,
             session_id: r.get(1)?,
             role,

@@ -37,11 +37,14 @@
 //!   请用 process.status == "stopped" 判断停止。action list --json 增加展示用短名 label，调用仍用 name。
 //! - "14"：助手归类（变更包 019），增加 todo.list、待办动作的 tag 参数和标签卡片字段。
 
+//! - "15"：助手附件（变更包 018），数据库 V17。assistant show --json 的消息增加 attachments 数组，
+//!   仅含 attachment_id、kind、name、mime、size_bytes、width、height，不含内容。
+
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "14";
+pub const SCHEMA_VERSION: &str = "15";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,6 +1,7 @@
 use crate::{engine::lock, *};
 use dashboard_core::{
     actions::{self, Refs},
+    assistant_attachments as files,
     assistant_draft::TodoBrief,
     assistant_service::{self as svc, Proposal},
     CoreError, CoreResult,
@@ -17,6 +18,8 @@ pub struct SendRequest {
     pub text: String,
     pub source: AssistantSource,
     pub revises: Option<RevisionRequest>,
+    #[serde(default)]
+    pub attachments: Option<Vec<String>>,
 }
 #[derive(Deserialize)]
 pub struct RevisionRequest {
@@ -58,6 +61,15 @@ pub struct AssistantError {
     pub code: ErrorCode,
     pub message: String,
 }
+impl AssistantError {
+    pub fn image_probe(code: ErrorCode) -> Self {
+        let mut error = Self::from(code);
+        if code == ErrorCode::Incompatible {
+            error.message = "没能确认模型能否看图，请稍后再试。".into();
+        }
+        error
+    }
+}
 impl From<ErrorCode> for AssistantError {
     fn from(code: ErrorCode) -> Self {
         Self {
@@ -92,6 +104,10 @@ struct Context {
     brief: TodoBrief,
     refs: Refs,
     engine_id: String,
+    images: usize,
+    has_attachments: bool,
+    supports_images: bool,
+    consented: bool,
 }
 #[derive(Default)]
 struct Activity {
@@ -124,20 +140,19 @@ impl Assistant {
     pub fn connection(&self) -> CoreResult<Connection> {
         (self.open)()
     }
-    fn spec(&self) -> Reply<LaunchSpec> {
-        Ok(self.models.launch_spec(
-            actions::tool_specs()
-                .into_iter()
-                .map(|t| ToolSpec {
-                    name: t.name,
-                    description: t.description,
-                    parameters: t.parameters,
-                })
-                .collect(),
-        )?)
+    fn tools() -> Vec<ToolSpec> {
+        actions::tool_specs()
+            .into_iter()
+            .map(|t| ToolSpec {
+                name: t.name,
+                description: t.description,
+                parameters: t.parameters,
+            })
+            .collect()
     }
     pub fn warm(&self) -> Reply {
-        self.models.engine.warm(&self.spec()?).map_err(Into::into)
+        let spec = self.models.launch_spec(Self::tools())?;
+        self.models.engine.warm(&spec).map_err(Into::into)
     }
     /// 确认或撤销后待办变了，旧会话已作废。趁用户还没说下一句，先换好引擎。
     pub fn refresh(&self) -> Reply {
@@ -224,16 +239,20 @@ impl Assistant {
                 emit(event);
             }
         };
-        let result = self.spec().and_then(|spec| {
-            let mut log = ProcessLog::new(start, spec.thinking.is_some());
-            let result = self.run(n, request, &mut emit, &mut ctx, spec, &mut log);
-            if let Err(err) = &result {
-                if err.code != ErrorCode::Stopped && !log.is_empty() {
-                    emit_process(&mut emit, log.fail(Instant::now()));
+        let result = self
+            .models
+            .launch()
+            .map_err(AssistantError::from)
+            .and_then(|launch| {
+                let mut log = ProcessLog::new(start, launch.thinking.is_some());
+                let result = self.run(n, request, &mut emit, &mut ctx, launch, &mut log);
+                if let Err(err) = &result {
+                    if err.code != ErrorCode::Stopped && !log.is_empty() {
+                        emit_process(&mut emit, log.fail(Instant::now()));
+                    }
                 }
-            }
-            result
-        });
+                result
+            });
         if let Err(error) = &result {
             let mut a = lock(&self.activity);
             let stopped = a.number != n || !a.active;
@@ -257,26 +276,55 @@ impl Assistant {
         request: SendRequest,
         emit: &mut dyn FnMut(AssistantEvent),
         ctx: &mut Option<Context>,
-        spec: LaunchSpec,
+        launch: provider::Launch,
         log: &mut ProcessLog,
     ) -> Reply {
         self.check(n)?;
+        let c = self.connection()?;
+        let batch = files::prepare(
+            &c,
+            request.attachments.as_deref().unwrap_or_default(),
+            launch.model.supports_images,
+            launch.consented,
+        )?;
+        let spec = ModelService::build_spec(&launch, Self::tools())?;
         self.models.engine.warm(&spec)?;
         self.check(n)?;
-        let c = self.connection()?;
         let failed = lock(&self.activity).message_id.clone();
-        let user = svc::start_or_retry_turn(
+        let turn = svc::begin_attached_turn(
             &c,
             request.session_id.as_deref(),
             &request.text,
             request.source,
             failed.as_deref(),
-        )?;
+            &batch,
+        )
+        .map_err(|err| {
+            if matches!(err, CoreError::Validation(_))
+                && request
+                    .attachments
+                    .as_ref()
+                    .is_some_and(|ids| !ids.is_empty())
+            {
+                AssistantError::from(ErrorCode::AttachmentInvalid)
+            } else {
+                err.into()
+            }
+        })?;
+        let user = &turn.user;
         let id = &user.session_id;
+        let stop_without_reply = || -> Reply {
+            if turn.mark_stopped_input(&c).is_err() {
+                log::warn!("未能记录本轮用户消息的停止状态");
+            }
+            Err(ErrorCode::Stopped.into())
+        };
+        let check_turn = || self.check(n).or_else(|_| stop_without_reply());
         {
             let mut a = lock(&self.activity);
             if !a.active || a.number != n {
-                return Err(ErrorCode::Stopped.into());
+                drop(a);
+                return stop_without_reply();
             }
             a.session = Some(id.clone());
             a.message_id = Some(user.message_id.clone());
@@ -284,29 +332,32 @@ impl Assistant {
         emit(AssistantEvent::Session {
             session_id: id.clone(),
         });
-        self.check(n)?;
-        if let Some(r) = &request.revises {
-            if !svc::load_session(&c, id)?
-                .messages
-                .iter()
-                .any(|m| m.draft.as_ref().is_some_and(|d| d.draft_id == r.draft_id))
-            {
-                return Err(ErrorCode::Conflict.into());
-            }
-        }
+        check_turn()?;
+        let pending = request
+            .revises
+            .map(|r| Pending::load(&c, id, r))
+            .transpose()?;
         let route = (
             spec.service_id.clone(),
             spec.protocol,
             spec.base_url.clone(),
             spec.model.clone(),
         );
-        let mut output = Output::default();
+        let mut output = Output {
+            pending,
+            ..Output::default()
+        };
+        let mut retried_copy = false;
         let outcome = loop {
             let brief = svc::todo_brief(&c)?;
-            if ctx
-                .as_ref()
-                .is_some_and(|s| s.session != *id || s.route != route || s.brief != brief)
-            {
+            if ctx.as_ref().is_some_and(|s| {
+                s.session != *id
+                    || s.route != route
+                    || s.brief != brief
+                    || s.images + batch.image_count() > files::SESSION_IMAGES
+                    || s.supports_images != spec.supports_images
+                    || s.consented != spec.consented
+            }) {
                 self.forget(ctx)
             }
             let resume = ctx.is_some();
@@ -316,17 +367,31 @@ impl Assistant {
                 refs: actions::new_refs(&brief),
                 brief,
                 engine_id: uuid::Uuid::now_v7().to_string(),
+                images: 0,
+                has_attachments: false,
+                supports_images: spec.supports_images,
+                consented: spec.consented,
             });
-            let session = EngineSession {
+            let revision = output
+                .pending
+                .as_ref()
+                .map(|p| svc::prepare_revision(&c, &p.draft.draft_id, &p.selected, &state.refs))
+                .transpose()?;
+            let mut session = EngineSession {
                 id: state.engine_id.clone(),
                 resume,
+                images: vec![],
+                has_attachments: state.has_attachments,
             };
-            let revision = request
-                .revises
-                .as_ref()
-                .map(|r| svc::prepare_revision(&c, &r.draft_id, &r.item_ids, &state.refs))
-                .transpose()?;
-            let message = prompt::build(&c, id, &state.brief, resume, revision, &request.text)?;
+            let input = prompt::Input {
+                text: &request.text,
+                batch: &batch,
+                spec: &spec,
+                revision,
+            };
+            let message = prompt::build(&c, id, &state.brief, &mut session, input)?;
+            state.images += session.images.len();
+            state.has_attachments = session.has_attachments;
             let mut handler = Handler {
                 assistant: self,
                 n,
@@ -336,24 +401,50 @@ impl Assistant {
                 log,
                 emit,
             };
-            self.check(n)?;
-            match self
+            check_turn()?;
+            let result = self
                 .models
                 .engine
-                .turn(&spec, &session, &message, &mut handler)
-            {
-                Err(EngineError::SessionLost) if resume => {
-                    self.check(n)?;
-                    handler.reset();
-                    emit_process(handler.emit, handler.log.restart(Instant::now()));
-                    output.results.clear();
-                    output.proposal = None;
-                    output.rejected = 0;
-                    self.forget(ctx);
-                }
-                result => break result,
+                .turn(&spec, &session, &message, &mut handler);
+            // 只重复旧回答且没有新卡片或查询结果时，重建上下文重答一次。
+            // 复用本轮用户消息和附件，不重放已经产生结果的工具。
+            let copy = result.is_ok()
+                && handler.finish_prefix()
+                && handler.output.proposal.is_none()
+                && handler.output.results.is_empty();
+            if copy && retried_copy {
+                return Err(AssistantError {
+                    code: ErrorCode::Incompatible,
+                    message: "助手重复了上次的回答，请再试一次。".into(),
+                });
             }
+            let lost = resume && result == Err(EngineError::SessionLost);
+            if !copy && !lost {
+                break result;
+            }
+            retried_copy |= copy;
+            check_turn()?;
+            handler.reset();
+            emit_process(handler.emit, handler.log.restart(Instant::now()));
+            output.results.clear();
+            output.proposal = None;
+            output.rejected = 0;
+            output.asked_for_answer = false;
+            self.forget(ctx);
         };
+        if outcome == Err(EngineError::Service(ErrorCode::ModelCannotSeeImages)) {
+            // 引擎只在实际发出的请求含图时报告，图片也可能来自已同意的历史。
+            turn.retract_rejected_image(&c)?;
+            let mut a = lock(&self.activity);
+            if a.number == n {
+                a.session = request.session_id;
+                a.message_id = failed;
+            }
+            drop(a);
+            // 等待响应期间若已换服务或模型，不覆盖新设置，也不掩盖本轮拒图。
+            let _ = self.models.remember_image_rejection(&launch);
+            return Err(ErrorCode::ModelCannotSeeImages.into());
+        }
         let mut a = lock(&self.activity);
         if !a.active || a.number != n || outcome.is_err_and(|e| e.code() == ErrorCode::Stopped) {
             drop(a);
@@ -370,15 +461,20 @@ impl Assistant {
                 }
                 true
             });
-            if !output.text.is_empty() || !output.results.is_empty() || process.has_content() {
-                let _ = svc::save_reply(
-                    &c,
-                    &user.message_id,
-                    &output.text,
-                    None,
-                    output.results,
-                    Some(process),
-                );
+            if output.text.is_empty() && output.results.is_empty() && !process.has_content() {
+                return stop_without_reply();
+            }
+            if svc::save_reply(
+                &c,
+                &user.message_id,
+                &output.text,
+                None,
+                output.results,
+                Some(process),
+            )
+            .is_err()
+            {
+                return stop_without_reply();
             }
             return Err(ErrorCode::Stopped.into());
         }
@@ -427,8 +523,47 @@ impl Assistant {
     }
 }
 
+struct Pending {
+    draft: AssistantDraft,
+    selected: Vec<String>,
+    original: String,
+    previous: String,
+}
+impl Pending {
+    fn load(c: &Connection, id: &str, r: RevisionRequest) -> Reply<Self> {
+        let messages = svc::session_metadata(c, id)?.messages;
+        let previous = messages
+            .iter()
+            .rev()
+            .find(|m| m.role == dashboard_domain::MessageRole::Assistant)
+            .ok_or(ErrorCode::Conflict)?
+            .text
+            .clone();
+        let (draft, original) = messages
+            .into_iter()
+            .find_map(|m| {
+                let d = m.draft?;
+                (d.draft_id == r.draft_id).then_some((d, m.text))
+            })
+            .ok_or(ErrorCode::Conflict)?;
+        Ok(Self {
+            draft,
+            selected: r.item_ids,
+            original,
+            previous,
+        })
+    }
+    fn repeats(&self, text: &str) -> bool {
+        let text = text.trim();
+        !text.is_empty() && (text == self.original.trim() || text == self.previous.trim())
+    }
+}
+
 #[derive(Default)]
 struct Output {
+    pending: Option<Pending>,
+    prefix: String,
+    asked_for_answer: bool,
     text: String,
     results: Vec<ResultCard>,
     proposal: Option<Proposal>,
@@ -447,6 +582,68 @@ struct Handler<'a> {
     emit: &'a mut dyn FnMut(AssistantEvent),
 }
 impl Handler<'_> {
+    // 只暂缓与旧回答相同的开头。出现不同字符就照常流式输出。
+    fn finish_prefix(&mut self) -> bool {
+        let prefix = std::mem::take(&mut self.output.prefix);
+        if self
+            .output
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.repeats(&prefix))
+        {
+            return true;
+        }
+        if !prefix.is_empty() && !self.stopped() {
+            self.output.text.push_str(&prefix);
+            (self.emit)(AssistantEvent::Text { delta: prefix });
+        }
+        false
+    }
+
+    fn proposal(&mut self, p: svc::Proposed, end: ToolReply) -> ToolReply {
+        let mut unchanged = false;
+        let mut say = p.say;
+        if let Some(pending) = &self.output.pending {
+            if let Proposal::Card(card) = &p.proposal {
+                unchanged = card.repeats(&pending.draft, &pending.selected);
+            }
+            say = say.filter(|s| !pending.repeats(s));
+            if pending.repeats(&self.output.prefix) {
+                self.output.prefix.clear();
+            }
+        }
+        // 正文和 say 可能各占旧回答的一半，合起来判断后再决定是否收尾。
+        if let Some(s) =
+            say.filter(|s| !self.output.text.contains(s) && !self.output.prefix.contains(s))
+        {
+            if s.starts_with(&self.output.prefix) {
+                self.output.prefix.clear();
+            }
+            self.text(&s);
+        }
+        self.finish_prefix();
+        let needs_answer = self.output.pending.is_some()
+            && matches!(&p.proposal, Proposal::Card(d) if !d.payload().items().is_empty())
+            && self.output.text.trim().is_empty();
+        if !unchanged {
+            self.output.proposal = Some(p.proposal);
+        }
+        if needs_answer && !self.output.asked_for_answer {
+            self.output.asked_for_answer = true;
+            let state = if unchanged {
+                "草稿没有变化，原卡片已保留。"
+            } else {
+                "已收到更新后的待确认卡片。"
+            };
+            return ToolReply {
+                text: format!("{state}请直接回答用户本轮的问题，不要重复上次回答或再提卡片。"),
+                error: false,
+                conclude: false,
+            };
+        }
+        end
+    }
+
     fn record(&mut self, change: impl FnOnce(&mut ProcessLog, Instant) -> Vec<ProcessEvent>) {
         if self.stopped() {
             return;
@@ -496,6 +693,17 @@ impl TurnHandler for Handler<'_> {
         if self.stopped() || delta.is_empty() {
             return;
         }
+        if let Some(p) = &self.output.pending {
+            if self.output.text.is_empty() {
+                self.output.prefix.push_str(delta);
+                let prefix = self.output.prefix.trim();
+                if !p.previous.trim().starts_with(prefix) && !p.original.trim().starts_with(prefix)
+                {
+                    self.finish_prefix();
+                }
+                return;
+            }
+        }
         self.output.text.push_str(delta);
         (self.emit)(AssistantEvent::Text {
             delta: delta.into(),
@@ -506,6 +714,7 @@ impl TurnHandler for Handler<'_> {
             return;
         }
         self.output.text.clear();
+        self.output.prefix.clear();
         (self.emit)(AssistantEvent::Reset)
     }
     fn tool(&mut self, name: &str, args: Value) -> ToolReply {
@@ -550,11 +759,7 @@ impl TurnHandler for Handler<'_> {
             "propose" => match svc::propose(self.c, self.refs, args) {
                 Ok(p) => {
                     self.record(|log, now| log.tool_finished(&id, true, None, None, now));
-                    if let Some(s) = p.say.filter(|s| !self.output.text.contains(s)) {
-                        self.text(&s)
-                    }
-                    self.output.proposal = Some(p.proposal);
-                    return end;
+                    return self.proposal(p, end);
                 }
                 Err(e) => {
                     self.output.rejected += 1;

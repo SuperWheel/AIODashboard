@@ -34,6 +34,8 @@ pub struct LaunchSpec {
     pub protocol: Option<ApiProtocol>,
     pub base_url: String,
     pub model: String,
+    pub supports_images: bool,
+    pub consented: bool,
     pub thinking: Option<ThinkingLevel>,
     pub context_window: u32,
     pub max_output: u32,
@@ -49,6 +51,7 @@ impl LaunchSpec {
             self.protocol,
             self.base_url,
             self.model,
+            self.supports_images,
             self.thinking,
             self.context_window,
             self.max_output,
@@ -70,10 +73,12 @@ impl std::fmt::Debug for LaunchSpec {
             .finish_non_exhaustive()
     }
 }
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct EngineSession {
     pub id: String,
     pub resume: bool,
+    pub images: Vec<Vec<u8>>,
+    pub has_attachments: bool,
 }
 #[derive(Clone, Debug)]
 pub struct ToolReply {

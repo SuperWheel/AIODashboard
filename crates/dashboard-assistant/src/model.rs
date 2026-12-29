@@ -104,6 +104,18 @@ fn list(result: Net<Vec<ModelOption>>) -> ModelList {
     }
 }
 
+// 64×64 纯色 PNG。请求问题不包含答案，检查不会读取任何用户图片。
+const PROBE_COLORS:[(&str,&str);4]=[
+("red","iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAS0lEQVR42u3PQQkAAAgAsetfWiP4FgYrsKZeS0BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEDgsqnc8OJg6Ln3AAAAAElFTkSuQmCC"),
+("blue","iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAS0lEQVR42u3PQQkAAAgAsetfWiP4FgYrsGqeExAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA4LMf88OL0EKXAAAAAAElFTkSuQmCC"),
+("green","iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAS0lEQVR42u3PQQkAAAgAsetfWiP4FgYrsJp+ExAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBC4LLjs8OJxKlMxAAAAAElFTkSuQmCC"),
+("yellow","iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAATElEQVR42u3PMQkAAAwDsPo33UnoPQjEQNLmtQgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgILAcyl+HSEp61MQAAAABJRU5ErkJggg=="),
+];
+#[derive(Debug, Serialize)]
+pub struct ProbeResult {
+    pub images: &'static str,
+}
+
 const REQUEST: Duration = Duration::from_secs(20);
 const KEY_CHECK: Duration = Duration::from_secs(5);
 const BATCH: Duration = Duration::from_secs(30);
@@ -247,6 +259,12 @@ impl Http {
         if !(200..300).contains(&status) {
             let text = String::from_utf8_lossy(&data).to_lowercase();
             return Err(fail(match status {
+                400 | 415 | 422
+                    if body.is_some_and(|b| b["messages"][0]["content"].is_array())
+                        && explicitly_rejects_images(&text) =>
+                {
+                    ModelCannotSeeImages
+                }
                 _ if text.contains("insufficient_quota")
                     || text.contains("insufficient balance")
                     || text.contains("insufficient_balance")
@@ -330,12 +348,48 @@ impl Http {
         )
     }
 }
+// 手动检查与引擎对真实请求使用同一份拒图词表。
+pub(crate) const IMAGE_REJECTIONS: &[&str] = &[
+    "does not support image",
+    "doesn't support image",
+    "does not support vision",
+    "images are not supported",
+    "image input is not supported",
+    "image is not supported",
+    "unsupported_image_input",
+    "image_input_not_supported",
+    "image_url is only supported by certain models",
+    "does not accept images",
+    "image inputs are not supported",
+    "image_url is not supported",
+    "unsupported image input",
+    "text-only model",
+    "only supports text",
+    "不支持图片",
+    "不支持图像",
+    "不支持视觉",
+];
+fn explicitly_rejects_images(text: &str) -> bool {
+    IMAGE_REJECTIONS.iter().any(|s| text.contains(s))
+}
+
 fn parse_model(v: &Value, key: &str) -> Option<ModelOption> {
     let id = v["id"].as_str()?.trim();
     if id.is_empty() || id.contains(key) || id.chars().any(char::is_control) {
         return None;
     }
     let mut model = ModelOption::new(id);
+    model.supports_images = [
+        &v["input_modalities"],
+        &v["architecture"]["input_modalities"],
+    ]
+    .into_iter()
+    .find_map(|m| {
+        m.as_array()
+            .filter(|m| !m.is_empty() && m.iter().all(Value::is_string))
+    })
+    .map(|m| m.iter().any(|s| s == "image"))
+    .or_else(|| v["supports_image_in"].as_bool());
     if let Some(name) = v["name"].as_str().filter(|s| !s.contains(key)) {
         model.name = name.into()
     }
@@ -582,6 +636,13 @@ impl ModelService {
     ) -> ProviderResult<ModelSettings> {
         self.updated(self.providers.choose(service_id, accept_notice))
     }
+    pub fn use_with_attachment_notice(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> ProviderResult<ModelSettings> {
+        self.updated(self.providers.choose_with_attachments(id, accept, true))
+    }
     pub fn assistant_model_set(
         &self,
         service_id: &str,
@@ -673,7 +734,23 @@ impl ModelService {
     fn models(&self, probe: &ServiceProbe) -> Net<Vec<ModelOption>> {
         lock(&self.discovery).confirmed = None;
         if probe.service_id.as_deref() == Some(OFFICIAL) {
-            return Ok(provider::official_models());
+            // 官方的可选模型仍由内置表限定。列表不可用时沿用本机的能力记录。
+            let found = self
+                .providers
+                .probe(probe)
+                .ok()
+                .and_then(|t| {
+                    let response = self.http.models(&t, REQUEST, false).ok()?;
+                    Some(
+                        response["data"]
+                            .as_array()?
+                            .iter()
+                            .filter_map(|v| parse_model(v, t.key.expose()))
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .unwrap_or_default();
+            return Ok(self.providers.refresh_official_images(&found)?);
         }
         let t = self.providers.probe(probe)?;
         let response = self.http.models(&t, REQUEST, false)?;
@@ -813,14 +890,93 @@ impl ModelService {
         self.providers
             .checked(&launch, tools, m.thinking_levels, completion)
     }
-    pub fn launch_spec(&self, tools: Vec<ToolSpec>) -> ProviderResult<LaunchSpec> {
+    pub fn attachment_capability(&self) -> ProviderResult<AttachmentCapability> {
+        self.providers.capability()
+    }
+    pub fn attachment_consent(&self) -> ProviderResult<()> {
+        self.providers.consent()
+    }
+    pub fn attachment_probe(&self) -> ProviderResult<ProbeResult> {
+        let _guard = lock(&self.checking);
         let launch = self.providers.launch()?;
-        let t = launch.target;
+        let supported = self.probe_images(&launch)?;
+        Ok(ProbeResult {
+            images: if supported { "yes" } else { "no" },
+        })
+    }
+    pub(crate) fn remember_image_rejection(&self, launch: &provider::Launch) -> ProviderResult<()> {
+        let _guard = lock(&self.checking);
+        self.providers.image_checked(launch, false)
+    }
+    fn probe_images(&self, launch: &provider::Launch) -> ProviderResult<bool> {
+        if !launch.consented {
+            return Err(AttachmentsNeedConsent);
+        }
+        let t = &launch.target;
+        let (answer, png) =
+            PROBE_COLORS[usize::from(uuid::Uuid::now_v7().as_bytes()[15]) % PROBE_COLORS.len()];
+        let anth = t.protocol == Some(ApiProtocol::AnthropicMessages);
+        let (path, image) = if anth {
+            (
+                "/v1/messages",
+                json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":png}}),
+            )
+        } else {
+            (
+                "/chat/completions",
+                json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{png}")}}),
+            )
+        };
+        let mut body = json!({"model":launch.model.id,"stream":false,"messages":[{"role":"user","content":[
+            {"type":"text","text":"What color is the image? Reply with just one English color word."},image
+        ]}]});
+        body[if !anth && t.completion_tokens {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        }] = json!(256);
+        let supported = match self.http.send(t, path, Some(&body), REQUEST, false) {
+            Ok(v) => {
+                let text = if anth {
+                    v["content"]
+                        .as_array()
+                        .and_then(|a| a.iter().find(|b| b["type"] == "text"))
+                        .and_then(|b| b["text"].as_str())
+                } else {
+                    v["choices"][0]["message"]["content"].as_str()
+                };
+                if !text
+                    .is_some_and(|s| s.trim().trim_end_matches('.').eq_ignore_ascii_case(answer))
+                {
+                    return Err(Incompatible);
+                }
+                true
+            }
+            Err(f) if f.failure == ModelCannotSeeImages => false,
+            Err(f) => return Err(f.failure),
+        };
+        self.providers.image_checked(launch, supported)?;
+        Ok(supported)
+    }
+    pub(crate) fn launch(&self) -> ProviderResult<provider::Launch> {
+        self.providers.launch()
+    }
+    pub fn launch_spec(&self, tools: Vec<ToolSpec>) -> ProviderResult<LaunchSpec> {
+        Self::build_spec(&self.launch()?, tools)
+    }
+    pub(crate) fn build_spec(
+        launch: &provider::Launch,
+        tools: Vec<ToolSpec>,
+    ) -> ProviderResult<LaunchSpec> {
+        let t = launch.target.clone();
         Ok(LaunchSpec {
             service_id: t.service_id.ok_or(Invalid)?,
             protocol: t.protocol,
             base_url: t.base_url,
-            model: launch.model.id,
+            // 未知时允许适配器传图，成功响应也可能忽略图片，不能据此写成已验证。
+            supports_images: launch.model.supports_images != Some(false),
+            consented: launch.consented,
+            model: launch.model.id.clone(),
             thinking: launch.thinking,
             context_window: launch
                 .model

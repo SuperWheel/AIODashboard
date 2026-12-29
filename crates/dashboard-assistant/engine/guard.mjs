@@ -12,6 +12,7 @@ const key = process.env.AIO_MODEL_KEY
 const endpoint = new URL(process.env.AIO_ENDPOINT)
 const allowed = JSON.parse(process.env.AIO_ALLOW).sort()
 if (!key || endpoint.protocol !== 'https:') throw new Error('invalid settings')
+const imageRejections = JSON.parse(process.env.AIO_IMAGE_REJECTIONS ?? '[]')
 const realFetch = globalThis.fetch
 const outbound = new AsyncLocalStorage()
 function deny() { throw new Error('network denied') }
@@ -65,7 +66,11 @@ function interruption(signal) {
   )) return failure('timeout')
   return new DOMException('Aborted', 'AbortError')
 }
-function classify(status, text) {
+function classify(status, text, hasImages, imageStatus = status) {
+  if (hasImages && [400, 415, 422].includes(imageStatus)) {
+    const lower = text.toLowerCase()
+    if (imageRejections.some(reason => lower.includes(reason))) return 'model_cannot_see_images'
+  }
   if (/context.{0,20}(length|window)|maximum context|too many tokens/i.test(text)) return 'context_length_exceeded'
   if (status === 402 || /insufficient.{0,10}(quota|balance)|quota.exceeded/i.test(text)) return 'no_quota'
   if (status === 401 || status === 403) return 'key_rejected'
@@ -91,7 +96,7 @@ async function boundedText(response, limit) {
 }
 
 // 先拼完整 SSE 事件。失败时连同 event、data 和其余字段整条丢弃。
-function scrub(body, signal) {
+function scrub(body, signal, hasImages) {
   let buffer = '', held = []
   let finished = false
   const encoder = new TextEncoder()
@@ -109,7 +114,11 @@ function scrub(body, signal) {
     if (data !== '[DONE]') {
       try { msg = JSON.parse(data) } catch { throw failure('incompatible') }
       if (!msg || type === 'error' || msg.type === 'error' || msg.error || msg.choices?.some(x => x.error || x.finish_reason === 'error')) {
-        const code = classify(0, data)
+        // HTTP 200 的错误帧只信任结构化状态码，不从正文猜测。
+        const error = msg?.error ?? msg?.choices?.find(x => x.error)?.error
+        const status = Number(error?.status ?? error?.status_code ?? msg?.status ?? msg?.status_code ?? error?.code ?? msg?.code)
+        // 其余错误仍按原有流式分类处理，不能因帧内数字触发额外的鉴权自检。
+        const code = classify(0, data, hasImages, status)
         failure(code)
         emit(c, 'event: error\ndata: '+JSON.stringify(errorBody(code))+'\n\n')
         c.terminate()
@@ -198,9 +207,17 @@ function scrub(body, signal) {
 
 globalThis.fetch = async (input, init) => {
   const r = new Request(input, { ...init, redirect: 'manual' })
+  // 官方适配器在上传失败时改用请求内的图片。不要发请求，也不要给本轮记错。
+  const url = new URL(r.url)
+  if (!process.env.AIO_API && endpoint.origin === 'https://api.deepseek.com' &&
+      url.origin === endpoint.origin && /^\/(?:anthropic\/)?(?:v1\/)?files(?:\/|$)/.test(url.pathname)) {
+    return Response.json(errorBody('incompatible'), { status: 403 })
+  }
   const beta = process.env.AIO_API === 'anthropic-messages' && r.url === endpoint.href+'?beta=true'
   if ((!beta && r.url !== endpoint.href) || r.method !== 'POST') throw failure('redirected')
   const payload = await r.clone().json()
+  const hasImages = payload.messages?.some(m => Array.isArray(m.content) &&
+    m.content.some(part => part.type === 'image_url' || part.type === 'image'))
   const names = (payload.tools ?? []).map(t => t.function?.name ?? t.name)
   if (payload.dsh_plugin_packages || payload.dsh_session_log || names.some(name => !allowed.includes(name))) throw failure('incompatible')
   let response
@@ -219,7 +236,7 @@ globalThis.fetch = async (input, init) => {
     throw failure('redirected')
   }
   if (!response.ok) {
-    const code = classify(status, await boundedText(response,65536).catch(() => ''))
+    const code = classify(status, await boundedText(response,65536).catch(() => ''), hasImages)
     failure(code)
     return Response.json(errorBody(code), { status })
   }
@@ -227,5 +244,5 @@ globalThis.fetch = async (input, init) => {
     await response.body?.cancel()
     throw failure('incompatible')
   }
-  return new Response(scrub(response.body, r.signal), { headers: { 'content-type': 'text/event-stream' } })
+  return new Response(scrub(response.body, r.signal, hasImages), { headers: { 'content-type': 'text/event-stream' } })
 }

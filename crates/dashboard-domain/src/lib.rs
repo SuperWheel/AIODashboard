@@ -10,6 +10,7 @@ use uuid::Uuid;
 /// ID 前缀，形如 `tsk_01h...`，便于人类与 AI 快速识别对象类型。
 pub mod id_prefix {
     pub const ASSISTANT_SESSION: &str = "ase";
+    pub const ASSISTANT_ATTACHMENT: &str = "aat";
     pub const ASSISTANT_MESSAGE: &str = "asm";
     pub const ASSISTANT_DRAFT: &str = "adr";
     pub const ASSISTANT_COMMIT: &str = "acm";

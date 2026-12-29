@@ -117,3 +117,41 @@ fn store(dir: &Path, bytes: &[u8], expected: Option<&str>) -> CoreResult<ImageIn
     }
     Ok(info)
 }
+
+pub(crate) fn remove(dir: &Path, hash: &str) -> CoreResult<()> {
+    match fs::remove_file(path(dir, hash)?) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(unavailable(e)),
+        _ => Ok(()),
+    }
+}
+
+/// 只扫描本存储创建的分桶，跳过符号链接。崩溃时可能留下 tempfile 的 .tmp 文件。
+pub(crate) fn sweep(dir: &Path, keep: impl Fn(&str) -> CoreResult<bool>) -> CoreResult<()> {
+    let root = dir.join("blobs");
+    if !root.exists() || root.is_symlink() {
+        return Ok(());
+    }
+    for bucket in fs::read_dir(root).map_err(unavailable)? {
+        let bucket = bucket.map_err(unavailable)?;
+        let prefix = bucket.file_name().to_string_lossy().into_owned();
+        if prefix.len() != 2
+            || !prefix.bytes().all(|c| c.is_ascii_hexdigit())
+            || !bucket.file_type().map_err(unavailable)?.is_dir()
+        {
+            continue;
+        }
+        for file in fs::read_dir(bucket.path()).map_err(unavailable)? {
+            let file = file.map_err(unavailable)?;
+            if !file.file_type().map_err(unavailable)?.is_file() {
+                continue;
+            }
+            let name = file.file_name().to_string_lossy().into_owned();
+            if name.starts_with(".tmp")
+                || (valid_hash(&name) && name.starts_with(&prefix) && !keep(&name)?)
+            {
+                fs::remove_file(file.path()).map_err(unavailable)?;
+            }
+        }
+    }
+    Ok(())
+}

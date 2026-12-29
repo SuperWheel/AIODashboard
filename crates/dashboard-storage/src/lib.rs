@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 use rusqlite::Connection;
 
 pub mod activity_repo;
+pub mod assistant_attachment_repo;
 pub mod assistant_repo;
 pub mod attachment_repo;
 pub mod completion_repo;
@@ -99,7 +100,7 @@ pub fn with_snapshot<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
-const MAX_VERSION: i64 = 16;
+const MAX_VERSION: i64 = 17;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -253,8 +254,36 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             Ok(())
         })?;
     }
+    if version < 17 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 17 {
+                tx.execute_batch(SCHEMA_V17)?;
+                tx.pragma_update(None, "user_version", 17)?;
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+const SCHEMA_V17: &str = r#"
+CREATE TABLE assistant_attachments (
+  id TEXT PRIMARY KEY,
+  message_id TEXT REFERENCES assistant_messages(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL CHECK (kind IN ('image','text')),
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  width INTEGER,
+  height INTEGER,
+  sha256 TEXT,
+  content TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX idx_assistant_attachments_message ON assistant_attachments(message_id, position);
+CREATE INDEX idx_assistant_attachments_hash ON assistant_attachments(sha256) WHERE sha256 IS NOT NULL;
+"#;
 
 const SCHEMA_V16: &str = "ALTER TABLE assistant_messages ADD COLUMN process TEXT;";
 

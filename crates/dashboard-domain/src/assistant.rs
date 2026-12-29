@@ -187,7 +187,29 @@ pub enum MessageRole {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssistantAttachment {
+    pub attachment_id: String,
+    pub kind: AssistantAttachmentKind,
+    pub name: String,
+    pub mime: String,
+    pub size_bytes: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AssistantAttachmentKind {
+    Image,
+    Text,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AssistantMessage {
+    #[serde(default)]
+    pub attachments: Vec<AssistantAttachment>,
     pub message_id: String,
     pub session_id: String,
     pub role: MessageRole,

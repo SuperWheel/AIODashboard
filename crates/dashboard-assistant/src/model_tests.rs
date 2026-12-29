@@ -1,4 +1,5 @@
 use super::*;
+use dashboard_core::{assistant_attachments as files, assistant_service as svc};
 use std::{
     io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
@@ -229,7 +230,8 @@ fn f8_official() {
         let r = s.assistant_provider_test(p.clone());
         assert_eq!(json!(r)["failure"], json!(expected));
         assert_eq!(ok_list(s.assistant_models_list(p)).len(), 2);
-        assert_eq!(srv.count(), 1);
+        assert_eq!(srv.count(), 2);
+        assert!(lock(&srv.requests)[1].line.starts_with("GET /models "));
         assert!(lock(&srv.requests)[0]
             .line
             .starts_with("GET /user/balance "))
@@ -485,6 +487,7 @@ fn rejected_turn(server: &Server, models: ModelService) -> AssistantError {
         session_id: None,
         text: "BADKEY".into(),
         source: dashboard_domain::AssistantSource::Typed,
+        attachments: None,
         revises: None,
     };
     app.send(request, &mut |_| {}).unwrap_err()
@@ -810,4 +813,357 @@ fn f16_deadline_and_partial_results() {
     );
     assert!(result[0].supports_thinking && result[1].thinking_levels.is_none());
     assert!(srv.count() <= 7);
+}
+
+#[test]
+fn c1_list_image_modalities() {
+    for (v, expected) in [
+        (
+            json!({"id":"a","input_modalities":["text","image"]}),
+            Some(true),
+        ),
+        (
+            json!({"id":"b","architecture":{"input_modalities":["text"]}}),
+            Some(false),
+        ),
+        (json!({"id":"c","supports_image_in":true}), Some(true)),
+        (json!({"id":"deepseek-flash"}), None),
+    ] {
+        assert_eq!(parse_model(&v, KEY).unwrap().supports_images, expected);
+    }
+}
+
+#[test]
+fn c2_official_list_overrides_defaults() {
+    let (_srv, s) = Server::start(|_| {
+        (
+            200,
+            json!({"data":[{"id":"deepseek-flash","input_modalities":["text"]}]}).to_string(),
+        )
+    });
+    s.assistant_key_set(OFFICIAL, KEY).unwrap();
+    assert_eq!(s.attachment_capability().unwrap().images, "yes");
+    let mut p = probe(OpenaiCompletions);
+    p.service_id = Some(OFFICIAL.into());
+    p.key = None;
+    let models = ok_list(s.assistant_models_list(p));
+    assert_eq!(models[0].supports_images, Some(false));
+    assert_eq!(models[1].supports_images, Some(false));
+    assert_eq!(s.attachment_capability().unwrap().images, "no");
+}
+
+#[test]
+fn c3_c4_only_conclusive_probes_survive_list_refresh() {
+    for api in [OpenaiCompletions, AnthropicMessages] {
+        for (status, answer, expected) in [
+            (200, "correct", Ok("yes")),
+            (200, "purple", Err(Incompatible)),
+            (400, "This model does not support image input", Ok("no")),
+            (400, "Invalid image format", Err(Incompatible)),
+            (504, "", Err(Timeout)),
+            (401, "", Err(KeyRejected)),
+            (429, "", Err(RateLimited)),
+        ] {
+            let (_srv, s) = Server::start(move |r| {
+                if r.line.starts_with("GET") {
+                    return (
+                        200,
+                        json!({"data":[{"id":"abc","supports_image_in":false}]}).to_string(),
+                    );
+                }
+                let data = r.body["messages"][0]["content"].to_string();
+                let (color, _) = PROBE_COLORS
+                    .iter()
+                    .find(|(_, png)| data.contains(png))
+                    .unwrap();
+                let value = if answer == "correct" { color } else { answer };
+                (
+                    status,
+                    if status == 200 {
+                        if api == AnthropicMessages {
+                            json!({"content":[{"type":"text","text":value}]})
+                        } else {
+                            json!({"choices":[{"message":{"content":value}}]})
+                        }
+                    } else {
+                        json!({"error":{"message":value}})
+                    }
+                    .to_string(),
+                )
+            });
+            let id = s.assistant_provider_save(draft(api)).unwrap().services[1]
+                .id
+                .clone();
+            s.assistant_provider_use(&id, true).unwrap();
+            assert!(!s.attachment_capability().unwrap().consented);
+            s.attachment_consent().unwrap();
+            assert_eq!(s.attachment_probe().map(|x| x.images), expected);
+            assert_eq!(
+                s.attachment_capability().unwrap().images,
+                expected.unwrap_or("unknown")
+            );
+            let mut d = draft(api);
+            d.service_id = Some(id.clone());
+            d.models = ok_list(s.assistant_models_list(probe(api)));
+            s.assistant_provider_save(d).unwrap();
+            assert_eq!(
+                s.attachment_capability().unwrap().images,
+                expected.unwrap_or("no")
+            );
+            assert!(s.attachment_capability().unwrap().consented);
+            let mut d = draft(api);
+            d.service_id = Some(id);
+            d.base_url.push_str("/new");
+            s.assistant_provider_save(d).unwrap();
+            assert!(!s.attachment_capability().unwrap().consented);
+            assert!(s
+                .attachment_capability()
+                .unwrap()
+                .service
+                .contains("https://example.test/new"));
+            assert_eq!(s.attachment_capability().unwrap().images, "unknown");
+        }
+    }
+}
+
+#[test]
+fn c5_old_providers_keep_selected_model_and_key() {
+    let (srv, s) = Server::start(response);
+    let id = s
+        .assistant_provider_save(draft(OpenaiCompletions))
+        .unwrap()
+        .services[1]
+        .id
+        .clone();
+    s.assistant_provider_use(&id, true).unwrap();
+    let file = srv.dir.path().join("providers.json");
+    let mut old: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let row = old["services"][0].as_object_mut().unwrap();
+    row.remove("attachment_consent");
+    let m = row.get_mut("models").unwrap()[0].as_object_mut().unwrap();
+    m.remove("supports_images");
+    m.remove("images_by_user");
+    old.as_object_mut().unwrap().retain(|k, _| {
+        ["service_id", "services", "thinking", "official_model"].contains(&k.as_str())
+    });
+    std::fs::write(&file, old.to_string()).unwrap();
+    let spec = s.launch_spec(vec![]).unwrap();
+    assert_eq!(spec.service_id, id);
+    assert_eq!(spec.model, "abc");
+    assert_eq!(spec.key.expose(), KEY);
+    assert_eq!(s.attachment_capability().unwrap().images, "unknown");
+    assert!(!s.attachment_capability().unwrap().consented);
+    assert!(file.exists());
+}
+
+fn image_app(engine: Arc<dyn Engine>, api: ApiProtocol) -> (Server, Assistant) {
+    let (srv, mut models) = Server::start(|r| {
+        if r.line.starts_with("GET") {
+            return (401, String::new());
+        }
+        let data = r.body["messages"][0]["content"].to_string();
+        let (color, _) = PROBE_COLORS
+            .iter()
+            .find(|(_, png)| data.contains(png))
+            .unwrap();
+        (
+            200,
+            json!({"choices":[{"message":{"content":color}}]}).to_string(),
+        )
+    });
+    let id = models.assistant_provider_save(draft(api)).unwrap().services[1]
+        .id
+        .clone();
+    models.assistant_provider_use(&id, true).unwrap();
+    models.engine = engine;
+    let path = srv.dir.path().join("assistant.sqlite");
+    (
+        srv,
+        Assistant::new(models, move || Ok(dashboard_storage::open(&path)?)),
+    )
+}
+
+fn picture(app: &Assistant, text: &str) -> SendRequest {
+    let c = app.connection().unwrap();
+    let id = files::add_image(&c, include_bytes!("../tests/white.jpg"), "图.jpg")
+        .unwrap()
+        .attachment_id;
+    input(text, vec![id])
+}
+
+fn input(text: &str, attachments: Vec<String>) -> SendRequest {
+    SendRequest {
+        session_id: None,
+        text: text.into(),
+        source: dashboard_domain::AssistantSource::Typed,
+        attachments: Some(attachments),
+        revises: None,
+    }
+}
+
+#[test]
+fn e5_no_probe_before_or_after_consent_and_manual_probe_can_override() {
+    let engine = Arc::new(FakeEngine::default());
+    let (srv, app) = image_app(engine.clone(), OpenaiCompletions);
+    let c = app.connection().unwrap();
+    let ids = picture(&app, "").attachments.unwrap();
+    let send = |text| app.send(input(text, ids.clone()), &mut |_| {});
+    assert_eq!(send("未同意").unwrap_err().code, AttachmentsNeedConsent);
+    assert!(lock(&engine.received).is_empty());
+    app.models.attachment_consent().unwrap();
+    engine.push(vec![FakeEvent::Error(EngineError::Service(
+        ModelCannotSeeImages,
+    ))]);
+    assert_eq!(send("拒图").unwrap_err().code, ModelCannotSeeImages);
+    assert_eq!(app.models.attachment_capability().unwrap().images, "no");
+    assert_eq!(send("再次发送").unwrap_err().code, ModelCannotSeeImages);
+    assert_eq!(lock(&engine.received).len(), 1);
+    assert!(svc::list_sessions(&c, 5).unwrap().is_empty());
+    assert_eq!(srv.count(), 0);
+    assert_eq!(app.models.attachment_probe().unwrap().images, "yes");
+    assert_eq!(srv.count(), 1);
+    engine.push(vec![FakeEvent::Text("收到".into())]);
+    send("手动检查后").unwrap();
+    assert_eq!(srv.count(), 1);
+}
+
+#[test]
+fn e5_dsh_only_real_images_and_rollback_rejected_turn() {
+    let Some((_dir, engine)) = process::tests::real() else {
+        return;
+    };
+    let engine = Arc::new(engine);
+    let (srv, app) = image_app(engine.clone(), OpenaiCompletions);
+    let c = app.connection().unwrap();
+    app.models.attachment_consent().unwrap();
+    app.send(picture(&app, "读这张图"), &mut |_| {}).unwrap();
+    assert_eq!(srv.count(), 0);
+    let requests = process::tests::requests(&engine);
+    assert_eq!(requests.len(), 1);
+    let sent = requests[0]["body"]["messages"].to_string();
+    assert!(sent.contains("读这张图") && sent.contains("image/jpeg") && sent.contains("/9j/"));
+    assert!(!sent.contains("image/png") && !sent.contains("What color"));
+    assert_eq!(
+        app.models.attachment_capability().unwrap().images,
+        "unknown"
+    );
+    let before = svc::list_sessions(&c, 5).unwrap();
+    let id = &before[0].session_id;
+    let original = svc::load_session(&c, id).unwrap();
+    let mut req = picture(&app, "模拟响应400");
+    req.session_id = Some(id.clone());
+    req.attachments
+        .as_mut()
+        .unwrap()
+        .push(files::add_text(&c, "资料", "a.txt").unwrap().attachment_id);
+    let ids = req.attachments.clone().unwrap();
+    let err = app.send(req, &mut |_| {}).unwrap_err();
+    assert_eq!(err.code, ModelCannotSeeImages);
+    assert_eq!(err.message, "当前模型看不了图，换一个能看图的模型再发。");
+    assert_eq!(json!(svc::load_session(&c, id).unwrap()), json!(original));
+    assert_eq!(json!(svc::list_sessions(&c, 5).unwrap()), json!(before));
+    for item in &ids {
+        assert!(dashboard_storage::assistant_attachment_repo::get(&c, item)
+            .unwrap()
+            .unwrap()
+            .message_id
+            .is_none());
+    }
+    assert_eq!(app.models.attachment_capability().unwrap().images, "no");
+    let req = input("再试", ids.clone());
+    assert_eq!(
+        app.send(req, &mut |_| panic!()).unwrap_err().code,
+        ModelCannotSeeImages
+    );
+    assert_eq!(process::tests::requests(&engine).len(), 2);
+    assert_eq!(srv.count(), 0);
+    let text = input("只发文件", vec![ids[1].clone()]);
+    app.send(text, &mut |_| {}).unwrap();
+    files::remove(&c, &ids[0]).unwrap();
+    app.shutdown();
+}
+
+#[test]
+fn e5_dsh_stream_rejection_removes_published_session() {
+    let Some((_dir, engine)) = process::tests::real() else {
+        return;
+    };
+    let engine = Arc::new(engine);
+    let (srv, app) = image_app(engine.clone(), AnthropicMessages);
+    app.models.attachment_consent().unwrap();
+    let mut events = vec![];
+    let req = picture(&app, "流中拒图");
+    let id = req.attachments.as_ref().unwrap()[0].clone();
+    let err = app.send(req, &mut |e| events.push(json!(e))).unwrap_err();
+    assert_eq!(err.code, ModelCannotSeeImages);
+    assert_eq!(app.models.attachment_capability().unwrap().images, "no");
+    assert_eq!(events[0]["type"], "session");
+    let session_id = events[0]["session_id"].as_str().unwrap();
+    assert!(events.iter().any(|e| e["type"] == "text"), "{events:?}");
+    assert!(!events[1..]
+        .iter()
+        .any(|e| e["type"] == "session" || e["type"] == "done"));
+    let last = events.last().unwrap();
+    assert_eq!(last["type"], "process");
+    assert!(last["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|step| step["status"] == "failed"));
+    let c = app.connection().unwrap();
+    assert!(svc::list_sessions(&c, 5).unwrap().is_empty());
+    assert!(matches!(
+        svc::load_session(&c, session_id),
+        Err(CoreError::NotFound(_))
+    ));
+    // 用纯文字绕开已记住的拒图结论，验证旧编号不会创建新会话。
+    let mut follow_up = input("再问一句", vec![]);
+    follow_up.session_id = Some(session_id.into());
+    let err = app.send(follow_up, &mut |_| panic!()).unwrap_err();
+    assert_eq!(err.code, Conflict);
+    assert!(svc::list_sessions(&c, 5).unwrap().is_empty());
+    files::remove(&c, &id).unwrap();
+    assert_eq!(srv.count(), 0);
+    assert_eq!(process::tests::requests(&engine).len(), 1);
+    app.shutdown();
+}
+
+#[test]
+fn e5_dsh_other_failures_do_not_change_capability() {
+    let Some((_dir, engine)) = process::tests::real() else {
+        return;
+    };
+    let engine = Arc::new(engine);
+    let (srv, app) = image_app(engine.clone(), OpenaiCompletions);
+    app.models.attachment_consent().unwrap();
+    for (i, (text, code)) in [
+        ("模拟断网", Unreachable),
+        ("模拟响应401", KeyRejected),
+        ("模拟响应403", KeyRejected),
+        ("模拟响应429", RateLimited),
+        ("模拟响应504", Timeout),
+        ("模拟响应400格式错误", Incompatible),
+        ("无状态码流中错误", Incompatible),
+        ("模拟响应415", ModelCannotSeeImages),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(
+            app.send(picture(&app, text), &mut |_| {}).unwrap_err().code,
+            code,
+            "{text}"
+        );
+        assert_eq!(
+            app.models.attachment_capability().unwrap().images,
+            if code == ModelCannotSeeImages {
+                "no"
+            } else {
+                "unknown"
+            }
+        );
+        assert_eq!(process::tests::requests(&engine).len(), i + 1);
+    }
+    assert_eq!(srv.count(), 2); // 401 和 403 沿用原有的模型清单鉴权自检。
+    app.shutdown();
 }

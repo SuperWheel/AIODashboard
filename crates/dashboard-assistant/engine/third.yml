@@ -21,6 +21,7 @@
 - { id: plugin-package-inventory-deepseek, disabled: true }
 - { id: llm-deepseek, disabled: true }
 - insert:
+    - { id: aio-attachment, name: './attachment.mjs' }
     - { id: aio, name: './aio.mjs' }
     - id: llm-third
       name: '../node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js'

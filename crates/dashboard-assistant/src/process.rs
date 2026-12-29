@@ -20,13 +20,36 @@ use std::{
 use EngineError::*;
 
 type Result<T> = std::result::Result<T, EngineError>;
-const FILES: [(&str, &str); 5] = [
+const FILES: [(&str, &str); 6] = [
+    ("attachment.mjs", include_str!("../engine/attachment.mjs")),
     ("compat.mjs", include_str!("../engine/compat.mjs")),
     ("guard.mjs", include_str!("../engine/guard.mjs")),
     ("aio.mjs", include_str!("../engine/aio.mjs")),
     ("official.yml", include_str!("../engine/official.yml")),
     ("third.yml", include_str!("../engine/third.yml")),
 ];
+
+// JSON-RPC 的图片块使用标准 Base64，末尾保留填充。
+fn base64(data: &[u8]) -> String {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for part in data.chunks(3) {
+        let word = u32::from_be_bytes([
+            0,
+            part[0],
+            part.get(1).copied().unwrap_or_default(),
+            part.get(2).copied().unwrap_or_default(),
+        ]);
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            out.push(if i > part.len() {
+                '='
+            } else {
+                TABLE[((word >> shift) & 63) as usize] as char
+            });
+        }
+    }
+    out
+}
 
 pub(crate) fn atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut tmp =
@@ -126,6 +149,10 @@ fn install(paths: &RuntimePaths, s: &LaunchSpec) -> Result<(Command, Vec<String>
     cmd.env("HOME", &home)
         .env("TMPDIR", &home)
         .env("AIO_ALLOW", json!(names).to_string())
+        .env(
+            "AIO_IMAGE_REJECTIONS",
+            json!(crate::model::IMAGE_REJECTIONS).to_string(),
+        )
         .env("AIO_TOOLS", tools)
         .env("AIO_MODEL_KEY", s.key.expose())
         .env("AIO_BASE_URL", &s.base_url)
@@ -133,6 +160,11 @@ fn install(paths: &RuntimePaths, s: &LaunchSpec) -> Result<(Command, Vec<String>
             "DSH_SYSTEM_PROMPT",
             "你是本机个人助手。请用简洁的中文回复。",
         );
+    let input = if s.supports_images {
+        json!(["text", "image"])
+    } else {
+        json!(["text"])
+    };
     let (patch, endpoint) = if let Some(api) = s.protocol {
         if provider::normalize(&s.base_url, api).as_ref() != Ok(&s.base_url) {
             return Err(Failed);
@@ -156,7 +188,7 @@ fn install(paths: &RuntimePaths, s: &LaunchSpec) -> Result<(Command, Vec<String>
             json!(false)
         };
         let models = json!([{
-            "id":s.model, "input":["text"], "maxTokens":s.max_output,
+            "id":s.model, "input":input, "maxTokens":s.max_output,
             "contextWindow":s.context_window, "reasoningEfforts":efforts, "compat":compat
         }]);
         cmd.env("AIO_API", json!(api).as_str().ok_or(Failed)?)
@@ -166,6 +198,11 @@ fn install(paths: &RuntimePaths, s: &LaunchSpec) -> Result<(Command, Vec<String>
         if s.base_url != provider::DEEPSEEK {
             return Err(Failed);
         }
+        cmd.env(
+            "AIO_MODELS",
+            json!([{"id":s.model,"contextWindow":s.context_window,"inputModalities":input}])
+                .to_string(),
+        );
         (
             "official.yml",
             format!("{}/anthropic/v1/messages", provider::DEEPSEEK),
@@ -508,6 +545,10 @@ impl DshEngine {
                     return Err(SessionLost);
                 }
                 if session.resume && !rpc.open.contains(id) {
+                    // 新进程没有旧图片的内存引用，文本文件也只恢复最近一批。
+                    if session.has_attachments {
+                        return Err(SessionLost);
+                    }
                     rpc.call("session/resume", json!({"sessionId":id}), |_| Ok(None))?
                 }
                 backup = Some(Backup::new(&self.paths.state_dir, id, path.as_deref())?);
@@ -522,9 +563,14 @@ impl DshEngine {
                 }
                 let mut events = Events::default();
                 let mut on = |m: &Value| events.receive(m, id, &spec.tools, handler);
+                let mut blocks = vec![json!({"type":"text","text":prompt})];
+                for image in &session.images {
+                    blocks
+                        .push(json!({"type":"image","mimeType":"image/jpeg","data":base64(image)}));
+                }
                 rpc.call(
                     "session/prompt",
-                    json!({"sessionId":id,"contentBlocks":[{"type":"text","text":prompt}]}),
+                    json!({"sessionId":id,"contentBlocks":blocks}),
                     &mut on,
                 )?;
                 rpc.call("session/wait", json!({"sessionId":id}), &mut on)?;

@@ -23,12 +23,11 @@
   config:
     apiKeyEnv: AIO_MODEL_KEY
     defaultContextWindow: 1000000
-    models:
-      - { id: deepseek-flash, contextWindow: 1048576, inputModalities: [text] }
-      - { id: deepseek-v4-pro, contextWindow: 1048576, inputModalities: [text] }
+    models: !!js JSON.parse(process.env.AIO_MODELS)
     streamIdleTimeoutMs: 1800000
     retryPolicy: { mode: normal, maxRetries: 0 }
 - insert:
+    - { id: aio-attachment, name: './attachment.mjs' }
     - { id: aio, name: './aio.mjs' }
 - id: sessions
   config:

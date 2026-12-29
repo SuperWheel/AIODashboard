@@ -15,6 +15,11 @@ pub const SILICONFLOW: &str = "https://api.siliconflow.cn/v1";
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
+    AttachmentInvalid,
+    AttachmentTooLarge,
+    AttachmentTooMany,
+    AttachmentsNeedConsent,
+    ModelCannotSeeImages,
     NoKey,
     NoticeRequired,
     EngineMissing,
@@ -48,6 +53,11 @@ impl ErrorCode {
     pub fn message(self) -> &'static str {
         use ErrorCode::*;
         match self {
+            AttachmentInvalid => "附件无效或已丢失，请重新选择。",
+            AttachmentTooLarge => "图片或文件超出大小、尺寸或字数限制。",
+            AttachmentTooMany => "每条消息最多发 4 张图片和 4 个文件。",
+            AttachmentsNeedConsent => "请先同意将图片和文件发给当前服务。",
+            ModelCannotSeeImages => "当前模型看不了图，换一个能看图的模型再发。",
             NoKey => "请先在模型服务里填写密钥。",
             NoticeRequired => "请先确认同意把对话发送给这家服务。",
             EngineMissing => "这台设备没有安装助手引擎。",
@@ -161,6 +171,10 @@ pub const PRESETS: [ServicePreset; 5] = [
 pub struct ModelOption {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub supports_images: Option<bool>,
+    #[serde(default)]
+    pub images_by_user: bool,
     pub supports_thinking: bool,
     pub thinking_levels: Option<Vec<ThinkingLevel>>,
     pub manual: bool,
@@ -174,6 +188,8 @@ impl ModelOption {
         Self {
             id: id.into(),
             name: id.into(),
+            supports_images: None,
+            images_by_user: false,
             supports_thinking: false,
             thinking_levels: None,
             manual: false,
@@ -201,6 +217,7 @@ pub fn official_models() -> Vec<ModelOption> {
     .map(|(id, name)| {
         let mut m = ModelOption::new(id);
         m.name = name.into();
+        m.supports_images = Some(id == "deepseek-flash");
         m.tools_ok = Some(true);
         m.levels(Some(LEVELS.to_vec()));
         m
@@ -218,6 +235,9 @@ pub fn merge_models(saved: &[ModelOption], found: &[ModelOption]) -> Vec<ModelOp
                 if n.thinking_levels.is_some() || !m.levels_by_user {
                     m.levels(n.thinking_levels.clone());
                     m.levels_by_user = false
+                }
+                if !m.images_by_user {
+                    m.supports_images = n.supports_images.or(m.supports_images)
                 }
                 m.tools_ok = n.tools_ok.or(m.tools_ok);
                 m.context_window = n.context_window.or(m.context_window);
@@ -280,6 +300,8 @@ struct Service {
     base_url: String,
     models: Vec<ModelOption>,
     model: String,
+    #[serde(default)]
+    attachment_consent: Option<String>,
     accepted_origin: Option<String>,
     key_origin: Option<String>,
     #[serde(default)]
@@ -291,6 +313,10 @@ pub struct Settings {
     service_id: String,
     thinking: ThinkingLevel,
     official_model: String,
+    #[serde(default)]
+    official_consent: Option<String>,
+    #[serde(default)]
+    official_images: std::collections::BTreeMap<String, ImageSupport>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -299,6 +325,8 @@ impl Default for Settings {
             service_id: OFFICIAL.into(),
             thinking: ThinkingLevel::Low,
             official_model: "deepseek-flash".into(),
+            official_consent: None,
+            official_images: Default::default(),
         }
     }
 }
@@ -382,7 +410,40 @@ fn route(
     let api = protocol.ok_or(Invalid)?;
     Ok((api, normalize(base, api)?))
 }
+#[derive(Clone, Serialize, Deserialize)]
+struct ImageSupport {
+    supported: bool,
+    by_user: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AttachmentCapability {
+    pub images: &'static str,
+    pub service: String,
+    pub model: String,
+    pub consented: bool,
+    pub max_images: usize,
+    pub max_files: usize,
+}
 impl Settings {
+    fn official_models(&self) -> Vec<ModelOption> {
+        let mut models = official_models();
+        for m in &mut models {
+            if let Some(v) = self.official_images.get(&m.id) {
+                m.supports_images = Some(v.supported);
+                m.images_by_user = v.by_user;
+            }
+        }
+        models
+    }
+    fn consented(&self) -> ProviderResult<bool> {
+        if self.service_id == OFFICIAL {
+            return Ok(self.official_consent.as_deref() == Some(DEEPSEEK));
+        }
+        let row = self.find(&self.service_id)?;
+        Ok(row.attachment_consent.as_ref() == Some(&row.base_url))
+    }
+
     pub fn validate(&mut self) -> ProviderResult<()> {
         let mut ids = HashSet::new();
         for s in &mut self.services {
@@ -420,7 +481,8 @@ impl Settings {
     }
     fn current(&self) -> ProviderResult<ModelOption> {
         if self.service_id == OFFICIAL {
-            return official_models()
+            return self
+                .official_models()
                 .into_iter()
                 .find(|m| m.id == self.official_model)
                 .ok_or(Invalid);
@@ -448,8 +510,11 @@ impl Settings {
 }
 impl Service {
     fn invalidate(&mut self) {
+        self.attachment_consent = None;
         self.completion_tokens = false;
         for m in &mut self.models {
+            m.supports_images = None;
+            m.images_by_user = false;
             m.tools_ok = None
         }
     }
@@ -509,6 +574,7 @@ pub struct Target {
     pub completion_tokens: bool,
 }
 pub struct Launch {
+    pub consented: bool,
     pub target: Target,
     pub model: ModelOption,
     pub thinking: Option<ThinkingLevel>,
@@ -584,7 +650,7 @@ impl Providers {
     }
     fn view(&self, s: &Settings) -> ProviderResult<ModelSettings> {
         let h = self.key_hint(s, OFFICIAL)?;
-        let models = official_models();
+        let models = s.official_models();
         let mut services = vec![ModelService {
             id: OFFICIAL.into(),
             official: true,
@@ -742,7 +808,16 @@ impl Providers {
                 n += 1
             }
         }
+        // 设置页可回传陈旧的清单，用户检查的结论只从已保存的同一服务继承。
+        for m in &mut d.models {
+            let previous = old.and_then(|s| s.models.iter().find(|item| item.id == m.id));
+            m.images_by_user = previous.is_some_and(|v| v.images_by_user);
+            if m.images_by_user || m.supports_images.is_none() {
+                m.supports_images = previous.and_then(|v| v.supports_images);
+            }
+        }
         let mut row = Service {
+            attachment_consent: old.and_then(|v| v.attachment_consent.clone()),
             id: id.clone(),
             name,
             protocol,
@@ -803,11 +878,22 @@ impl Providers {
         )
     }
     pub fn choose(&self, id: &str, accept: bool) -> ProviderResult<ModelSettings> {
+        self.choose_with_attachments(id, accept, false)
+    }
+    pub fn choose_with_attachments(
+        &self,
+        id: &str,
+        accept: bool,
+        attachments: bool,
+    ) -> ProviderResult<ModelSettings> {
         let (_guard, mut s) = self.read()?;
         if id != OFFICIAL {
             let row = s.edit(id)?;
             if !row.accepted() && !accept {
                 return Err(NoticeRequired);
+            }
+            if accept && attachments {
+                row.attachment_consent = Some(row.base_url.clone())
             }
             row.accepted_origin = Some(origin(&row.base_url)?);
         }
@@ -910,10 +996,110 @@ impl Providers {
         let model = s.current()?;
         let thinking = model.supports_thinking.then_some(s.thinking);
         Ok(Launch {
+            consented: s.consented()?,
             target,
             model,
             thinking,
         })
+    }
+    pub fn capability(&self) -> ProviderResult<AttachmentCapability> {
+        let (_guard, s) = self.read()?;
+        let model = s.current()?;
+        // 同意弹窗直接展示 service。服务允许重名，必须能看见实际接收地址。
+        let service = if s.service_id == OFFICIAL {
+            format!("DeepSeek 官方（{DEEPSEEK}）")
+        } else {
+            let row = s.find(&s.service_id)?;
+            format!("{}（{}）", row.name, row.base_url)
+        };
+        Ok(AttachmentCapability {
+            images: match model.supports_images {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => "unknown",
+            },
+            model: model.name,
+            service,
+            consented: s.consented()?,
+            max_images: crate::assistant_attachments::MAX_IMAGES,
+            max_files: crate::assistant_attachments::MAX_FILES,
+        })
+    }
+    pub fn consent(&self) -> ProviderResult<()> {
+        let (_guard, mut s) = self.read()?;
+        let id = s.service_id.clone();
+        if s.consented()? {
+            return Ok(());
+        }
+        if id == OFFICIAL {
+            s.official_consent = Some(DEEPSEEK.into())
+        } else {
+            let row = s.edit(&id)?;
+            row.attachment_consent = Some(row.base_url.clone());
+        }
+        self.commit(s, &id, "assistant.attachment.consent", KeyChange::Keep)?;
+        Ok(())
+    }
+    pub fn image_checked(&self, launch: &Launch, supported: bool) -> ProviderResult<()> {
+        let (_guard, mut s) = self.read()?;
+        let now = self.current_launch(&s, true)?;
+        if now.model != launch.model || now.target != launch.target {
+            return Err(ErrorCode::Conflict);
+        }
+        let id = s.service_id.clone();
+        if id == OFFICIAL {
+            s.official_images.insert(
+                now.model.id,
+                ImageSupport {
+                    supported,
+                    by_user: true,
+                },
+            );
+        } else {
+            let m = s
+                .edit(&id)?
+                .models
+                .iter_mut()
+                .find(|m| m.id == now.model.id)
+                .ok_or(Invalid)?;
+            m.supports_images = Some(supported);
+            m.images_by_user = true;
+        }
+        self.commit(s, &id, "assistant.model.image_check", KeyChange::Keep)?;
+        Ok(())
+    }
+    pub fn refresh_official_images(
+        &self,
+        found: &[ModelOption],
+    ) -> ProviderResult<Vec<ModelOption>> {
+        let (_guard, mut s) = self.read()?;
+        let mut changed = false;
+        for m in s.official_models() {
+            if m.images_by_user {
+                continue;
+            }
+            if let Some(supported) = found
+                .iter()
+                .find(|v| v.id == m.id)
+                .and_then(|v| v.supports_images)
+            {
+                if Some(supported) != m.supports_images {
+                    s.official_images.insert(
+                        m.id,
+                        ImageSupport {
+                            supported,
+                            by_user: false,
+                        },
+                    );
+                    changed = true;
+                }
+            }
+        }
+        let models = s.official_models();
+        if changed {
+            self.commit(s, OFFICIAL, "assistant.model.image_list", KeyChange::Keep)?;
+        }
+        Ok(models)
     }
     pub fn launch(&self) -> ProviderResult<Launch> {
         let (_guard, s) = self.read()?;
