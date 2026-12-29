@@ -653,6 +653,47 @@ fn c5_repeat_undo_reselect_and_settle() {
 }
 
 #[test]
+fn undone_items_leave_the_next_revision() {
+    let c = db();
+    let d = draft(&c, vec![new("去西站"), new("读书")]);
+    let selected = ids(&d);
+    let batch = confirm(&c, &d.draft_id, &selected[..1]).unwrap();
+    undo(&c, &batch.commit_id).unwrap();
+    start_turn(
+        &c,
+        Some(&d.session_id),
+        "每个工作日早上 9 点开早会",
+        AssistantSource::Typed,
+    )
+    .unwrap();
+    let outcomes = recent_card_outcomes(&c, &d.session_id).unwrap();
+    assert_eq!(outcomes, [["第1项 新建待办：用户已撤销「去西站」"]]);
+    let revision = prepare_revision(&c, &d.draft_id, &selected, &refs(&c)).unwrap();
+    let actions = revision.draft["actions"].as_array().unwrap();
+    assert_eq!(actions.len(), 1);
+    assert_eq!(actions[0]["args"]["title"], "读书");
+    assert!(!json!(revision).to_string().contains("去西站"));
+}
+
+#[test]
+fn card_outcomes_distinguish_kept_reconfirmed_and_other_sessions() {
+    let c = db();
+    let d = draft(&c, vec![new("保留"), new("还原")]);
+    let batch = commit(&c, &d);
+    rename(&c, &created(&c)[0].id, "手改");
+    undo(&c, &batch).unwrap();
+    confirm(&c, &d.draft_id, &ids(&d)[1..]).unwrap();
+    commit(&c, &draft(&c, vec![new("另一会话")]));
+    assert_eq!(
+        recent_card_outcomes(&c, &d.session_id).unwrap(),
+        [
+            ["第2项 新建待办：用户已确认「还原」"],
+            ["第1项 新建待办：撤销时保留「保留」"],
+        ]
+    );
+}
+
+#[test]
 fn c5_undo_old_draft_does_not_revive_it() {
     let c = db();
     let d = draft(&c, vec![new("旧")]);

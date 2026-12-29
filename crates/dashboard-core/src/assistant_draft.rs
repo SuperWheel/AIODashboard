@@ -173,17 +173,24 @@ pub(crate) fn selected<'a>(
 pub struct Revision {
     pub draft: Value,
     pub omitted: Vec<String>,
+    /// 供重复提议检测使用，和发给模型的草稿采用同一组勾选。
+    #[serde(skip)]
+    pub selected: Vec<String>,
 }
 
 pub(crate) fn revision(
     d: &AssistantDraft,
     ids: &[String],
+    undone: &[String],
     refs: &Refs,
     enabled: bool,
 ) -> CoreResult<Revision> {
     let mut actions = vec![];
     let mut omitted = vec![];
-    for (index, item) in selected(d, ids, true)?.into_iter().enumerate() {
+    let mut items = selected(d, ids, true)?;
+    items.retain(|i| !undone.contains(&i.item_id));
+    let selected = items.iter().map(|i| i.item_id.clone()).collect();
+    for (index, item) in items.into_iter().enumerate() {
         let mut args = item.args.clone();
         if let Some(parent) = item.args["parent"].as_str() {
             let Some(code) = refs.code(parent).filter(|_| enabled) else {
@@ -212,6 +219,7 @@ pub(crate) fn revision(
     Ok(Revision {
         draft: json!({"actions":actions}),
         omitted,
+        selected,
     })
 }
 

@@ -291,6 +291,40 @@ pub fn update_status(c: &Connection, d: &AssistantDraft) -> Result<()> {
     Ok(())
 }
 
+pub struct CardBatch {
+    pub draft: AssistantDraft,
+    pub item_ids: Vec<String>,
+    pub undone: bool,
+}
+
+/// 按最后一次确认或撤销时间倒序。被新卡片替换的草稿仍有操作历史。
+pub fn recent_batches(c: &Connection, session: &str, limit: usize) -> Result<Vec<CardBatch>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {DRAFT},a.item_ids,a.undone_at IS NOT NULL
+         FROM assistant_drafts d JOIN assistant_commits a ON a.draft_id=d.id
+         WHERE d.session_id=?1 ORDER BY COALESCE(a.undone_at,a.created_at) DESC,a.rowid DESC LIMIT ?2"
+    ))?;
+    let rows = stmt.query_map(params![session, limit], |r| {
+        Ok(CardBatch {
+            draft: map_draft(r)?,
+            item_ids: decode(r, 7)?,
+            undone: r.get(8)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn undone_item_ids(c: &Connection, draft_id: &str) -> Result<Vec<String>> {
+    let mut stmt = c.prepare(
+        "SELECT item_ids FROM assistant_commits WHERE draft_id=?1 AND undone_at IS NOT NULL",
+    )?;
+    let mut ids = vec![];
+    for row in stmt.query_map([draft_id], |r| decode::<Vec<String>>(r, 0))? {
+        ids.extend(row?);
+    }
+    Ok(ids)
+}
+
 pub fn active_commit(c: &Connection, id: &str) -> Result<Option<CommitResult>> {
     c.query_row(
         "SELECT id,item_ids,message FROM assistant_commits WHERE draft_id=?1 AND undone_at IS NULL",

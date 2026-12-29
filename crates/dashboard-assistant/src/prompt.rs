@@ -115,6 +115,16 @@ pub fn build(
             limit *= 2;
         }
     }
+    // 复用引擎时也要发送。确认后立即撤销，近期待办可能完全没变。
+    let outcomes = svc::recent_card_outcomes(c, id)?;
+    if !outcomes.is_empty() {
+        out.push_str(concat!(
+            "\n卡片结果按批次从新到旧排列，以此为准，历史提议不是待处理计划。",
+            "用户已撤销的项，除非用户本次明确要求恢复，否则不要重提或并入新卡片。",
+            "用户已确认或撤销时保留的项不要重复新建。只保留当前草稿中仍待确认的条目。"
+        ));
+        block(&mut out, "卡片结果", outcomes);
+    }
     if let Some(revision) = revision {
         out.push_str(concat!(
             "\n当前草稿是待确认的背景资料。以用户本次输入为准，不要重复上一轮的回答。",
