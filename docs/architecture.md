@@ -45,7 +45,7 @@ CLI 和 Tauri 通过 `stats_service` 按完成日查询统计和明细，桌面�
 
 待办用 `schedule` 保存输入，列表用 `effective` 和 `effective_from` 显示生效时间及来源。日期和时刻均为本地值。编辑时提供任一时间参数会整体替换安排，`--no-schedule` 清空安排。提醒只返回 `remind_at`，暂不发送通知。
 
-重复待办只存一条：`schedule` 是起点，`repeat` 是规则，每一次在读取时推算，不预先生成。完成只记在那一天上，用 `occurrence.day` 区分；漏掉的不累积，列表只给今天该做的那次，日历里能看到并补上。改时间或规则影响以后每一次，删除是删整条。规则见 [016](../openspec/changes/016-todo-repeat/design.md)。
+重复待办只存一条：`schedule` 是起点，`repeat` 是规则，每一次在读取时推算，不预先生成。完成只记在那一天上，用 `occurrence.day` 区分；漏掉的不累积，列表只给今天该做的那次，日历里能看到并补上。改时间或规则影响以后每一次，删除是删整条。按周可以选几个周几，每种单位都能设间隔；第一天不是选中的周几时，写入时由 core 往后移。规则见 [016](../openspec/changes/016-todo-repeat/design.md)、[022](../openspec/changes/022-repeat-rules/design.md)。
 
 ```bash
 dashboard todo add "复习" --start 2026-12-28/evening --json
