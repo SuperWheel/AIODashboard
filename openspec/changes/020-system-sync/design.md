@@ -243,11 +243,66 @@ CREATE TABLE system_sync_conflicts (
 
 安卓原生（新文件 `SystemCalendar.kt`，由 `AioMobilePlugin` 注册）：
 
-- 第 1 片：权限状态和申请、列日历、按范围读 `Instances`、前台时监听变化并通知前端、打开某条日程。只声明 `READ_CALENDAR`。
+- 第 1 片：权限状态和申请、列日历、按范围读 `Instances`、前台时监听变化并通知前端、打开某条日程。只声明 `READ_CALENDAR`。插件类是 `AioSystemPlugin`，不和助手的插件混在一起。
 - 第 2–4 片：按编号读一批、按标记查找、新建、修改、删除，每次返回影响行数；加声明 `WRITE_CALENDAR`。每个修改和删除都要求调用方传来预期的日历和标记（原有日程没有标记，改传标题和时间），**在 Kotlin 里再核对一遍**，对不上返回 0 行。
 - 提醒片（新文件 `Reminders.kt`）：登记和取消定时器、发通知、重启后重新登记；声明 `POST_NOTIFICATIONS`、`SCHEDULE_EXACT_ALARM`、`RECEIVE_BOOT_COMPLETED`。
 - 第 2 片另加：写提醒、写闹钟提醒（决策 13）、报告是不是小米系统。
 - 报错只回固定代码，不带日程内容和账号名。
+
+## 接口约定（第 1 片和提醒片）
+
+三层都按这一节写。**没有任何写入、修改、删除系统日历的方法、参数、权限或开关**，第 2 片再加。JSON 字段一律 snake_case。
+
+### core：`connectors/`
+
+```rust
+pub enum Access { Granted, Unasked, Denied, Blocked }      // Blocked：系统不再弹窗，只能去系统设置
+pub struct SystemCalendar { id, account_type, account_name, name, color, writable, visible, primary }
+pub struct RawInstance { event_id, calendar_id, title, location, all_day, begin, end, color }   // begin、end 是毫秒
+pub trait SystemBridge: Send + Sync {
+    fn calendar_access(&self) -> CoreResult<Access>;
+    fn calendars(&self) -> CoreResult<Vec<SystemCalendar>>;
+    fn instances(&self, from_ms: i64, to_ms: i64, calendars: &[String]) -> CoreResult<Vec<RawInstance>>;
+}
+```
+
+- 编号都用字符串，避免前端丢精度。颜色是 `#rrggbb`。
+- `SystemEvent`（给前端）：`key`（`event_id:begin`）、`event_id`、`calendar_id`、`calendar_name`、`title`、`location`、`color`、`all_day`、`start_day`、`start_time`、`end_day`（含当天）、`end_time`、`begin`、`end`、`state`（`upcoming`、`now`、`ended`）。
+- 查询范围前后各放宽一天再按当地日期筛，免得漏掉全天日程。
+
+### Tauri 命令
+
+| 命令 | 参数 | 返回 |
+|---|---|---|
+| `connector_list` | — | `ConnectorInfo[]`：`id`、`name`、`summary`、`platforms`、`permissions`、`tools`、`state`、`note` |
+| `connector_show` | `id` | `ConnectorInfo` 加 `settings`：`show`、`assistant`、`calendars`（已选的）、`needs_reselect` |
+| `connector_set` | `id`、`patch {show?, assistant?, calendars?: 编号[]}` | 同 `connector_show` |
+| `system_calendar_request` | — | `Access`。只在用户打开开关时调用 |
+| `system_calendar_calendars` | — | `{access, calendars, suggested: 编号[]}` |
+| `system_calendar_range` | `from`、`to`（日期，含两头，最多 62 天） | `{state, events}`。没开启时 `state = "off"`、`events = []` |
+| `system_calendar_open` | `event_id`、`begin`、`end` | — |
+| `system_settings_open` | `kind`：`app`、`notification`、`exact_alarm` | — |
+| `reminder_status` | — | `{supported, access, exact, scheduled, next}` |
+| `reminder_request` | — | 同上。申请通知权限 |
+| `reminder_refresh` | — | 同上。重算并登记 |
+| `reminder_take_missed` | — | `{count, titles}`，取过就清掉 |
+| `reminder_take_opened` | — | 点通知打开的应用内地址，或 `null` |
+
+`state` 取值：`off`、`on`、`needs_permission`、`mobile_only`、`error`、`unsupported`。
+
+安卓主动通知网页用两个不带内容的 `window` 事件：`aio-calendar-changed`、`aio-reminder-opened`，网页收到后自己来取。
+
+### Kotlin：插件 `AioSystemPlugin`
+
+- 日历：`calendarAccess`、`calendarRequest`、`calendarList`、`calendarInstances`、`calendarOpen`、`openSettings`。
+- 提醒：`reminderAccess`、`reminderRequest`、`reminderSync`、`reminderTakeMissed`、`reminderTakeOpened`。
+- `reminderSync` 收整份清单：`{show_title, items: [{key, at, title, body, link}]}`。`at` 是当地的 `YYYY-MM-DDTHH:MM`，由 Kotlin 按当前时区换成时刻，换时区后按清单重算。
+
+### 什么时候重算提醒
+
+- 所有业务变更都会调 `snapshot::refresh`（红线 4），在那里留一个回调，安卓启动时登记。
+- 回调只发信号，后台线程等 700 毫秒没有新变更后，用自己的连接重算整份清单。这样不在事务里调用系统，连续修改也只算一次。
+- 启动和回到前台时也各算一次。
 
 ## 红线核对
 
@@ -265,7 +320,7 @@ CREATE TABLE system_sync_conflicts (
 
 ## 协议迁移说明（18 → 19，合并时写进 dev-log）
 
-- 新增命令 `connector list`、`connector show`（第 2 片加 `connector links`），新增动作 `connector.list`、`system_calendar.agenda`。
+- 新增命令 `connector list`、`connector show`（第 2 片加 `connector links`），新增命令 `reminder upcoming`，新增动作 `connector.list`、`system_calendar.agenda`、`reminder.upcoming`，偏好增加 `reminder_show_title`。
 - 第 2 片：待办增加 `remind_alarm`，`todo add`、`todo edit` 增加 `--remind-alarm`。
 - 已有命令、字段、退出码都不变。
 - 第 1 片单独发布就升一次；后面的片同一版发布时不再升，跨版发布时各升一次。
