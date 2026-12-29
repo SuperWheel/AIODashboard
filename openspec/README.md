@@ -53,4 +53,4 @@ openspec/
 | [020-system-sync](changes/020-system-sync/proposal.md) | 和手机的日历、闹钟、待办同步：连接器底座、系统日历双向，提醒和闹钟由系统日历负责（取代 011 切片 7） | 提案，部分已定 | — |
 | [021-cli-coverage-gate](changes/021-cli-coverage-gate/proposal.md) | 命令行与助手的功能补齐，加自检门禁 | 已完成（2026-12-29），真实模型待验收 | — |
 | [022-repeat-rules](changes/022-repeat-rules/proposal.md) | 更多重复规则：工作日、每 N 天/周/月/年、选周几 | 已完成，模拟器和真机未测 | — |
-| [023-todo-event-split](changes/023-todo-event-split/proposal.md) | 待办和日程重新区分：类型字段、待办单一到期时间、日程自动结束、多个提醒、日程颜色（推翻 012 的统一） | 提案，等用户确认 | — |
+| [023-todo-event-split](changes/023-todo-event-split/proposal.md) | 待办和日程重新区分：类型字段、待办单一到期时间、日程自动结束、多个提醒、日程颜色（推翻 012 的统一） | 实施中（U4 等用户回答） | — |
