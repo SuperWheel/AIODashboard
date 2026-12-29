@@ -109,7 +109,10 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
   }
 
   function add(
-    { title, notes, links, schedule, repeat, location, remindMinutes, tagId, parentId, children }: CreateTodoParams,
+    {
+      title, notes, links, schedule, repeat, repeatInterval, repeatWeekdays, location, remindMinutes, tagId,
+      parentId, children,
+    }: CreateTodoParams,
     options: { doneOn?: string; createdAt?: string } = {},
   ) {
     const todo: Todo = {
@@ -118,6 +121,8 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
       notes: notes ?? "",
       schedule: structuredClone(schedule ?? NO_SCHEDULE),
       repeat: repeat ?? "none",
+      repeat_interval: repeatInterval ?? 1,
+      repeat_weekdays: repeatWeekdays ?? [],
       location: location ?? "",
       remind_minutes: remindMinutes ?? null,
       tag_id: tagId ?? null,
@@ -300,13 +305,18 @@ export function createDemoSource(today: string, extras: DemoExtra[] = []): TodoS
     },
     create: async (params) => add(params),
     createBatch: async (items) => items.map((params) => add(params)),
-    async edit(id, { title, notes, sortOrder, schedule, repeat, location, remindMinutes, tagId }) {
+    async edit(id, patch) {
+      const { title, notes, sortOrder, schedule, repeat, location, remindMinutes, tagId } = patch;
       const todo = findTodo(id);
       if (title !== undefined) todo.title = title;
       if (notes !== undefined) todo.notes = notes;
       if (sortOrder !== undefined) todo.sort_order = sortOrder;
       if (schedule !== undefined) todo.schedule = structuredClone(schedule);
-      if (repeat !== undefined) todo.repeat = repeat;
+      if (repeat !== undefined) {
+        todo.repeat = repeat;
+        todo.repeat_interval = patch.repeatInterval ?? 1;
+        todo.repeat_weekdays = patch.repeatWeekdays ?? [];
+      }
       if (location !== undefined) todo.location = location;
       if (remindMinutes !== undefined) todo.remind_minutes = remindMinutes;
       if (tagId !== undefined) todo.tag_id = tagId;

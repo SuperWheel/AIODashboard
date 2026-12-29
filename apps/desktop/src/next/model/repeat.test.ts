@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { DayAgenda, Schedule, TodoView } from "../api/types";
+import type { DayAgenda, Schedule, TodoRepeat, TodoView } from "../api/types";
 import { beforeRegroup } from "../home/useTaskPositions";
 import { deleteQuestion } from "./deletion";
 import { groupTodos } from "./groups";
-import { taskKey, todoIds, todoRef } from "./repeat";
+import { repeatText, taskKey, todoIds, todoRef } from "./repeat";
 import { applyDeleted, applyDone, buildTasks, buildTodayTasks, findTask, taskChips, whenLabel } from "./tasks";
 
 const today = "2026-12-28";
@@ -96,6 +96,24 @@ describe("写法", () => {
     expect(taskChips(task, today, { dayLabel: "full" })[0].text).toBe("今天 09:00 · 每周");
     expect(taskChips({ ...task, schedule: at(today) }, today)[0].text).toBe("每周");
     expect(taskChips({ ...task, repeat: undefined }, today)[0].text).toBe("09:00");
+  });
+
+  it("与后端相同的写法（022 ADDED-5）", () => {
+    const text = (unit: TodoRepeat, interval = 1, weekdays: number[] = []) => repeatText({ unit, interval, weekdays });
+    expect([text("none"), text("daily"), text("weekly"), text("monthly"), text("yearly")])
+      .toEqual(["不重复", "每天", "每周", "每月", "每年"]);
+    expect([text("daily", 2), text("weekly", 2), text("monthly", 2), text("yearly", 99)])
+      .toEqual(["每 2 天", "每 2 周", "每 2 个月", "每 99 年"]);
+    expect(text("weekly", 1, [1, 2, 3, 4, 5])).toBe("工作日");
+    expect(text("weekly", 2, [1, 2, 3, 4, 5])).toBe("每 2 周 · 周一至周五");
+    expect(text("weekly", 1, [3, 7])).toBe("每周 · 周三、周日");
+    expect(text("weekly", 2, [3, 7])).toBe("每 2 周 · 周三、周日");
+  });
+
+  it("列表和详情用新的写法", () => {
+    const [biweekly] = buildTasks([weekly(today, "current", { repeat_interval: 2, repeat_weekdays: [1, 4] })]);
+    expect(taskChips(biweekly, today)[0].text).toBe("09:00 · 每 2 周 · 周一、周四");
+    expect(whenLabel(biweekly, today)).toBe("今天 09:00 · 每 2 周 · 周一、周四");
   });
 
   it("延期的和写完成日的不加", () => {

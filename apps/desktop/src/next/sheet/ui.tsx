@@ -203,7 +203,7 @@ export function ValueRow({
       className={`box-border flex w-full flex-none items-center gap-[8px] pr-[14px] pl-[18px] text-left -outline-offset-2! ${tall ? "min-h-[56px]" : "min-h-[52px]"}`}
     >
       <span className="flex-1 text-[16px] leading-[1.3] font-semibold whitespace-nowrap">{label}</span>
-      <span className={`min-w-0 truncate text-[15px] leading-[1.3] ${open ? "text-[var(--aci)]" : "text-[var(--nx-ink-2)]"}`}>
+      <span className={`nx-num min-w-0 truncate text-[15px] leading-[1.3] ${open ? "font-semibold text-[var(--aci)]" : "text-[var(--nx-ink-2)]"}`}>
         {value}
       </span>
       <ChevronTurn open={open} style={{ rotate: open ? "90deg" : undefined }} className="-mr-[2px] text-[var(--nx-ink-3)]">
@@ -291,7 +291,14 @@ export function Switch({ label, checked, onChange }: { label: string; checked: b
   );
 }
 
-export function Reveal({ open, last, children }: { open: boolean; last?: boolean; children: ReactNode }) {
+export function Reveal({ open, first, last, children }: {
+  open: boolean;
+  /** 上面不画分隔线：内容和这一行是一体的 */
+  first?: boolean;
+  /** 下面不画分隔线 */
+  last?: boolean;
+  children: ReactNode;
+}) {
   const ready = useContext(BodyReady);
   const box = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
@@ -309,7 +316,7 @@ export function Reveal({ open, last, children }: { open: boolean; last?: boolean
   return (
     <Collapse open={open} className="flex-none">
       <div ref={box} className="scroll-my-[16px]">
-        <Divider />
+        {!first && <Divider />}
         {children}
         {!last && <Divider />}
       </div>

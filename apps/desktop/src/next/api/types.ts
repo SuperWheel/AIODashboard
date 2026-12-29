@@ -12,6 +12,10 @@ export interface Todo {
   schedule: Schedule;
   /** 子任务恒为 none。后端总会给，测试可以不写 */
   repeat?: TodoRepeat;
+  /** 每几天、周、月、年一次，1–99 */
+  repeat_interval?: number;
+  /** 1 = 周一 … 7 = 周日，只有 weekly 会有；空的表示跟着开始日期的周几 */
+  repeat_weekdays?: number[];
   /** 空字符串 = 没有 */
   location: string;
   /** 提前几分钟提醒，0 = 到点时，null = 不提醒 */
@@ -137,7 +141,10 @@ export interface CreateTodoParams {
   notes?: string;
   links?: string[];
   schedule?: Schedule;
+  /** 给了就整个替换规则，没给的间隔和周几回到默认 */
   repeat?: TodoRepeat;
+  repeatInterval?: number;
+  repeatWeekdays?: number[];
   location?: string;
   remindMinutes?: number | null;
   tagId?: string | null;
@@ -151,7 +158,10 @@ export interface TodoPatch {
   notes?: string;
   sortOrder?: number;
   schedule?: Schedule;
+  /** 给了就整个替换规则，没给的间隔和周几回到默认 */
   repeat?: TodoRepeat;
+  repeatInterval?: number;
+  repeatWeekdays?: number[];
   location?: string;
   remindMinutes?: number | null;
   tagId?: string | null;

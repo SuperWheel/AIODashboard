@@ -1,6 +1,7 @@
+import type { TodoRepeat } from "../api/types";
 import { addDays } from "../model/day";
 import { clampedDay, dayParts, diffDays, minutesOf, shiftMonth } from "./dates";
-import type { DayFormValue, DayKind, DayRemind, RepeatRule } from "./types";
+import type { DayFormValue, DayKind, DayRemind } from "./types";
 
 export const DAY_COLORS: { name: string; value: string }[] = [
   { name: "暖金", value: "#C08424" },
@@ -18,7 +19,7 @@ export const DAY_KIND_TEXT: Record<DayKind, string> = {
 };
 
 /** 013 只存这两种。 */
-export const DAY_REPEATS: RepeatRule[] = ["none", "yearly"];
+export const DAY_REPEATS: TodoRepeat[] = ["none", "yearly"];
 export const DAY_REMIND_CHOICES = [0, 1, 3, 7];
 
 const DEFAULT_REMIND: Record<DayKind, number[]> = {
@@ -40,7 +41,7 @@ export function defaultDayValue(kind: DayKind, date: string): DayFormValue {
 }
 
 /** 今天起（含今天）的下一次。2 月 29 日在平年落到 2 月 28 日，31 日在小月落到月底。 */
-export function nextOccurrence(date: string, repeat: RepeatRule, today: string): string {
+export function nextOccurrence(date: string, repeat: TodoRepeat, today: string): string {
   if (repeat === "none" || date >= today) return date;
   if (repeat === "daily") return today;
   if (repeat === "weekly") {

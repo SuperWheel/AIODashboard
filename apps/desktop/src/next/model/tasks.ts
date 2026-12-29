@@ -1,6 +1,6 @@
 import type { DayAgenda, Tag, TodoView } from "../api/types";
 import { formatShortDay } from "./day";
-import { taskKey, todoIds, todoRef, withRepeat } from "./repeat";
+import { repeatOf, taskKey, todoIds, todoRef, withRepeat } from "./repeat";
 import {
   firstDay,
   hasDay,
@@ -28,7 +28,7 @@ function mapSingle(view: TodoView, tags: readonly Tag[]): TaskItem {
     notes: view.notes,
     done,
     schedule: view.effective,
-    repeat: view.repeat === "none" ? undefined : view.repeat,
+    repeat: (view.repeat ?? "none") === "none" ? undefined : repeatOf(view),
     completedDay: done ? view.completed_day : null,
     tag: tag ? { id: tag.id, name: tag.name, color: tag.color } : null,
     overdueDays: !done && view.is_overdue ? view.overdue_days : 0,

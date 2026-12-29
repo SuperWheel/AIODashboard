@@ -41,7 +41,12 @@ describe("parseLink", () => {
     expect(parseLink("aiolist://new/todo")).toEqual({ to: "new_todo", title: "", schedule: null });
     expect(parseLink("aiolist://new/todo?tag=tag_019b5f3e-7c1a-7a10-9f00-0123456789ab")).toEqual({ to: "new_todo", title: "", schedule: null, tag: "tag_019b5f3e-7c1a-7a10-9f00-0123456789ab" });
     for (const bad of ["", "学习", "todo_1", "tag_%2F.."]) expect(parseLink(`aiolist://new/todo?tag=${bad}`)).not.toHaveProperty("tag");
-    expect(parseLink("aiolist://new/todo?repeat=weekly")).toMatchObject({ repeat: "weekly" });
+    expect(parseLink("aiolist://new/todo?repeat=weekly")).toMatchObject({ repeat: { unit: "weekly", interval: 1, weekdays: [] } });
+    const custom = (query: string) => parseLink(`aiolist://new/todo?${query}`);
+    expect(custom("repeat=weekly&repeat_interval=2&repeat_weekdays=7,3")).toMatchObject({ repeat: { unit: "weekly", interval: 2, weekdays: [3, 7] } });
+    // 写错的部分按默认的算
+    expect(custom("repeat=weekly&repeat_interval=100&repeat_weekdays=0,8")).toMatchObject({ repeat: { interval: 1, weekdays: [] } });
+    expect(custom("repeat=monthly&repeat_interval=3&repeat_weekdays=1")).toMatchObject({ repeat: { unit: "monthly", interval: 3, weekdays: [] } });
     expect(parseLink("aiolist://new/todo?repeat=hourly")).not.toHaveProperty("repeat");
   });
 

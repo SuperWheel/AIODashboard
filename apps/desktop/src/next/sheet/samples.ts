@@ -44,7 +44,7 @@ export type SampleBoard =
   | ({ form: "todo" } & Pick<TodoSheetProps, "mode" | "initial" | "presetDate" | "initialPanel">)
   | ({ form: "day" } & Pick<DaySheetProps, "kind" | "initial" | "initialPanel">);
 
-/** 十块画板各自的状态。 */
+/** 每块画板各自的状态。 */
 export const SAMPLE_BOARDS: Record<string, { name: string; sheet: SampleBoard }> = {
   GlassTodoNew: { name: "新建待办", sheet: { form: "todo", mode: "new" } },
   GlassTodoNewDate: {
@@ -79,6 +79,24 @@ export const SAMPLE_BOARDS: Record<string, { name: string; sheet: SampleBoard }>
   GlassEventTime: {
     name: "新建日程 · 选时间",
     sheet: { form: "todo", mode: "event", initial: meeting, initialPanel: "startTime" },
+  },
+  GlassRepeat: {
+    name: "重复 · 预设",
+    sheet: {
+      form: "todo", mode: "new", initialPanel: "repeat",
+      initial: { ...meeting, repeat: { unit: "weekly", interval: 1, weekdays: [] } },
+    },
+  },
+  GlassRepeatCustom: {
+    name: "重复 · 自定义",
+    sheet: {
+      form: "todo", mode: "new", initialPanel: "repeat",
+      initial: {
+        ...meeting,
+        repeat: { unit: "weekly", interval: 2, weekdays: [3, 7] },
+        children: [{ id: null, title: "带上开题报告初稿" }],
+      },
+    },
   },
   GlassEventCountdown: {
     name: "新建倒数日",

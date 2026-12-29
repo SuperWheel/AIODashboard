@@ -1,3 +1,6 @@
+import type { TodoRepeat } from "../api/types";
+import type { RepeatRule } from "../model/repeat";
+
 /** 面板的取值类型。待办的字段名与后端接口一致（schedule、repeat、remind_minutes、tag_id……）。 */
 
 export type DayPeriod = "morning" | "afternoon" | "evening";
@@ -9,7 +12,7 @@ export interface Schedule {
   all_day: boolean;
 }
 
-export type RepeatRule = "none" | "daily" | "weekly" | "monthly" | "yearly";
+export type { RepeatRule };
 
 export interface SheetTag {
   id: string;
@@ -75,7 +78,7 @@ export interface DayFormValue {
   color: string;
   /** YYYY-MM-DD */
   date: string;
-  repeat: RepeatRule;
+  repeat: TodoRepeat;
   remind: DayRemind | null;
   notes: string;
 }
