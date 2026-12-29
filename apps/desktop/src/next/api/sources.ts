@@ -6,6 +6,7 @@ import { tauriModelSource } from "../settings/model/source";
 import type { ModelServiceSource } from "../settings/model/types";
 import { tauriStatsSource } from "../stats/source";
 import type { StatsSource } from "../stats/types";
+import { afterWrites, createAutoSync, type AutoSync } from "../sync/autoSync";
 import { tauriTodoSource, type TodoSource } from "./source";
 
 /**
@@ -18,12 +19,27 @@ export interface AppSources {
   stats: StatsSource;
   settings: SettingsSource;
   model: ModelServiceSource;
+  /** 示例数据没有 */
+  sync?: AutoSync;
 }
 
+const sync = createAutoSync(tauriSettingsSource);
+
 export const tauriSources: AppSources = {
-  todo: tauriTodoSource,
-  days: tauriDaysSource,
+  todo: afterWrites(tauriTodoSource, [
+    "createTag", "create", "createBatch", "edit", "setDone", "move", "setDeleted", "setDeletedMany",
+    "attachLink", "attachImage", "detach", "reorderAttachment",
+  ], sync.noteWrite),
+  days: afterWrites(tauriDaysSource, [
+    "setOrder", "setHomePicks", "remove", "create", "edit",
+  ], sync.noteWrite),
   stats: tauriStatsSource,
-  settings: tauriSettingsSource,
+  settings: {
+    ...afterWrites(tauriSettingsSource, ["saveSyncConfig"], sync.configChanged),
+    // 和自动同步排同一队，不会同时跑两次
+    syncNow: sync.run,
+    onSyncStatus: sync.onStatus,
+  },
   model: tauriModelSource,
+  sync,
 };

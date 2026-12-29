@@ -18,6 +18,7 @@ import { PAGES, type PageKey } from "./shell/pages";
 import type { AssistantSlot, AssistantSlotProps } from "./shell/slots";
 import { dayDeleteQuestion, useSheets } from "./shell/useSheets";
 import { StatsPage } from "./stats";
+import { watchForeground } from "./sync/autoSync";
 import TodoPage from "./todo/TodoPage";
 
 const order = PAGES.map(({ key }) => key);
@@ -51,6 +52,17 @@ export default function NextApp({
   const [refreshKey, setRefreshKey] = useState(0);
   const onDataChanged = useCallback(() => setRefreshKey((k) => k + 1), []);
 
+  useEffect(() => {
+    const { sync } = sources;
+    if (!sync) return;
+    const unsubscribe = sync.onChanged(onDataChanged);
+    const unwatch = watchForeground(sync);
+    return () => {
+      unwatch();
+      unsubscribe();
+    };
+  }, [sources, onDataChanged]);
+
   // 助手也能改设置：启动时、它写入或撤销之后都从后端取一次。没有后端时用本机存的
   const pullPreferences = useCallback(async () => {
     try {
@@ -67,8 +79,9 @@ export default function NextApp({
     // 示例设置改在本机内存里，读之前就变了
     applyAccent(sources.settings.readPreferences().accent);
     onDataChanged();
+    sources.sync?.noteWrite();
     void pullPreferences();
-  }, [sources.settings, onDataChanged, pullPreferences]);
+  }, [sources, onDataChanged, pullPreferences]);
 
   const today = localDay(useClock());
   // 在设置页改完，切到别的页面时重新读一次
