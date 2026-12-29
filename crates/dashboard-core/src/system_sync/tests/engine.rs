@@ -16,6 +16,7 @@ struct Memory {
     rows: RefCell<BTreeMap<Key, Item>>,
     writes: Cell<usize>,
     race: Cell<bool>,
+    invalid: Cell<bool>,
 }
 impl Memory {
     fn add(&self, id: &str, content: Content) {
@@ -43,6 +44,9 @@ impl Items for Memory {
         Ok(self.rows.borrow().keys().cloned().collect())
     }
     fn get(&self, c: &Connection, k: &Key) -> CoreResult<Option<Item>> {
+        if self.invalid.get() && k.id == "1" {
+            return Err(CoreError::Validation("bad date".into()));
+        }
         let old = self.rows.borrow().get(k).cloned();
         if self.race.replace(false) {
             self.edit(&k.id, |i| i.content.title = "再改".into());
@@ -88,6 +92,7 @@ struct Cloud {
     updates: usize,
     normalize: bool,
     alarm_fail: bool,
+    fail_insert: bool,
 }
 impl Cloud {
     fn push(&mut self, mut e: SystemEntry) -> String {
@@ -128,6 +133,7 @@ impl Phone {
             updates: 0,
             normalize: false,
             alarm_fail: false,
+            fail_insert: false,
         }))
     }
     fn state(&self) -> std::sync::MutexGuard<'_, Cloud> {
@@ -230,6 +236,9 @@ impl SystemCalendarWriter for Phone {
         })
     }
     fn insert(&self, _: &SystemCalendar, m: &str, w: &EntryWrite) -> CoreResult<String> {
+        if std::mem::take(&mut self.state().fail_insert) {
+            return Err(CoreError::Unavailable("calendar_unavailable".into()));
+        }
         self.call(true, |s| {
             let mut e = saved(WritePlan {
                 entry: w.clone(),
@@ -326,7 +335,6 @@ impl Local {
     fn new(n: usize) -> Self {
         let db = Connection::open_in_memory().unwrap();
         dashboard_storage::migrate(&db).unwrap();
-        db.execute_batch(db::SCHEMA_V20).unwrap();
         let items = Memory::default();
         for i in 1..=n {
             let mut c = sample();
@@ -1140,7 +1148,7 @@ fn t42_t44_remote_alarm_requires_fresh_readback() {
     assert_eq!(p.event("1").reminders.len(), 3);
 }
 #[test]
-fn t29_reused_id_blocks_unrelated_jobs() {
+fn regression_reused_id_isolated() {
     let a = Local::new(2);
     let p = Phone::new();
     let e = a.engine(&p);
@@ -1154,8 +1162,17 @@ fn t29_reused_id_blocks_unrelated_jobs() {
     a.items.add("3", variant(1));
     a.queue("3");
     let _ = e.run(true, Coordination::Standalone, &BTreeMap::new());
-    assert_eq!(p.writes(), writes);
-    assert_eq!(a.links().len(), 2);
+    assert!(p.writes() > writes);
+    assert_eq!(p.event("1").marker, None);
+    assert_eq!(
+        db::by_item(&a.db, &Key::todo("1")).unwrap().unwrap().state,
+        "needs_check"
+    );
+    assert_eq!(
+        db::by_item(&a.db, &Key::todo("3")).unwrap().unwrap().state,
+        "linked"
+    );
+    assert_eq!(a.links().len(), 3);
 }
 #[test]
 fn t36_unmarked_ambiguous_and_t44_no_false_success() {
@@ -1273,4 +1290,484 @@ fn t19_unrelated_standalone_phone_does_not_take_over_after_preview() {
     assert_eq!(p.state().events.len(), 2);
     e.disable(Close::Clear).unwrap();
     assert_eq!(p.event(&id), original);
+}
+
+#[test]
+fn regression_identity_and_bad_row_do_not_block_compare() {
+    let a = Local::new(3);
+    let p = Phone::new();
+    let e = a.engine(&p);
+    start(&e);
+    p.state().row("1").marker = None;
+    p.state().row("2").reminders[0].minutes = i64::MAX;
+    p.state().row("3").title = "可用".into();
+    let result = e.compare().unwrap();
+    assert!(result.paused.is_empty());
+    assert_eq!(a.items.item("3").content.title, "可用");
+    assert!(!a.items.item("1").deleted);
+    assert_eq!(p.state().deletes, 0);
+}
+#[test]
+fn regression_bad_foreground_job_continues() {
+    let a = Local::new(2);
+    let p = Phone::new();
+    let e = a.engine(&p);
+    start(&e);
+    p.state().row("1").reminders[0].minutes = i64::MAX;
+    for id in ["1", "2"] {
+        a.items.edit(id, |i| i.content.title.push('!'));
+        a.queue(id);
+    }
+    let first = db::due(&a.db, e.now, true).unwrap().remove(0);
+    for _ in 0..4 {
+        db::failure(&a.db, &first, None, "invalid").unwrap();
+    }
+    let result = e
+        .run(true, Coordination::Standalone, &BTreeMap::new())
+        .unwrap();
+    assert_eq!(
+        result,
+        [
+            (Key::todo("1"), JobOutcome::Failed("invalid")),
+            (Key::todo("2"), JobOutcome::Finished)
+        ]
+    );
+    assert_eq!(p.event("2").title, "待办2!");
+    assert_eq!(db::due(&a.db, e.now, true).unwrap().len(), 1);
+}
+#[test]
+fn regression_blank_keep_and_reopen() {
+    let a = Local::new(1);
+    let p = Phone::new();
+    let e = a.engine(&p);
+    start(&e);
+    p.state().clear();
+    assert!(e.disable(Close::Clear).is_err());
+    assert!(enabled(&a.db).unwrap());
+    p.state().offline = true;
+    e.disable(Close::Keep).unwrap();
+    p.state().offline = false;
+    let preview = e.preview(None).unwrap();
+    assert_eq!(preview.write, [Key::todo("1")]);
+    e.confirm(preview, &[]).unwrap();
+    run(&e);
+    assert_eq!(p.state().events.len(), 1);
+    assert!(!a.items.item("1").deleted);
+}
+#[test]
+fn regression_archived_reactivate_even_when_missing() {
+    for missing in [false, true] {
+        let a = Local::new(2);
+        let p = Phone::new();
+        let mut e = a.engine(&p);
+        start(&e);
+        e.now += Duration::days(32);
+        e.compare().unwrap();
+        if missing {
+            p.state().events.remove("1");
+        }
+        a.items.edit("1", |i| {
+            i.content.time = Time::Todo {
+                day: Some(date("2027-02-04")),
+                clock: None,
+            }
+        });
+        a.queue("1");
+        e.compare().unwrap();
+        run(&e);
+        e.now += Duration::seconds(11);
+        e.compare().unwrap();
+        assert!(!a.items.item("1").deleted);
+        assert_eq!(
+            db::by_item(&a.db, &Key::todo("1")).unwrap().unwrap().state,
+            "linked"
+        );
+        assert!(p.event(if missing { "3" } else { "1" }).all_day);
+    }
+}
+#[test]
+fn regression_local_delete_requeued() {
+    for closed in [false, true] {
+        let a = Local::new(2);
+        let p = Phone::new();
+        let e = a.engine(&p);
+        start(&e);
+        if closed {
+            e.disable(Close::Keep).unwrap();
+        }
+        a.items.edit("1", |i| i.deleted = true);
+        if closed {
+            let v = e.preview(None).unwrap();
+            assert_eq!(v.remove, 1);
+            e.confirm(v, &[]).unwrap()
+        } else {
+            e.compare().unwrap();
+        }
+        run(&e);
+        assert_eq!(p.state().deletes, 1);
+        assert_eq!(a.links().len(), 1);
+    }
+}
+#[test]
+fn regression_missing_while_disabled_is_fresh_write() {
+    let a = Local::new(2);
+    let p = Phone::new();
+    let mut e = a.engine(&p);
+    start(&e);
+    e.disable(Close::Keep).unwrap();
+    p.state().events.remove("1");
+    let v = e.preview(None).unwrap();
+    assert_eq!(v.write, [Key::todo("1")]);
+    e.confirm(v, &[]).unwrap();
+    e.compare().unwrap();
+    e.now += Duration::seconds(11);
+    e.compare().unwrap();
+    assert!(!a.items.item("1").deleted);
+    run(&e);
+    assert_eq!(p.state().events.len(), 2);
+}
+#[test]
+fn regression_exception_keeps_merging() {
+    let a = Local::new(1);
+    let p = Phone::new();
+    let e = a.engine(&p);
+    a.items.edit("1", |i| i.content = variant(1));
+    start(&e);
+    p.state().row("1").exdate = Some("20270105T011500Z".into());
+    e.compare().unwrap();
+    p.state().row("1").title = "仍同步".into();
+    e.compare().unwrap();
+    assert_eq!(a.items.item("1").content.title, "仍同步");
+    assert_eq!(a.links()[0].note.as_deref(), Some("occurrence_removed"));
+}
+
+#[test]
+fn rewrite_all_only_after_explicit_empty_confirmation() {
+    let a = Local::new(1);
+    let p = Phone::new();
+    let e = a.engine(&p);
+    start(&e);
+    let id = p.state().put(&sample());
+    let original = e
+        .convert(&calendar(), &p.event(&id), Scope::Series)
+        .unwrap();
+    assert!(e.rewrite_all().is_err());
+    p.state().clear();
+    assert_eq!(e.compare().unwrap().paused.len(), 1);
+    assert_eq!(a.links().len(), 2);
+    a.queue(&original.id);
+    e.rewrite_all().unwrap();
+    assert!(a.links().is_empty());
+    run(&e);
+    assert_eq!(a.links().len(), 1);
+    assert_eq!(a.links()[0].key, Key::todo("1"));
+    assert!(!a.items.item(&original.id).deleted);
+    assert_eq!(p.state().deletes, 0);
+}
+
+fn real<'a>(c: &'a Connection, p: &'a Phone) -> TestEngine<'a> {
+    Engine {
+        db: c,
+        phone: p,
+        items: &LocalItems,
+        now: now(),
+        zone: "Asia/Shanghai",
+        tz: east(),
+        resolve: |_| Some(east()),
+    }
+}
+
+#[test]
+fn real_local_items_service_roundtrip_and_private_audit() {
+    use crate::{special_day_service as days, sync_merge, todo_service as todos};
+    use dashboard_domain::Actor;
+    use dashboard_storage::{special_day_repo, sync_repo};
+    use serde_json::{from_value, json};
+    let a = Local::new(0);
+    let c = &a.db;
+    let p = Phone::new();
+    let e = real(c, &p);
+    let input=from_value(json!({"title":"任务","schedule":{"end":{"day":"2027-01-02","time":"20:00"}},"reminders":[0,30],"remind_alarm":true})).unwrap();
+    let t = todos::create(c, &input, Actor::User).unwrap();
+    let k = Key::todo(&t.id);
+    assert!(matches!(
+        LocalItems.get(c, &k).unwrap().unwrap().content.time,
+        Time::Todo {
+            day: Some(_),
+            clock: Some(_)
+        }
+    ));
+    assert!(db::due(c, e.now, true).unwrap().is_empty());
+    assert_eq!(p.state().calls, 0);
+    start(&e);
+    let event=from_value(json!({"title":"会议","kind":"event","schedule":{"start":{"day":"2027-01-03","time":"10:00"},"end":{"day":"2027-01-03","time":"11:00"}}})).unwrap();
+    let all=from_value(json!({"title":"出差","kind":"event","schedule":{"start":{"day":"2027-01-04"},"end":{"day":"2027-01-06"},"all_day":true}})).unwrap();
+    let es = todos::create_batch(c, &[event, all], Actor::Ai).unwrap();
+    let mut ids = vec![];
+    for kind in ["birthday", "anniversary", "countdown"] {
+        let input=from_value(json!({"name":kind,"day":"2027-01-03","kind":kind,"reminders":[{"time":"09:00","days_before":0}]})).unwrap();
+        ids.push(days::create(c, &input, Actor::User).unwrap().id);
+    }
+    assert_eq!(LocalItems.candidates(c).unwrap().len(), 5);
+    assert_eq!(db::due(c, e.now, true).unwrap().len(), 4);
+    run(&e);
+    assert_eq!(a.links().len(), 5);
+    assert_eq!(p.event("2").finish().unwrap() - p.event("2").begin, 3600000);
+    assert_eq!(
+        p.event("3").finish().unwrap() - p.event("3").begin,
+        3 * 86400000
+    );
+    assert_eq!(p.event("4").title, "birthday的生日");
+    let before = sync_repo::list(c).unwrap().len();
+    crate::fixtures::observe_snapshots(c);
+    p.state().row("1").title = "手机修改".into();
+    p.state().row("2").location = Some("只在详情".into());
+    p.state().row("4").title = "小张的生日".into();
+    assert!(e.compare().unwrap().failed.is_empty());
+    assert_eq!(crate::fixtures::refreshes(c), 1);
+    assert!(crate::list_activity(c, 200, None)
+        .unwrap()
+        .iter()
+        .any(|a| a.action == "todo.edit" && a.actor == Actor::System));
+    assert_eq!(todos::get_todo(c, &t.id).unwrap().title, "手机修改");
+    assert_eq!(todos::get_todo(c, &es[0].id).unwrap().location, "只在详情");
+    assert_eq!(
+        special_day_repo::get(c, &ids[0]).unwrap().unwrap().name,
+        "小张"
+    );
+    let ops = sync_repo::pending(c, 100).unwrap();
+    assert_eq!(ops.len(), before + 3);
+    let b = Local::new(0);
+    sync_merge::apply_remote_ops(&b.db, &ops).unwrap();
+    assert_eq!(todos::get_todo(&b.db, &t.id).unwrap().title, "手机修改");
+    let log = serde_json::to_string(&crate::list_activity(c, 200, None).unwrap()).unwrap();
+    assert!(!log.contains("手机修改") && !log.contains("只在详情") && !log.contains("小张"));
+    p.state().events.remove("1");
+    e.compare().unwrap();
+    let mut later = real(c, &p);
+    later.now += Duration::seconds(11);
+    assert_eq!(later.compare().unwrap().deleted, std::slice::from_ref(&k));
+    assert!(LocalItems.get(c, &k).unwrap().unwrap().deleted);
+    later.restore(&k).unwrap();
+    run(&later);
+    assert!(!LocalItems.get(c, &k).unwrap().unwrap().deleted);
+    p.state().put(&sample());
+    let original = p.event("7");
+    let converted = later
+        .convert(&calendar(), &original, Scope::Series)
+        .unwrap();
+    assert_eq!(
+        todos::get_todo(c, &converted.id).unwrap().title,
+        original.title
+    );
+}
+#[test]
+fn real_remote_queue_uses_receipt_and_local_wins() {
+    use crate::{sync_merge, todo_service as todos};
+    use dashboard_domain::Actor;
+    use dashboard_storage::sync_repo;
+    let (a, b) = (Local::new(0), Local::new(0));
+    let p = Phone::new();
+    let mut e = real(&b.db, &p);
+    enable(&e);
+    let t = todos::create(
+        &a.db,
+        &todos::CreateTodoInput {
+            title: "别处".into(),
+            schedule: Schedule::due_on("2027-01-02"),
+            ..Default::default()
+        },
+        Actor::User,
+    )
+    .unwrap();
+    let key = Key::todo(&t.id);
+    let mut ops = sync_repo::list(&a.db).unwrap();
+    ops[0].created_at = now() - Duration::days(365);
+    let before = Utc::now();
+    sync_merge::apply_remote_ops(&b.db, &ops).unwrap();
+    let Change::Remote { received_at } = LocalItems.get(&b.db, &key).unwrap().unwrap().change
+    else {
+        panic!()
+    };
+    assert!(received_at >= before && received_at <= Utc::now());
+    e.now = received_at;
+    run(&e);
+    assert_eq!(p.writes(), 0);
+    todos::edit(
+        &b.db,
+        &t.id,
+        &todos::EditTodo {
+            title: Some("本机".into()),
+            ..Default::default()
+        },
+        None,
+        Actor::User,
+    )
+    .unwrap();
+    assert_eq!(
+        LocalItems.get(&b.db, &key).unwrap().unwrap().change,
+        Change::Local
+    );
+    e.now = now();
+    run(&e);
+    assert_eq!(p.event("1").title, "本机");
+}
+
+#[test]
+fn t55_real_verified_reminders_fall_back_and_recover() {
+    use crate::{reminder_plan, todo_service as todos};
+    use dashboard_domain::Actor;
+    let a = Local::new(0);
+    let c = &a.db;
+    let p = Phone::new();
+    let e = real(c, &p);
+    let t = todos::create(
+        c,
+        &todos::CreateTodoInput {
+            title: "双提醒".into(),
+            schedule: Schedule::due_on("2027-01-02"),
+            reminders: Some(Some(vec![0, 15])),
+            ..Default::default()
+        },
+        Actor::User,
+    )
+    .unwrap();
+    let count = || {
+        reminder_plan::current_plan_with_calendar(c, e.now.naive_utc(), &p)
+            .unwrap()
+            .items
+            .len()
+    };
+    assert_eq!(count(), 2);
+    assert_eq!(p.state().calls, 0);
+    enable(&e);
+    assert_eq!(count(), 2);
+    run(&e);
+    assert_eq!(count(), 0);
+    for fault in 0..5 {
+        {
+            let mut s = p.state();
+            s.cal.visible = fault != 0;
+            s.offline = fault == 1;
+            s.blank = fault == 2;
+            s.permitted = fault != 3;
+            s.absent = fault == 4;
+        }
+        assert_eq!(count(), 2);
+    }
+    p.state().absent = false;
+    let reminders = std::mem::take(&mut p.state().row("1").reminders);
+    assert_eq!(count(), 2);
+    p.state().row("1").reminders = reminders;
+    assert_eq!(count(), 0);
+    a.queue(&t.id);
+    db::failure(
+        c,
+        &db::due(c, e.now, true).unwrap()[0],
+        Some(e.now + Duration::minutes(1)),
+        "invalid",
+    )
+    .unwrap();
+    assert_eq!(count(), 2);
+    e.disable(Close::Keep).unwrap();
+    assert_eq!(count(), 2);
+    start(&e);
+    assert_eq!(count(), 0);
+}
+
+#[test]
+fn clear_interrupted_stays_enabled_and_keep_needs_no_read() {
+    let a = Local::new(2);
+    let p = Phone::new();
+    let e = a.engine(&p);
+    start(&e);
+    {
+        let mut cloud = p.state();
+        cloud.kill = cloud.calls + 7;
+    }
+    assert!(e.disable(Close::Clear).is_err());
+    assert!(enabled(&a.db).unwrap());
+    assert_eq!(p.state().deletes, 1);
+    let before = p.state().calls;
+    p.state().permitted = false;
+    e.disable(Close::Keep).unwrap();
+    assert_eq!(p.state().calls, before);
+    assert!(!enabled(&a.db).unwrap());
+}
+
+#[test]
+fn off_delete_preview_stale_and_guest_are_safe() {
+    let a = Local::new(2);
+    let p = Phone::new();
+    let e = a.engine(&p);
+    start(&e);
+    e.disable(Close::Keep).unwrap();
+    for id in ["1", "2"] {
+        a.items.edit(id, |i| i.deleted = true);
+    }
+    let preview = e.preview(None).unwrap();
+    assert_eq!(preview.remove, 2);
+    p.state().row("1").has_guests = true;
+    p.state().row("2").marker = None;
+    assert!(e.confirm(preview, &[]).is_err());
+    let preview = e.preview(None).unwrap();
+    assert_eq!(preview.remove, 0);
+    e.confirm(preview, &[]).unwrap();
+    e.compare().unwrap();
+    run(&e);
+    assert_eq!(p.state().deletes, 0);
+    assert_eq!(p.state().events.len(), 2);
+}
+
+#[test]
+fn insert_failure_continues_but_read_failure_stops() {
+    let a = Local::new(2);
+    let p = Phone::new();
+    let mut e = a.engine(&p);
+    enable(&e);
+    p.state().fail_insert = true;
+    let results = e
+        .run(true, Coordination::Standalone, &BTreeMap::new())
+        .unwrap();
+    assert_eq!(results[0].1, JobOutcome::Failed("calendar_unavailable"));
+    assert_eq!(results[1].1, JobOutcome::Finished);
+    e.now += Duration::minutes(1);
+    p.state().offline = true;
+    assert!(e
+        .run(true, Coordination::Standalone, &BTreeMap::new())
+        .is_err());
+    p.state().offline = false;
+    e.now += Duration::minutes(5);
+    run(&e);
+    assert_eq!(p.state().events.len(), 2);
+}
+
+#[test]
+fn preview_isolates_invalid_local_dates() {
+    let a = Local::new(2);
+    let p = Phone::new();
+    let e = a.engine(&p);
+    a.items.invalid.set(true);
+    let preview = e.preview(None).unwrap();
+    assert_eq!(preview.write, vec![Key::todo("2")]);
+    assert_eq!(preview.skipped, vec![(Key::todo("1"), Skip::InvalidTime)]);
+    e.confirm(preview, &[]).unwrap();
+    run(&e);
+    assert_eq!(p.state().events.len(), 1);
+}
+
+#[test]
+fn clear_local_keeps_system_calendar_intact() {
+    let a = Local::new(1);
+    let p = Phone::new();
+    let e = a.engine(&p);
+    start(&e);
+    a.queue("1");
+    p.state().offline = true;
+    clear_local(e.db).unwrap();
+    assert!(!enabled(e.db).unwrap());
+    assert!(!db::queued(e.db, &Key::todo("1")).unwrap());
+    assert!(a.links().is_empty());
+    assert_eq!(p.state().events.len(), 1);
+    assert_eq!(p.state().deletes, 0);
 }

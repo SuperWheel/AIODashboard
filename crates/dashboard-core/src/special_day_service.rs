@@ -174,51 +174,58 @@ pub fn edit(
     input: &EditSpecialDay,
     actor: Actor,
 ) -> CoreResult<SpecialDay> {
-    write(c, |tx| {
-        let all = rows(tx, true)?;
-        let d = &all[resolve(&all, id, false)?];
-        let mut patch = json!({});
-        if let Some(name) = input
-            .name
-            .as_deref()
-            .map(special_day::name)
-            .transpose()?
-            .filter(|v| *v != d.name)
-        {
-            patch["name"] = json!(name);
-        }
-        if let Some(notes) = input.notes.as_ref().filter(|v| **v != d.notes) {
-            patch["notes"] = json!(notes);
-        }
-        if let Some(day) = input.day.as_ref().filter(|v| **v != d.day) {
-            patch["day"] = json!(day);
-        }
-        if let Some(color) = input
-            .color
-            .as_deref()
-            .map(special_day::color)
-            .transpose()?
-            .filter(|v| *v != d.color)
-        {
-            patch["color"] = json!(color);
-        }
-        if let Some(repeat) = input.repeat.filter(|v| *v != d.repeat) {
-            patch["repeat"] = json!(repeat);
-        }
-        if let Some(reminders) = input
-            .reminders
-            .clone()
-            .map(special_day::reminders)
-            .transpose()?
-            .filter(|v| *v != d.reminders)
-        {
-            patch["reminders"] = json!(reminders);
-        }
-        if patch == json!({}) {
-            return Ok(d.clone());
-        }
-        change(tx, &d.id, patch, actor, "special_day.edit")
-    })
+    write(c, |tx| edit_tx(tx, id, input, actor))
+}
+
+pub(crate) fn edit_tx(
+    tx: &Connection,
+    id: &str,
+    input: &EditSpecialDay,
+    actor: Actor,
+) -> CoreResult<SpecialDay> {
+    let all = rows(tx, true)?;
+    let d = &all[resolve(&all, id, false)?];
+    let mut patch = json!({});
+    if let Some(name) = input
+        .name
+        .as_deref()
+        .map(special_day::name)
+        .transpose()?
+        .filter(|v| *v != d.name)
+    {
+        patch["name"] = json!(name);
+    }
+    if let Some(notes) = input.notes.as_ref().filter(|v| **v != d.notes) {
+        patch["notes"] = json!(notes);
+    }
+    if let Some(day) = input.day.as_ref().filter(|v| **v != d.day) {
+        patch["day"] = json!(day);
+    }
+    if let Some(color) = input
+        .color
+        .as_deref()
+        .map(special_day::color)
+        .transpose()?
+        .filter(|v| *v != d.color)
+    {
+        patch["color"] = json!(color);
+    }
+    if let Some(repeat) = input.repeat.filter(|v| *v != d.repeat) {
+        patch["repeat"] = json!(repeat);
+    }
+    if let Some(reminders) = input
+        .reminders
+        .clone()
+        .map(special_day::reminders)
+        .transpose()?
+        .filter(|v| *v != d.reminders)
+    {
+        patch["reminders"] = json!(reminders);
+    }
+    if patch == json!({}) {
+        return Ok(d.clone());
+    }
+    change(tx, &d.id, patch, actor, "special_day.edit")
 }
 
 pub fn reorder(c: &Connection, ids: &[String], actor: Actor) -> CoreResult<Vec<SpecialDayView>> {

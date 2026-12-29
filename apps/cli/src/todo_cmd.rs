@@ -61,6 +61,9 @@ pub struct TodoFields {
     /// 不提醒。新建时有日期的条目默认准时提醒，只有日期时按当天 09:00 起算
     #[arg(long, conflicts_with = "remind")]
     no_remind: bool,
+    /// 使用系统日历闹钟提醒，传 false 可关闭
+    #[arg(long,num_args=0..=1,default_missing_value="true")]
+    remind_alarm: Option<bool>,
     #[arg(long, value_name = "名称或ID")]
     tag: Option<String>,
 }
@@ -191,7 +194,7 @@ pub enum TodoCmd {
         /// 子任务标题，可重复
         #[arg(long = "child", value_name = "标题", conflicts_with_all = ["stdin", "parent"])]
         children: Vec<String>,
-        /// 读取 JSON 数组，每项含 title，可选 kind、schedule、color、reminders（分钟数组）、repeat、repeat_interval、repeat_weekdays、location、tag_id、parent_id、notes、links、children
+        /// 读取 JSON 数组，每项含 title，可选 kind、schedule、color、reminders（分钟数组）、remind_alarm、repeat、repeat_interval、repeat_weekdays、location、tag_id、parent_id、notes、links、children
         #[arg(long, conflicts_with_all = ["title", "fields", "parent", "notes", "links"])]
         stdin: bool,
     },
@@ -552,6 +555,7 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                     .ok_or_else(|| CoreError::Validation("缺少标题或 --stdin".into()))?,
                 schedule: fields.schedule()?.unwrap_or_default(),
                 reminders: fields.reminders(),
+                remind_alarm: fields.remind_alarm.unwrap_or(false),
                 kind: fields.kind,
                 color: fields.color.map(event_color),
                 repeat: fields.repeat.unwrap_or_default(),
@@ -709,6 +713,7 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                     fields.schedule()?.map(Some)
                 },
                 reminders: fields.reminders(),
+                remind_alarm: fields.remind_alarm,
                 kind: fields.kind,
                 color: fields.color.map(event_color),
                 repeat_interval: fields.repeat_interval,

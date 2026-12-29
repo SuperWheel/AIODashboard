@@ -14,6 +14,10 @@ fn written_guard(
     Ok(g)
 }
 
+fn current_has_exception(e: &SystemEntry) -> bool {
+    e.exdate.as_ref().is_some_and(|x| !x.is_empty())
+}
+
 fn previous(l: &Record) -> CoreResult<Recent> {
     l.recent
         .as_deref()
@@ -50,7 +54,7 @@ impl<T: TimeZone> Engine<'_, T> {
             return Ok(());
         };
         let c = self.calendar(&l, true)?;
-        let entries = self.phone.marked(&c.id)?;
+        let entries = self.phone.marked(&c.id).map_err(read_failure)?;
         let found: Vec<_> = entries
             .iter()
             .filter(|e| e.original_id.is_none())
@@ -131,40 +135,42 @@ impl<T: TimeZone> Engine<'_, T> {
         foreground: bool,
         coord: Coordination<'_>,
         order: &BTreeMap<String, u64>,
-    ) -> CoreResult<Vec<(Key, Creation)>> {
+    ) -> CoreResult<Vec<(Key, JobOutcome)>> {
         let _lock = self.lock()?;
         let Some(target) = self.target()? else {
             return Ok(vec![]);
         };
-        let mut waiting = vec![];
+        let mut results = vec![];
         for q in db::due(self.db, self.now, foreground)? {
-            if let Some(v) = self.attempt(&target, &q, coord, order)? {
-                waiting.push((q.key, v));
-            }
+            let outcome = match self.attempt(&target, &q, coord, order) {
+                Ok(Some(v)) => JobOutcome::Pending(v),
+                Ok(None) => JobOutcome::Finished,
+                Err(e) if stops_batch(&e) => return Err(e),
+                Err(e) => JobOutcome::Failed(code(&e)),
+            };
+            results.push((q.key, outcome));
         }
-        Ok(waiting)
+        Ok(results)
     }
     // 清空后第一条排队的可能是新建，不能等到修改旧编号时才发现日历存储已重置。
-    fn check_book(&self, c: &SystemCalendar) -> CoreResult<()> {
+    pub(super) fn check_book(&self, c: &SystemCalendar) -> CoreResult<()> {
         let records = db::links(self.db, &c.id)?;
         let key = calendar_key(c)?;
         let mut ids = Vec::new();
         let mut expected = BTreeMap::new();
         for l in &records {
             if l.calendar_key != key {
-                return Err(identity());
+                return Err(unavailable());
             }
             if let Some(id) = &l.event_id {
                 ids.push(id.clone());
-                if l.origin == "aiolist" {
-                    expected.insert(id, base(l)?.actual.marker);
-                }
+                expected.insert(id, l);
             }
         }
         for e in self.read(c, &ids, ids.is_empty())? {
-            if let Some(m) = expected.get(&e.event_id) {
-                if m.is_none() || m != &e.marker || e.original_id.is_some() {
-                    return Err(identity());
+            if let Some(l) = expected.get(&e.event_id) {
+                if !base(l).is_ok_and(|b| matches_link(l, &b, &e)) {
+                    self.state(l, "needs_check", Some("identity"))?;
                 }
             }
         }
@@ -210,16 +216,19 @@ impl<T: TimeZone> Engine<'_, T> {
         let Some(i) = self.items.get(self.db, k)? else {
             return Ok(None);
         };
-        let existing = db::by_item(self.db, k)?;
+        let mut existing = db::by_item(self.db, k)?;
         if let Some(l) = &existing {
             if !belongs(l, target)? {
                 return Ok(Some(Creation::Review));
             }
-            if l.state == "archived" {
+            if l.event_id.is_none() && l.note.as_deref() == Some("identity") {
+                return Ok(Some(Creation::Review));
+            }
+            if l.state == "archived" && !i.deleted && base(l)?.source == i.content {
                 return Ok(None);
             }
         }
-        if i.deleted || i.content.time.start().is_none() {
+        if i.deleted || i.child || i.content.time.start().is_none() {
             if let Some(l) = existing {
                 if l.origin == "system" {
                     let c = self.calendar(&l, true)?;
@@ -236,26 +245,35 @@ impl<T: TimeZone> Engine<'_, T> {
         }
         if let Some(mut l) = existing.clone().filter(|l| l.event_id.is_some()) {
             let b = base(&l)?;
-            if l.state == "archived"
-                || (l.state == "linked"
-                    && b.pending.is_none()
-                    && b.source == i.content
-                    && b.done == i.done
-                    && b.completed == i.completed
-                    && b.zone == self.zone)
+            if l.state == "linked"
+                && b.pending.is_none()
+                && b.source == i.content
+                && b.done == i.done
+                && b.completed == i.completed
+                && b.zone == self.zone
             {
                 return Ok(None);
             }
             let c = self.calendar(&l, true)?;
             let id = l.event_id.as_deref().ok_or_else(invalid)?;
-            let Some(e) = self
-                .read(&c, &[id.into()], false)?
-                .pop()
-                .filter(|e| !e.deleted && !e.cancelled)
-            else {
+            let found = self.read(&c, &[id.into()], false)?.pop();
+            if let Some(e) = found {
+                if !matches_link(&l, &b, &e) {
+                    self.state(&l, "needs_check", Some("identity"))?;
+                    return Ok(Some(Creation::Review));
+                }
+                if !e.deleted && !e.cancelled {
+                    return self.sync_link(&c, &mut l, &i, e);
+                }
+            }
+            if !expired(&b, self.now) && l.state != "archived" {
                 return Ok(Some(Creation::Wait));
-            };
-            return self.sync_link(&c, &mut l, &i, e);
+            }
+            self.unlink(&l)?;
+            existing = None;
+        }
+        if !write_due(i.change, self.now) {
+            return Ok(Some(Creation::Wait));
         }
         let candidate = Candidate {
             content: i.content.clone(),
@@ -284,7 +302,7 @@ impl<T: TimeZone> Engine<'_, T> {
                 l
             }
         };
-        let mut candidates = self.phone.marked(&c.id)?;
+        let mut candidates = self.phone.marked(&c.id).map_err(read_failure)?;
         candidates.retain(|e| {
             e.original_id.is_none() && e.calendar_id == c.id && !e.deleted && !e.cancelled
         });
@@ -330,7 +348,10 @@ impl<T: TimeZone> Engine<'_, T> {
         let claimed = matches!(decision, Creation::Claim { .. });
         let id = match decision {
             Creation::Insert => {
-                let id = self.phone.insert(c, &mark, &plan.entry)?;
+                let id = self
+                    .phone
+                    .insert(c, &mark, &plan.entry)
+                    .map_err(write_failure)?;
                 self.log("calendar.insert", k);
                 id
             }
@@ -373,6 +394,24 @@ impl<T: TimeZone> Engine<'_, T> {
                     || e.finish() != plan.entry.finish())
         {
             return Err(identity());
+        }
+        // 日历存储重置后，新建返回的编号也可能恰好占用本机旧编号。
+        // 保留旧基准供检查，但移走旧编号，不能让旧关联指向新事件。
+        if let Some(mut old) = db::by_event(self.db, &c.id, &id)? {
+            if old.id != l.id {
+                if old.calendar_key != l.calendar_key
+                    || e.marker.as_deref() != Some(&mark)
+                    || base(&old).is_ok_and(|b| matches_link(&old, &b, &e))
+                {
+                    return Err(identity());
+                }
+                old.event_id = None;
+                old.state = "needs_check".into();
+                old.note = Some("identity".into());
+                old.updated_at = self.now;
+                db::save(self.db, &old)?;
+                self.log("calendar.state", &old.key);
+            }
         }
         let mut b = Base::new(&i.content, &logical, &e, self.zone);
         b.done = i.done;
@@ -424,7 +463,7 @@ impl<T: TimeZone> Engine<'_, T> {
     ) -> CoreResult<()> {
         let e = self.one(c, id)?;
         let g = written_guard(c, id, m, &e, Automatic::Delete)?;
-        changed(self.phone.delete(&g)?)?;
+        changed(self.phone.delete(&g).map_err(write_failure)?)?;
         self.log("calendar.delete", k);
         Ok(())
     }
@@ -443,7 +482,8 @@ impl<T: TimeZone> Engine<'_, T> {
             let m = marker(l);
             let Some(e) = self
                 .phone
-                .marked(&c.id)?
+                .marked(&c.id)
+                .map_err(read_failure)?
                 .into_iter()
                 .find(|e| e.original_id.is_none() && e.marker.as_ref() == Some(&m))
             else {
@@ -480,8 +520,7 @@ impl<T: TimeZone> Engine<'_, T> {
     ) -> CoreResult<Option<Creation>> {
         let mut b = base(l)?;
         let written = l.origin == "aiolist";
-        if written && (e.marker.is_none() || e.marker != b.actual.marker || e.original_id.is_some())
-        {
+        if !matches_link(l, &b, &e) {
             self.state(l, "needs_check", Some("identity"))?;
             return Ok(Some(Creation::Review));
         }
@@ -523,6 +562,9 @@ impl<T: TimeZone> Engine<'_, T> {
         if !written {
             remote.content.reminders.clone_from(&b.logical.reminders);
             ours.reminders.clone_from(&b.logical.reminders);
+        }
+        if matches!(ours.time, Time::Special { .. }) {
+            remote.content.location.clear();
         }
         let mut merged = merge(&b.logical, &ours, &remote);
         if !write_due(i.change, self.now)
@@ -572,7 +614,7 @@ impl<T: TimeZone> Engine<'_, T> {
                     self.clear_exceptions(c, &b, &l.key)?;
                     b.exceptions.clear();
                 }
-                changed(self.phone.update(&g, &w)?)?;
+                changed(self.phone.update(&g, &w).map_err(write_failure)?)?;
                 self.log("calendar.update", &l.key);
                 current = self.one(c, &g.event_id)?;
                 if current.marker != e.marker || current.has_guests {
@@ -593,7 +635,15 @@ impl<T: TimeZone> Engine<'_, T> {
         b.completed = i.completed.clone();
         b.done = i.done;
         l.state = "linked".into();
-        if readonly {
+        if current_has_exception(&b.actual)
+            && !readonly
+            && !matches!(
+                l.note.as_deref(),
+                Some("alarm_unavailable" | "reminder_unavailable")
+            )
+        {
+            l.note = Some("occurrence_removed".into());
+        } else if readonly {
             l.note = Some(
                 if e.has_guests {
                     "calendar_guests"
@@ -604,7 +654,7 @@ impl<T: TimeZone> Engine<'_, T> {
             );
         } else if !matches!(
             l.note.as_deref(),
-            Some("alarm_unavailable" | "reminder_unavailable" | "occurrence_removed")
+            Some("alarm_unavailable" | "reminder_unavailable")
         ) {
             l.note = merged
                 .notes

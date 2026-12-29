@@ -65,6 +65,8 @@ pub fn next_hlc(now: i64, seen: Option<&Hlc>, device: &str) -> CoreResult<Hlc> {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MergeState {
     pub todo: Option<todo_repo::TodoRow>,
+    /// 日期和提醒可能比闹钟字段晚到。只在内存合并时保留，物化到 todos 时仍为 false。
+    pub pending_alarm: bool,
     pub occurrences: BTreeMap<String, TodoOccurrence>,
     pub tag: Option<Tag>,
     pub special_day: Option<SpecialDay>,
@@ -272,6 +274,7 @@ fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResu
             }
             t.location = location.trim().into();
         }
+        "remind_alarm" => t.remind_alarm = v.as_bool().ok_or_else(|| invalid_field(key))?,
         "kind" | "color" | "reminders" => {
             match TodoKindField::from_sync(key, v).ok_or_else(|| invalid_field(key))? {
                 TodoKindField::Kind(kind) => t.kind = kind,
@@ -354,6 +357,9 @@ fn merge_fields(
         .filter(|p| !p.is_empty())
         .ok_or_else(|| invalid_field("patch"))?;
     let mut next = state.clone();
+    if let Some(t) = &mut next.todo {
+        t.remind_alarm |= next.pending_alarm;
+    }
     let id = &op.entity_id;
     let ts = op.created_at;
     if next.special_day.is_some() && op.entity_type != SPECIAL_DAY {
@@ -401,6 +407,7 @@ fn merge_fields(
                     kind: Default::default(),
                     color: None,
                     reminders: vec![],
+                    remind_alarm: false,
                     tag_id: None,
                     parent_id: None,
                     status: TodoStatus::Open,
@@ -512,6 +519,11 @@ fn merge_fields(
         if !next.clocks.contains_key("reminders") && fields.contains_key("remind_minutes") {
             t.reminders = next.legacy.remind_minutes.into_iter().collect();
         }
+        next.pending_alarm =
+            t.remind_alarm && (t.reminders.is_empty() || schedule::dates(&t.schedule).is_none());
+        if next.pending_alarm {
+            t.remind_alarm = false;
+        }
     }
     Ok(next)
 }
@@ -530,6 +542,16 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
     // 即使本次只改标题，也要区分历史推断和已经写实的类型。
     if op.entity_type == TODO {
         fields.push("kind");
+        if skipped.is_some()
+            && fields.iter().any(|k| {
+                matches!(
+                    *k,
+                    "schedule" | "reminders" | "remind_minutes" | "planned_day" | "time"
+                )
+            })
+        {
+            fields.push("remind_alarm");
+        }
         if fields.contains(&"remind_minutes") {
             fields.push("reminders");
         }
@@ -541,6 +563,17 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
     match op.entity_type.as_str() {
         TODO => {
             current.todo = todo_repo::get(tx, id)?;
+            if let Some(clock) = current
+                .clocks
+                .get("remind_alarm")
+                .filter(|clock| *clock > &op.hlc)
+            {
+                if current.todo.as_ref().is_some_and(|t| {
+                    t.reminders.is_empty() || schedule::dates(&t.schedule).is_none()
+                }) {
+                    current.pending_alarm = sync_repo::alarm_at(tx, id, clock)?;
+                }
+            }
             if ["planned_day", "time", "remind_minutes"]
                 .iter()
                 .any(|field| op.patch.get(*field).is_some())
@@ -553,6 +586,7 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
         ATTACHMENT => current.attachment = attachment_repo::get(tx, id)?,
         _ => return Err(invalid_field("entity_type")),
     }
+    let remote = skipped.is_some();
     let next = merge_fields(&current, op, skipped)?;
     if let Some(t) = &next.todo {
         todo_repo::save(tx, t)?;
@@ -580,6 +614,46 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
             }
             sync_repo::set_clock(tx, id, field, hlc)?;
         }
+    }
+    // 在同一事务里只登记发生实际变更的顶层条目。队列不可用不能阻断业务写入。
+    let relevant = next.clocks.iter().any(|(field, hlc)| {
+        current.clocks.get(field) != Some(hlc)
+            && (field.starts_with("occurrence:")
+                || matches!(
+                    field.as_str(),
+                    "title"
+                        | "schedule"
+                        | "location"
+                        | "repeat"
+                        | "reminders"
+                        | "remind_alarm"
+                        | "kind"
+                        | "completion"
+                        | "deleted"
+                        | "parent_id"
+                        | "name"
+                        | "day"
+                        | "planned_day"
+                        | "time"
+                        | "remind_minutes"
+                ))
+    });
+    let eligible = next.todo.as_ref().is_some_and(|t| {
+        t.parent_id.is_none()
+            || current
+                .todo
+                .as_ref()
+                .is_some_and(|old| old.parent_id.is_none())
+    }) || next
+        .special_day
+        .as_ref()
+        .is_some_and(|d| d.kind != SpecialDayKind::Countdown);
+    if relevant && eligible {
+        let key = crate::system_sync::Key {
+            kind: op.entity_type.clone(),
+            id: id.clone(),
+        };
+        let _ = crate::system_sync::register_change(tx, &key, Utc::now(), remote);
     }
     Ok(next)
 }

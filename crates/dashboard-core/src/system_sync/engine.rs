@@ -23,6 +23,7 @@ mod reminders;
 mod setup;
 pub use original::*;
 pub use reconcile::*;
+pub use reminders::verified_reminders;
 pub use setup::*;
 
 #[derive(Clone, Serialize, PartialEq, Eq)]
@@ -166,12 +167,55 @@ fn note_code(note: &Note) -> &'static str {
         Note::FebruaryGap => "february_gap",
     }
 }
+fn ended(b: &Base) -> Option<DateTime<Utc>> {
+    if b.actual.rrule.is_some() {
+        return None;
+    }
+    b.actual.finish().and_then(DateTime::from_timestamp_millis)
+}
+fn expired(b: &Base, now: DateTime<Utc>) -> bool {
+    ended(b).is_some_and(|end| now - end > Duration::days(30))
+}
+
+fn read_failure(e: CoreError) -> CoreError {
+    match e {
+        CoreError::PermissionDenied(_) => e,
+        _ => unavailable(),
+    }
+}
+
+// Android 会把单条写入异常和查询异常都映射为 calendar_unavailable。
+// 写入失败只影响当前条目；下一条仍需先重新核对权限与日历。
+fn write_failure(e: CoreError) -> CoreError {
+    match e {
+        CoreError::Unavailable(_) => CoreError::Unavailable("calendar_write_failed".into()),
+        _ => e,
+    }
+}
+
+fn stops_batch(err: &CoreError) -> bool {
+    matches!(err, CoreError::Unavailable(s) if s == "calendar_unavailable")
+        || matches!(err, CoreError::PermissionDenied(s) if s != "calendar_readonly" && s != "calendar_guests")
+}
+
+fn matches_link(l: &Record, b: &Base, e: &SystemEntry) -> bool {
+    l.event_id.as_ref() == Some(&e.event_id)
+        && e.event_id == b.actual.event_id
+        && l.calendar_id == e.calendar_id
+        && e.original_id.is_none()
+        && e.marker == b.actual.marker
+        && (l.origin == "system" || e.marker.is_some())
+}
+
 fn code(e: &CoreError) -> &'static str {
     match e {
         CoreError::PermissionDenied(s) if s == "calendar_readonly" => "calendar_readonly",
-        CoreError::PermissionDenied(_) => "calendar_permission",
+
         CoreError::Storage(_) => "storage",
-        CoreError::Conflict(s) if s == "calendar_guests" => "calendar_guests",
+        CoreError::Conflict(s) | CoreError::PermissionDenied(s) if s == "calendar_guests" => {
+            "calendar_guests"
+        }
+        CoreError::PermissionDenied(_) => "calendar_permission",
         CoreError::Conflict(_) => "identity",
         CoreError::Validation(_) => "invalid",
         _ => "calendar_unavailable",
@@ -195,24 +239,76 @@ fn audited(
     )
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum JobOutcome {
+    Finished,
+    Pending(Creation),
+    Failed(&'static str),
+}
+
+/// 清空本机日历关联、队列、冲突和连接器设置。不访问系统日历。
+pub fn clear_local(c: &Connection) -> CoreResult<()> {
+    if !c.is_autocommit() {
+        return Err(invalid());
+    }
+    {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        with_tx(c, |tx| -> CoreResult<()> {
+            db::clear(tx)?;
+            audited(tx, Utc::now(), Actor::User, "calendar.clear_local", None);
+            Ok(())
+        })?;
+    }
+    crate::snapshot::refresh(c);
+    Ok(())
+}
+
 pub fn enabled(c: &Connection) -> CoreResult<bool> {
     Ok(settings_repo::get(c, TARGET)?.is_some_and(|s| s != "null"))
 }
 
 pub fn register(c: &Connection, key: &Key, now: DateTime<Utc>) -> CoreResult<()> {
+    register_change(c, key, now, false)
+}
+
+pub(crate) fn register_change(
+    c: &Connection,
+    key: &Key,
+    now: DateTime<Utc>,
+    remote: bool,
+) -> CoreResult<()> {
     if enabled(c)? {
-        db::enqueue(c, key)?;
+        db::enqueue_change(c, key, remote.then_some(now))?;
         audited(c, now, Actor::System, "calendar.enqueue", Some(key));
     }
     Ok(())
 }
 
+// 每轮只刷新一次，即使最后一条失败，也要发布前面已经提交的变化。
+struct Round<'a> {
+    db: &'a Connection,
+    before: u64,
+    guard: Option<MutexGuard<'static, ()>>,
+}
+impl Drop for Round<'_> {
+    fn drop(&mut self) {
+        drop(self.guard.take());
+        if self.db.is_autocommit() && self.db.total_changes() != self.before {
+            crate::snapshot::refresh(self.db);
+        }
+    }
+}
+
 impl<T: TimeZone> Engine<'_, T> {
-    fn lock(&self) -> CoreResult<MutexGuard<'static, ()>> {
+    fn lock(&self) -> CoreResult<Round<'_>> {
         if !self.db.is_autocommit() {
             return Err(invalid());
         }
-        Ok(LOCK.lock().unwrap_or_else(|e| e.into_inner()))
+        Ok(Round {
+            db: self.db,
+            before: self.db.total_changes(),
+            guard: Some(LOCK.lock().unwrap_or_else(|e| e.into_inner())),
+        })
     }
     fn target(&self) -> CoreResult<Option<SystemCalendar>> {
         decode(&settings_repo::get(self.db, TARGET)?.unwrap_or_else(|| "null".into()))
@@ -224,11 +320,11 @@ impl<T: TimeZone> Engine<'_, T> {
         audited(self.db, self.now, Actor::System, action, Some(key))
     }
     fn calendars(&self, write: bool) -> CoreResult<Vec<SystemCalendar>> {
-        let p = self.phone.permissions()?;
+        let p = self.phone.permissions().map_err(read_failure)?;
         if p.access != Access::Granted || write && p.write != Access::Granted {
             return Err(CoreError::PermissionDenied("calendar_permission".into()));
         }
-        self.phone.calendars()
+        self.phone.calendars().map_err(read_failure)
     }
     fn calendar(&self, l: &Record, write: bool) -> CoreResult<SystemCalendar> {
         for c in self.calendars(write)? {
@@ -244,7 +340,7 @@ impl<T: TimeZone> Engine<'_, T> {
         ids: &[String],
         allow_empty: bool,
     ) -> CoreResult<Vec<SystemEntry>> {
-        let batch = self.phone.entries(c, ids)?;
+        let batch = self.phone.entries(c, ids).map_err(read_failure)?;
         if !batch.calendar || (!allow_empty && batch.live_count == 0) {
             return Err(unavailable());
         }
@@ -252,7 +348,7 @@ impl<T: TimeZone> Engine<'_, T> {
         if batch.entries.iter().any(|e| {
             e.calendar_id != c.id || !ids.contains(&e.event_id) || !seen.insert(&e.event_id)
         }) {
-            return Err(identity());
+            return Err(unavailable());
         }
         Ok(batch.entries)
     }

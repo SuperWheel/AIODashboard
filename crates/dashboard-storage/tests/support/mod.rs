@@ -44,3 +44,11 @@ pub fn assistant_counts(c: &Connection) -> [usize; 4] {
             .unwrap()
     })
 }
+
+pub fn reject_calendar_queue(c: &Connection) {
+    c.execute_batch(
+        "CREATE TEMP TRIGGER reject_queue BEFORE INSERT ON system_sync_queue
+        BEGIN SELECT RAISE(ABORT,'拒绝登记'); END;",
+    )
+    .unwrap();
+}

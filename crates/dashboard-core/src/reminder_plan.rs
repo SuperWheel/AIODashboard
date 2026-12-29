@@ -1,12 +1,19 @@
+use crate::{
+    context_service::LocalNow,
+    system_sync::{self, Key, SystemCalendarWriter},
+    todo_service, todo_view,
+};
 use crate::{logical_day::parse_day, preferences, schedule::clock_minute, special_day, CoreResult};
-use chrono::{Datelike, Days, NaiveDateTime};
+use chrono::{Datelike, Days, NaiveDateTime, Timelike};
 use dashboard_domain::{SpecialDay, SpecialDayKind, SpecialDayRepeat};
 use dashboard_storage::{special_day_repo, with_snapshot};
 use rusqlite::Connection;
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 const LIMIT: usize = 100;
-const WINDOW: Days = Days::new(30);
+const WINDOW_DAYS: u64 = 30;
+const WINDOW: Days = Days::new(WINDOW_DAYS);
 const FORMAT: &str = "%Y-%m-%dT%H:%M";
 
 #[derive(Clone)]
@@ -143,21 +150,101 @@ fn special_candidates(d: SpecialDay, now: NaiveDateTime, items: &mut Vec<Candida
     }
 }
 
-// 023 合并后在这里加入待办和日程各次的 remind_times，避免重复计算触发时间。
-fn collect_candidates(c: &Connection, now: NaiveDateTime) -> CoreResult<Vec<Candidate>> {
+fn todo_candidates(
+    view: &todo_view::TodoView,
+    verified: &BTreeSet<Key>,
+    items: &mut Vec<Candidate>,
+) {
+    if !verified.contains(&Key::todo(&view.todo.id)) {
+        for text in &view.remind_times {
+            let Ok(at) = NaiveDateTime::parse_from_str(text, FORMAT) else {
+                continue;
+            };
+            let occurrence = view
+                .occurrence
+                .as_ref()
+                .map(|o| o.day.clone())
+                .unwrap_or_default();
+            items.push(Candidate {
+                kind: "todo",
+                id: view.todo.id.clone(),
+                occurrence,
+                at,
+                title: view.todo.title.clone(),
+                body: String::new(),
+                link: format!("aiolist://todo/{}", view.todo.id),
+            });
+        }
+    }
+    for child in &view.children {
+        todo_candidates(child, verified, items);
+    }
+}
+
+fn collect_candidates(
+    c: &Connection,
+    now: NaiveDateTime,
+    verified: &BTreeSet<Key>,
+) -> CoreResult<Vec<Candidate>> {
     let mut items = Vec::new();
+    let local = LocalNow {
+        day: now.date().to_string(),
+        minute: now.hour() * 60 + now.minute(),
+    };
+    // 只展开本机实际用到的最大提前量，保留远期单次条目用于续排提示。
+    let rows = dashboard_storage::todo_repo::reminder_rows(c)?;
+    let advance = rows
+        .iter()
+        .flat_map(|r| r.reminders.iter())
+        .max()
+        .copied()
+        .unwrap_or(0)
+        .clamp(0, crate::schedule::REMIND_MAX) as u64;
+    let end = now
+        .checked_add_days(Days::new(WINDOW_DAYS + 1 + advance / 1440))
+        .unwrap_or(NaiveDateTime::MAX)
+        .date()
+        .to_string();
+    let nodes = todo_service::family_nodes(
+        c,
+        rows,
+        crate::repeat::Window::Calendar(&local.day, &end),
+        &local,
+    )?;
+    for node in nodes {
+        todo_candidates(&todo_view::project(&node, &local)?, verified, &mut items);
+    }
     for d in special_day_repo::list(c, false)? {
-        special_candidates(d, now, &mut items);
+        if !verified.contains(&Key {
+            kind: "special_day".into(),
+            id: d.id.clone(),
+        }) {
+            special_candidates(d, now, &mut items);
+        }
     }
     Ok(items)
 }
 
 pub fn current_plan(c: &Connection, now: NaiveDateTime) -> CoreResult<Plan> {
+    plan(c, now, &BTreeSet::new())
+}
+
+/// 平台读取一律在本机快照事务之外。没有写出授权、读取失败时保留本机提醒。
+pub fn current_plan_with_calendar(
+    c: &Connection,
+    now: NaiveDateTime,
+    phone: &dyn SystemCalendarWriter,
+) -> CoreResult<Plan> {
+    let verified = system_sync::verified_reminders(c, phone).unwrap_or_default();
+    plan(c, now, &verified)
+}
+
+fn plan(c: &Connection, now: NaiveDateTime, verified: &BTreeSet<Key>) -> CoreResult<Plan> {
     with_snapshot(c, |tx| {
         let show_title = preferences::current(tx)?["reminder_show_title"] == true;
         Ok(Plan {
             show_title,
-            items: build(collect_candidates(tx, now)?, now),
+            items: build(collect_candidates(tx, now, verified)?, now),
         })
     })
 }
@@ -178,6 +265,40 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         dashboard_storage::migrate(&c).unwrap();
         c
+    }
+
+    #[test]
+    fn t54_t56_023_multiple_reminders_repeats_and_done() {
+        let c = db();
+        let inputs=serde_json::from_value::<Vec<todo_service::CreateTodoInput>>(json!([
+            {"title":"待办","schedule":{"end":{"day":"2027-01-03","time":"18:00"}},"reminders":[15,0]},
+            {"title":"日程","kind":"event","schedule":{"start":{"day":"2027-01-02","time":"12:00"}},"reminders":[60,0]},
+            {"title":"重复","repeat":"daily","schedule":{"end":{"day":"2027-01-01"}},"reminders":[15,0]},
+            {"title":"跨年提前","schedule":{"end":{"day":"2028-01-02"}},"reminders":[527040]},
+            {"title":"重复日程","kind":"event","repeat":"weekly","schedule":{"start":{"day":"2027-01-01","time":"10:00"}},"reminders":[30,0]}
+        ])).unwrap();
+        let rows = todo_service::create_batch(&c, &inputs, Actor::User).unwrap();
+        let now = time("2027-01-01T08:50");
+        let times = |name: &str| {
+            current_plan(&c, now)
+                .unwrap()
+                .items
+                .into_iter()
+                .filter(|v| v.title == name)
+                .map(|v| v.at)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(times("待办"), ["2027-01-03T17:45", "2027-01-03T18:00"]);
+        assert_eq!(times("日程"), ["2027-01-02T11:00", "2027-01-02T12:00"]);
+        assert_eq!(times("重复").len(), 60);
+        assert_eq!(times("重复日程").len(), 10);
+        assert_eq!(times("跨年提前"), ["2027-01-01T09:00"]);
+        todo_service::set_done(&c, &rows[2].id, true, Some("2027-01-01"), Actor::User).unwrap();
+        assert_eq!(times("重复")[0], "2027-01-02T08:45");
+        todo_service::set_deleted(&c, &rows[1].id, true, Actor::User).unwrap();
+        assert!(times("日程").is_empty());
+        todo_service::move_todo(&c, &rows[0].id, Some("2027-01-05"), Actor::User).unwrap();
+        assert_eq!(times("待办"), ["2027-01-05T17:45", "2027-01-05T18:00"]);
     }
 
     #[test]

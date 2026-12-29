@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension, Result, Row};
 
 const COLS: &str = "id,title,notes,parent_id,status,completed_at,completed_day,sort_order,
     created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,
-    location,tag_id,repeat,repeat_interval,repeat_weekdays,kind,color,reminders";
+    location,tag_id,repeat,repeat_interval,repeat_weekdays,kind,color,reminders,remind_alarm";
 
 /// 外层表须为 todos t。只判断生效类型，是否显示已删除条目由调用方决定。
 pub const EFFECTIVE_EVENT_SQL: &str = "(t.kind='event' AND t.parent_id IS NULL
@@ -152,6 +152,7 @@ pub(super) fn map(r: &Row) -> Result<TodoRow> {
             _ => return Err(rusqlite::Error::InvalidQuery),
         },
         color: r.get(23)?,
+        remind_alarm: r.get(25)?,
         reminders: serde_json::from_str(&r.get::<_, String>(24)?).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(24, rusqlite::types::Type::Text, Box::new(e))
         })?,
@@ -284,6 +285,44 @@ pub(super) fn backfill_kind_fields(c: &Connection) -> Result<()> {
     Ok(())
 }
 
+// V19 跳过的字段仍在日志里。非法值不参与排序，也不推进字段时钟。
+pub(super) fn backfill_alarm(c: &Connection) -> Result<()> {
+    let mut q=c.prepare("SELECT o.entity_id, o.hlc, json_extract(o.patch,'$.remind_alarm')
+        FROM sync_ops o JOIN todos t ON t.id=o.entity_id
+        LEFT JOIN sync_field_clock f ON f.entity_id=o.entity_id AND f.field='remind_alarm'
+        WHERE o.entity_type='todo' AND (f.hlc IS NULL OR o.hlc>f.hlc)
+          AND json_type(CASE WHEN json_valid(o.patch) THEN o.patch ELSE '{}' END,'$.remind_alarm') IN ('true','false')
+        ORDER BY o.entity_id,o.hlc DESC")?;
+    let mut rows = q.query([])?;
+    let mut saved = None;
+    while let Some(r) = rows.next()? {
+        let id: String = r.get(0)?;
+        if saved.as_ref() == Some(&id) {
+            continue;
+        }
+        let alarm: bool = r.get(2)?;
+        c.execute("UPDATE todos SET remind_alarm=?2 AND (end_day IS NOT NULL OR start_day IS NOT NULL) AND json_array_length(reminders)>0 WHERE id=?1",params![id,alarm])?;
+        crate::sync_repo::set_clock(c, &id, "remind_alarm", &dashboard_domain::Hlc(r.get(1)?))?;
+        saved = Some(id);
+    }
+    Ok(())
+}
+
+/// 仅取有提醒的行，家庭投影负责补齐父子、完成记录和有效日期。
+pub fn reminder_rows(c: &Connection) -> Result<Vec<TodoRow>> {
+    let mut q = c.prepare(&format!(
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND title<>'' AND reminders<>'[]'"
+    ))?;
+    let rows = q.query_map([], map)?;
+    rows.collect()
+}
+
+pub fn export_roots(c: &Connection) -> Result<Vec<String>> {
+    let mut q=c.prepare("SELECT id FROM todos WHERE parent_id IS NULL AND deleted_at IS NULL AND title!='' ORDER BY id")?;
+    let rows = q.query_map([], |r| r.get(0))?;
+    rows.collect()
+}
+
 pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
     let status = match t.status {
         TodoStatus::Open => "open",
@@ -292,7 +331,7 @@ pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
     let s = t.schedule.start.as_ref();
     let e = t.schedule.end.as_ref();
     let sql=format!("INSERT INTO todos ({COLS},planned_day,day_inherited)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,1)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,1)
         ON CONFLICT(id) DO UPDATE SET title=excluded.title,notes=excluded.notes,parent_id=excluded.parent_id,
         status=excluded.status,completed_at=excluded.completed_at,completed_day=excluded.completed_day,
         sort_order=excluded.sort_order,created_at=excluded.created_at,updated_at=excluded.updated_at,
@@ -300,7 +339,7 @@ pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
         start_period=excluded.start_period,end_day=excluded.end_day,end_time=excluded.end_time,
         all_day=excluded.all_day,location=excluded.location,tag_id=excluded.tag_id,repeat=excluded.repeat,
         repeat_interval=excluded.repeat_interval,repeat_weekdays=excluded.repeat_weekdays,
-        kind=excluded.kind,color=excluded.color,reminders=excluded.reminders");
+        kind=excluded.kind,color=excluded.color,reminders=excluded.reminders,remind_alarm=excluded.remind_alarm");
     c.execute(
         &sql,
         params![
@@ -329,6 +368,7 @@ pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
             kind_name(t.kind),
             t.color,
             reminders_json(&t.reminders)?,
+            t.remind_alarm,
             t.created_at.date_naive().to_string(),
         ],
     )?;

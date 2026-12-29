@@ -74,6 +74,7 @@ fn item(id: &str, planned: &str, done: Option<&str>, order: f64) -> Todo {
         kind: Default::default(),
         color: None,
         reminders: vec![],
+        remind_alarm: false,
         tag_id: None,
         parent_id: None,
         status: if done.is_some() {
@@ -201,7 +202,7 @@ fn mutations_have_minimal_patches_and_activity() {
     let ops = sync_repo::list(&c).unwrap();
     let open = json!({"status":"open","completed_at":null,"completed_day":null});
     let expected = [
-        json!({"title":"a","notes":"","schedule":t.schedule,"location":"","kind":"todo","reminders":[],"tag_id":null,"completion":open,"sort_order":t.sort_order,"deleted":false}),
+        json!({"title":"a","notes":"","schedule":t.schedule,"location":"","kind":"todo","reminders":[],"remind_alarm":false,"tag_id":null,"completion":open,"sort_order":t.sort_order,"deleted":false}),
         json!({"title":"b","notes":"notes","sort_order":9.}),
         json!({"completion":{"status":"done","completed_day":local_today(),"completed_at":d.completed_at}}),
         json!({"completion":open}),

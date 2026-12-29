@@ -34,6 +34,13 @@ pub(crate) fn read_op(r: &rusqlite::Row<'_>) -> Result<SyncOp> {
     })
 }
 
+/// 被较早版本跳过，或在日期、提醒之前到达的闹钟值仍可按获胜时钟找回。
+pub fn alarm_at(c: &Connection, id: &str, hlc: &Hlc) -> Result<bool> {
+    c.query_row("SELECT EXISTS(SELECT 1 FROM sync_ops WHERE entity_id=? AND hlc=? AND entity_type='todo'
+        AND json_type(CASE WHEN json_valid(patch) THEN patch ELSE '{}' END,'$.remind_alarm')='true')",
+        params![id,hlc.0], |r| r.get(0))
+}
+
 pub fn max_hlc(c: &Connection) -> Result<Option<Hlc>> {
     c.query_row("SELECT MAX(hlc) FROM sync_ops", [], |r| {
         Ok(r.get::<_, Option<String>>(0)?.map(Hlc))

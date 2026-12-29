@@ -29,6 +29,7 @@ CREATE UNIQUE INDEX idx_scl_event ON system_calendar_links(calendar_id, event_id
 CREATE TABLE system_sync_queue (
   entity_type  TEXT NOT NULL CHECK(entity_type IN ('todo','special_day')),
   entity_id    TEXT NOT NULL,
+  received_at  TEXT, -- 远端变更在本机收到的时间；本机修改为 NULL
   generation   INTEGER NOT NULL DEFAULT 1,
   attempts     INTEGER NOT NULL DEFAULT 0,
   next_try_at  TEXT,
@@ -186,12 +187,40 @@ pub struct Job {
 }
 
 pub fn enqueue(c: &Connection, k: &Key) -> Result<()> {
-    c.execute(
-        "INSERT INTO system_sync_queue(entity_type,entity_id) VALUES(?,?)
-         ON CONFLICT(entity_type,entity_id) DO UPDATE SET
-         generation=generation+1,attempts=0,next_try_at=NULL,last_error=NULL",
+    enqueue_change(c, k, None)
+}
+
+pub fn queued(c: &Connection, k: &Key) -> Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM system_sync_queue WHERE entity_type=? AND entity_id=?)",
         [&k.kind, &k.id],
+        |r| r.get(0),
+    )
+}
+
+pub fn received_at(c: &Connection, k: &Key) -> Result<Option<DateTime<Utc>>> {
+    c.query_row(
+        "SELECT received_at FROM system_sync_queue WHERE entity_type=? AND entity_id=?",
+        [&k.kind, &k.id],
+        |r| read_time_opt(r, 0),
+    )
+    .optional()
+    .map(Option::flatten)
+}
+
+pub fn enqueue_change(c: &Connection, k: &Key, received_at: Option<DateTime<Utc>>) -> Result<()> {
+    c.execute(
+        "INSERT INTO system_sync_queue(entity_type,entity_id,received_at) VALUES(?,?,?)
+         ON CONFLICT(entity_type,entity_id) DO UPDATE SET
+         generation=generation+1,attempts=0,next_try_at=NULL,last_error=NULL,received_at=excluded.received_at",
+        params![k.kind,k.id,received_at.map(write_time)],
     )?;
+    Ok(())
+}
+
+/// 比对补登记不能重置已有失败的次数和重试时间。
+pub fn ensure_queued(c: &Connection, k: &Key) -> Result<()> {
+    c.execute("INSERT INTO system_sync_queue(entity_type,entity_id) VALUES(?,?) ON CONFLICT(entity_type,entity_id) DO NOTHING",[&k.kind,&k.id])?;
     Ok(())
 }
 
@@ -289,7 +318,8 @@ pub fn prune(c: &Connection, before: DateTime<Utc>) -> Result<usize> {
     )
 }
 pub fn clear(c: &Connection) -> Result<()> {
-    c.execute_batch("DELETE FROM system_sync_conflicts; DELETE FROM system_calendar_links; DELETE FROM system_sync_queue;")
+    c.execute_batch("DELETE FROM system_sync_conflicts; DELETE FROM system_calendar_links; DELETE FROM system_sync_queue;
+        DELETE FROM app_settings WHERE key GLOB 'connector.calendar.*';")
 }
 #[cfg(test)]
 mod tests {
@@ -301,8 +331,8 @@ mod tests {
         let c = Connection::open_in_memory()?;
         crate::migrate(&c)?;
         crate::settings_repo::set(&c, "before", "keep")?;
-        c.execute_batch(SCHEMA_V20_TODOS)?;
-        c.execute_batch(SCHEMA_V20)?;
+        crate::settings_repo::set(&c, "connector.calendar.export", "test")?;
+        crate::settings_repo::set(&c, "connector.calendar.show", "true")?;
         let now = Utc::now();
         let key = Key::todo("t");
         let mut l = Record {
@@ -340,7 +370,19 @@ mod tests {
         assert_eq!(conflict(&c, "x")?, Some(row));
         assert_eq!(prune(&c, now)?, 0);
         assert_eq!(prune(&c, now + Duration::seconds(1))?, 1);
+        store_conflict(
+            &c,
+            &SavedConflict {
+                id: "y".into(),
+                link_id: "test".into(),
+                field: "time".into(),
+                system_value: "test".into(),
+                created_at: now,
+            },
+        )?;
         clear(&c)?;
+        assert!(crate::settings_repo::get(&c, "connector.calendar.export")?.is_none());
+        assert!(crate::settings_repo::get(&c, "connector.calendar.show")?.is_none());
         assert!(
             links(&c, "5")?.is_empty()
                 && due(&c, now, true)?.is_empty()

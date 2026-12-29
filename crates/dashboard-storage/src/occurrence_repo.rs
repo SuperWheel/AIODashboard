@@ -19,6 +19,13 @@ fn read(r: &Row) -> Result<Option<TodoOccurrence>> {
     }))
 }
 
+pub fn completed_days(c: &Connection, id: &str) -> Result<Vec<String>> {
+    let mut q =
+        c.prepare_cached("SELECT day FROM todo_occurrences WHERE todo_id=?1 ORDER BY day")?;
+    let rows = q.query_map([id], |r| r.get(0))?;
+    rows.collect()
+}
+
 pub fn get(c: &Connection, id: &str, day: &str) -> Result<Option<TodoOccurrence>> {
     c.prepare_cached("SELECT completed_at,completed_day,schedule FROM todo_occurrences WHERE todo_id=?1 AND day=?2")?
         .query_row([id,day],read).optional().map(Option::flatten)

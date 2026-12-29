@@ -76,7 +76,11 @@ impl<T: TimeZone> Engine<'_, T> {
             });
             self.persist(&mut link.clone(), &persisted)?;
         }
-        changed(self.phone.set_reminders(g, &d.add, &d.remove)?)?;
+        changed(
+            self.phone
+                .set_reminders(g, &d.add, &d.remove)
+                .map_err(write_failure)?,
+        )?;
         self.log("calendar.reminders", &link.key);
         let fresh = self.one(c, &g.event_id)?;
         if fresh.marker != e.marker || fresh.has_guests {
@@ -164,7 +168,7 @@ impl<T: TimeZone> Engine<'_, T> {
                 if !allowed(Automatic::Update, g.written().ok_or_else(identity)?, (c, e)) {
                     return Err(identity());
                 }
-                let result = self.phone.set_alarm(g, plan.alarm)?;
+                let result = self.phone.set_alarm(g, plan.alarm).map_err(write_failure)?;
                 self.log("calendar.alarm", &l.key);
                 *e = self.one(c, &g.event_id)?;
                 if e.marker.as_ref()
@@ -227,7 +231,7 @@ impl<T: TimeZone> Engine<'_, T> {
             {
                 continue;
             }
-            let id = self.phone.occurrence(g, at)?;
+            let id = self.phone.occurrence(g, at).map_err(write_failure)?;
             self.log("calendar.occurrence", &l.key);
             let child = self.one(c, &id)?;
             if child.original_id.as_ref() != Some(&e.event_id)
@@ -307,4 +311,97 @@ impl PendingAlerts {
         ids.extend(added);
         true
     }
+}
+
+/// 只信本次实际可读、可见、和上次读回及当前待办一致的提醒。调用方在错误时保留本机清单。
+pub fn verified_reminders(
+    c: &Connection,
+    phone: &dyn SystemCalendarWriter,
+) -> CoreResult<BTreeSet<Key>> {
+    let mut keys = BTreeSet::new();
+    if !c.is_autocommit() {
+        return Ok(keys);
+    }
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(target) = settings_repo::get(c, TARGET)?
+        .map(|s| decode::<Option<SystemCalendar>>(&s))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(keys);
+    };
+    let links = db::links(c, &target.id)?
+        .into_iter()
+        .filter(|l| {
+            l.state == "linked" && l.origin == "aiolist" && l.note.is_none() && l.event_id.is_some()
+        })
+        .collect::<Vec<_>>();
+    if links.is_empty() {
+        return Ok(keys);
+    }
+    let access = phone.permissions()?;
+    if access.access != Access::Granted || access.write != Access::Granted {
+        return Ok(keys);
+    }
+    let calendars = phone.calendars()?;
+    let Some(cal) = default_calendar(&calendars, Some(&target)).filter(|v| v.visible) else {
+        return Ok(keys);
+    };
+    let ids = links
+        .iter()
+        .filter_map(|l| l.event_id.clone())
+        .collect::<Vec<_>>();
+    let batch = phone.entries(cal, &ids)?;
+    if !batch.calendar || batch.live_count == 0 {
+        return Ok(keys);
+    }
+    let mut entries = BTreeMap::new();
+    for e in batch.entries {
+        if e.calendar_id != cal.id
+            || !ids.contains(&e.event_id)
+            || entries.insert(e.event_id.clone(), e).is_some()
+        {
+            return Err(unavailable());
+        }
+    }
+    for l in links {
+        let Ok(b) = base(&l) else { continue };
+        let Some(e) = entries.get(&b.actual.event_id) else {
+            continue;
+        };
+        if !belongs(&l, cal)?
+            || !matches_link(&l, &b, e)
+            || *e != b.actual
+            || e.has_guests
+            || e.cancelled
+            || e.deleted
+            || b.pending.is_some()
+            || b.readonly
+            || db::queued(c, &l.key)?
+        {
+            continue;
+        }
+        let Ok(Some(i)) = LocalItems.get(c, &l.key) else {
+            continue;
+        };
+        if i.content != b.source
+            || i.done != b.done
+            || i.completed != b.completed
+            || i.child
+            || i.deleted
+            || i.content.reminders.minutes.is_empty()
+        {
+            continue;
+        }
+        let Ok(minutes) = remind::encode(&i.content) else {
+            continue;
+        };
+        if minutes.len() == i.content.reminders.minutes.len()
+            && matching(e, &minutes).len() == minutes.len()
+            && (!i.content.reminders.alarm || e.alarm == Some(true))
+        {
+            keys.insert(l.key);
+        }
+    }
+    Ok(keys)
 }

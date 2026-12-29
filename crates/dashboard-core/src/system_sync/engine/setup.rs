@@ -7,6 +7,10 @@ pub struct Preview {
     pub skipped: Vec<(Key, Skip)>,
     pub duplicates: Vec<(Key, Vec<String>)>,
     pub claims: Vec<Key>,
+    pub remove: usize,
+    removals: Vec<Key>,
+    detach: Vec<Record>,
+    links: Vec<Record>,
     approved: Vec<(Key, String)>,
     selected: Option<String>,
     proof: String,
@@ -21,14 +25,17 @@ pub enum Close {
 }
 
 impl<T: TimeZone> Engine<'_, T> {
-    fn candidates(&self) -> CoreResult<Vec<(Key, Item)>> {
+    fn candidates(&self, skipped: &mut Vec<(Key, Skip)>) -> CoreResult<Vec<(Key, Item)>> {
         let mut ids = self.items.candidates(self.db)?;
         ids.sort();
         ids.dedup();
         let mut items = vec![];
         for k in ids {
-            if let Some(i) = self.items.get(self.db, &k)? {
-                items.push((k, i));
+            match self.items.get(self.db, &k) {
+                Ok(Some(i)) => items.push((k, i)),
+                Ok(None) => {}
+                Err(CoreError::Validation(_)) => skipped.push((k, Skip::InvalidTime)),
+                Err(e) => return Err(e),
             }
         }
         Ok(items)
@@ -39,16 +46,21 @@ impl<T: TimeZone> Engine<'_, T> {
         w: &EntryWrite,
     ) -> CoreResult<Vec<SystemEntry>> {
         let day = 86_400_000;
-        let instances = self.phone.instances(
-            w.begin - day,
-            w.begin + 2 * day,
-            std::slice::from_ref(&c.id),
-        )?;
-        let ids: Vec<_> = instances
+        let instances = self
+            .phone
+            .instances(
+                w.begin - day,
+                w.begin + 2 * day,
+                std::slice::from_ref(&c.id),
+            )
+            .map_err(read_failure)?;
+        let mut ids: Vec<_> = instances
             .iter()
             .filter(|r| r.calendar_id == c.id)
             .map(|r| r.event_id.clone())
             .collect();
+        ids.sort();
+        ids.dedup();
         if ids.is_empty() {
             return Ok(vec![]);
         }
@@ -83,15 +95,66 @@ impl<T: TimeZone> Engine<'_, T> {
             None => default_calendar(&calendars, fixed.as_ref()),
         }
         .ok_or_else(|| CoreError::Validation("select_calendar".into()))?;
-        let items = self.candidates()?;
+        let mut skipped = vec![];
+        let items = self.candidates(&mut skipped)?;
         let mut marked = self.phone.marked(&cal.id)?;
         marked.retain(|e| {
             e.calendar_id == cal.id && e.original_id.is_none() && !e.cancelled && !e.deleted
         });
         marked.sort_by(|a, b| a.event_id.cmp(&b.event_id));
-        let links = db::links(self.db, &cal.id)?;
-        if links.iter().any(|l| l.event_id.is_some()) {
-            self.read(cal, &[], false)?;
+        let links = db::all(self.db)?;
+        let mut detach = vec![];
+        let mut removals = vec![];
+        let mut fingerprints = vec![];
+        let mut linked = BTreeSet::new();
+        let mut groups = BTreeMap::<String, Vec<&Record>>::new();
+        for l in &links {
+            if l.origin == "aiolist" && !belongs(l, cal)? {
+                // 换目标日历时只解除本机关联，绝不清除原日历。
+                detach.push(l.clone());
+                continue;
+            }
+            groups.entry(l.calendar_id.clone()).or_default().push(l);
+        }
+        for (id, group) in groups {
+            let c = calendars
+                .iter()
+                .find(|v| v.id == id)
+                .ok_or_else(unavailable)?;
+            let key = calendar_key(c)?;
+            if group.iter().any(|l| l.calendar_key != key) {
+                return Err(unavailable());
+            }
+            let ids: Vec<_> = group.iter().filter_map(|l| l.event_id.clone()).collect();
+            let existing: BTreeMap<_, _> = self
+                .read(c, &ids, fixed.is_none() || ids.is_empty())?
+                .into_iter()
+                .map(|e| (e.event_id.clone(), e))
+                .collect();
+            fingerprints.push(hash(&existing)?);
+            for l in group {
+                let event = l.event_id.as_ref().and_then(|id| existing.get(id));
+                let verified = event.is_some_and(|e| base(l).is_ok_and(|b| matches_link(l, &b, e)));
+                if l.event_id.is_some()
+                    && (event.is_none()
+                        || verified && event.is_some_and(|e| e.deleted || e.cancelled))
+                {
+                    detach.push(l.clone());
+                    continue;
+                }
+                linked.insert(l.key.clone());
+                if l.origin == "aiolist"
+                    && !skipped.iter().any(|(k, _)| *k == l.key)
+                    && verified
+                    && event.is_some_and(|e| !e.has_guests)
+                    && self
+                        .items
+                        .get(self.db, &l.key)?
+                        .is_some_and(|i| i.deleted || i.child || i.content.time.start().is_none())
+                {
+                    removals.push(l.key.clone());
+                }
+            }
         }
         let mut p = Preview {
             calendar: cal.clone(),
@@ -99,13 +162,17 @@ impl<T: TimeZone> Engine<'_, T> {
             selected: selected.map(str::to_owned),
             write: vec![],
             claims: vec![],
+            remove: removals.len(),
+            removals,
+            detach,
+            links,
             with_reminders: 0,
-            skipped: vec![],
+            skipped,
             duplicates: vec![],
             proof: String::new(),
             items,
         };
-        let mut fingerprints = vec![];
+
         let excluded = self.excluded()?;
         for (k, i) in &p.items {
             if i.deleted {
@@ -139,7 +206,7 @@ impl<T: TimeZone> Engine<'_, T> {
             {
                 p.approved.push((k.clone(), mark.clone()));
             }
-            if db::by_item(self.db, k)?.is_some() || p.approved.iter().any(|(item, _)| item == k) {
+            if linked.contains(k) || p.approved.iter().any(|(item, _)| item == k) {
                 p.claims.push(k.clone());
                 continue;
             }
@@ -172,6 +239,11 @@ impl<T: TimeZone> Engine<'_, T> {
             fingerprints,
             &p.write,
             &p.claims,
+            &p.removals,
+            p.links
+                .iter()
+                .map(|l| (&l.id, &l.event_id, l.updated_at))
+                .collect::<Vec<_>>(),
             &p.duplicates,
             self.today(),
             self.zone,
@@ -190,7 +262,7 @@ impl<T: TimeZone> Engine<'_, T> {
             return Err(CoreError::Conflict("preview_changed".into()));
         }
         with_tx(self.db, |tx| {
-            if self.candidates()? != p.items {
+            if self.candidates(&mut vec![])? != p.items || db::all(tx)? != p.links {
                 return Err(CoreError::Conflict("preview_changed".into()));
             }
             let mut excluded = self.excluded()?;
@@ -198,9 +270,18 @@ impl<T: TimeZone> Engine<'_, T> {
                 excluded.insert(k);
             }
             db::clear_queue(tx)?;
+            for l in &p.detach {
+                self.unlink(l)?;
+            }
             settings_repo::set(tx, TARGET, &encode(&p.calendar)?)?;
             settings_repo::set(tx, APPROVED, &encode(&p.approved)?)?;
-            for k in p.claims.iter().chain(&p.write).chain(include) {
+            for k in p
+                .claims
+                .iter()
+                .chain(&p.write)
+                .chain(include)
+                .chain(&p.removals)
+            {
                 excluded.remove(k);
                 register(tx, k, self.now)?;
             }
@@ -210,17 +291,58 @@ impl<T: TimeZone> Engine<'_, T> {
         })
     }
 
+    /// 仅在用户明确确认整本为空后调用；有内容时须重新比对，不能批量重建。
+    pub fn rewrite_all(&self) -> CoreResult<()> {
+        let _lock = self.lock()?;
+        let target = self.target()?.ok_or_else(invalid)?;
+        let calendars = self.calendars(true)?;
+        let cal = default_calendar(&calendars, Some(&target)).ok_or_else(unavailable)?;
+        let batch = self.phone.entries(cal, &[])?;
+        if !batch.calendar
+            || batch.live_count != 0
+            || !batch.entries.is_empty()
+            || !self.phone.marked(&cal.id)?.is_empty()
+        {
+            return Err(unavailable());
+        }
+        let key = calendar_key(cal)?;
+        with_tx(self.db, |tx| {
+            let mut excluded = self.excluded()?;
+            for l in db::links(tx, &cal.id)? {
+                if l.calendar_key != key {
+                    return Err(unavailable());
+                }
+                self.unlink(&l)?;
+                if l.origin == "aiolist" {
+                    excluded.remove(&l.key);
+                    register(tx, &l.key, self.now)?;
+                } else {
+                    excluded.insert(l.key);
+                }
+            }
+            settings_repo::set(tx, EXCLUDED, &encode(&excluded)?)?;
+            settings_repo::set(tx, APPROVED, "[]")?;
+            audited(tx, self.now, Actor::User, "calendar.rewrite", None);
+            Ok(())
+        })
+    }
+
     pub fn disable(&self, mode: Close) -> CoreResult<()> {
         let _lock = self.lock()?;
-        let Some(target) = self.target()? else {
-            return Ok(());
-        };
         if mode == Close::Clear {
+            let Some(target) = self.target()? else {
+                return Ok(());
+            };
+            let mut checked = false;
             for l in db::all(self.db)?.iter().filter(|l| l.origin == "aiolist") {
                 if !belongs(l, &target)? {
                     continue;
                 }
                 let c = self.calendar(l, true)?;
+                if !checked {
+                    self.check_book(&c)?;
+                    checked = true;
+                }
                 self.remove_written(&c, l)?;
             }
         }

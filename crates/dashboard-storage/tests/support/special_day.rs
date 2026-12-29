@@ -30,6 +30,7 @@ pub fn old_rows(c: &Connection) -> Vec<Vec<Value>> {
                 "kind",
                 "color",
                 "reminders",
+                "remind_alarm",
             ]
             .iter()
             .filter(|name| table == "todos" && stmt.column_names().contains(name))

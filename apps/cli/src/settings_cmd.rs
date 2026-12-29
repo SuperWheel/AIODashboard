@@ -18,6 +18,8 @@ pub enum SettingsCmd {
         #[arg(long)]
         late_reminder: Option<bool>,
         #[arg(long)]
+        reminder_show_title: Option<bool>,
+        #[arg(long)]
         hold_to_talk: Option<bool>,
         #[arg(long)]
         assistant_host: Option<String>,
@@ -31,6 +33,7 @@ pub(super) fn run(cmd: SettingsCmd) -> CoreResult<Out> {
         accent,
         week_start,
         late_reminder,
+        reminder_show_title,
         hold_to_talk,
         assistant_host,
     } = cmd
@@ -40,6 +43,7 @@ pub(super) fn run(cmd: SettingsCmd) -> CoreResult<Out> {
             ("accent", json!(accent)),
             ("week_start", json!(week_start)),
             ("late_reminder", json!(late_reminder)),
+            ("reminder_show_title", json!(reminder_show_title)),
             ("hold_to_talk", json!(hold_to_talk)),
             ("assistant_host", json!(assistant_host)),
         ]

@@ -696,3 +696,87 @@ fn a6_v18_upgrade_matches_remote_replay() {
         );
     }
 }
+
+#[test]
+fn alarm_normalize_convert_sync_and_undo() {
+    let (a, b) = (db(), db());
+    for v in [
+        json!({"title":"无日期","remind_alarm":true,"reminders":[0]}),
+        json!({"title":"静音","remind_alarm":true,"schedule":interval(),"reminders":[]}),
+    ] {
+        assert!(!add(&a, v).remind_alarm);
+    }
+    let t = add(
+        &a,
+        json!({"title":"闹钟","schedule":interval(),"remind_alarm":true}),
+    );
+    assert!(t.remind_alarm);
+    assert_eq!(last(&a)["remind_alarm"], true);
+    assert!(
+        update(&a, &t.id, json!({"kind":"todo"}))
+            .unwrap()
+            .remind_alarm
+    );
+    send(&a, &b);
+    assert!(get_todo(&b, &t.id).unwrap().remind_alarm);
+    let edit: EditTodo = from_value(json!({"reminders":[]})).unwrap();
+    let actor = Author {
+        actor: Actor::Ai,
+        draft_id: Some("draft"),
+    };
+    let (changed, undo) = dashboard_storage::with_tx(&a, |tx| {
+        edit_from_card(tx, &t.id, &edit, None, json!({}), actor.clone())
+    })
+    .unwrap();
+    assert!(!changed.remind_alarm);
+    assert_eq!(last(&a)["remind_alarm"], false);
+    assert_eq!(
+        dashboard_storage::with_tx(&a, |tx| restore_edit(tx, &undo, actor)).unwrap(),
+        None
+    );
+    assert!(get_todo(&a, &t.id).unwrap().remind_alarm);
+    assert!(
+        !update(&a, &t.id, json!({"schedule":null}))
+            .unwrap()
+            .remind_alarm
+    );
+    send(&a, &b);
+    assert!(!get_todo(&b, &t.id).unwrap().remind_alarm);
+}
+
+#[test]
+fn queue_failure_cannot_rollback_todo() {
+    let c = db();
+    dashboard_storage::settings_repo::set(&c, "connector.calendar.export", "{}").unwrap();
+    fixtures::reject_calendar_queue(&c);
+    let t = add(&c, json!({"title":"保留","schedule":interval()}));
+    assert_eq!(last(&c)["title"], t.title);
+    assert!(
+        dashboard_storage::system_link_repo::due(&c, Utc::now(), true)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn alarm_remote_replay_out_of_order() {
+    for order in [[1, 2, 3], [3, 1, 2], [2, 3, 1]] {
+        let c = db();
+        let ops = [
+            op(
+                1,
+                json!({"title":"远端","schedule":interval(),"reminders":[0],"remind_alarm":false}),
+            ),
+            op(2, json!({"remind_alarm":true})),
+            op(3, json!({"remind_alarm":"invalid"})),
+        ];
+        for n in order {
+            apply_remote_ops(&c, &ops[n - 1..n]).unwrap();
+        }
+        assert!(get_todo(&c, "tdo_a").unwrap().remind_alarm);
+        assert_eq!(
+            sync_repo::clocks(&c, "tdo_a").unwrap()["remind_alarm"],
+            ops[1].hlc
+        );
+    }
+}

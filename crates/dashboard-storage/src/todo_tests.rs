@@ -57,7 +57,7 @@ fn explicit_directory_and_version_ceiling() -> rusqlite::Result<()> {
     assert!(migrate(&c).is_err());
     drop(c);
     let msg = open_in_dir(&dir).unwrap_err().to_string();
-    assert!(msg.contains("19") && msg.contains("20"), "{msg}");
+    assert!(msg.contains("21") && msg.contains("20"), "{msg}");
     std::fs::remove_dir_all(dir).unwrap();
     Ok(())
 }
@@ -220,7 +220,7 @@ fn a3_v11_rollback_and_retry() -> rusqlite::Result<()> {
 }
 
 fn old_todo(c: &Connection) -> rusqlite::Result<Option<todo_repo::TodoRow>> {
-    c.query_row("SELECT id,title,notes,parent_id,status,completed_at,completed_day,sort_order,created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,location,tag_id,'none',1,0,'todo',NULL,'[]' FROM todos WHERE id='tdo_old'",[],todo_repo::map).map(Some)
+    c.query_row("SELECT id,title,notes,parent_id,status,completed_at,completed_day,sort_order,created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,location,tag_id,'none',1,0,'todo',NULL,'[]',0 FROM todos WHERE id='tdo_old'",[],todo_repo::map).map(Some)
 }
 
 #[test]
@@ -317,7 +317,7 @@ fn repeat_a1_a2_upgrade_and_rollback() -> rusqlite::Result<()> {
     assert_eq!(checked_version(&c)?, MAX_VERSION);
     assert_eq!(
         c.query_row(
-            "SELECT count(*) FROM (SELECT *, 'none',1,0,'todo',NULL,'[]' FROM old EXCEPT SELECT * FROM todos)",
+            "SELECT count(*) FROM (SELECT *, 'none',1,0,'todo',NULL,'[]',0 FROM old EXCEPT SELECT * FROM todos)",
             [],
             |r| r.get::<_, usize>(0)
         )?,
@@ -461,7 +461,7 @@ fn a1_v18_defaults_preserve_every_column() -> rusqlite::Result<()> {
     assert_eq!(checked_version(&c)?, MAX_VERSION);
     assert_eq!(
         c.query_row(
-            "SELECT count(*) FROM (SELECT *,1,0,'todo',NULL,'[]' FROM old EXCEPT SELECT * FROM todos)",
+            "SELECT count(*) FROM (SELECT *,1,0,'todo',NULL,'[]',0 FROM old EXCEPT SELECT * FROM todos)",
             [],
             |r| r.get::<_, usize>(0)
         )?,
@@ -567,7 +567,7 @@ fn kind_a2_no_log_changes() -> rusqlite::Result<()> {
         c.execute_batch(&format!("CREATE TEMP TABLE old_{t} AS SELECT * FROM {t}"))?;
     }
     migrate(&c)?;
-    assert_eq!(checked_version(&c)?, 19);
+    assert_eq!(checked_version(&c)?, MAX_VERSION);
     for t in tables {
         unchanged(&c, &format!("old_{t}"), t)?;
     }
@@ -596,11 +596,11 @@ fn kind_a3_atomic_retry_and_ceiling() -> rusqlite::Result<()> {
     }
     c.execute_batch("DROP TRIGGER reject_clock")?;
     migrate(&c)?;
-    assert_eq!(checked_version(&c)?, 19);
+    assert_eq!(checked_version(&c)?, MAX_VERSION);
     let changes = c.total_changes();
     migrate(&c)?;
     assert_eq!(changes, c.total_changes());
-    c.pragma_update(None, "user_version", 20)?;
+    c.pragma_update(None, "user_version", MAX_VERSION + 1)?;
     assert!(migrate(&c).is_err());
     Ok(())
 }
@@ -783,5 +783,35 @@ fn kind_a8_sql_events() -> rusqlite::Result<()> {
         kind_fixture::sql_events(&c, todo_repo::EFFECTIVE_EVENT_SQL)?,
         ["M8", "M9", "M10", "M11", "M18", "M20", "M22"]
     );
+    Ok(())
+}
+
+#[test]
+fn t21_v19_preserves_rows_and_recovers_latest_valid_alarm() -> rusqlite::Result<()> {
+    let c = v18()?;
+    kind_fixture::seed_v18(&c)?;
+    c.execute_batch(SCHEMA_V19)?;
+    c.execute_batch("PRAGMA user_version=19; UPDATE todos SET reminders='[0]' WHERE id='M8'; CREATE TEMP TABLE original AS SELECT * FROM todos")?;
+    for (n, id, value) in [
+        (1, "M8", serde_json::json!(false)),
+        (2, "M8", serde_json::json!(true)),
+        (3, "M8", serde_json::json!(1)),
+        (4, "M15", serde_json::json!(true)),
+        (5, "M7", serde_json::json!(true)),
+    ] {
+        skipped(&c, id, n, serde_json::json!({"remind_alarm":value}))?;
+    }
+    migrate(&c)?;
+    migrate(&c)?;
+    unchanged(&c, "original", "todos")?;
+    assert_eq!(checked_version(&c)?, 20);
+    assert_eq!(
+        sync_repo::clocks(&c, "M8")?["remind_alarm"].0,
+        "0000000000002:00000:dev"
+    );
+    for id in ["M8", "M15", "M7", "M9"] {
+        assert_eq!(todo_repo::get(&c, id)?.unwrap().remind_alarm, id == "M8");
+    }
+    system_link_repo::clear(&c)?;
     Ok(())
 }

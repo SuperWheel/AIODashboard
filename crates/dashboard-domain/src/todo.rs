@@ -249,6 +249,8 @@ pub struct Todo {
     pub color: Option<String>,
     #[serde(default)]
     pub reminders: Vec<i64>,
+    #[serde(default)]
+    pub remind_alarm: bool,
     pub tag_id: Option<String>,
     pub parent_id: Option<String>,
     pub status: TodoStatus,

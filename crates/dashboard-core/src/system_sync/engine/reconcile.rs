@@ -3,6 +3,7 @@ use super::*;
 #[derive(Default, Debug)]
 pub struct Comparison {
     pub deleted: Vec<Key>,
+    pub failed: Vec<(Key, &'static str)>,
     pub pending: Vec<Key>,
     pub paused: Vec<String>,
     pub recheck_at: Option<DateTime<Utc>>,
@@ -131,7 +132,7 @@ impl<T: TimeZone> Engine<'_, T> {
         };
         let mut groups = BTreeMap::<String, Vec<Record>>::new();
         for l in db::all(self.db)? {
-            if belongs(&l, &target)? && l.event_id.is_some() && l.state != "archived" {
+            if belongs(&l, &target)? && l.event_id.is_some() {
                 groups.entry(l.calendar_id.clone()).or_default().push(l);
             }
         }
@@ -171,78 +172,88 @@ impl<T: TimeZone> Engine<'_, T> {
                 read.by_id.insert(e.event_id.clone(), observed);
                 entries.insert(e.event_id.clone(), e);
             }
-            let mut checks = vec![];
-            let mut mismatches = vec![];
-            for l in &group {
-                let b = base(l)?;
-                let id = l.event_id.clone().ok_or_else(invalid)?;
-                if l.calendar_key != key {
-                    read.account = false;
-                }
-                if let Some(e) = entries.get(&id) {
-                    if l.origin == "aiolist"
-                        && (b.actual.marker.is_none()
-                            || b.actual.marker != e.marker
-                            || e.original_id.is_some())
-                    {
-                        mismatches.push(l);
-                        read.by_id.insert(id.clone(), Observation::Unreadable);
-                    }
-                }
-                let ended_at = if b.actual.rrule.is_none() {
-                    b.actual.finish().and_then(DateTime::from_timestamp_millis)
-                } else {
-                    None
-                };
-                checks.push(Link {
-                    event_id: id,
-                    ended_at,
-                    suspect_since: (l.state == "suspect_missing").then_some(l.updated_at),
-                });
-            }
-            let result = presence(&read, &checks, self.now);
-            if result.values().any(|s| {
-                matches!(
-                    s,
-                    Presence::Unavailable | Presence::Disconnected | Presence::Blank
-                )
-            }) {
-                if read.calendar && read.account && read.query_ok && read.live_count > 0 {
-                    for l in mismatches {
-                        self.state(l, "needs_check", Some("identity"))?
-                    }
-                }
+            if !read.calendar
+                || !read.query_ok
+                || read.live_count == 0
+                || group.iter().any(|l| l.calendar_key != key)
+            {
                 report.paused.push(calendar);
                 continue;
             }
-            // 确认期间有条目恢复时，不能把剩下的两条转回自动删除分支。
-            let asking = result.values().any(|v| *v == Presence::Ask);
-            if asking || decision.is_some() {
-                for l in group {
-                    let id = l.event_id.as_ref().ok_or_else(invalid)?;
-                    if result[id] == Presence::Ask {
-                        report.pending.push(l.key.clone());
-                        pending.push(l);
-                    }
-                }
-                continue;
-            }
-            let mut gone = vec![];
-            for mut l in group {
+            let mut checks = vec![];
+            let mut active = vec![];
+            let mut mismatched = false;
+            for l in group {
                 let id = l.event_id.clone().ok_or_else(invalid)?;
-                let Some(i) = self.items.get(self.db, &l.key)? else {
+                let Ok(b) = base(&l) else {
+                    self.state(&l, "needs_check", Some("identity"))?;
+                    report.failed.push((l.key, "invalid"));
                     continue;
                 };
-                if i.deleted {
-                    if !entries.get(&id).is_some_and(|e| !e.deleted && !e.cancelled) {
-                        self.unlink(&l)?
-                    } else if l.origin == "system" {
-                        self.state(&l, "delete_pending", None)?
+                let row = entries.get(&id);
+                if row.is_some_and(|e| !matches_link(&l, &b, e))
+                    || (row.is_none() && l.note.as_deref() == Some("identity"))
+                {
+                    mismatched = true;
+                    self.state(&l, "needs_check", Some("identity"))?;
+                    continue;
+                }
+                let i = match self.items.get(self.db, &l.key) {
+                    Ok(Some(i)) => i,
+                    Ok(None) => continue,
+                    Err(err) => {
+                        report.failed.push((l.key, code(&err)));
+                        continue;
                     }
+                };
+                let live = row.is_some_and(|e| !e.deleted && !e.cancelled);
+                if i.deleted || i.child || i.content.time.start().is_none() {
+                    if !live {
+                        self.unlink(&l)?;
+                    } else if l.origin == "system" {
+                        self.state(&l, "delete_pending", None)?;
+                    } else {
+                        db::ensure_queued(self.db, &l.key)?;
+                    }
+                    continue;
+                }
+                // 长期不再跟踪的期间没有删除证据。改期和重新写出都由执行器核对。
+                if l.state == "archived" || expired(&b, self.now) {
+                    if i.content != b.source {
+                        db::ensure_queued(self.db, &l.key)?;
+                    } else {
+                        self.state(&l, "archived", None)?;
+                    }
+                    continue;
+                }
+                checks.push(Link {
+                    event_id: id,
+                    ended_at: None,
+                    suspect_since: (l.state == "suspect_missing").then_some(l.updated_at),
+                });
+                active.push((l, i));
+            }
+            let result = presence(&read, &checks, self.now);
+            // 所有能读到的旧编号都已被复用时，缺号也不能当作系统删除。
+            let reset = mismatched
+                && !result
+                    .values()
+                    .any(|s| matches!(s, Presence::Live | Presence::OccurrenceRemoved));
+            let mut gone = vec![];
+            for (mut l, i) in active {
+                let id = l.event_id.clone().ok_or_else(invalid)?;
+                if reset {
+                    continue;
+                }
+                if result[&id] == Presence::Ask {
+                    report.pending.push(l.key.clone());
+                    pending.push(l);
+                    continue;
+                }
+                if decision.is_some() {
                     continue;
                 }
                 match result[&id] {
-                    Presence::Archived => self.state(&l, "archived", None)?,
                     Presence::Suspect(first) => {
                         self.state(&l, "suspect_missing", None)?;
                         let when = first + Duration::seconds(10);
@@ -250,11 +261,19 @@ impl<T: TimeZone> Engine<'_, T> {
                             Some(report.recheck_at.map_or(when, |old| old.min(when)));
                     }
                     Presence::FlaggedDeleted | Presence::ConfirmedDeleted => gone.push(l),
-                    Presence::OccurrenceRemoved => {
-                        self.state(&l, "linked", Some("occurrence_removed"))?
-                    }
-                    Presence::Live if i.content.time.start().is_some() => {
-                        self.sync_link(&c, &mut l, &i, entries.remove(&id).ok_or_else(identity)?)?;
+                    Presence::Live | Presence::OccurrenceRemoved => {
+                        if let Err(err) = self.sync_link(
+                            &c,
+                            &mut l,
+                            &i,
+                            entries.remove(&id).ok_or_else(identity)?,
+                        ) {
+                            if stops_batch(&err) {
+                                return Err(err);
+                            }
+                            report.failed.push((l.key.clone(), code(&err)));
+                            db::ensure_queued(self.db, &l.key)?;
+                        }
                     }
                     _ => {}
                 }
@@ -279,19 +298,24 @@ impl<T: TimeZone> Engine<'_, T> {
         if rows.is_empty() {
             return Ok(());
         }
-        with_tx(self.db, |tx| {
-            for l in rows {
+        for l in rows {
+            let result = with_tx(self.db, |tx| -> CoreResult<()> {
                 self.unlink(l)?;
                 match choice {
                     BulkChoice::Delete => {
                         self.items.trash(tx, &l.key)?;
                         self.log("calendar.trash", &l.key);
-                        r.deleted.push(l.key.clone());
                     }
                     BulkChoice::KeepAndRewrite => register(tx, &l.key, self.now)?,
                 }
+                Ok(())
+            });
+            match result {
+                Ok(()) if choice == BulkChoice::Delete => r.deleted.push(l.key.clone()),
+                Ok(()) => {}
+                Err(e) => r.failed.push((l.key.clone(), code(&e))),
             }
-            Ok(())
-        })
+        }
+        Ok(())
     }
 }

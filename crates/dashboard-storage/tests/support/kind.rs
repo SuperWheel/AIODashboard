@@ -52,7 +52,11 @@ pub fn sql_events(c: &Connection, predicate: &str) -> Result<Vec<String>> {
 
 pub fn as_v18(c: &Connection) -> Result<()> {
     c.execute_batch(
-        "ALTER TABLE todos DROP COLUMN kind;
+        "DROP TABLE system_sync_queue;
+        DROP TABLE system_sync_conflicts;
+        DROP TABLE system_calendar_links;
+        ALTER TABLE todos DROP COLUMN remind_alarm;
+        ALTER TABLE todos DROP COLUMN kind;
         ALTER TABLE todos DROP COLUMN color;
         ALTER TABLE todos DROP COLUMN reminders;
         PRAGMA user_version=18;",

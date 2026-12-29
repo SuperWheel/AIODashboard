@@ -207,9 +207,10 @@ impl Host {
         }
         // 手动刷新和后台重算须按顺序取数并提交，避免旧清单后到覆盖新清单。
         let mut times = self.scheduled.lock().map_err(|_| unavailable())?;
-        let plan = reminder_plan::current_plan(
+        let plan = reminder_plan::current_plan_with_calendar(
             &dashboard_storage::open_default()?,
             chrono::Local::now().naive_local(),
+            self,
         )?;
         let result: Synced = self.call("reminderSync", &plan)?;
         *times = plan
