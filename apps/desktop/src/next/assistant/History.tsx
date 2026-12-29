@@ -38,7 +38,7 @@ function SessionRow({
       type="button"
       onClick={() => onPick(session.session_id)}
       aria-current={active || undefined}
-      className="as-rise flex min-h-[66px] flex-none flex-col justify-center gap-[7px] rounded-[16px] bg-white px-[14px] py-[11px] text-left text-[#141821] -outline-offset-2! shadow-[inset_0_0_0_1px_rgba(20,24,33,0.07)]"
+      className={`${order <= 8 ? "as-rise " : ""}flex min-h-[66px] flex-none flex-col justify-center gap-[7px] rounded-[16px] bg-white px-[14px] py-[11px] text-left text-[#141821] -outline-offset-2! shadow-[inset_0_0_0_1px_rgba(20,24,33,0.07)]`}
       style={{ "--i": Math.min(order, 8) } as CSSProperties}
     >
       <span className="flex w-full items-baseline gap-[10px]">

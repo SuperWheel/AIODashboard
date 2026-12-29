@@ -2,6 +2,7 @@ import "@fontsource-variable/manrope";
 import "./tokens.css";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AppSources } from "./api/sources";
+import { GlassScene } from "./assistant/GlassVeil";
 import { CalendarPage } from "./calendar";
 import { DayCardDialog, daysOn, DaysPage, DaysStrip, useDays, type DayView } from "./days";
 import { isMobileUserAgent, switchShell } from "./entry";
@@ -189,53 +190,58 @@ export default function NextApp({
     }
   }
 
+  const pages = (
+    <PageStack
+      className="nx z-30"
+      open={allDays}
+      onBack={() => daysBack.current?.()}
+      base={
+        <>
+          <PageSwitch page={page} order={order} keepAlive={["home"]} render={renderPage} />
+          <BottomNav page={page} onNavigate={goTo} />
+        </>
+      }
+    >
+      <DaysPage
+        model={days}
+        backRef={daysBack}
+        onBack={() => setAllDays(false)}
+        onNewDay={sheets.newDay}
+        onEditDay={editDay}
+        onConfirmDelete={(ids) => sheets.confirm(dayDeleteQuestion(ids.length))}
+      />
+    </PageStack>
+  );
+
   return (
     <MotionRoot
       data-next-shell
       className="nx relative mx-auto w-full max-w-[480px] overflow-hidden"
       style={{ height: "calc(100dvh - var(--aio-keyboard, 0px))" }}
     >
-      <PageStack
-        className="nx z-30"
-        open={allDays}
-        onBack={() => daysBack.current?.()}
-        base={
-          <>
-            <PageSwitch page={page} order={order} keepAlive={["home"]} render={renderPage} />
-            <BottomNav page={page} onNavigate={goTo} />
-          </>
-        }
-      >
-        <DaysPage
-          model={days}
-          backRef={daysBack}
-          onBack={() => setAllDays(false)}
-          onNewDay={sheets.newDay}
-          onEditDay={editDay}
-          onConfirmDelete={(ids) => sheets.confirm(dayDeleteQuestion(ids.length))}
+      <GlassScene background={pages} themed>
+        <DayCardDialog
+          view={cardView ?? null}
+          onClose={closeCard}
+          onEdit={() => {
+            closeCard();
+            if (cardView) editDay(cardView.day.id);
+          }}
         />
-      </PageStack>
-      <DayCardDialog
-        view={cardView ?? null}
-        onClose={closeCard}
-        onEdit={() => {
-          closeCard();
-          if (cardView) editDay(cardView.day.id);
-        }}
-      />
-      {links.layer}
-      {sheets.layer}
-      {assistant && (
-        <AssistantLayer
-          assistant={assistant}
-          open={sheets.open}
-          openLink={links.open}
-          onDataChanged={onAssistantChanged}
-          holdToTalk={() => sources.settings.readPreferences().hold_to_talk}
-          orb={!allDays && !modelOpen && !(page === "todo" && picking)}
-        />
-      )}
-      <Notice />
+        {links.layer}
+        {sheets.layer}
+        {assistant && (
+          <AssistantLayer
+            assistant={assistant}
+            open={sheets.open}
+            openLink={links.open}
+            onDataChanged={onAssistantChanged}
+            holdToTalk={() => sources.settings.readPreferences().hold_to_talk}
+            orb={!allDays && !modelOpen && !(page === "todo" && picking)}
+          />
+        )}
+        <Notice />
+      </GlassScene>
     </MotionRoot>
   );
 }

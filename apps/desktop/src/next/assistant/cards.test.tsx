@@ -362,8 +362,9 @@ describe("以前的会话", () => {
     expect(html.match(/--i:\d+/g)).toEqual(["--i:3", "--i:2", "--i:1", "--i:0"]);
   });
 
-  it("长列表浮现顺序最多延迟到第 8 档", () => {
+  it("长列表只让末尾九行浮现，最多延迟到第 8 档", () => {
     const html = history(Array.from({ length: 10 }, (_, i) => session(String(i), 29, i)));
+    expect(html.match(/as-rise/g)).toHaveLength(9);
     expect(html.match(/--i:8/g)).toHaveLength(2);
     expect(html).not.toContain("--i:9");
   });

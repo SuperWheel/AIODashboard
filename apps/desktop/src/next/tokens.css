@@ -50,6 +50,11 @@ html[data-aio-keyboard]:has([data-next-shell]) body {
     linear-gradient(180deg, var(--nx-bg-top) 0%, var(--nx-bg) 56%);
 }
 
+/* 主题渐变只画在取样范围内。外壳保留浅色底，避免回弹或缩放时透出深色 body。 */
+.nx[data-next-shell]:has(> .as-scene.nx) {
+  background: var(--nx-bg);
+}
+
 .nx button {
   cursor: pointer;
 }

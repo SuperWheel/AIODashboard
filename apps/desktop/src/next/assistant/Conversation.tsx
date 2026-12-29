@@ -19,9 +19,9 @@ import { useTextSelection } from "./useTextSelection";
 
 /** 从下往上依次浮现。序号只在出现时取一次，之后来新消息不会让旧消息重播。 */
 function Rise({ order, className, children }: { order: number; className: string; children: ReactNode }) {
-  const [index] = useState(() => Math.min(order, 8));
+  const [index] = useState(order);
   return (
-    <div className={`as-rise ${className}`} style={{ "--i": index } as React.CSSProperties}>
+    <div className={index <= 8 ? `as-rise ${className}` : className} style={{ "--i": index } as React.CSSProperties}>
       {children}
     </div>
   );
@@ -336,6 +336,18 @@ export function Conversation({
     if (stick.current) el.scrollTop = el.scrollHeight;
   }, [messages, grow]);
 
+  // 重进会话时，屏外和超过一屏的消息直接显示，避免给长正文单独分配动画层。
+  useLayoutEffect(() => {
+    const log = scroller.current;
+    const list = log?.firstElementChild;
+    if (!log || !list) return;
+    const height = log.clientHeight;
+    const top = log.scrollTop;
+    const rows = Array.from(list.querySelectorAll<HTMLElement>(":scope > .as-rise"));
+    const skip = rows.filter(row => row.offsetHeight > height || row.offsetTop + row.offsetHeight <= top);
+    for (const row of skip) row.style.animation = "none";
+  }, []);
+
   // 步骤展开收起有动画，高度在两次消息之间也会变。回复结束后不跟，免得点开旧过程时画面跑掉
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -374,45 +386,49 @@ export function Conversation({
   return (
     <>
       <div
-        ref={scroller}
-        role="log"
-        aria-label="和助手的对话"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-        }}
-        data-menu={held !== null || undefined}
-        className="as-log as-scroll absolute inset-x-0 top-[96px] bottom-[60px] overflow-y-auto overscroll-contain"
+        className="as-log-clip absolute inset-x-0 top-[96px] bottom-[60px] overflow-clip"
         style={{ WebkitMaskImage: mask, maskImage: mask }}
       >
         <div
-          className="flex min-h-full flex-col justify-end gap-[12px] px-[16px] pt-[70px]"
-          style={{ paddingBottom: 40 + grow }}
-          onClick={(e) => {
-            if (e.target === e.currentTarget) controller.close();
+          ref={scroller}
+          role="log"
+          aria-label="和助手的对话"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
           }}
+          data-menu={held !== null || undefined}
+          className="as-log as-scroll absolute inset-0 overflow-y-auto overscroll-contain"
         >
-          {messages.map((m, i) => (
-            <Rise
-              key={m.id}
-              order={messages.length - 1 - i}
-              className={m.role === "user" ? "max-w-[80%] self-end" : "flex flex-col gap-[12px]"}
-            >
-              {m.role === "user" ? (
-                <UserBubble message={m} holding={holding} read={controller.readAttachment} />
-              ) : (
-                <Reply
-                  message={m}
-                  last={m.id === last.id}
-                  replying={replying}
-                  undoable={i >= latestItems}
-                  now={now}
-                  controller={controller}
-                  holding={holding}
-                />
-              )}
-            </Rise>
-          ))}
+          <div
+            className="flex min-h-full flex-col justify-end gap-[12px] px-[16px] pt-[70px]"
+            style={{ paddingBottom: 40 + grow }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) controller.close();
+            }}
+          >
+            {messages.map((m, i) => (
+              <Rise
+                key={m.id}
+                order={messages.length - 1 - i}
+                className={m.role === "user" ? "max-w-[80%] self-end" : "flex flex-col gap-[12px]"}
+              >
+                {m.role === "user" ? (
+                  <UserBubble message={m} holding={holding} read={controller.readAttachment} />
+                ) : (
+                  <Reply
+                    message={m}
+                    last={m.id === last.id}
+                    replying={replying}
+                    undoable={i >= latestItems}
+                    now={now}
+                    controller={controller}
+                    holding={holding}
+                  />
+                )}
+              </Rise>
+            ))}
+          </div>
         </div>
       </div>
       <MessageMenu
