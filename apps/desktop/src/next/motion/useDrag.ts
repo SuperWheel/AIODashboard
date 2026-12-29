@@ -9,6 +9,8 @@ export type DragEnd = { offset: number; velocity: number; cancelled: boolean };
 export type DragOptions = {
   axis: DragAxis;
   enabled?: boolean;
+  /** 大树可跳过 .mo-dragging * 的样式切换，仍拦截 selectstart。 */
+  dragClass?: boolean;
   slop?: number;
   canStart?(event: PointerEvent): boolean;
   shouldClaim?(data: { dx: number; dy: number; event: PointerEvent }): boolean;
@@ -41,7 +43,7 @@ function listen(el: HTMLElement, options: () => DragOptions) {
     if (!start.isPrimary || start.button !== 0 || cancel) return;
     if (!(start.target instanceof Element) ||
         start.target.closest('[data-no-drag], input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
-    const { axis, slop, canStart } = options();
+    const { axis, slop, canStart, dragClass = true } = options();
     if (canStart?.(start) === false) return;
 
     const { pointerId, clientX, clientY } = start;
@@ -64,7 +66,7 @@ function listen(el: HTMLElement, options: () => DragOptions) {
       cancel = undefined;
       touchMove = undefined;
       if (phase !== "claimed") return;
-      el.classList.remove("mo-dragging");
+      if (dragClass) el.classList.remove("mo-dragging");
       if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
       if (!cancelled) guardClick();
       const velocity = up ? sample(up) : 0;
@@ -90,7 +92,7 @@ function listen(el: HTMLElement, options: () => DragOptions) {
           phase = "abandoned";
           return end(true);
         }
-        el.classList.add("mo-dragging");
+        if (dragClass) el.classList.add("mo-dragging");
         options().onStart?.(start);
       }
       if (controller.signal.aborted) return;

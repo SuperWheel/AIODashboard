@@ -6,13 +6,11 @@ import { canPage } from "../motion/stats";
 import { PIN_BLEED, PIN_ROW_OUT, PinCorner, PinTitle } from "../shell/PinTitle";
 import { adjacent, awayFromEdges } from "./navigation";
 import { PeriodRow, type PeriodIndicator } from "./PeriodRow";
-import { Entrance, useEntrance } from "./playback";
-import { cached } from "./reportCache";
-import { ReportPane } from "./ReportPane";
+import { useEntrance } from "./playback";
 import { useReports } from "./useReports";
 import { StatsTip } from "./Popover";
 import { periodsOf, type WeekStart } from "./periods";
-import { MonthReport, WeekReport, YearReport } from "./reports";
+import { ReportPane } from "./ReportPane";
 import type { Selection } from "./selection";
 import type { StatsPeriod, StatsScope, StatsSource } from "./types";
 
@@ -22,10 +20,8 @@ const SCOPES: { key: StatsScope; label: string }[] = [
   { key: "year", label: "年" },
 ];
 
-const REPORTS = { week: memo(WeekReport), month: memo(MonthReport), year: memo(YearReport) };
-
 /** compact 是置顶后右上角的那一枚：138 × 34，三格各 44 × 28。 */
-function ScopeSwitch({ scope, onChange, compact }: {
+const ScopeSwitch = memo(function ScopeSwitch({ scope, onChange, compact }: {
   scope: StatsScope;
   onChange: (s: StatsScope) => void;
   compact?: boolean;
@@ -58,7 +54,7 @@ function ScopeSwitch({ scope, onChange, compact }: {
       })}
     </GlideThumb>
   );
-}
+});
 
 export interface StatsPageProps {
   source: StatsSource;
@@ -93,24 +89,20 @@ export default function StatsPage({ source, weekStart = 0, refreshKey = 0, focus
   const [selection, setSelection] = useState<Selection | null>(null);
 
   const selectedIndex = periods.indexOf(period);
-  const { shown, waiting, value } = useReports(source, periods, selectedIndex, refreshKey, attempt, swiped);
+  const { shown, waiting, value, queue } = useReports(source, periods, selectedIndex, refreshKey, attempt, swiped);
   const current = shown.periods[shown.index];
   const shownScope = current.scope;
   const before = adjacent(shown.periods, shown.index, -1);
   const after = adjacent(shown.periods, shown.index, 1);
   const indicator = useRef<PeriodIndicator>(null);
-  const content = useRef<HTMLDivElement>(null);
-  const [placeholder, setPlaceholder] = useState(0);
   const entrance = useEntrance(!!value, source, period, refreshKey);
   const loadDay = useCallback((day: string) => source.dayItems(day), [source]);
-  const Report = REPORTS[shownScope];
   const scopeIndex = SCOPES.findIndex(item => item.key === shownScope);
-  const previous = useRef({ scopeIndex, index: shown.index });
-  const direction = scopeIndex > previous.current.scopeIndex ? 1 : -1;
-  const pageDirection = shown.index > previous.current.index ? 1 : -1;
+  const previous = useRef(scopeIndex);
+  const direction = scopeIndex > previous.current ? 1 : -1;
   useLayoutEffect(() => {
-    previous.current = { scopeIndex, index: shown.index };
-  }, [scopeIndex, shown.index]);
+    previous.current = scopeIndex;
+  }, [scopeIndex]);
   useLayoutEffect(() => { setSelection(null); }, [source, period, refreshKey, attempt]);
 
   function choose(key: string, swipe?: StatsPeriod) {
@@ -118,47 +110,46 @@ export default function StatsPage({ source, weekStart = 0, refreshKey = 0, focus
     setPicked(all => ({ ...all, [scope]: key }));
   }
 
-  function pane(item?: StatsPeriod) {
-    if (!item) return null;
+  function pane(item: StatsPeriod) {
     const active = item === current;
-    const report = cached(source, item);
+    const report = shown.reports.get(item);
+    if (report) return (
+      <ReportPane
+        start={active ? entrance.start : null}
+        period={item}
+        report={report}
+        today={today}
+        weekStart={weekStart}
+        loadDay={loadDay}
+        selection={active ? selection : null}
+        onSelect={setSelection}
+      />
+    );
+    if (!active || !shown.failed) return null;
     return (
-      <ReportPane key={item.key} placeholder={placeholder} report={report}>
-        {report ? (
-          <Report
-            period={item}
-            report={report}
-            today={today}
-            weekStart={weekStart}
-            loadDay={loadDay}
-            selection={active ? selection : null}
-            onSelect={setSelection}
-          />
-        ) : active && shown.failed ? (
-          <section
-            role="alert"
-            className="nx-glass flex flex-none items-center gap-[12px] rounded-[28px] py-[12px] pr-[12px] pl-[16px]"
-          >
-            <span className="flex-1 text-[15px]">统计没读出来</span>
-            <button
-              type="button"
-              onClick={() => setAttempt(n => n + 1)}
-              className="nx-btn-quiet h-[40px] rounded-[20px] px-[16px] text-[14px] font-semibold"
-            >
-              再试一次
-            </button>
-          </section>
-        ) : null}
-      </ReportPane>
+      <section
+        role="alert"
+        className="nx-glass flex flex-none items-center gap-[12px] rounded-[28px] py-[12px] pr-[12px] pl-[16px]"
+      >
+        <span className="flex-1 text-[15px]">统计没读出来</span>
+        <button
+          type="button"
+          onClick={() => setAttempt(n => n + 1)}
+          className="nx-btn-quiet h-[40px] rounded-[20px] px-[16px] text-[14px] font-semibold"
+        >
+          再试一次
+        </button>
+      </section>
     );
   }
 
-  const chooseScope = (next: StatsScope) => {
+  // 翻时间段时保持两枚 GlideThumb 的 children 不变，避免重新量按钮。
+  const chooseScope = useCallback((next: StatsScope) => {
     setScope(next);
     // 换范围从头看；已经置顶的保持置顶，手指下面的切换钮不会跑掉
     const el = scroller.current;
     if (el) el.scrollTo({ top: Math.min(el.scrollTop, PIN_DISTANCE) });
-  };
+  }, []);
 
   return (
     <main
@@ -188,33 +179,26 @@ export default function StatsPage({ source, weekStart = 0, refreshKey = 0, focus
         ref={indicator}
         onChange={choose}
       />
-      <div ref={content} className="stats-content flex-none" {...(waiting ? { inert: "" } : {})}>
-        <Entrance.Provider value={entrance.start}>
-          <SwapView swapKey={shownScope} axis="x" direction={direction}>
-            <SwipePager
-              className="stats-pager"
-              pageKey={current.key}
-              direction={pageDirection}
-              gap={0}
-              prev={pane(before)}
-              current={pane(current)}
-              next={pane(after)}
-              canPrev={!!before}
-              canNext={!!after}
-              onPrev={() => before && choose(before.key, before)}
-              onNext={() => after && choose(after.key, after)}
-              canStart={event => awayFromEdges(event.clientX, window.innerWidth)}
-              shouldClaim={canPage}
-              onSwipeStart={() => {
-                setSelection(null);
-                // 滑到尚未读完的邻页时不能塌到零高，否则浏览器会重置滚动位置。
-                setPlaceholder(content.current?.getBoundingClientRect().height ?? 0);
-                entrance.finish();
-              }}
-              onOffset={offset => indicator.current?.move(offset)}
-            />
-          </SwapView>
-        </Entrance.Provider>
+      <div className="stats-content flex-none" {...(waiting ? { inert: "" } : {})}>
+        <SwapView swapKey={shownScope} axis="x" direction={direction}>
+          <SwipePager
+            className="stats-pager"
+            pageKey={current.key}
+            pages={shown.periods.map(item => ({ key: item.key, node: pane(item) }))}
+            indicator={indicator}
+            scrollRef={scroller}
+            onPrev={() => before && choose(before.key, before)}
+            onNext={() => after && choose(after.key, after)}
+            canStart={event => awayFromEdges(event.clientX, window.innerWidth)}
+            shouldClaim={canPage}
+            onMotionStart={queue.pause}
+            onSettled={queue.resume}
+            onSwipeStart={() => {
+              if (selection) setSelection(null);
+              entrance.finish();
+            }}
+          />
+        </SwapView>
       </div>
       <StatsTip selected={selection} onSelect={setSelection} />
     </main>

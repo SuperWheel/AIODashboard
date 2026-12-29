@@ -45,6 +45,8 @@
 }
 .mo-pager { overflow: clip; touch-action: pan-y; }
 .mo-pager-track { position: relative; }
+.mo-pager-retained { position: relative; }
+.mo-pager-shield { position: absolute; inset: 0; z-index: 1; }
 .mo-pager-center, .mo-pager-side { display: flow-root; width: 100%; }
 .mo-pager-side { position: absolute; top: 0; }
 

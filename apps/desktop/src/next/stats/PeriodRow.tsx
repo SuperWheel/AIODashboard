@@ -1,9 +1,9 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef } from "react";
-import { useReducedMotion } from "../motion";
+import { useReducedMotion, type PagerIndicator } from "../motion";
 import { underlineCenter } from "./navigation";
 import type { StatsPeriod } from "./types";
 
-export type PeriodIndicator = { move(offset: number): void };
+export type PeriodIndicator = PagerIndicator;
 
 export const PeriodRow = forwardRef<PeriodIndicator, {
   periods: StatsPeriod[];
@@ -13,59 +13,76 @@ export const PeriodRow = forwardRef<PeriodIndicator, {
   const row = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLSpanElement>(null);
   const centers = useRef<number[]>([]);
-  const previous = useRef(index);
+  const bounds = useRef<{ left: number; right: number }[]>([]);
+  const scroll = useRef(0);
+  const current = useRef(index);
   const from = useRef<number>();
   const fraction = useRef(0);
   const reduced = useReducedMotion();
 
+  function transform(offset: number) {
+    const x = underlineCenter(centers.current, current.current, offset, from.current);
+    return `translate3d(${x}px, 0, 0)`;
+  }
   function move(offset: number) {
     fraction.current = offset;
     if (!offset) from.current = undefined;
     if (line.current && centers.current.length) {
-      line.current.style.left = underlineCenter(centers.current, index, offset, from.current) + "px";
+      line.current.style.transform = transform(offset);
     }
   }
-  useImperativeHandle(ref, () => ({ move }));
+  useImperativeHandle(ref, () => ({
+    move,
+    track: () => [line.current, offset => ({ transform: transform(offset) })],
+  }));
+  function reveal(instant: boolean) {
+    const limit = bounds.current[current.current];
+    if (!limit) return;
+    const left = Math.max(limit.right, Math.min(limit.left, scroll.current));
+    if (left !== scroll.current) row.current?.scrollTo({ left, behavior: instant ? "instant" : "smooth" });
+  }
+
   useLayoutEffect(() => {
     const root = row.current!;
     const buttons = Array.from(root.querySelectorAll("button"));
-    const initial = centers.current.length === 0;
-    if (previous.current !== index) {
-      from.current = previous.current;
-      previous.current = index;
-    }
+    // 只在初次布局和尺寸变化时读取。offset 不含全局按压反馈的缩放。
     function measure() {
-      // offset 不含全局按钮按压反馈的缩放。
-      centers.current = buttons.map(button => button.offsetLeft + button.offsetWidth / 2);
+      const width = root.clientWidth;
+      const boxes = buttons.map(button => ({ x: button.offsetLeft, width: button.offsetWidth }));
+      scroll.current = root.scrollLeft;
+      centers.current = boxes.map(box => box.x + box.width / 2);
+      bounds.current = boxes.map(box => ({ left: box.x - 6, right: box.x + box.width + 44 - width }));
+      move(fraction.current);
     }
     measure();
-    if (initial || reduced) move(0);
-    const button = buttons[index];
-    const left = button.offsetLeft - 6;
-    const right = button.offsetLeft + button.offsetWidth + 44 - root.clientWidth;
-    const target = Math.max(right, Math.min(left, root.scrollLeft));
-    if (target !== root.scrollLeft) {
-      root.scrollTo({ left: target, behavior: reduced || initial ? "instant" : "smooth" });
-    }
-    const observer = new ResizeObserver(() => {
-      measure();
-      move(fraction.current);
-    });
+    reveal(true);
+    const observer = new ResizeObserver(measure);
     buttons.forEach(button => observer.observe(button));
     observer.observe(root);
     return () => observer.disconnect();
-  }, [periods, index, reduced]);
+  }, [periods]);
+
+  useLayoutEffect(() => {
+    if (current.current === index) return;
+    from.current = current.current;
+    current.current = index;
+    if (reduced) move(0);
+    // scrollTo 本身也可能刷新布局，避开松手的同步提交。
+    const frame = requestAnimationFrame(() => reveal(reduced));
+    return () => cancelAnimationFrame(frame);
+  }, [index, reduced]);
 
   const fade = "linear-gradient(to right, #000 calc(100% - 44px), transparent)";
   return (
     <div
       ref={row}
+      onScroll={event => { scroll.current = event.currentTarget.scrollLeft; }}
       role="group"
       aria-label="选择时间段"
       className="nx-scroll relative -mt-[4px] -mr-[22px] -mb-[6px] flex h-[44px] flex-none gap-[22px] overflow-x-auto overscroll-x-contain pr-[44px] pl-[6px]"
       style={{ maskImage: fade, WebkitMaskImage: fade }}
     >
-      <span ref={line} aria-hidden="true" className="mo-glide-underline pointer-events-none absolute inset-y-0 w-0" />
+      <span ref={line} aria-hidden="true" className="mo-glide-underline pointer-events-none absolute inset-y-0 left-0 w-0" />
       {periods.map(({ key, label }, i) => (
         <button
           key={key}

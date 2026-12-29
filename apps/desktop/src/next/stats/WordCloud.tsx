@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo } from "react";
 import type { WordStat } from "./types";
 import { CLOUD_HEIGHT, CLOUD_WIDTH, layoutWords, type WordTone } from "./cloud";
 
@@ -11,8 +11,8 @@ const TONES: Record<WordTone, string> = {
   pale: "color-mix(in srgb, var(--ac) 24%, #dde3e8)",
 };
 
-export function WordCloud({ words }: { words: WordStat[] }) {
-  const placed = useMemo(() => layoutWords(words), [words]);
+export const WordCloud = memo(function WordCloud({ words }: { words: WordStat[] }) {
+  const placed = layoutWords(words);
   const top = [...words].sort((a, b) => b.count - a.count).slice(0, 7);
   return (
     <svg
@@ -39,4 +39,4 @@ export function WordCloud({ words }: { words: WordStat[] }) {
       </g>
     </svg>
   );
-}
+});
