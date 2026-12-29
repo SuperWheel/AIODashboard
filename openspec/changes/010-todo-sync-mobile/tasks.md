@@ -111,7 +111,7 @@ CLI 与 Tauri
 - [x] `apps/sync-server`：`dashboard-sync` 可执行文件、配置文件、Dockerfile、自建说明
 - [x] core：`sync_service::run_once`、游标、失败续传、不兼容时停止
 - [x] cli：`sync run | status | config`
-- [ ] 桌面：设置页填地址与令牌、同步状态、触发时机
+- [x] 桌面：设置页填地址与令牌、同步状态、触发时机（桌面与手机共用新外壳，触发时机见 `apps/desktop/src/next/sync/autoSync.ts`；经典界面没有待办，不自动同步）
 - [ ] 部署到用户的华为云服务器并用真实数据验证（需要服务器信息）
 - [x] AGENTS.md 红线 1 补充「服务端存储位于 storage 的 `sync-server` 特性下」
 
