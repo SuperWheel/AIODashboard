@@ -22,6 +22,12 @@ pub struct TodoFields {
     /// 重复规则：none、daily、weekly、monthly、yearly
     #[arg(long,value_parser=parse_repeat)]
     repeat: Option<TodoRepeat>,
+    /// 重复间隔，默认 1
+    #[arg(long, value_name = "1-99")]
+    repeat_interval: Option<u8>,
+    /// 每周选周几，周一为 1，周日为 7，工作日填 1,2,3,4,5
+    #[arg(long, value_name = "1-7,逗号分隔", value_delimiter = ',')]
+    repeat_weekdays: Option<Vec<u8>>,
     /// 开始日期，可加 T15:00 或 /morning、/afternoon、/evening。子任务可只写时刻或时段
     #[arg(long, value_name = "START", value_parser = parse_start)]
     start: Option<ScheduleStart>,
@@ -116,7 +122,7 @@ pub enum TodoCmd {
         /// http/https 链接，可重复
         #[arg(long = "link")]
         links: Vec<String>,
-        /// 读取 JSON 数组，每项含 title，可选 schedule、repeat、location、remind_minutes、tag_id、parent_id、notes、links、children
+        /// 读取 JSON 数组，每项含 title，可选 schedule、repeat、repeat_interval、repeat_weekdays、location、remind_minutes、tag_id、parent_id、notes、links、children
         #[arg(long, conflicts_with_all = ["title", "fields", "parent", "notes", "links"])]
         stdin: bool,
     },
@@ -256,13 +262,10 @@ fn line(t: &Todo, schedule: &Schedule, overdue: Option<i64>) -> String {
         " "
     };
     let mut text = format!("[{mark}] {}", schedule_text(schedule, overdue.is_some()));
-    text.push_str(match t.repeat {
-        TodoRepeat::None => "",
-        TodoRepeat::Daily => "  每天",
-        TodoRepeat::Weekly => "  每周",
-        TodoRepeat::Monthly => "  每月",
-        TodoRepeat::Yearly => "  每年",
-    });
+    if t.repeat != TodoRepeat::None {
+        text.push_str("  ");
+        text.push_str(&dashboard_core::repeat::text(&t.repeat_spec()));
+    }
     if let Some(days) = overdue {
         text.push_str(&format!("（逾期 {days} 天）"));
     }
@@ -430,6 +433,8 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                     .ok_or_else(|| CoreError::Validation("缺少标题或 --stdin".into()))?,
                 schedule: fields.schedule().unwrap_or_default(),
                 repeat: fields.repeat.unwrap_or_default(),
+                repeat_interval: fields.repeat_interval.unwrap_or(1),
+                repeat_weekdays: fields.repeat_weekdays.unwrap_or_default(),
                 location: fields.location.unwrap_or_default(),
                 remind_minutes: fields.remind,
                 tag_id: tag_id(fields.tag)?,
@@ -559,6 +564,8 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                 } else {
                     fields.schedule().map(Some)
                 },
+                repeat_interval: fields.repeat_interval,
+                repeat_weekdays: fields.repeat_weekdays,
                 location: fields.location.map(Some),
                 remind_minutes: if no_remind {
                     Some(None)

@@ -110,7 +110,7 @@ fn chain_task_priority_flags() {
     assert_eq!(code, 0, "{out}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["data"]["priority"], 4);
-    assert_eq!(v["meta"]["schema_version"], "15");
+    assert_eq!(v["meta"]["schema_version"], "17");
     let id = v["data"]["id"].as_str().unwrap().to_string();
 
     // update --priority 2
@@ -150,7 +150,7 @@ fn chain_core_create_then_cli_read_json() {
     assert_eq!(code, 0);
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["success"], true);
-    assert_eq!(v["meta"]["schema_version"], "15");
+    assert_eq!(v["meta"]["schema_version"], "17");
     let items = v["data"].as_array().unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["id"], task.id.as_str());
@@ -291,7 +291,7 @@ fn ai_error_protocol_not_found_exit_code_3() {
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["success"], false);
     assert_eq!(v["error"]["code"], "not_found");
-    assert_eq!(v["meta"]["schema_version"], "15");
+    assert_eq!(v["meta"]["schema_version"], "17");
 }
 
 #[test]
@@ -383,7 +383,7 @@ fn plugin_unknown_id_exit_code_3() {
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["success"], false);
     assert_eq!(v["error"]["code"], "not_found");
-    assert_eq!(v["meta"]["schema_version"], "15");
+    assert_eq!(v["meta"]["schema_version"], "17");
 }
 
 /// T4：manifest 非法的目录在 list 中以 error 呈现，不影响整体。
@@ -533,7 +533,7 @@ fn chain_task_recurrence() {
     assert_eq!(code, 0, "{out}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["data"]["recurrence"]["kind"], "weekly");
-    assert_eq!(v["meta"]["schema_version"], "15");
+    assert_eq!(v["meta"]["schema_version"], "17");
     let id_on = v["data"]["id"].as_str().unwrap().to_string();
     let (code, out) = env.cli(&["task", "checkin", &id_on, "--json"]);
     assert_eq!(code, 0, "{out}");
@@ -750,7 +750,7 @@ fn command_json(env: &Env, group: &str, args: &[&str]) -> Value {
     let (code, out) = env.cli(&[&[group][..], args, &["--json"]].concat());
     assert_eq!(code, 0, "{args:?} {out}");
     let body: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(body["meta"]["schema_version"], "15");
+    assert_eq!(body["meta"]["schema_version"], "17");
     body["data"].clone()
 }
 
@@ -910,7 +910,7 @@ fn todo_missing_id_rolls_back_delete_and_restore_many() {
         let (code, out) = env.cli(&["todo", verb, ids[0], "tdo_missing", ids[1], "--json"]);
         assert_eq!(code, 3, "{out}");
         let body: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(body["meta"]["schema_version"], "15");
+        assert_eq!(body["meta"]["schema_version"], "17");
         assert_eq!(body["error"]["code"], "not_found");
         assert_eq!(todo(&["search", "批量"]), before);
     }
@@ -1160,7 +1160,7 @@ fn special_day_cli_missing_id_rolls_back_batch() {
     ]);
     assert_eq!(code, 3, "{out}");
     let body: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(body["meta"]["schema_version"], "15");
+    assert_eq!(body["meta"]["schema_version"], "17");
     assert_eq!(body["error"]["code"], "not_found");
     assert_eq!(special(&["list"]), before);
 }
@@ -1184,7 +1184,7 @@ fn special_day_cli_rejects_invalid_reminders() {
         assert_eq!(code, 2, "{out}");
         let body: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(body["error"]["code"], "validation");
-        assert_eq!(body["meta"]["schema_version"], "15");
+        assert_eq!(body["meta"]["schema_version"], "17");
     }
     assert_eq!(
         command_json(&env, "special-day", &["list"]),
@@ -1651,7 +1651,7 @@ fn todo_batch_stdin_is_atomic() {
         r#"[{"title":"x","schedule":{"start":{"day":"2025-04-01"},"all_day":true},"links":["https://example.org"],"location":"教室","remind_minutes":15},{"title":"y","notes":"test"}]"#,
     );
     assert_eq!(code, 0);
-    assert_eq!(out["meta"]["schema_version"], "15");
+    assert_eq!(out["meta"]["schema_version"], "17");
     assert_eq!(out["data"].as_array().unwrap().len(), 2);
     assert_eq!(out["data"][0]["schedule"]["start"]["day"], "2025-04-01");
     assert_eq!(out["data"][0]["schedule"]["all_day"], true);
@@ -1661,6 +1661,19 @@ fn todo_batch_stdin_is_atomic() {
     assert_eq!(
         out["data"][1]["schedule"],
         serde_json::json!({"start":null,"end":null,"all_day":false})
+    );
+    let (code, batch) = run(
+        r#"[{"title":"例会","schedule":{"start":{"day":"2099-01-04"}},"repeat":"weekly","repeat_interval":2,"repeat_weekdays":[7,3,3]}]"#,
+    );
+    assert_eq!(code, 0);
+    assert_eq!(batch["data"][0]["repeat_interval"], 2);
+    assert_eq!(
+        batch["data"][0]["repeat_weekdays"],
+        serde_json::json!([3, 7])
+    );
+    assert_eq!(
+        run(r#"[{"title":"例会","repeat":"weekly","repeat_interval":-1}]"#).0,
+        2
     );
     let parent = &out["data"][0]["id"];
     let batch =
@@ -1807,7 +1820,7 @@ fn sync_cli_uses_stdin_and_never_echoes_secrets() {
         assert_eq!(actual, code);
         assert!(!text.contains("fixture-secret"));
         let result: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(result["meta"]["schema_version"], "15");
+        assert_eq!(result["meta"]["schema_version"], "17");
         if cmd == "run" {
             assert_eq!(result["error"]["code"], "unavailable");
         }
@@ -1848,7 +1861,7 @@ fn e4_assistant_sessions_and_show_read_only() {
         let (code, text) = env.cli(args);
         assert_eq!(code, 0, "{text}");
         let v: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(v["meta"]["schema_version"], "15");
+        assert_eq!(v["meta"]["schema_version"], "17");
         v["data"].clone()
     };
     let list = read(&["assistant", "sessions", "--limit", "1", "--json"]);
@@ -1890,7 +1903,7 @@ fn g14_action_cli() {
         let (actual, out) = e.cli(args);
         assert_eq!(actual, code, "{out}");
         let v: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["meta"]["schema_version"], "15");
+        assert_eq!(v["meta"]["schema_version"], "17");
         v["data"].clone()
     };
     assert_eq!(
@@ -1999,6 +2012,76 @@ fn i1_repeat_cli_chain() {
 }
 
 #[test]
+fn f1_f2_custom_repeat_cli() {
+    let env = Env::new();
+    let t = todo_json(
+        &env,
+        &[
+            "add",
+            "早会",
+            "--start",
+            "2099-01-04",
+            "--repeat",
+            "weekly",
+            "--repeat-weekdays",
+            "5,4,3,2,1",
+        ],
+    );
+    let id = t["id"].as_str().unwrap();
+    assert_eq!(t["schedule"]["start"]["day"], "2099-01-05");
+    assert_eq!(t["repeat_interval"], 1);
+    assert!(env.cli(&["todo", "show", id]).1.contains("工作日"));
+    assert_eq!(todo_json(&env, &["done", id])["next_day"], "2099-01-06");
+    let t = todo_json(
+        &env,
+        &[
+            "edit",
+            id,
+            "--repeat-interval",
+            "2",
+            "--repeat-weekdays",
+            "7,3",
+        ],
+    );
+    assert_eq!(t["repeat_weekdays"], serde_json::json!([3, 7]));
+    assert_eq!(t["schedule"]["start"]["day"], "2099-01-07");
+    assert!(env
+        .cli(&["todo", "show", id])
+        .1
+        .contains("每 2 周 · 周三、周日"));
+    let t = todo_json(
+        &env,
+        &[
+            "add",
+            "课程",
+            "--start",
+            "2099-01-04",
+            "--repeat",
+            "weekly",
+            "--repeat-interval",
+            "2",
+            "--repeat-weekdays",
+            "3,7",
+        ],
+    );
+    let id = t["id"].as_str().unwrap();
+    assert_eq!(todo_json(&env, &["done", id])["next_day"], "2099-01-14");
+    let reset = todo_json(&env, &["edit", id, "--repeat", "weekly"]);
+    assert_eq!(reset["repeat_interval"], 1);
+    assert_eq!(reset["repeat_weekdays"], serde_json::json!([]));
+    for (flag, value) in [
+        ("--repeat-interval", "0"),
+        ("--repeat-interval", "100"),
+        ("--repeat-interval", "-2"),
+        ("--repeat-weekdays", "1,,2"),
+        ("--repeat-weekdays", "0,7"),
+        ("--repeat-weekdays", "8"),
+    ] {
+        assert_eq!(env.cli(&["todo", "edit", id, flag, value, "--json"]).0, 2);
+    }
+}
+
+#[test]
 fn i2_repeat_invalid_usage() {
     let env = Env::new();
     let t = todo_json(
@@ -2039,7 +2122,7 @@ fn t15_action_tags_cli() {
         let (code, out) = e.cli(args);
         assert_eq!(code, 0, "{out}");
         let v: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["meta"]["schema_version"], "15");
+        assert_eq!(v["meta"]["schema_version"], "17");
         v["data"].clone()
     };
     let list = run(&["action", "list", "--json"]);
@@ -2089,7 +2172,7 @@ fn s9_assistant_process_and_action_labels_v15() {
         let (code, out) = env.cli(args);
         assert_eq!(code, 0, "{out}");
         let v: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["meta"]["schema_version"], "15");
+        assert_eq!(v["meta"]["schema_version"], "17");
         v["data"].clone()
     };
     let id = &turn.session_id;
@@ -2136,7 +2219,7 @@ fn e12_assistant_show_v15_only_public_attachment_metadata() {
     assert_eq!(code, 0);
     assert!(!text.contains("secret-body"));
     let v: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(v["meta"]["schema_version"], "15");
+    assert_eq!(v["meta"]["schema_version"], "17");
     let msgs = &v["data"]["messages"];
     assert_eq!(
         msgs[0]["attachments"],
