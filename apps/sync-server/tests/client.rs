@@ -1,10 +1,18 @@
 mod common;
 
+use chrono::{DateTime, TimeDelta, Utc};
 use common::Server;
 use dashboard_core::{blob_store, sync_service::*, todo_service::*, CoreError};
 use dashboard_domain::{Actor, Schedule, TodoStatus};
 use dashboard_storage::{open_in_dir, sync_repo};
-use tempfile::tempdir;
+use rusqlite::Connection;
+use std::{
+    io::{self, BufRead, BufReader, Write},
+    net::{Shutdown, TcpListener, TcpStream},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use tempfile::{tempdir, TempDir};
 
 #[test]
 fn two_clients_merge_offline_edits_and_resume_after_outage() {
@@ -105,57 +113,282 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
     assert_eq!(sync_repo::list(&b).unwrap().len(), 6);
 }
 
-#[test]
-fn missing_image_retries_after_ack_without_replaying_ops() {
-    let s = Server::new();
-    let left = tempdir().unwrap();
-    let right = tempdir().unwrap();
-    let a = open_in_dir(left.path()).unwrap();
-    let b = open_in_dir(right.path()).unwrap();
-    for db in [&a, &b] {
-        config_set(db, &s.base, "fixture-a", Actor::Cli).unwrap();
+/// 记下经过的每个请求行再转给真服务。服务端每连接只处理一个请求。
+struct Proxy {
+    base: String,
+    log: Arc<Mutex<Vec<String>>>,
+    /// 路径含这个哈希的请求直接断开，模拟中途断网。
+    refuse: Arc<Mutex<Option<String>>>,
+}
+
+impl Proxy {
+    fn new(server: &Server) -> Self {
+        let upstream = server.base.strip_prefix("http://").unwrap().to_string();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let refuse = Arc::new(Mutex::new(None::<String>));
+        let refused = refuse.clone();
+        std::thread::spawn(move || {
+            for client in listener.incoming() {
+                let mut client = client.unwrap();
+                let mut reader = BufReader::new(client.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                seen.lock().unwrap().push(line.clone());
+                let refused = refused.lock().unwrap().clone();
+                if refused.is_some_and(|hash| line.contains(&hash)) {
+                    continue;
+                }
+                let mut server = TcpStream::connect(&upstream).unwrap();
+                let mut to_server = server.try_clone().unwrap();
+                std::thread::spawn(move || {
+                    let _ = to_server.write_all(line.as_bytes());
+                    let _ = io::copy(&mut reader, &mut to_server);
+                });
+                let _ = io::copy(&mut server, &mut client);
+                let _ = client.shutdown(Shutdown::Both);
+            }
+        });
+        Self { base, log, refuse }
     }
-    let todo = create(
-        &a,
-        &CreateTodoInput {
-            title: "image".into(),
+
+    /// 取出上次调用以来的图片请求，只留方法名。
+    fn blobs(&self) -> Vec<String> {
+        std::mem::take(&mut *self.log.lock().unwrap())
+            .iter()
+            .filter(|line| line.contains("/v1/blobs/"))
+            .map(|line| line.split(' ').next().unwrap().to_string())
+            .collect()
+    }
+}
+
+struct Device {
+    dir: TempDir,
+    db: Connection,
+}
+
+impl Device {
+    fn new(base: &str) -> Self {
+        let dir = tempdir().unwrap();
+        let db = open_in_dir(dir.path()).unwrap();
+        config_set(&db, base, "fixture-a", Actor::Cli).unwrap();
+        Self { dir, db }
+    }
+    fn sync_at(&self, now: DateTime<Utc>) -> SyncStatus {
+        run_once_at(&self.db, self.dir.path(), now).unwrap()
+    }
+    fn sync(&self) -> SyncStatus {
+        self.sync_at(Utc::now())
+    }
+    fn todo(&self, title: &str) -> String {
+        let input = CreateTodoInput {
+            title: title.into(),
             ..Default::default()
-        },
-        Actor::User,
-    )
-    .unwrap();
-    let gif =
-        b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;";
-    let path = left.path().join("fixture.gif");
-    std::fs::write(&path, gif).unwrap();
-    let attachment = attach_image(&a, &todo.id, left.path(), &path, None, Actor::User).unwrap();
-    let hash = attachment.meta.blob_sha256.as_ref().unwrap();
-    let local = left.path().join("blobs").join(&hash[..2]).join(hash);
-    std::fs::rename(&local, left.path().join("hold")).unwrap();
-    for (db, dir) in [(&a, &left), (&b, &right)] {
-        assert!(matches!(
-            run_once(db, dir.path()),
-            Err(CoreError::Unavailable(_))
-        ));
-        let failed = status(db).unwrap();
-        assert_eq!((failed.pending_count, failed.cursor), (0, 2));
-        assert!(failed.last_success_at.is_none());
+        };
+        create(&self.db, &input, Actor::User).unwrap().id
     }
-    std::fs::rename(left.path().join("hold"), &local).unwrap();
-    run_once(&a, left.path()).unwrap();
-    run_once(&b, right.path()).unwrap();
-    assert_eq!(blob_store::read(right.path(), hash).unwrap(), gif);
-    assert_eq!(show(&b, &todo.id).unwrap().attachments, vec![attachment]);
-    run_once(&b, right.path()).unwrap();
-    assert_eq!(sync_repo::list(&b).unwrap().len(), 2);
+    /// color 不同，内容和哈希就不同。
+    fn image(&self, todo: &str, color: u8) -> String {
+        let mut gif =
+            b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;"
+                .to_vec();
+        gif[13] = color;
+        let path = self.dir.path().join("fixture.gif");
+        std::fs::write(&path, gif).unwrap();
+        attach_image(&self.db, todo, self.dir.path(), &path, None, Actor::User)
+            .unwrap()
+            .meta
+            .blob_sha256
+            .unwrap()
+    }
+    fn file(&self, hash: &str) -> PathBuf {
+        self.dir.path().join("blobs").join(&hash[..2]).join(hash)
+    }
+    fn has(&self, hash: &str) -> bool {
+        blob_store::read(self.dir.path(), hash).is_ok()
+    }
+}
+
+#[test]
+fn confirmed_images_are_not_requested_again() {
+    let server = Server::new();
+    let proxy = Proxy::new(&server);
+    let a = Device::new(&proxy.base);
+    let todo = a.todo("image");
+    let first = a.image(&todo, 1);
+    let second = a.image(&todo, 2);
+    a.sync();
+    assert_eq!(proxy.blobs(), ["HEAD", "PUT", "HEAD", "PUT"]);
+    a.sync();
+    assert!(proxy.blobs().is_empty());
+
+    // 下载成功也算确认，之后不再核对。
+    let b = Device::new(&proxy.base);
+    b.sync();
+    assert_eq!(proxy.blobs(), ["GET", "GET"]);
+    b.sync();
+    assert!(proxy.blobs().is_empty());
+
+    // 只为新加的图片发请求。
+    let third = a.image(&todo, 3);
+    a.sync();
+    assert_eq!(proxy.blobs(), ["HEAD", "PUT"]);
+
+    // 已确认但本机文件没了或只剩空文件，仍要补下。
+    std::fs::remove_file(b.file(&first)).unwrap();
+    std::fs::write(b.file(&second), b"").unwrap();
+    b.sync();
+    assert_eq!(proxy.blobs(), ["GET", "GET", "GET"]);
+    assert!([&first, &second, &third].iter().all(|hash| b.has(hash)));
+}
+
+#[test]
+fn images_confirmed_before_a_failure_are_remembered() {
+    let server = Server::new();
+    let proxy = Proxy::new(&server);
+    let a = Device::new(&proxy.base);
+    let todo = a.todo("image");
+    let mut hashes = [a.image(&todo, 1), a.image(&todo, 2)];
+    hashes.sort();
+    *proxy.refuse.lock().unwrap() = Some(hashes[1].clone());
+    assert!(run_once(&a.db, a.dir.path()).is_err());
+    assert_eq!(proxy.blobs(), ["HEAD", "PUT", "HEAD"]);
+    let failed = status(&a.db).unwrap();
+    assert!(failed.last_success_at.is_none());
+    assert!(failed.last_error.is_some());
+
+    *proxy.refuse.lock().unwrap() = None;
+    assert!(a.sync().last_error.is_none());
+    assert_eq!(proxy.blobs(), ["HEAD", "PUT"]);
+}
+
+#[test]
+fn changing_server_or_space_checks_images_again() {
+    let server = Server::new();
+    let proxy = Proxy::new(&server);
+    let a = Device::new(&proxy.base);
+    let hash = a.image(&a.todo("image"), 1);
+    a.sync();
+    proxy.blobs();
+
+    config_set(&a.db, &proxy.base, "fixture-b", Actor::Cli).unwrap();
+    a.sync();
+    assert_eq!(proxy.blobs(), ["HEAD", "PUT"]);
+
+    let other = Server::new();
+    let other_proxy = Proxy::new(&other);
+    config_set(&a.db, &other_proxy.base, "fixture-b", Actor::Cli).unwrap();
+    a.sync();
+    assert_eq!(other_proxy.blobs(), ["HEAD", "PUT"]);
+    assert!(proxy.blobs().is_empty());
+
+    // 同样的配置再存一次不算更换。
+    config_set(&a.db, &other_proxy.base, "fixture-b", Actor::Cli).unwrap();
+    a.sync();
+    assert!(other_proxy.blobs().is_empty());
+    assert!(a.has(&hash));
+}
+
+#[test]
+fn wiped_server_with_same_config_checks_images_again_once() {
+    let mut server = Server::new();
+    let proxy = Proxy::new(&server);
+    let a = Device::new(&proxy.base);
+    a.image(&a.todo("image"), 1);
+    a.sync();
+    proxy.blobs();
+
+    server.stop();
+    for entry in std::fs::read_dir(server.dir.path()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            std::fs::remove_dir_all(path).unwrap();
+        } else {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    server.restart();
+    // 新变更拿到的序号不比游标大，说明服务器从头计数。
+    a.todo("after wipe");
+    a.sync();
+    assert_eq!(proxy.blobs(), ["HEAD", "PUT"]);
+    // 序号追上游标之前，后面的写入不再反复触发核对。
+    a.todo("later");
+    a.sync();
+    assert!(proxy.blobs().is_empty());
+}
+
+#[test]
+fn missing_image_does_not_hold_back_other_data_and_arrives_later() {
+    let server = Server::new();
+    let proxy = Proxy::new(&server);
+    let a = Device::new(&proxy.base);
+    let b = Device::new(&proxy.base);
+    let todo = a.todo("image");
+    let hash = a.image(&todo, 1);
+    let hold = a.dir.path().join("hold");
+    std::fs::rename(a.file(&hash), &hold).unwrap();
+
+    let start = Utc::now();
+    for device in [&a, &b] {
+        let status = device.sync_at(start);
+        assert_eq!((status.pending_count, status.cursor), (0, 2));
+        assert!(status.last_success_at.is_some());
+        assert!(status.last_error.unwrap().contains("部分图片尚未上传"));
+        assert_eq!(proxy.blobs(), ["GET"]);
+    }
+
+    // 没到重试时间不发请求，其他数据照常同步，提示仍在。
+    let other = a.todo("other");
+    a.sync_at(start + TimeDelta::seconds(30));
+    let status = b.sync_at(start + TimeDelta::seconds(30));
+    assert!(get_todo(&b.db, &other).is_ok());
+    assert!(status.last_error.unwrap().contains("部分图片尚未上传"));
+    assert!(proxy.blobs().is_empty());
+
+    // 到点再试一次，还没有就等更久。
+    let second = start + TimeDelta::seconds(61);
+    b.sync_at(second);
+    assert_eq!(proxy.blobs(), ["GET"]);
+    b.sync_at(second + TimeDelta::seconds(61));
+    assert!(proxy.blobs().is_empty());
+
+    // 本机文件回来就马上上传，不等重试时间。
+    std::fs::rename(&hold, a.file(&hash)).unwrap();
+    assert!(a.sync_at(second).last_error.is_none());
+    assert_eq!(proxy.blobs(), ["HEAD", "PUT"]);
+
+    let status = b.sync_at(second + TimeDelta::seconds(121));
+    assert!(status.last_error.is_none());
+    assert_eq!(proxy.blobs(), ["GET"]);
+    assert!(b.has(&hash));
+    assert_eq!(
+        show(&b.db, &todo).unwrap().attachments,
+        show(&a.db, &todo).unwrap().attachments
+    );
+    b.sync_at(second + TimeDelta::hours(2));
+    assert!(proxy.blobs().is_empty());
+    assert_eq!(sync_repo::list(&b.db).unwrap().len(), 3);
+}
+
+#[test]
+fn clock_set_back_does_not_postpone_missing_image() {
+    let server = Server::new();
+    let proxy = Proxy::new(&server);
+    let a = Device::new(&proxy.base);
+    let hash = a.image(&a.todo("image"), 1);
+    std::fs::remove_file(a.file(&hash)).unwrap();
+    let now = Utc::now();
+    a.sync_at(now + TimeDelta::days(30));
+    proxy.blobs();
+    a.sync_at(now);
+    assert_eq!(proxy.blobs(), ["GET"]);
 }
 
 #[test]
 fn protocol_mismatch_writes_nothing_and_health_is_anonymous() {
-    use std::{
-        io::{BufRead, BufReader, Write},
-        net::TcpListener,
-    };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let dir = tempdir().unwrap();
     let c = open_in_dir(dir.path()).unwrap();

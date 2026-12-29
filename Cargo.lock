@@ -730,12 +730,14 @@ dependencies = [
 name = "dashboard-sync-server"
 version = "0.0.3"
 dependencies = [
+ "chrono",
  "dashboard-core",
  "dashboard-domain",
  "dashboard-protocol",
  "dashboard-storage",
  "getrandom 0.4.3",
  "httparse",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",
