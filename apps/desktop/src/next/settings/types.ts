@@ -34,6 +34,8 @@ export interface SettingsSource {
   saveSyncConfig(url: string, token: string): Promise<SyncConfig>;
   syncStatus(): Promise<SyncStatus>;
   syncNow(): Promise<SyncStatus>;
+  /** 自动同步每次结束后的状态；返回取消订阅 */
+  onSyncStatus?(listener: (status: SyncStatus) => void): () => void;
   version(): Promise<string>;
   readPreferences(): Preferences;
   savePreferences(preferences: Preferences): void;

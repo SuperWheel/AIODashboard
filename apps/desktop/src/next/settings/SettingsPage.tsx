@@ -95,6 +95,8 @@ export default function SettingsPage({
     };
   }, [source]);
 
+  useEffect(() => source.onSyncStatus?.(setStatus), [source]);
+
   useEffect(() => setPreferences(source.readPreferences()), [source, refreshKey]);
 
   const change = (patch: Partial<Preferences>) => {
