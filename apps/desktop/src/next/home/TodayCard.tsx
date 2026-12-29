@@ -18,6 +18,7 @@ export default function TodayCard({
   onOpenTodo,
   onToggleDone,
   onOpenDetail,
+  onOpenEvent,
   swipe,
   swipeOpenId,
 }: {
@@ -29,6 +30,8 @@ export default function TodayCard({
   onOpenTodo: () => void;
   onToggleDone: (id: string, done: boolean) => void;
   onOpenDetail: (task: TaskItem) => void;
+  /** 点一下日程行 */
+  onOpenEvent?: (id: string) => void;
   swipe: SwipeRows;
   swipeOpenId: string | null;
 }) {
@@ -50,6 +53,7 @@ export default function TodayCard({
       onToggleExpand={onToggleExpand}
       onToggleDone={onToggleDone}
       onOpenDetail={onOpenDetail}
+      onOpenEvent={onOpenEvent}
       swipe={swipe}
       swipeOpen={swipeOpenId === task.id}
     />

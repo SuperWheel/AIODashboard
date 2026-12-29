@@ -6,13 +6,16 @@ use std::collections::BTreeMap;
 fn read(r: &Row) -> Result<Option<TodoOccurrence>> {
     let at: String = r.get(0)?;
     let schedule: String = r.get(2)?;
-    let (Ok(completed_at), Ok(schedule)) = (at.parse(), serde_json::from_str(&schedule)) else {
+    let (Ok(completed_at), Ok(schedule)) = (
+        at.parse(),
+        serde_json::from_str::<dashboard_domain::LegacySchedule>(&schedule),
+    ) else {
         return Ok(None);
     };
     Ok(Some(TodoOccurrence {
         completed_at,
         completed_day: r.get(1)?,
-        schedule,
+        schedule: schedule.into(),
     }))
 }
 
@@ -52,7 +55,12 @@ fn query(c: &Connection, condition: &str, from: &str, to: &str) -> Result<Record
 }
 
 pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Records> {
-    query(c, "completed_day BETWEEN ?1 AND ?2", from, to)
+    let condition = format!(
+        "completed_day BETWEEN ?1 AND ?2 AND NOT EXISTS (
+            SELECT 1 FROM todos t WHERE t.id=todo_occurrences.todo_id AND {})",
+        crate::todo_repo::EFFECTIVE_EVENT_SQL
+    );
+    query(c, &condition, from, to)
 }
 
 /// 子任务可能早于记录键（父任务首日），跨天和改期前的安排按快照取。
@@ -70,11 +78,11 @@ pub fn between(c: &Connection, from: &str, to: &str) -> Result<Records> {
 }
 
 pub fn counts_through(c: &Connection, to: &str) -> Result<BTreeMap<String, usize>> {
-    let mut stmt=c.prepare("SELECT o.completed_day,COUNT(*) FROM todo_occurrences o
+    let mut stmt=c.prepare(&format!("SELECT o.completed_day,COUNT(*) FROM todo_occurrences o
         JOIN todos t ON o.todo_id=t.id
-        WHERE o.completed_day<=?1 AND t.deleted_at IS NULL AND t.title!=''
+        WHERE o.completed_day<=?1 AND t.deleted_at IS NULL AND t.title!='' AND NOT {}
         AND NOT EXISTS (SELECT 1 FROM todos p WHERE p.id=t.parent_id AND p.parent_id IS NULL AND (p.deleted_at IS NOT NULL OR p.title=''))
-        GROUP BY o.completed_day")?;
+        GROUP BY o.completed_day",crate::todo_repo::EFFECTIVE_EVENT_SQL))?;
     let rows = stmt.query_map([to], |r| Ok((r.get(0)?, r.get(1)?)))?;
     rows.collect()
 }

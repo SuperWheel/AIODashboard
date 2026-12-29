@@ -100,7 +100,7 @@ pub fn with_snapshot<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
-const MAX_VERSION: i64 = 18;
+const MAX_VERSION: i64 = 19;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -273,8 +273,30 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             Ok(())
         })?;
     }
+    if version < 19 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 19 {
+                tx.execute_batch(SCHEMA_V19)?;
+                todo_repo::backfill_kind_fields(tx)?;
+                tx.pragma_update(None, "user_version", 19)?;
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+const SCHEMA_V19: &str = r#"
+ALTER TABLE todos ADD COLUMN kind TEXT NOT NULL DEFAULT 'todo' CHECK(kind IN ('todo','event'));
+ALTER TABLE todos ADD COLUMN color TEXT;                       -- NULL = 没存过；日程读成湖蓝
+ALTER TABLE todos ADD COLUMN reminders TEXT NOT NULL DEFAULT '[]';   -- JSON 数组
+
+UPDATE todos SET kind = 'event'
+ WHERE parent_id IS NULL AND start_day IS NOT NULL AND end_day IS NOT NULL;
+
+UPDATE todos SET reminders = json_array(remind_minutes)
+ WHERE remind_minutes IS NOT NULL;
+"#;
 
 const SCHEMA_V18: &str = r#"
 ALTER TABLE todos ADD COLUMN repeat_interval INTEGER NOT NULL DEFAULT 1

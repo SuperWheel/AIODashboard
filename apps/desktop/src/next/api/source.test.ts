@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { CreateTodoParams } from "./types";
 import { tauriTodoSource as source } from "./source";
 
 vi.mock("@tauri-apps/api/core");
@@ -25,8 +26,9 @@ describe("tauriTodoSource", () => {
   });
 
   it("单条和批量创建原样交给后端", async () => {
-    const schedule = { start: { day, time: "20:00", period: null }, end: null, all_day: false };
-    const params = { title: "复习", notes: "第 6 章", schedule, tagId: "tag_1", links: [url] };
+    const schedule = { start: { day, time: "20:00" }, end: { day, time: "21:00" }, all_day: false };
+    const params: CreateTodoParams = {
+      kind: "event", color: "#087F5B", reminders: [0, 15], title: "复习", notes: "第 6 章", schedule, tagId: "tag_1", links: [url] };
     await source.create({ ...params });
     await source.createBatch([{ ...params }, { title: "跑步" }]);
     expect(call.mock.calls).toStrictEqual([
@@ -36,13 +38,13 @@ describe("tauriTodoSource", () => {
   });
 
   it("编辑的字段放进 patch，null 表示清除，保留零值和布尔值", async () => {
-    await source.edit("t1", { notes: "", sortOrder: 0, tagId: null }, "2026-12-28");
+    await source.edit("t1", { kind: "todo", reminders: [], notes: "", sortOrder: 0, tagId: null }, "2026-12-28");
     await source.setDone("t1", false, "2026-12-28");
     await source.move("t1", day);
     await source.setDeleted("t1", true);
     await source.setDeletedMany(["t1", "t2"], true);
     expect(call.mock.calls).toStrictEqual([
-      ["todo_edit", { id: "t1", patch: { notes: "", sortOrder: 0, tagId: null }, occurrence: "2026-12-28" }],
+      ["todo_edit", { id: "t1", patch: { kind: "todo", reminders: [], notes: "", sortOrder: 0, tagId: null }, occurrence: "2026-12-28" }],
       ["todo_set_done", { id: "t1", done: false, occurrence: "2026-12-28" }],
       ["todo_move", { id: "t1", day }],
       ["todo_set_deleted", { id: "t1", deleted: true }],

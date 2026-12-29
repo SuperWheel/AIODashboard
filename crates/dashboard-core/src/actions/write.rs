@@ -87,8 +87,8 @@ fn record(item: &CardItem, id: String) -> UndoItem {
     }
 }
 fn current(c: &Connection, id: &str) -> CoreResult<Option<TodoView>> {
-    match todos::show(c, id) {
-        Ok(detail) if detail.view.todo.id == id => Ok(Some(detail.view)),
+    match todos::write_view(c, id) {
+        Ok(view) if view.todo.id == id => Ok(Some(view)),
         Ok(_) | Err(CoreError::NotFound(_)) => Ok(None),
         Err(e) => Err(e),
     }
@@ -144,6 +144,7 @@ fn parse_time(v: &Value) -> CoreResult<Schedule> {
     }
 }
 fn can_complete(v: &TodoView) -> CoreResult<()> {
+    todos::check_completion(v.todo.kind)?;
     if v.children.iter().any(|c| c.todo.status == TodoStatus::Open) {
         return Err(invalid("会连带完成未完成的子任务，请到待办页操作"));
     }
@@ -270,6 +271,14 @@ pub(super) fn todo(
         .ok_or_else(|| invalid("请提供 target"))?;
     let v = current(c, id)?.ok_or_else(|| stale("待办已删除"))?;
     let t = &v.todo;
+    if matches!(name, "todo.complete" | "todo.reopen")
+        && t.kind == dashboard_domain::TodoKind::Event
+    {
+        return Err(invalid(format!(
+            "「{}」是日程，到点自动结束，不用打勾",
+            t.title
+        )));
+    }
     if name == "todo.reopen" {
         return details::reopen(c, &v, args);
     }
@@ -432,7 +441,7 @@ fn todo_clocks(
     let mut fields = vec![
         "notes",
         "location",
-        "remind_minutes",
+        "reminders",
         "title",
         "tag_id",
         "schedule",
@@ -664,8 +673,8 @@ pub(super) fn undo_todo(
     }
     for (key, label) in details::DETAILS {
         if let Some(old) = row.before.get(key) {
-            if unchanged(key) {
-                patch[key] = old.clone();
+            if unchanged(details::storage_key(key)) {
+                patch[details::storage_key(key)] = details::stored(key, old);
             } else {
                 reasons.push(format!("{label}已被修改"));
             }

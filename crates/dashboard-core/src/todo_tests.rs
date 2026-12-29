@@ -54,7 +54,10 @@ fn creation_defaults_validation_and_atomic_batch() {
 
 /// 纯函数测试用：每条都是没有子任务的顶层待办。
 fn nodes(rows: &[Todo]) -> Vec<todo_view::TodoNode> {
-    rows.iter().cloned().map(Into::into).collect()
+    rows.iter()
+        .cloned()
+        .map(|t| todo_view::TodoNode::new(t, false))
+        .collect()
 }
 
 fn item(id: &str, planned: &str, done: Option<&str>, order: f64) -> Todo {
@@ -68,7 +71,9 @@ fn item(id: &str, planned: &str, done: Option<&str>, order: f64) -> Todo {
         notes: String::new(),
         schedule: Schedule::on(planned),
         location: String::new(),
-        remind_minutes: None,
+        kind: Default::default(),
+        color: None,
+        reminders: vec![],
         tag_id: None,
         parent_id: None,
         status: if done.is_some() {
@@ -196,11 +201,11 @@ fn mutations_have_minimal_patches_and_activity() {
     let ops = sync_repo::list(&c).unwrap();
     let open = json!({"status":"open","completed_at":null,"completed_day":null});
     let expected = [
-        json!({"title":"a","notes":"","schedule":t.schedule,"location":"","remind_minutes":null,"tag_id":null,"completion":open,"sort_order":t.sort_order,"deleted":false}),
+        json!({"title":"a","notes":"","schedule":t.schedule,"location":"","kind":"todo","reminders":[],"tag_id":null,"completion":open,"sort_order":t.sort_order,"deleted":false}),
         json!({"title":"b","notes":"notes","sort_order":9.}),
         json!({"completion":{"status":"done","completed_day":local_today(),"completed_at":d.completed_at}}),
         json!({"completion":open}),
-        json!({"schedule":Schedule::on("2001-01-01")}),
+        json!({"schedule":Schedule::due_on("2001-01-01"),"kind":"todo"}),
         json!({"deleted":true}),
         json!({"deleted":false}),
     ];
@@ -508,7 +513,7 @@ fn remote_bad_fields_do_not_advance_clocks_or_block_replay() {
         let t = get_todo(&c, "tdo_a").unwrap();
         assert_eq!(t.title, "last");
         assert_eq!(t.notes, "ok");
-        assert_eq!(t.schedule, Schedule::on("2026-01-01"));
+        assert_eq!(t.schedule, Schedule::due_on("2026-01-01"));
         let clocks = sync_repo::clocks(&c, "tdo_a").unwrap();
         assert_eq!(clocks.len(), 3);
         assert_eq!(clocks["planned_day"], op(1, json!({})).hlc);
@@ -525,3 +530,348 @@ fn remote_bad_fields_do_not_advance_clocks_or_block_replay() {
     }
     assert_eq!(results[0], results[1]);
 }
+
+fn migrated_entries() -> Connection {
+    use crate::kind_tests::migration;
+    let c = db();
+    migration::as_v18(&c).unwrap();
+    migration::seed_v18(&c).unwrap();
+    dashboard_storage::migrate(&c).unwrap();
+    c
+}
+
+const DEC29: &str = "2026-12-29";
+
+#[test]
+fn e1_migration_matrix_all_reads() {
+    let _clock = context_service::fixed_now(DEC29, 600);
+    let c = migrated_entries();
+    let hits = search(&c, "旧条目", None).unwrap();
+    assert_eq!(hits.len(), 20);
+    let days = calendar(&c, "2026-12-01", "2026-12-31").unwrap();
+    let month = month_summary(&c, "2026-12").unwrap();
+    let range = range_summary(&c, "2026-12-01", "2026-12-31").unwrap();
+    assert_eq!(json!(month), json!(range));
+    for (a, d) in days.iter().zip(&month) {
+        assert_eq!(json!(a), json!(day_agenda(&c, &a.day).unwrap()));
+        assert_eq!(d.planned_count, a.planned.len());
+        assert_eq!(d.total_count, a.total_count);
+        assert_eq!(
+            json!(d)["event_count"],
+            a.planned
+                .iter()
+                .filter(|v| matches!(v.todo.id.as_str(), "M8" | "M9" | "M10" | "M11" | "M18"))
+                .count()
+        );
+    }
+    let no_date = undated(&c).unwrap();
+    let late = overdue(&c).unwrap();
+    for i in 1..=21 {
+        let id = format!("M{i}");
+        let hit = hits.iter().find(|v| v.todo.id == id);
+        let detail = show(&c, &id);
+        assert_eq!(hit.is_none(), i == 20);
+        assert_eq!(detail.is_err(), i == 20);
+        assert_eq!(
+            no_date.iter().any(|v| v.todo.id == id),
+            matches!(i, 1 | 15 | 16 | 17)
+        );
+        assert_eq!(
+            late.iter().any(|v| v.todo.id == id),
+            matches!(i, 3 | 4 | 19)
+        );
+        let expected: Vec<usize> = match i {
+            2 | 5 | 6 | 8 | 12 | 13 | 14 => vec![30],
+            3 | 9 | 21 => vec![28],
+            4 => vec![29],
+            7 => vec![31],
+            10 => vec![27],
+            11 => vec![28, 29, 30],
+            18 => vec![2, 9, 16, 23, 30],
+            19 => vec![28, 29, 30, 31],
+            _ => vec![],
+        };
+        let mut actual = vec![];
+        for (n, a) in days.iter().enumerate() {
+            for v in a
+                .planned
+                .iter()
+                .flat_map(|v| std::iter::once(v).chain(&v.children))
+                .filter(|v| v.todo.id == id)
+            {
+                actual.push(n + 1);
+                if v.occurrence.is_none() || json!(v.occurrence)["state"] == "current" {
+                    let mut want = json!(hit.unwrap());
+                    want["carried_forward"] = json!(v.carried_forward);
+                    assert_eq!(json!(v), want, "{id}");
+                }
+            }
+        }
+        assert_eq!(actual, expected, "{id}");
+        let Some(v) = hit else { continue };
+        assert_eq!(json!(v), json!(detail.unwrap().view));
+        let event = matches!(i, 8 | 9 | 10 | 11 | 18);
+        assert_eq!(json!(v)["kind"], if event { "event" } else { "todo" });
+        assert_eq!(v.todo.status == TodoStatus::Done, i == 21);
+        assert_eq!(
+            json!(v)["event_state"],
+            match i {
+                8 | 18 => json!("upcoming"),
+                9 | 10 => json!("ended"),
+                11 => json!("ongoing"),
+                _ => Value::Null,
+            }
+        );
+        assert_eq!(v.todo.schedule.start.is_some(), event);
+        assert_eq!(
+            json!(v)["reminders"],
+            match i {
+                15 => json!([15]),
+                16 => json!([0]),
+                _ => json!([]),
+            }
+        );
+        let time = match i {
+            3 => Some("20:00"),
+            4 => Some("09:00"),
+            7 => Some("15:00"),
+            8 | 9 | 10 | 12 | 14 | 18 => Some("16:00"),
+            13 => Some("10:00"),
+            19 => Some("08:00"),
+            _ => None,
+        };
+        assert_eq!(
+            v.effective.end.as_ref().and_then(|e| e.time.as_deref()),
+            time,
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn e2_protocol_fields_and_reminders() {
+    let _clock = context_service::fixed_now(DEC29, 600);
+    let c = migrated_entries();
+    for id in ["M4", "M8"] {
+        let mut t = todo_repo::get(&c, id).unwrap().unwrap();
+        t.reminders = vec![0, 15];
+        todo_repo::save(&c, &t).unwrap();
+        let v = json!(show(&c, id).unwrap().view);
+        assert_eq!(v["reminders"], json!([0, 15]));
+        assert!(v.get("remind_at").is_none() && v.get("remind_minutes").is_none());
+        if id == "M8" {
+            assert_eq!(v["color"], "#4C97D8");
+            assert_eq!(v["event_state"], "upcoming");
+            assert_eq!(
+                v["remind_times"],
+                json!(["2026-12-30T15:00", "2026-12-30T14:45"])
+            );
+        } else {
+            assert_eq!(v["is_overdue"], true);
+            assert_eq!(v["overdue_days"], 0);
+            assert_eq!(
+                v["remind_times"],
+                json!(["2026-12-29T09:00", "2026-12-29T08:45"])
+            );
+        }
+    }
+}
+
+#[test]
+fn e3_cross_day_and_ended_stay_planned() {
+    let _clock = context_service::fixed_now(DEC29, 600);
+    let c = migrated_entries();
+    for d in calendar(&c, "2026-12-28", "2026-12-30").unwrap() {
+        assert_eq!(d.planned.iter().filter(|v| v.todo.id == "M11").count(), 1);
+        assert_eq!(
+            d.planned
+                .iter()
+                .any(|v| v.todo.id == "M9" && v.event_state == Some(kind::EventState::Ended)),
+            d.day == "2026-12-28"
+        );
+        assert!(d
+            .planned
+            .iter()
+            .any(|v| v.todo.id == "M11" && v.event_state == Some(kind::EventState::Ongoing)));
+    }
+}
+
+#[test]
+fn e4_home_sinks_ended_calendar_keeps_start_order() {
+    let _clock = context_service::fixed_now("2026-12-30", 960);
+    let c = migrated_entries();
+    let mut t = todo_repo::get(&c, "M8").unwrap().unwrap();
+    t.id = "later".into();
+    t.schedule.start.as_mut().unwrap().time = Some("17:00".into());
+    t.schedule.end.as_mut().unwrap().time = Some("18:00".into());
+    t.sort_order = -5.;
+    todo_repo::save(&c, &t).unwrap();
+    let ids =
+        |a: todo_view::DayAgenda| a.planned.into_iter().map(|v| v.todo.id).collect::<Vec<_>>();
+    let cal = ids(day_agenda(&c, "2026-12-30").unwrap());
+    assert_eq!(&cal[..5], ["M11", "M18", "M8", "later", "M2"]);
+    let home = ids(context_service::context_today(&c).unwrap().today_todos);
+    assert_eq!(&home[..3], ["M11", "later", "M2"]);
+    assert_eq!(&home[home.len() - 2..], ["M18", "M8"]);
+}
+
+#[test]
+fn e5_carried_requires_previous_date() {
+    let _clock = context_service::fixed_now(DEC29, 600);
+    let a = day_agenda(&migrated_entries(), DEC29).unwrap();
+    assert_eq!(a.carried.len(), 1);
+    assert_eq!(a.carried[0].todo.id, "M3");
+    assert!(a
+        .planned
+        .iter()
+        .any(|v| v.todo.id == "M4" && v.is_overdue && v.overdue_days == 0));
+}
+
+#[test]
+fn e6_counts_separate_events_ignore_old_records() {
+    let _clock = context_service::fixed_now(DEC29, 600);
+    let c = migrated_entries();
+    let m = month_summary(&c, "2026-12").unwrap();
+    for d in &m {
+        assert_eq!(
+            d.open_count + d.done_count + (d.event_count - d.ended_event_count),
+            d.planned_count,
+            "{}",
+            d.day
+        );
+    }
+    for n in [2, 9, 16, 23] {
+        let d = &m[n - 1];
+        assert_eq!(
+            (d.open_count, d.done_count, d.total_count, d.has_open),
+            (0, 1, 1, false)
+        );
+        assert_eq!((d.event_count, d.ended_event_count), (1, 1));
+    }
+    for (i, count) in [(28, 2), (29, 1), (30, 3)] {
+        assert_eq!(json!(m[i - 1])["event_count"], count);
+    }
+    // 28 日有一条未完成待办、两条完成待办、一条已结束日程和一条进行中日程。
+    let d = &m[27];
+    assert_eq!((d.total_count, d.planned_count, d.level), (5, 5, 3));
+    assert_eq!((d.done_count, d.open_count, d.has_open), (3, 1, true));
+    assert_eq!(
+        (d.event_count, d.ended_event_count, d.carried_count),
+        (2, 1, 0)
+    );
+    let agenda = day_agenda(&c, &d.day).unwrap();
+    assert_eq!((agenda.total_count, agenda.done_count), (5, 3));
+    // 只有日程时，进行中和已结束都不点亮未完成待办标记。
+    {
+        let _earlier = context_service::fixed_now("2026-12-02", 930);
+        let days = range_summary(&c, "2026-12-02", "2026-12-02").unwrap();
+        let d = &days[0];
+        assert_eq!((d.total_count, d.planned_count, d.level), (1, 1, 1));
+        assert_eq!((d.event_count, d.ended_event_count), (1, 0));
+        assert_eq!((d.open_count, d.done_count, d.has_open), (0, 0, false));
+    }
+    let counts = completion_counts(&c, "2026-12-31").unwrap();
+    assert_eq!(counts.values().sum::<usize>(), 2);
+    assert_eq!(counts["2026-12-28"], 2);
+    assert!(todo_repo::events_between(&c, "2026-12-27", "2026-12-27")
+        .unwrap()
+        .iter()
+        .any(|t| t.id == "M10"));
+}
+
+#[test]
+fn e7_task_lists_and_event_filter() {
+    let _clock = context_service::fixed_now(DEC29, 600);
+    let c = migrated_entries();
+    for rows in [
+        undated(&c).unwrap(),
+        overdue(&c).unwrap(),
+        list_range(&c, None, None).unwrap(),
+    ] {
+        assert!(!rows.is_empty() && rows.iter().all(|v| json!(v)["kind"] == "todo"));
+    }
+    let events = list_range_kind(
+        &c,
+        Some("2026-12-01"),
+        Some("2026-12-31"),
+        Some(dashboard_domain::TodoKind::Event),
+    )
+    .unwrap();
+    assert_eq!(events.len(), 9);
+    assert!(events.iter().all(|v| json!(v)["kind"] == "event"));
+}
+
+#[test]
+fn e8_context_remaining_and_carried() {
+    let _clock = context_service::fixed_now(DEC29, 600);
+    let c = migrated_entries();
+    let ctx = context_service::context_today(&c).unwrap();
+    // M3 隔天顺延，M4 和 M19 的 current 当天过钟点。
+    assert_eq!(ctx.today_todos.carried.len(), 1);
+    assert_eq!(ctx.overdue_todo_count, 3);
+    assert_eq!(ctx.overdue_todo_count, overdue(&c).unwrap().len());
+    let list = actions::run(&c, "todo.list", json!({"scope":"overdue"}), Actor::Cli).unwrap();
+    assert_eq!(list["total"], ctx.overdue_todo_count);
+    assert_eq!(ctx.today_todos.total_count - ctx.today_todos.done_count, 4);
+}
+
+#[test]
+fn e8_context_counts_same_day_overdue_without_carrying() {
+    let _clock = context_service::fixed_now(DEC29, 600);
+    let c = db();
+    let mut t = item("tdo_due", DEC29, None, 0.);
+    t.schedule = Schedule::due_on(DEC29);
+    t.schedule.end.as_mut().unwrap().time = Some("09:59".into());
+    todo_repo::save(&c, &todo_repo::TodoRow(t)).unwrap();
+    let ctx = context_service::context_today(&c).unwrap();
+    assert_eq!(ctx.overdue_todo_count, 1);
+    assert!(ctx.today_todos.carried.is_empty());
+    let v = &ctx.today_todos.planned[0];
+    assert!(v.is_overdue && v.overdue_days == 0);
+}
+
+#[test]
+fn e9_old_checked_event_is_open() {
+    let _clock = context_service::fixed_now(DEC29, 600);
+    let v = show(&migrated_entries(), "M10").unwrap().view;
+    assert_eq!(v.todo.status, TodoStatus::Open);
+    assert!(v.todo.completed_at.is_none() && v.todo.completed_day.is_none());
+    assert_eq!(json!(v)["event_state"], "ended");
+}
+
+#[test]
+fn e10_deleting_last_child_restores_event() {
+    let c = migrated_entries();
+    assert_eq!(json!(show(&c, "M12").unwrap().view)["kind"], "todo");
+    for mut t in todo_repo::children(&c, "M12").unwrap() {
+        t.deleted_at = Some(Utc::now());
+        todo_repo::save(&c, &t).unwrap();
+    }
+    assert_eq!(json!(show(&c, "M12").unwrap().view)["kind"], "event");
+}
+
+#[test]
+fn e11_legacy_period_snapshot_is_read_as_due_date() {
+    let _clock = context_service::fixed_now(DEC29, 600);
+    let c = migrated_entries();
+    let day = "2026-12-28";
+    let mut v = dashboard_storage::occurrence_repo::get(&c, "M19", day)
+        .unwrap()
+        .unwrap();
+    let start = v.schedule.start.as_mut().unwrap();
+    start.time = None;
+    start.period = Some(dashboard_domain::DayPeriod::Morning);
+    dashboard_storage::occurrence_repo::save(&c, "M19", day, &v).unwrap();
+    let a = day_agenda(&c, day).unwrap();
+    let t = &a.planned.iter().find(|v| v.todo.id == "M19").unwrap().todo;
+    assert_eq!(t.status, TodoStatus::Done);
+    assert!(t.schedule.start.is_none());
+    assert_eq!(t.schedule.end.as_ref().unwrap().day.as_deref(), Some(day));
+    assert!(
+        serde_json::from_value::<Schedule>(json!({"start":{"day":day,"period":"morning"}}))
+            .is_err()
+    );
+}
+
+#[path = "todo_split_tests.rs"]
+mod split;

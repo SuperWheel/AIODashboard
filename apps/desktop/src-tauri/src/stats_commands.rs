@@ -72,6 +72,7 @@ mod tests {
     #[test]
     fn completed_item_response_matches_typescript() {
         let item = CompletedItem {
+            kind: dashboard_domain::TodoKind::Todo,
             occurrence_day: None,
             id: "tdo_1".into(),
             title: "读书".into(),
@@ -79,7 +80,7 @@ mod tests {
             completed_day: "2026-12-24".into(),
             completed_time: "21:10".into(),
             weekday: 4,
-            band: DayBand::Evening,
+            band: Some(DayBand::Evening),
             tag_id: None,
             on_time: false,
             late_days: 2,
@@ -87,7 +88,7 @@ mod tests {
         assert_eq!(
             json!(item),
             json!({
-                "id":"tdo_1", "title":"读书", "parent_id":null, "occurrence_day":null,
+                "kind":"todo", "id":"tdo_1", "title":"读书", "parent_id":null, "occurrence_day":null,
                 "completed_day":"2026-12-24", "completed_time":"21:10",
                 "weekday":4, "band":"evening", "tag_id":null, "on_time":false, "late_days":2
             })
@@ -107,6 +108,7 @@ mod tests {
             done_count: 3,
             on_time_count: 2,
             late_count: 1,
+            event_count: 0,
             on_time_rate: Some(67),
             open_count: 0,
             planned_count: 3,
@@ -119,6 +121,7 @@ mod tests {
                 done_count: 3,
                 on_time_count: 2,
                 late_count: 1,
+                event_count: 0,
                 on_time_rate: Some(67),
                 is_future: false,
             }],
@@ -156,6 +159,7 @@ mod tests {
                 best_day: Some(DayDone {
                     day: day.into(),
                     done_count: 3,
+                    event_count: 0,
                 }),
                 best_month: Some(BestMonth {
                     month: "2026-12".into(),
@@ -172,11 +176,11 @@ mod tests {
             json!(report),
             json!({
                 "scope":"week", "rolling":true, "from":"2026-12-18", "to":day, "today":day,
-                "done_count":3, "on_time_count":2, "late_count":1, "on_time_rate":67,
-                "open_count":0, "planned_count":3, "active_days":1, "current_streak":1,
+                "done_count":3, "on_time_count":2, "late_count":1, "event_count":0,
+                "on_time_rate":67, "open_count":0, "planned_count":3, "active_days":1, "current_streak":1,
                 "longest_streak":1, "average_done":0.4,
                 "series":[{"key":day, "done_count":3, "on_time_count":2, "late_count":1,
-                           "on_time_rate":67, "is_future":false}],
+                           "event_count":0, "on_time_rate":67, "is_future":false}],
                 "time_heatmap":[{"weekday":4, "band":"morning", "done_count":3, "level":4}],
                 "busiest_band":"morning",
                 "day_heatmap":[{"day":day, "done_count":3, "level":2, "is_future":false}],
@@ -184,7 +188,7 @@ mod tests {
                 "tags":[{"tag_id":null, "name":"其他", "color":"#B4BAC5", "done_count":3, "percent":100}],
                 "open_items":[], "words":[{"word":"复习", "count":2}],
                 "records":{
-                    "best_day":{"day":day, "done_count":3},
+                    "best_day":{"day":day, "done_count":3, "event_count":0},
                     "best_month":{"month":"2026-12", "done_count":3},
                     "longest_streak":{"days":1, "from":day, "to":day}
                 }

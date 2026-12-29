@@ -1,11 +1,12 @@
 //! 按逻辑日统计，钟面时刻只影响分时段和明细显示。
 use crate::{
+    context_service::LocalNow,
     logical_day, schedule,
     todo_view::{self, TodoNode, TodoView},
     CoreError, CoreResult,
 };
-use chrono::{DateTime, Datelike, Months, NaiveTime, Timelike, Utc};
-use dashboard_domain::{Tag, TodoStatus};
+use chrono::{DateTime, Datelike, Months, NaiveDateTime, NaiveTime, Timelike, Utc};
+use dashboard_domain::{Tag, TodoKind, TodoStatus};
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
@@ -54,6 +55,7 @@ pub struct StatsReport {
     pub done_count: usize,
     pub on_time_count: usize,
     pub late_count: usize,
+    pub event_count: usize,
     pub on_time_rate: Option<usize>,
     pub open_count: usize,
     pub planned_count: usize,
@@ -75,6 +77,7 @@ pub struct StatsReport {
 
 #[derive(Debug, Serialize)]
 pub struct CompletedItem {
+    pub kind: TodoKind,
     pub occurrence_day: Option<String>,
     pub id: String,
     pub title: String,
@@ -82,7 +85,7 @@ pub struct CompletedItem {
     pub completed_day: String,
     pub completed_time: String,
     pub weekday: usize,
-    pub band: DayBand,
+    pub band: Option<DayBand>,
     pub tag_id: Option<String>,
     pub on_time: bool,
     pub late_days: i64,
@@ -94,6 +97,7 @@ pub struct SeriesPoint {
     pub done_count: usize,
     pub on_time_count: usize,
     pub late_count: usize,
+    pub event_count: usize,
     pub on_time_rate: Option<usize>,
     pub is_future: bool,
 }
@@ -218,20 +222,68 @@ pub(crate) struct Entries {
     history: Vec<String>,
 }
 
+fn band(time: NaiveTime) -> DayBand {
+    match time.hour() {
+        0..9 => DayBand::Early,
+        9..12 => DayBand::Morning,
+        12..18 => DayBand::Afternoon,
+        _ => DayBand::Evening,
+    }
+}
+
 pub(crate) fn entries(
     nodes: Vec<TodoNode>,
     tags: Vec<Tag>,
     history: Vec<String>,
     from: &str,
     to: &str,
-    today: &str,
-    clock: impl Fn(DateTime<Utc>) -> NaiveTime,
+    now: &LocalNow,
+    clock: impl Fn(DateTime<Utc>) -> NaiveDateTime,
 ) -> CoreResult<Entries> {
+    let today = now.day.as_str();
     let tags: HashMap<_, _> = tags.into_iter().map(|tag| (tag.id.clone(), tag)).collect();
     let mut done = vec![];
     let mut open = vec![];
     for node in nodes {
-        let mut root = todo_view::project(&node, today)?;
+        // 日程一路已经按结束时刻筛好。全天没有钟点，同日排序放在有钟点的条目之后。
+        if node.todo.kind == TodoKind::Event {
+            let t = &node.todo;
+            let Some(end) = &t.schedule.end else { continue };
+            let Some(day) = end.day.as_deref() else {
+                continue;
+            };
+            let time = end
+                .time
+                .as_deref()
+                .filter(|_| !t.schedule.all_day)
+                .and_then(|s| NaiveTime::parse_from_str(s, "%H:%M").ok());
+            let date = logical_day::parse_day(day)?;
+            done.push((
+                (date, time, None),
+                CompletedItem {
+                    kind: t.kind,
+                    id: t.id.clone(),
+                    occurrence_day: node.occurrence.map(|o| o.day),
+                    title: t.title.clone(),
+                    parent_id: None,
+                    completed_day: day.into(),
+                    completed_time: time
+                        .map(|v| v.format("%H:%M").to_string())
+                        .unwrap_or_default(),
+                    weekday: date.weekday().number_from_monday() as usize,
+                    band: time.map(band),
+                    tag_id: t
+                        .tag_id
+                        .as_ref()
+                        .filter(|id| tags.contains_key(*id))
+                        .cloned(),
+                    on_time: true,
+                    late_days: 0,
+                },
+            ));
+            continue;
+        }
+        let mut root = todo_view::project(&node, now)?;
         for v in std::iter::once(&root).chain(&root.children) {
             let t = &v.todo;
             let (Some(day), Some(at)) = (t.completed_day.as_deref(), t.completed_at) else {
@@ -244,13 +296,8 @@ pub(crate) fn entries(
                 Some((_, last)) if last < day => logical_day::days_between(last, day)?,
                 _ => 0,
             };
-            let time = clock(at);
-            let band = match time.hour() {
-                0..9 => DayBand::Early,
-                9..12 => DayBand::Morning,
-                12..18 => DayBand::Afternoon,
-                _ => DayBand::Evening,
-            };
+            let local = clock(at);
+            let time = local.time();
             // 显式指定但已失效的标签归其他，只有未指定才借用父标签。
             let tag_id = t
                 .tag_id
@@ -259,8 +306,9 @@ pub(crate) fn entries(
                 .filter(|id| tags.contains_key(*id))
                 .cloned();
             done.push((
-                at,
+                (local.date(), Some(time), Some(at)),
                 CompletedItem {
+                    kind: t.kind,
                     id: t.id.clone(),
                     occurrence_day: v.occurrence.as_ref().map(|o| o.day.clone()),
                     title: t.title.clone(),
@@ -268,7 +316,7 @@ pub(crate) fn entries(
                     completed_day: day.into(),
                     completed_time: time.format("%H:%M").to_string(),
                     weekday: logical_day::weekday_index(day)? as usize + 1,
-                    band,
+                    band: Some(band(time)),
                     tag_id,
                     on_time: late_days == 0,
                     late_days,
@@ -420,10 +468,11 @@ fn times(done: &[CompletedItem]) -> (Vec<TimeCell>, Option<DayBand>) {
     let mut totals = [0; 4];
     let mut max = 0;
     for t in done {
-        let count = &mut grid[t.weekday - 1][t.band as usize];
+        let Some(band) = t.band else { continue };
+        let count = &mut grid[t.weekday - 1][band as usize];
         *count += 1;
         max = max.max(*count);
-        totals[t.band as usize] += 1;
+        totals[band as usize] += 1;
     }
     let mut cells = Vec::with_capacity(28);
     for (i, row) in grid.into_iter().enumerate() {
@@ -444,7 +493,7 @@ fn times(done: &[CompletedItem]) -> (Vec<TimeCell>, Option<DayBand>) {
     (cells, busiest)
 }
 
-fn records(days: &[DayCell]) -> Records {
+fn records(days: &[DayCell], events: &HashMap<&str, usize>) -> Records {
     let mut r = Records::default();
     let mut run = 0;
     let mut monthly = BTreeMap::new();
@@ -454,12 +503,18 @@ fn records(days: &[DayCell]) -> Records {
             run = 0;
             continue;
         }
+        let event_count = events.get(d.day.as_str()).copied().unwrap_or(0);
         *monthly.entry(&d.day[..7]).or_insert(0) += n;
         if r.best_day.as_ref().is_none_or(|best| n >= best.done_count) {
             r.best_day = Some(todo_view::DayDone {
                 day: d.day.clone(),
                 done_count: n,
+                event_count,
             });
+        }
+        if n == event_count {
+            run = 0;
+            continue;
         }
         run += 1;
         if r.longest_streak.as_ref().is_none_or(|s| run >= s.days) {
@@ -494,20 +549,28 @@ pub(crate) fn summarize(
         tags,
         history,
     } = entries;
-    let mut counts = BTreeMap::new();
+    let mut todos = BTreeMap::new();
+    let mut events = HashMap::new();
     let mut punctual = HashMap::new();
     for item in &done {
-        *counts.entry(item.completed_day.clone()).or_insert(0) += 1;
+        if item.kind == TodoKind::Event {
+            *events.entry(item.completed_day.as_str()).or_insert(0) += 1;
+            continue;
+        }
+        *todos.entry(item.completed_day.clone()).or_insert(0) += 1;
         *punctual.entry(item.completed_day.as_str()).or_insert(0) += usize::from(item.on_time);
     }
-    let active_days = counts.len();
+    let active_days = todos.len();
+    let event_count: usize = events.values().sum();
     let on_time_count = punctual.values().sum();
     let done_count = done.len();
     let mut day_heatmap = vec![];
     let mut series: Vec<SeriesPoint> = vec![];
     let mut weekdays = [(0, 0); 7];
     for day in logical_day::days_inclusive(&from, &to)? {
-        let n = counts.get(&day).copied().unwrap_or(0);
+        let tasks = todos.get(&day).copied().unwrap_or(0);
+        let ended = events.get(day.as_str()).copied().unwrap_or(0);
+        let n = tasks + ended;
         let on_time = punctual.get(day.as_str()).copied().unwrap_or(0);
         let is_future = day.as_str() > today;
         if !is_future {
@@ -523,15 +586,17 @@ pub(crate) fn summarize(
         if let Some(point) = series.last_mut().filter(|p| p.key == key) {
             point.done_count += n;
             point.on_time_count += on_time;
-            point.late_count += n - on_time;
-            point.on_time_rate = rate(point.on_time_count, point.done_count);
+            point.late_count += tasks - on_time;
+            point.event_count += ended;
+            point.on_time_rate = rate(point.on_time_count, point.on_time_count + point.late_count);
         } else {
             series.push(SeriesPoint {
                 key: key.into(),
                 done_count: n,
                 on_time_count: on_time,
-                late_count: n - on_time,
-                on_time_rate: rate(on_time, n),
+                late_count: tasks - on_time,
+                event_count: ended,
+                on_time_rate: rate(on_time, tasks),
                 is_future,
             });
         }
@@ -557,11 +622,11 @@ pub(crate) fn summarize(
         }
     }
     let (time_heatmap, busiest_band) = times(&done);
-    let records = records(&day_heatmap);
+    let records = records(&day_heatmap, &events);
     let current_streak = if to.as_str() >= today {
         // 当前连续允许越过窗口左边界，最长连续仅取段内。
-        counts.extend(history.into_iter().map(|day| (day, 1)));
-        Some(todo_view::heatmap(&counts, 1, today)?.streak_days)
+        todos.extend(history.into_iter().map(|day| (day, 1)));
+        Some(todo_view::heatmap(&todos, 1, today)?.streak_days)
     } else {
         None
     };
@@ -573,8 +638,9 @@ pub(crate) fn summarize(
         today: today.into(),
         done_count,
         on_time_count,
-        late_count: done_count - on_time_count,
-        on_time_rate: rate(on_time_count, done_count),
+        late_count: done_count - event_count - on_time_count,
+        event_count,
+        on_time_rate: rate(on_time_count, done_count - event_count),
         open_count: open.len(),
         planned_count: done_count + open.len(),
         active_days,

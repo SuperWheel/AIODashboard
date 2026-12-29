@@ -9,11 +9,11 @@ const create = () => {
 };
 
 describe("由待办换算出日历", () => {
-  it("27 号有四条，按时间排，有起止的单独标出", async () => {
+  it("27 号有四条，按时间排，日程单独标出", async () => {
     const [day] = await create().source.days("2026-12-27", "2026-12-27");
-    expect(day).toMatchObject({ total: 4, open: 4 });
+    expect(day).toMatchObject({ total: 4, open: 3, done: 0, events: 1 });
     expect(day.entries.map((e) => [e.label, e.kind])).toEqual([
-      ["和导师开会", "timed"], ["改完开题报告", "open"], ["给奶奶打电话", "open"], ["整理衣柜", "open"],
+      ["和导师开会", "event"], ["改完开题报告", "open"], ["给奶奶打电话", "open"], ["整理衣柜", "open"],
     ]);
   });
 
@@ -35,11 +35,11 @@ describe("由待办换算出日历", () => {
     const { source } = create();
     const titles = async () => (await source.upcoming("2026-12-28", "2027-01-03")).map((t) => t.title);
     expect(await titles()).toEqual(["组会", "交体检表", "跨年聚餐", "年终复盘", "去体检"]);
-    const [meeting] = (await source.plan("2026-12-28")).tasks;
-    await source.setDone(meeting.id, true);
-    expect((await source.days("2026-12-28", "2026-12-28"))[0]).toMatchObject({ total: 1, open: 0 });
-    expect((await source.plan("2026-12-28")).tasks[0].done).toBe(true);
-    await source.remove((await source.plan("2026-12-29")).tasks[0].id);
+    const [form] = (await source.plan("2026-12-29")).tasks;
+    await source.setDone(form.id, true);
+    expect((await source.days("2026-12-29", "2026-12-29"))[0]).toMatchObject({ total: 1, open: 0 });
+    expect((await source.plan("2026-12-29")).tasks[0].done).toBe(true);
+    await source.remove((await source.plan("2026-12-28")).tasks[0].id);
     expect(await titles()).toEqual(["跨年聚餐", "年终复盘", "去体检"]);
   });
 });

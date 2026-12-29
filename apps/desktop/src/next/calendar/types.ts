@@ -1,20 +1,26 @@
 import type { TaskItem } from "../model/types";
 
-/** open 没做完，timed 有起止时间且没做完，late 延期，done 做完了 */
-export type EntryKind = "open" | "timed" | "late" | "done";
+/** open 没做完，event 没结束的日程，late 逾期（含今天过了钟点的），done 做完的待办和已结束的日程 */
+export type EntryKind = "open" | "event" | "late" | "done";
 
 export interface CalendarEntry {
   id: string;
   label: string;
   kind: EntryKind;
+  /** 只有 event 有：日程自己的颜色 */
+  color?: string;
 }
 
 /** 月汇总里的一天。没有任何安排的日子可以不返回。特殊日不在这里，由页面另外合进来。 */
 export interface CalendarDay {
   day: string;
-  /** 当天待办总数，做完没做完都算。格子底色按它分档 */
+  /** 待办和日程合计，做完没做完都算。格子底色按它分档 */
   total: number;
+  /** 没做完、做完的待办，不含日程 */
   open: number;
+  done: number;
+  /** 日程，结束没结束都算 */
+  events: number;
   /** 按显示顺序 */
   entries: CalendarEntry[];
 }
@@ -30,7 +36,7 @@ export interface CalendarSource {
   /** 首尾都含 */
   days(from: string, to: string): Promise<CalendarDay[]>;
   plan(day: string): Promise<DayPlan>;
-  /** 首尾都含；只要没做完的，按日期排好 */
+  /** 首尾都含；只要没做完、没结束的，按日期排好 */
   upcoming(from: string, to: string): Promise<TaskItem[]>;
   /** 这两个收的是 TaskItem.id */
   setDone(key: string, done: boolean): Promise<void>;

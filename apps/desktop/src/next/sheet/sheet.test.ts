@@ -2,24 +2,25 @@ import { describe, expect, it } from "vitest";
 import { hexToHsv, hsvToHex, normalizeHex } from "./color";
 import { addMinutes, clampedDay, diffDays, monthCells, nextHour, shiftMonth } from "./dates";
 import { dayDistance, dayRemindText, defaultDayValue, nextOccurrence, toggleRemindDay } from "./days";
+import { dueAt } from "../model/schedule";
 import {
-  canRemind, clearEnd, clearStart, dayPillText, draftOf, EMPTY_SCHEDULE, presetSchedule, remindText,
-  scheduleProblem, setAllDay, setEndDay, setEndTime, setStartDay, setStartPeriod,
-  setStartTime, toSchedule, type ScheduleDraft,
+  canRemind, clearDue, convertSchedule, dayPillText, draftOf, EMPTY_SCHEDULE, presetSchedule,
+  scheduleProblem, setAllDay, setDueDay, setDueTime, setEndDay, setEndTime, setStartDay, setStartTime,
+  switchKind, toSchedule, type ScheduleDraft,
 } from "./schedule";
 import type { Schedule, TodoFormValue } from "./types";
 import { EMPTY_TODO, normalizeUrl, toCreateParams, todoChanges } from "./value";
 
 const today = "2026-12-26";
-const ctx = { today };
-const child = { today, child: true };
+const ctx = { today, nowTime: "14:20" };
+const child = { ...ctx, child: true };
 const empty = draftOf(EMPTY_SCHEDULE);
 const meeting: Schedule = {
-  start: { day: "2026-12-27", time: "15:00", period: null },
+  start: { day: "2026-12-27", time: "15:00" },
   end: { day: "2026-12-27", time: "16:00" },
   all_day: false,
 };
-const at = (d: Partial<ScheduleDraft>): ScheduleDraft => ({ ...empty, ...d });
+const at = (d: Partial<ScheduleDraft>): ScheduleDraft => ({ ...empty, kind: "event", ...d });
 
 describe("日期换算", () => {
   it("月历从周一开始", () => {
@@ -66,17 +67,10 @@ describe("填开始和结束", () => {
     expect(setStartDay(end, today).startTime).toBe("14:00");
     expect(setStartDay(end, "2026-12-25").startTime).toBe("15:00");
   });
-  it("时段清掉结束和具体时间；再选时间就清掉时段", () => {
-    const d = setStartPeriod(draftOf(meeting), "evening", ctx);
-    expect(toSchedule(d)).toEqual({
-      start: { day: "2026-12-27", time: null, period: "evening" }, end: null, all_day: false,
-    });
-    expect(setStartTime(d, "19:00", ctx).startPeriod).toBeNull();
-  });
   it("全天留着时间，关掉就回来", () => {
     const on = setAllDay(draftOf(meeting), true, ctx);
     expect(toSchedule(on)).toEqual({
-      start: { day: "2026-12-27", time: null, period: null },
+      start: { day: "2026-12-27", time: null },
       end: { day: "2026-12-27", time: null },
       all_day: true,
     });
@@ -84,15 +78,16 @@ describe("填开始和结束", () => {
     expect(setAllDay(empty, true, ctx).startDay).toBe(today);
     expect(setAllDay(at({ endDay: "2026-12-30" }), true, ctx).startDay).toBe("2026-12-30");
   });
-  it("清空开始后不再是全天", () => {
-    const d = clearStart(setAllDay(draftOf(meeting), true, ctx));
-    expect(toSchedule(d)).toEqual({ start: null, end: { day: "2026-12-27", time: null }, all_day: false });
-    expect(toSchedule(clearEnd(clearStart(draftOf(meeting))))).toEqual(EMPTY_SCHEDULE);
+  it("本来就没有钟点的全天日程，关掉全天时从下一个整点起补上", () => {
+    const off = (from: string, to: string) => toSchedule(setAllDay(
+      draftOf({ start: { day: from, time: null }, end: { day: to, time: null }, all_day: true }), false, ctx,
+    ));
+    expect(off("2026-12-27", "2026-12-27")).toEqual(meeting);
+    expect(off("2026-12-27", "2026-12-28")).toEqual({ ...meeting, end: { day: "2026-12-28", time: "15:00" } });
   });
   it("两头都只有日期时按全天存", () => {
     const s = toSchedule(at({ startDay: today, endDay: "2026-12-28" }));
     expect(s.all_day).toBe(true);
-    expect(toSchedule(at({ startDay: today })).all_day).toBe(false);
   });
   it("子任务两头要么都有日期，要么都没有", () => {
     const d = at({ startTime: "09:00", endTime: "10:00" });
@@ -104,6 +99,40 @@ describe("填开始和结束", () => {
   it("从日历进来预填一小时", () => {
     expect(presetSchedule("2026-12-27", "14:20")).toEqual(meeting);
     expect(presetSchedule("2026-12-27", "23:10").end).toEqual({ day: "2026-12-28", time: "00:00" });
+  });
+});
+
+describe("待办只有一个到期", () => {
+  it("只选钟点时补上今天，子任务不补；能清空", () => {
+    const d = setDueTime(empty, "15:00", ctx);
+    expect(toSchedule(d)).toEqual(dueAt(today, "15:00"));
+    expect(toSchedule(setDueDay(d, "2026-12-30"))).toEqual(dueAt("2026-12-30", "15:00"));
+    expect(toSchedule(clearDue(d))).toEqual(EMPTY_SCHEDULE);
+    expect(toSchedule(setDueTime(empty, "15:00", child)).end).toEqual({ day: null, time: "15:00" });
+  });
+  it("旧写法里只填了开始的，读成到期", () => {
+    const old = { start: { day: today, time: "20:00" }, end: null, all_day: false };
+    expect(toSchedule(draftOf(old))).toEqual(dueAt(today, "20:00"));
+  });
+});
+
+describe("待办和日程互换", () => {
+  const wholeDay = (from: string, to: string): Schedule =>
+    ({ start: { day: from, time: null }, end: { day: to, time: null }, all_day: true });
+  it("时间按 ADDED-11 的表换算", () => {
+    expect(convertSchedule(dueAt("2026-12-27", "15:00"), "event")).toEqual(meeting);
+    expect(convertSchedule(dueAt(today, "23:30"), "event")?.end).toEqual({ day: "2026-12-27", time: "00:30" });
+    expect(convertSchedule(dueAt(today), "event")).toEqual(wholeDay(today, today));
+    expect(convertSchedule(EMPTY_SCHEDULE, "event")).toBeNull();
+    expect(convertSchedule(meeting, "todo")).toEqual(dueAt("2026-12-27", "16:00"));
+    expect(convertSchedule(wholeDay(today, "2026-12-28"), "todo")).toEqual(dueAt("2026-12-28"));
+  });
+  it("面板里切换：没有到期时间的预填今天下一个整点起一小时", () => {
+    const to = (d: ScheduleDraft, kind: "todo" | "event") => toSchedule(switchKind(d, kind, "2026-12-27", "14:20"));
+    expect(to(empty, "event")).toEqual(meeting);
+    expect(to(draftOf(meeting), "todo")).toEqual(dueAt("2026-12-27", "16:00"));
+    const same = draftOf(meeting);
+    expect(switchKind(same, "event", today, "14:20")).toBe(same);
   });
 });
 
@@ -132,16 +161,11 @@ describe("显示的字样", () => {
     expect(dayPillText("2026-12-27", today)).toBe("12月27日 周日");
     expect(dayPillText("2027-01-03", today)).toBe("2027/01/03");
   });
-  it("提醒", () => {
-    const start = toSchedule(at({ startDay: today, startTime: "20:00" }));
-    expect(remindText(0, meeting)).toBe("开始时");
-    expect(remindText(0, start)).toBe("到点时");
-    expect([null, 5, 60, 90, 1440].map((n) => remindText(n, start))).toEqual([
-      "不提醒", "提前 5 分钟", "提前 1 小时", "提前 90 分钟", "提前 1 天",
-    ]);
-    expect(canRemind(start)).toBe(true);
-    expect(canRemind(toSchedule(at({ startDay: today, startPeriod: "evening" })))).toBe(false);
-    expect(canRemind(toSchedule(at({ endDay: today, endTime: "15:00" })))).toBe(true);
+  it("有日期就能提醒，没有钟点的从当天 09:00 往前算", () => {
+    expect(canRemind(dueAt(today, "20:00"))).toBe(true);
+    expect(canRemind(dueAt(today))).toBe(true);
+    expect(canRemind(meeting)).toBe(true);
+    expect(canRemind(EMPTY_SCHEDULE)).toBe(false);
   });
 });
 
@@ -205,24 +229,48 @@ describe("交给后端的取值", () => {
       expect(normalizeUrl(bad)).toBeNull();
   });
   it("新建只带填了的字段", () => {
-    expect(toCreateParams({ ...EMPTY_TODO, title: "整理书桌" })).toEqual({ title: "整理书桌" });
+    expect(toCreateParams({ ...EMPTY_TODO, title: "整理书桌" })).toEqual({ kind: "todo", title: "整理书桌" });
     expect(toCreateParams({
-      ...EMPTY_TODO, title: "开会", schedule: meeting, remind_minutes: 0, tag_id: "tag_1",
+      ...EMPTY_TODO, title: "交报告", schedule: dueAt(today), reminders: [0, 15], tag_id: "tag_1",
       children: [{ id: null, title: "带稿子" }],
-    })).toEqual({ title: "开会", schedule: meeting, remindMinutes: 0, tagId: "tag_1", children: [{ title: "带稿子" }] });
+    })).toEqual({
+      kind: "todo", title: "交报告", schedule: dueAt(today), reminders: [0, 15], tagId: "tag_1", children: [{ title: "带稿子" }],
+    });
+  });
+  it("新建日程带类型和颜色；没选颜色不带，不提醒要写明", () => {
+    const event: TodoFormValue = { ...EMPTY_TODO, kind: "event", title: "开会", schedule: meeting };
+    expect(toCreateParams(event)).toEqual({ kind: "event", title: "开会", schedule: meeting, reminders: [] });
+    expect(toCreateParams({ ...event, color: "#087F5B" }).color).toBe("#087F5B");
+    expect(toCreateParams({ ...event, kind: "todo", schedule: dueAt(today), color: "#087F5B" })).not.toHaveProperty("color");
+  });
+  it("换类型带上类型和时间，颜色只在选过时带，待办不带颜色", () => {
+    const todo: TodoFormValue = { ...EMPTY_TODO, title: "开会", schedule: dueAt("2026-12-27", "15:00"), reminders: [0] };
+    const event: TodoFormValue = { ...todo, kind: "event", schedule: meeting };
+    expect(todoChanges(todo, event).patch).toEqual({ kind: "event", schedule: meeting });
+    expect(todoChanges(todo, { ...event, color: "#087F5B" }).patch).toEqual({ kind: "event", schedule: meeting, color: "#087F5B" });
+    const back = { ...todo, schedule: dueAt("2026-12-27", "16:00") };
+    expect(todoChanges({ ...event, color: "#087F5B" }, back).patch).toEqual({ kind: "todo", schedule: back.schedule });
+  });
+  it("编辑日程：只改颜色、只改提醒、只改时间，各自只带那一项", () => {
+    const event: TodoFormValue = { ...EMPTY_TODO, kind: "event", title: "开会", schedule: meeting, color: "#4C97D8", reminders: [0] };
+    expect(todoChanges(event, structuredClone(event)).patch).toEqual({});
+    expect(todoChanges(event, { ...event, color: "#C08424" }).patch).toEqual({ color: "#C08424" });
+    expect(todoChanges(event, { ...event, reminders: [] }).patch).toEqual({ reminders: [] });
+    const later = { ...meeting, end: { day: "2026-12-27", time: "17:00" } };
+    expect(todoChanges(event, { ...event, schedule: later }).patch).toEqual({ schedule: later });
   });
   it("编辑只带改了的字段，子任务和附件分开列", () => {
     const before: TodoFormValue = {
-      ...EMPTY_TODO, title: "开会", schedule: meeting, tag_id: "tag_1", remind_minutes: 0,
+      ...EMPTY_TODO, title: "开会", schedule: dueAt(today), tag_id: "tag_1", reminders: [0],
       children: [{ id: "c1", title: "甲" }, { id: "c2", title: "乙" }],
       links: [{ id: "l1", url: "https://a.cn/", title: null }],
     };
     expect(todoChanges(before, structuredClone(before)).patch).toEqual({});
     const changes = todoChanges(before, {
-      ...before, tag_id: null, remind_minutes: null,
+      ...before, tag_id: null, reminders: [],
       children: [{ id: "c1", title: "甲改" }, { id: null, title: "丙" }], links: [],
     });
-    expect(changes.patch).toEqual({ tagId: null, remindMinutes: null });
+    expect(changes.patch).toEqual({ tagId: null, reminders: [] });
     expect(changes.children).toEqual({ added: ["丙"], renamed: [{ id: "c1", title: "甲改" }], removed: ["c2"] });
     expect(changes.attachments.removed).toEqual(["l1"]);
   });

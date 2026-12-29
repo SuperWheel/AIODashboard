@@ -25,7 +25,7 @@ export function useHomeData(
   weekStart: WeekStart,
 ): TaskList & { heatmap: HeatmapModel } {
   const list = useTaskList(loadToday, source, today, active, refreshKey);
-  const [counts, setCounts] = useState<TodoHeatmap["days"] | null>(null);
+  const [heat, setHeat] = useState<Pick<TodoHeatmap, "days" | "streak_days"> | null>(null);
 
   const latest = useRef(source);
   latest.current = source;
@@ -35,11 +35,11 @@ export function useHomeData(
       if (!alive.current) return;
       try {
         // 后端从周一起算。每周从周日开始时第一列会早一天，所以多要一周
-        const { days } = await latest.current.heatmap(HEATMAP_WEEKS + 1);
-        if (alive.current) setCounts(days);
+        const next = await latest.current.heatmap(HEATMAP_WEEKS + 1);
+        if (alive.current) setHeat(next);
       } catch (e) {
         console.error("[next] 读取热力图失败", e);
-        if (alive.current) setCounts(current => current ?? []);
+        if (alive.current) setHeat(current => current ?? { days: [], streak_days: 0 });
       }
     }),
   );
@@ -54,8 +54,8 @@ export function useHomeData(
 
   // 空网格保留高度，首次读取结束后再让 StaggerCells 播放。
   const heatmap = useMemo<HeatmapModel>(
-    () => counts === null ? { cells: [], total: 0, streak: 0 } : buildHeatmap(counts, today, HEATMAP_WEEKS, weekStart),
-    [counts, today, weekStart],
+    () => heat === null ? { cells: [], total: 0, streak: 0 } : buildHeatmap(heat, today, HEATMAP_WEEKS, weekStart),
+    [heat, today, weekStart],
   );
   return { ...list, heatmap };
 }

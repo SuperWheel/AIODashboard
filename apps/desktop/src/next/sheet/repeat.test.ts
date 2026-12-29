@@ -5,32 +5,33 @@ import {
   firstRepeatDay, movedText, pickedWeekdays, pickRepeat, presetHint, presetOf, PRESETS, repeatAfter, repeatNote, repeatProblem,
   repeatSentence, setUnit, stepInterval, toggleWeekday,
 } from "./repeat";
-import { clearEnd, clearStart, draftOf, EMPTY_SCHEDULE, setStartDay, type ScheduleDraft } from "./schedule";
+import { dueAt } from "../model/schedule";
+import { clearDue, draftOf, EMPTY_SCHEDULE, setDueDay, setStartDay, type ScheduleDraft } from "./schedule";
 import type { TodoFormValue } from "./types";
 import { EMPTY_TODO, toCreateParams, todoChanges } from "./value";
 
 const today = "2026-12-28";
 const sunday = "2026-12-27";
 const empty = draftOf(EMPTY_SCHEDULE);
-const span = (startDay: string, endDay: string): ScheduleDraft => ({ ...empty, startDay, endDay, allDay: true });
+const span = (startDay: string, endDay: string): ScheduleDraft =>
+  ({ ...empty, kind: "event", startDay, endDay, allDay: true });
 const rule = (unit: TodoRepeat, interval = 1, weekdays: number[] = []): RepeatRule => ({ unit, interval, weekdays });
 const workdays = rule("weekly", 1, [1, 2, 3, 4, 5]);
 
 describe("重复和日期的联动", () => {
-  it("没有日期时选重复，开始自动填今天", () => {
-    expect(pickRepeat(empty, rule("weekly"), today).startDay).toBe(today);
+  it("没有日期时选重复，到期自动填今天", () => {
+    expect(pickRepeat(empty, rule("weekly"), today)).toEqual({ ...empty, endDay: today });
     expect(pickRepeat(empty, NO_REPEAT, today)).toEqual(empty);
   });
 
-  it("已有日期的不动，只填了截止也算有", () => {
+  it("已有日期的不动", () => {
     const deadline = { ...empty, endDay: "2026-12-30" };
     expect(pickRepeat(deadline, rule("monthly"), today)).toEqual(deadline);
   });
 
   it("日期都清掉才回到不重复", () => {
-    const both = span(today, today);
-    expect(repeatAfter(clearStart(both), workdays)).toBe(workdays);
-    expect(repeatAfter(clearEnd(clearStart(both)), workdays)).toBe(NO_REPEAT);
+    expect(repeatAfter(clearDue({ ...empty, endDay: today }), workdays)).toBe(NO_REPEAT);
+    expect(repeatAfter(span(today, today), workdays)).toBe(workdays);
   });
 });
 
@@ -98,7 +99,7 @@ describe("自定义", () => {
 });
 
 describe("抽屉最下面的说明", () => {
-  const start = setStartDay(empty, sunday);
+  const start = span(sunday, sunday);
   const say = (d: ScheduleDraft) => PRESETS.map((p) => repeatNote(p.rule, d, today));
 
   it("每周、每月、每年跟着日期走，其余写第一次是哪天", () => {
@@ -113,9 +114,9 @@ describe("抽屉最下面的说明", () => {
     expect(repeatNote(rule("weekly", 2, [3, 7]), start, today)).toBe(repeatSentence(rule("weekly", 2, [3, 7]), sunday, today));
   });
 
-  it("只有结束日期时写结束，没有日期时写会填成今天", () => {
-    expect(say({ ...empty, endDay: sunday })[3]).toBe("每周日重复，跟着结束日期走");
-    expect(say(empty)[4]).toBe("每月 28 日重复，开始日期会填成今天");
+  it("待办跟着到期日期走，没有日期时写会填成今天", () => {
+    expect(say({ ...empty, endDay: sunday })[3]).toBe("每周日重复，跟着到期日期走");
+    expect(say(empty)[4]).toBe("每月 28 日重复，到期日期会填成今天");
     expect(say(empty)[1]).toBe("每天重复，第一次是 12月28日");
   });
 });
@@ -138,16 +139,16 @@ describe("一次的长度要短于间隔", () => {
     expect(repeatProblem(span(today, later.toISOString().slice(0, 10)), r)).toBe(reason);
   });
 
-  it("不重复或只有一头时没有限制", () => {
+  it("不重复的日程、待办都没有限制", () => {
     expect(repeatProblem(span(today, "2027-12-28"), NO_REPEAT)).toBeNull();
-    expect(repeatProblem(setStartDay(empty, today), rule("daily"))).toBeNull();
+    expect(repeatProblem(setDueDay(empty, today), rule("daily"))).toBeNull();
   });
 });
 
 describe("保存参数", () => {
   const weekly: TodoFormValue = {
     ...EMPTY_TODO, title: "组会", repeat: rule("weekly"),
-    schedule: { start: { day: today, time: "09:00", period: null }, end: null, all_day: false },
+    schedule: dueAt(today, "09:00"),
   };
 
   it("新建时重复才带上，默认的间隔和周几不带", () => {

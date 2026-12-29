@@ -92,7 +92,7 @@ fn i3_validate_merged_repeat_and_time() {
     let a = commit(&c, &d);
     assert_eq!(raw(&c, &id).schedule, Schedule::default());
     assert!(undo(&c, &a).unwrap().kept.is_empty());
-    assert_eq!(raw(&c, &id).schedule, Schedule::on("2025-12-29"));
+    assert_eq!(raw(&c, &id).schedule, Schedule::due_on("2025-12-29"));
     assert_eq!(raw(&c, &id).repeat, TodoRepeat::Weekly);
     let k = add(&c, "子", -1, Some(&id));
     let r = refs(&c);
@@ -123,7 +123,7 @@ fn i3_repeat_only_tag_anchor_and_clocks() {
         assert_eq!(item.before["repeat"], "weekly");
         let a = commit(&c, &d);
         assert_eq!(list_sessions(&c, 1).unwrap()[0].tags[0].label, "已修改");
-        assert_eq!(raw(&c, &id).schedule, Schedule::on(TODAY));
+        assert_eq!(raw(&c, &id).schedule, Schedule::due_on(TODAY));
         if later {
             todo::move_todo(&c, &id, Some("2026-12-30"), Actor::User).unwrap();
         }
@@ -139,7 +139,7 @@ fn i3_repeat_only_tag_anchor_and_clocks() {
         );
         assert_eq!(
             t.schedule,
-            Schedule::on(if later { "2026-12-30" } else { "2025-12-29" })
+            Schedule::due_on(if later { "2026-12-30" } else { "2025-12-29" })
         );
     }
 }
@@ -154,13 +154,13 @@ fn i3_clock_edit_stale_and_undo() {
         json!({"target":"t1","schedule":{"start":{"day":TODAY,"time":"10:00"}}}),
     );
     let a = commit(&c, &d);
-    assert_eq!(json!(raw(&c, &id).schedule)["start"]["day"], "2025-12-29");
+    assert_eq!(json!(raw(&c, &id).schedule)["end"]["day"], "2025-12-29");
     assert_eq!(
-        json!(todo::get_todo(&c, &id).unwrap().schedule)["start"]["time"],
+        json!(todo::get_todo(&c, &id).unwrap().schedule)["end"]["time"],
         "10:00"
     );
     assert!(undo(&c, &a).unwrap().kept.is_empty());
-    assert_eq!(raw(&c, &id).schedule, Schedule::on("2025-12-29"));
+    assert_eq!(raw(&c, &id).schedule, Schedule::due_on("2025-12-29"));
     {
         let _next = fixed_day("2027-01-04");
         stale(&c, &d);
@@ -370,7 +370,7 @@ fn i3_child_clock_undo_rechecks_parent() {
     let a = commit(&c, &d);
     parent_time("08:30");
     assert_eq!(undo(&c, &a).unwrap().kept.len(), 1);
-    assert_eq!(json!(raw(&c, &child.id).schedule)["start"]["time"], "08:00");
+    assert_eq!(json!(raw(&c, &child.id).schedule)["end"]["time"], "08:00");
 }
 
 #[test]
@@ -422,11 +422,11 @@ fn f3_custom_cards_confirm_undo_and_stale() {
         json!({"target":"t1","repeat_interval":2,"repeat_weekdays":[7,3]}),
     );
     let item = &d.payload.items()[0];
-    assert_eq!(item.fields[0].value, json!(Schedule::on("2026-12-30")));
+    assert_eq!(item.fields[0].value, json!(Schedule::due_on("2026-12-30")));
     assert_eq!(item.fields[1].text, "每 2 周 · 周三、周日");
     commit(&c, &d);
     let t = raw(&c, &id);
-    assert_eq!(t.schedule, Schedule::on("2026-12-30"));
+    assert_eq!(t.schedule, Schedule::due_on("2026-12-30"));
     assert_eq!(t.repeat_weekdays, [3, 7]);
     assert_eq!(t.repeat_interval, 2);
     let brief = todo_brief(&c).unwrap();

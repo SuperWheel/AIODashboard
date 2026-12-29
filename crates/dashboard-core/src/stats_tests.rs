@@ -43,7 +43,9 @@ fn open(id: &str, s: Schedule) -> Todo {
         parent_id: None,
         tag_id: None,
         location: String::new(),
-        remind_minutes: None,
+        kind: Default::default(),
+        color: None,
+        reminders: vec![],
         status: TodoStatus::Open,
         completed_day: None,
         completed_at: None,
@@ -479,7 +481,7 @@ fn t10_empty_and_recent_records() {
     let r = report_on(&c, Year, false, None, None, TODAY).unwrap();
     assert_eq!(
         json!(r.records),
-        json!({"best_day":{"day":TODAY,"done_count":1},"best_month":{"month":"2026-02","done_count":2},"longest_streak":{"days":2,"from":day(-1),"to":TODAY}})
+        json!({"best_day":{"day":TODAY,"done_count":1,"event_count":0},"best_month":{"month":"2026-02","done_count":2},"longest_streak":{"days":2,"from":day(-1),"to":TODAY}})
     );
 }
 
@@ -496,7 +498,7 @@ fn t11_completed_order_clock_weekday_and_bounds() {
     let v = &rows[0];
     assert_eq!(
         (&*v.id, &*v.completed_time, v.weekday, v.band),
-        ("tdo_latest", "21:10", 7, Evening)
+        ("tdo_latest", "21:10", 7, Some(Evening))
     );
     assert!(completed_on(&c, &day(-366), TODAY, TODAY).is_err());
     assert!(completed_on(&c, TODAY, &day(-1), TODAY).is_err());
@@ -533,16 +535,20 @@ fn t12_range_matches_daily_agendas_and_month() {
     for d in &days {
         let g = agenda_on(&c, &d.day, TODAY).unwrap();
         assert_eq!(d.total_count, g.total_count);
-        assert_eq!(d.has_open, g.total_count > g.done_count);
+        let unfinished_events = d.event_count - d.ended_event_count;
+        assert_eq!(d.has_open, g.total_count > g.done_count + unfinished_events);
         assert_eq!(d.level, stats::level(g.total_count));
         assert_eq!(d.planned_count, g.planned.len());
-        assert_eq!(d.open_count + d.done_count, d.planned_count);
+        assert_eq!(
+            d.open_count + d.done_count + unfinished_events,
+            d.planned_count
+        );
         assert_eq!(d.carried_count, g.carried.len());
     }
     let d = &days[1];
     assert_eq!(
         (d.total_count, d.planned_count, d.done_count, d.level),
-        (3, 2, 1, 2)
+        (2, 1, 1, 1)
     );
     // 特殊日逐日与当天清单一致，且不改变任何数量。
     let before = json!(days);
@@ -576,9 +582,13 @@ fn t12_range_matches_daily_agendas_and_month() {
     let counts = range_summary_on(&legacy, "2026-12-01", "2026-12-31", today).unwrap();
     for d in counts {
         let g = agenda_on(&legacy, &d.day, today).unwrap();
+        let unfinished_events = d.event_count - d.ended_event_count;
         assert_eq!(
             (d.total_count, d.has_open),
-            (g.total_count, g.total_count > g.done_count)
+            (
+                g.total_count,
+                g.total_count > g.done_count + unfinished_events
+            )
         );
     }
 }
@@ -722,4 +732,341 @@ fn report_year_10k() {
         (r.done_count, r.tags[0].done_count, r.active_days),
         (10_000, 10_000, 365)
     );
+}
+
+// 023 F 组。直接保存起点，日程不需要写入完成记录。
+fn event(id: &str, first: &str, last: &str, all_day: bool) -> Todo {
+    let schedule = serde_json::from_value(json!({
+        "start":{"day":first,"time":(!all_day).then_some("15:00")},
+        "end":{"day":last,"time":(!all_day).then_some("16:00")},
+        "all_day":all_day
+    }))
+    .unwrap();
+    Todo {
+        kind: dashboard_domain::TodoKind::Event,
+        ..open(id, schedule)
+    }
+}
+
+#[test]
+fn f1_end_day_and_minute() {
+    let c = db();
+    save(&c, &event("today", TODAY, TODAY, false));
+    save(&c, &event("cross", &day(-2), TODAY, false));
+    save(&c, &event("all", &day(-3), &day(-1), true));
+    save(&c, &event("ongoing", &day(-1), TODAY, true));
+    save(&c, &event("future", &day(1), &day(1), false));
+    for (minute, n) in [(959, 0), (960, 2)] {
+        let _clock = crate::context_service::fixed_now(TODAY, minute);
+        let r = crate::stats_service::report(&c, Week, true, None, None).unwrap();
+        assert_eq!(r.done_count, n + 1);
+        assert_eq!(r.series[5].done_count, 1);
+        assert_eq!(r.series[6].done_count, n);
+        assert_eq!(
+            crate::stats_service::completed(&c, TODAY, TODAY)
+                .unwrap()
+                .len(),
+            n
+        );
+        assert_eq!(heatmap(&c, 2).unwrap().total_done, n + 1);
+    }
+}
+
+#[test]
+fn f2_counts_and_rates_in_all_scopes() {
+    let _clock = crate::context_service::fixed_now(TODAY, 960);
+    let c = db();
+    save(&c, &done("early", TODAY, 12));
+    save(
+        &c,
+        &Todo {
+            schedule: Schedule::on(&day(-1)),
+            ..done("late", TODAY, 14)
+        },
+    );
+    save(&c, &event("ended", TODAY, TODAY, false));
+    save(&c, &event("ongoing", TODAY, TODAY, true));
+    for scope in [Week, Month, Year] {
+        let r = report_on(&c, scope, false, None, None, TODAY).unwrap();
+        assert_eq!(
+            (r.done_count, r.on_time_count, r.late_count, r.on_time_rate),
+            (3, 1, 1, Some(50))
+        );
+        assert_eq!(json!(r)["event_count"], 1);
+        for point in r.series {
+            let n = usize::from(point.done_count > 0);
+            assert_eq!(
+                (point.done_count, point.on_time_count, point.late_count),
+                (3 * n, n, n)
+            );
+            assert_eq!(json!(point)["event_count"], n);
+            assert_eq!(point.on_time_rate, (n > 0).then_some(50));
+        }
+    }
+}
+
+#[test]
+fn f3_events_only_have_no_rate() {
+    let c = db();
+    save(&c, &event("only", &day(-1), &day(-1), false));
+    let r = report_on(&c, Month, false, None, None, TODAY).unwrap();
+    assert_eq!(r.done_count, 1);
+    assert_eq!(json!(r).get("on_time_rate"), Some(&json!(null)));
+    assert_eq!(json!(r.series[0]).get("on_time_rate"), Some(&json!(null)));
+}
+
+#[test]
+fn f4_events_never_bridge_streaks() {
+    let _clock = crate::context_service::fixed_now(TODAY, 960);
+    let c = db();
+    save(
+        &c,
+        &Todo {
+            repeat: dashboard_domain::TodoRepeat::Daily,
+            ..event("daily", &day(-12), &day(-12), false)
+        },
+    );
+    let report = || report_on(&c, Week, true, None, None, TODAY).unwrap();
+    let r = report();
+    assert_eq!(r.done_count, 7);
+    assert_eq!(
+        (r.active_days, r.longest_streak, r.current_streak),
+        (0, 0, Some(0))
+    );
+    assert!(r.records.longest_streak.is_none());
+    let h = heatmap(&c, 2).unwrap();
+    assert_eq!((h.total_done, h.streak_days), (8, 0));
+    assert!(h
+        .days
+        .iter()
+        .all(|d| d.done_count == 1 && json!(d)["event_count"] == 1));
+    for i in [-4, -2, -1] {
+        save(&c, &done(&i.to_string(), &day(i), 11));
+    }
+    let r = report();
+    assert_eq!(
+        (r.active_days, r.longest_streak, r.current_streak),
+        (3, 2, Some(2))
+    );
+    assert_eq!(
+        json!(r.records.longest_streak),
+        json!({"days":2,"from":day(-2),"to":day(-1)})
+    );
+    assert_eq!(heatmap(&c, 2).unwrap().streak_days, 2);
+}
+
+#[test]
+fn f5_event_distributions_and_records() {
+    let c = db();
+    let tag = tag_service::create(&c, "工作", "#112233", CLI).unwrap();
+    for all in [true, false] {
+        let mut t = event(if all { "all" } else { "timed" }, &day(-2), &day(-1), all);
+        t.title = "会议".into();
+        t.tag_id = Some(tag.id.clone());
+        if !all {
+            t.schedule.start.as_mut().unwrap().time = Some("08:00".into());
+        }
+        save(&c, &t);
+    }
+    let r = report_on(&c, Month, false, None, None, TODAY).unwrap();
+    assert_eq!(
+        (r.series[0].done_count, r.day_heatmap[0].done_count),
+        (2, 2)
+    );
+    assert_eq!((r.average_done, r.weekday_average[6].average), (1., 2.));
+    assert_eq!(r.busiest_weekday, Some(7));
+    assert_eq!(r.busiest_band, Some(Afternoon));
+    assert_eq!(
+        r.time_heatmap.iter().map(|v| v.done_count).sum::<usize>(),
+        1
+    );
+    assert_eq!(
+        (&r.tags[0].tag_id, r.tags[0].done_count),
+        (&Some(tag.id), 2)
+    );
+    assert_eq!((&*r.words[0].word, r.words[0].count), ("会议", 2));
+    let best = r.records.best_day.unwrap();
+    assert_eq!((best.day, best.done_count), (day(-1), 2));
+    let month = r.records.best_month.unwrap();
+    assert_eq!((&*month.month, month.done_count), ("2026-02", 2));
+    let h = heatmap_on(&c, 2, TODAY).unwrap();
+    assert_eq!(h.total_done, r.done_count);
+    assert_eq!(
+        json!(h.days[6]),
+        json!({"day":day(-1),"done_count":2,"event_count":2})
+    );
+}
+
+#[test]
+fn f6_open_and_planned_exclude_unfinished_events() {
+    let c = db();
+    save(&c, &open("task", Schedule::on(TODAY)));
+    save(&c, &event("ongoing", &day(-1), TODAY, true));
+    save(&c, &event("later", &day(1), &day(1), false));
+    save(&c, &event("ended", &day(-1), &day(-1), true));
+    let r = report_on(&c, Month, false, None, None, TODAY).unwrap();
+    assert_eq!(
+        (r.open_count, r.open_items.len(), r.planned_count),
+        (1, 1, 2)
+    );
+    assert_eq!(r.open_items[0].todo.title, "task");
+}
+
+#[test]
+fn f7_completed_event_fields() {
+    let c = db();
+    save(&c, &event("all", &day(-2), &day(-1), true));
+    save(&c, &event("timed", &day(-2), &day(-1), false));
+    save(&c, &done("task", &day(-1), 11));
+    let items = json!(completed_on(&c, &day(-1), &day(-1), TODAY).unwrap());
+    assert_eq!(items.as_array().unwrap().len(), 3);
+    for (id, time, band) in [
+        ("timed", "16:00", json!("afternoon")),
+        ("all", "", json!(null)),
+        ("task", "11:00", json!("morning")),
+    ] {
+        let item = items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == id)
+            .unwrap();
+        assert_eq!(item["kind"], if id == "task" { "todo" } else { "event" });
+        assert_eq!(item["completed_day"], day(-1));
+        assert_eq!(item["completed_time"], time);
+        assert_eq!(item.get("band"), Some(&band));
+        assert_eq!(item["on_time"], true);
+        assert_eq!(item["late_days"], 0);
+    }
+}
+
+#[test]
+fn f8_deadlines_compare_dates_only() {
+    let c = db();
+    for (id, date) in [("same", TODAY), ("next", &day(1))] {
+        save(
+            &c,
+            &Todo {
+                schedule: serde_json::from_value(json!({"end":{"day":TODAY,"time":"15:00"}}))
+                    .unwrap(),
+                ..done(id, date, 17)
+            },
+        );
+        let row = completed_on(&c, date, date, date).unwrap().pop().unwrap();
+        assert_eq!(
+            (row.on_time, row.late_days),
+            (id == "same", i64::from(id == "next"))
+        );
+    }
+}
+
+#[test]
+fn f9_weekly_cross_day_delete_and_restore() {
+    let c = db();
+    let mut t = Todo {
+        repeat: dashboard_domain::TodoRepeat::Weekly,
+        ..event("weekly", "2024-01-01", "2024-01-02", false)
+    };
+    let (from, to) = ("2026-01-06", "2026-12-31");
+    let mut expected = vec![];
+    let mut start = "2024-01-01".to_string();
+    while start.as_str() < to {
+        let end = add_days(&start, 1).unwrap();
+        if end.as_str() >= from {
+            expected.push((Some(start.clone()), end));
+        }
+        start = add_days(&start, 7).unwrap();
+    }
+    for deleted in [false, true, false] {
+        t.deleted_at = deleted.then_some(t.updated_at);
+        save(&c, &t);
+        let items = completed_on(&c, from, to, to).unwrap();
+        let mut actual: Vec<_> = items
+            .into_iter()
+            .map(|v| (v.occurrence_day, v.completed_day))
+            .collect();
+        actual.sort();
+        if deleted {
+            assert!(actual.is_empty());
+        } else {
+            assert_eq!(actual, expected);
+        }
+        assert_eq!(heatmap_on(&c, 52, to).unwrap().total_done, actual.len());
+    }
+}
+
+#[test]
+fn f10_migrated_events_ignore_old_completions() {
+    use crate::kind_tests::migration;
+    let _clock = crate::context_service::fixed_now("2026-12-29", 600);
+    let c = db();
+    migration::as_v18(&c).unwrap();
+    migration::seed_v18(&c).unwrap();
+    dashboard_storage::migrate(&c).unwrap();
+    let previous = || {
+        (
+            todo_repo::get(&c, "M10").unwrap(),
+            dashboard_storage::occurrence_repo::between(&c, "2026-12-01", "2026-12-31").unwrap(),
+        )
+    };
+    let before = previous();
+    assert_eq!(before.1.iter().filter(|v| v.0 == "M18").count(), 3);
+    let r = crate::stats_service::report(&c, Month, false, None, None).unwrap();
+    assert_eq!((r.done_count, r.on_time_count + r.late_count), (8, 2));
+    assert_eq!(json!(r)["event_count"], 6);
+    let h = heatmap(&c, 5).unwrap();
+    assert_eq!(h.total_done, r.done_count);
+    for n in [2, 9, 16, 23, 27, 28] {
+        let day = &r.series[n - 1];
+        let cell = h.days.iter().find(|d| d.day == day.key).unwrap();
+        assert_eq!(cell.done_count, if n == 28 { 3 } else { 1 });
+        assert_eq!(json!(cell)["event_count"], 1);
+        assert_eq!(day.done_count, cell.done_count);
+    }
+    let items = crate::stats_service::completed(&c, &r.from, &r.to).unwrap();
+    assert_eq!(items.iter().filter(|v| v.id == "M18").count(), 4);
+    for (id, d) in [("M9", "2026-12-28"), ("M10", "2026-12-27")] {
+        assert_eq!(
+            items
+                .iter()
+                .filter(|v| v.id == id)
+                .map(|v| v.completed_day.as_str())
+                .collect::<Vec<_>>(),
+            [d]
+        );
+    }
+    assert_eq!(before, previous());
+}
+
+#[test]
+#[ignore = "手动计时，不设时限"]
+fn f11_year_1000_tasks_50_daily_events() {
+    let _clock = crate::context_service::fixed_now("2026-12-31", 960);
+    let c = db();
+    let tx = c.unchecked_transaction().unwrap();
+    for i in 0..1000 {
+        save(
+            &tx,
+            &done(
+                &format!("task{i}"),
+                &add_days("2026-01-01", i % 365).unwrap(),
+                10,
+            ),
+        );
+    }
+    for i in 0..50 {
+        save(
+            &tx,
+            &Todo {
+                repeat: dashboard_domain::TodoRepeat::Daily,
+                ..event(&format!("daily{i}"), "2024-12-31", "2024-12-31", false)
+            },
+        );
+    }
+    tx.commit().unwrap();
+    let start = std::time::Instant::now();
+    let r = crate::stats_service::report(&c, Year, false, None, None).unwrap();
+    eprintln!("F11 年度统计读取 {:?}", start.elapsed());
+    assert_eq!(r.done_count, 1000 + 365 * 50);
+    assert_eq!(json!(r)["event_count"], 365 * 50);
 }

@@ -15,7 +15,10 @@ pub fn as_v14(c: &Connection) {
 
 pub fn as_v17(c: &Connection) {
     c.execute_batch(
-        "ALTER TABLE todos DROP COLUMN repeat_interval;
+        "ALTER TABLE todos DROP COLUMN kind;
+        ALTER TABLE todos DROP COLUMN color;
+        ALTER TABLE todos DROP COLUMN reminders;
+        ALTER TABLE todos DROP COLUMN repeat_interval;
         ALTER TABLE todos DROP COLUMN repeat_weekdays;
         PRAGMA user_version=17;",
     )

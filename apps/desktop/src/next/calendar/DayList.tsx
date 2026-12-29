@@ -17,6 +17,8 @@ export interface RowActions {
   onToggleDone: (id: string, done: boolean) => void;
   onOpenDetail: (task: TaskItem) => void;
   onOpenSpecial: (view: DayView) => void;
+  /** 点一下日程行，打开编辑面板 */
+  onOpenEvent: (id: string) => void;
   swipe: SwipeRows;
   swipeOpenId: string | null;
 }
@@ -38,6 +40,7 @@ function useRows(actions: RowActions, today: string) {
       onToggleExpand={onToggleExpand}
       onToggleDone={actions.onToggleDone}
       onOpenDetail={actions.onOpenDetail}
+      onOpenEvent={actions.onOpenEvent}
       swipe={actions.swipe}
       swipeOpen={actions.swipeOpenId === item.id}
     />
@@ -56,7 +59,7 @@ function Heading({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** 选中那天的清单：特殊日、待办、虚线的「添加到这一天」。 */
+/** 选中那天的清单：特殊日、日程、待办、虚线的「添加到这一天」。 */
 interface DayListProps {
   day: string;
   direction: -1 | 0 | 1;

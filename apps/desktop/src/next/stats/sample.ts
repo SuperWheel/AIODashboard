@@ -1,4 +1,5 @@
 import { monthOf } from "../model/day";
+import { percent } from "./describe";
 import { daysBetween, shiftMonth } from "./periods";
 import type {
   BandStat,
@@ -169,7 +170,7 @@ function buildDays(): Map<string, DayStat> {
     }
     counts.forEach((done_count, i) => {
       const day = `${month}-${String(i + 1).padStart(2, "0")}`;
-      days.set(day, { day, done_count, on_time_count: done_count - lates[i] });
+      days.set(day, { day, done_count, on_time_count: done_count - lates[i], late_count: lates[i], event_count: 0 });
     });
   }
   return days;
@@ -219,6 +220,16 @@ function streaks(days: DayStat[]): { current: number; longest: number } {
   return { current, longest };
 }
 
+/** 示例里没有日程。 */
+function totalsOf(days: DayStat[]) {
+  const sum = (key: "done_count" | "on_time_count" | "late_count") => days.reduce((n, d) => n + d[key], 0);
+  const [done_count, on_time_count] = [sum("done_count"), sum("on_time_count")];
+  return {
+    done_count, on_time_count, late_count: sum("late_count"), event_count: 0,
+    on_time_rate: done_count > 0 ? percent(on_time_count, done_count) : null,
+  };
+}
+
 function parseWords(text: string): WordStat[] {
   return text.split(" ").map((pair) => {
     const [word, count] = pair.split(":");
@@ -260,7 +271,7 @@ function report(period: StatsPeriod): StatsReport {
   const { scope, from } = period;
   const to = period.to < SAMPLE_TODAY ? period.to : SAMPLE_TODAY;
   const days = daysBetween(from, to).map(
-    (day) => DAYS.get(day) ?? { day, done_count: 0, on_time_count: 0 },
+    (day) => DAYS.get(day) ?? { day, done_count: 0, on_time_count: 0, late_count: 0, event_count: 0 },
   );
   const items = days.flatMap((d) => itemsOf(d.day));
   const isBoardMonth = scope === "month" && period.key === "2026-12";
@@ -270,11 +281,7 @@ function report(period: StatsPeriod): StatsReport {
 
   const months: MonthStat[] =
     scope === "year"
-      ? countBy(days, (d) => monthOf(d.day)).map(([month, list]) => ({
-          month,
-          done_count: list.reduce((sum, d) => sum + d.done_count, 0),
-          on_time_count: list.reduce((sum, d) => sum + d.on_time_count, 0),
-        }))
+      ? countBy(days, (d) => monthOf(d.day)).map(([month, list]) => ({ month, ...totalsOf(list) }))
       : [];
   const bands: BandStat[] =
     scope === "week"
@@ -291,8 +298,7 @@ function report(period: StatsPeriod): StatsReport {
   }
 
   return {
-    done_count: days.reduce((sum, d) => sum + d.done_count, 0),
-    on_time_count: days.reduce((sum, d) => sum + d.on_time_count, 0),
+    ...totalsOf(days),
     // 周数的是整周的剩余；月和年只数到今天为止该做完的
     open_count: scope === "week" ? pending.length : pending.filter((p) => p.day! <= to).length,
     active_days: days.filter((d) => d.done_count > 0).length,

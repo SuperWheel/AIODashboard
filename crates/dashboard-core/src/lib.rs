@@ -14,6 +14,7 @@ pub mod connectors;
 pub mod context_service;
 pub mod day_state;
 pub mod inbox_service;
+pub mod kind;
 pub mod library_service;
 pub mod logical_day;
 pub mod note_service;
@@ -147,6 +148,9 @@ mod todo_family_tests;
 #[cfg(test)]
 #[path = "../../dashboard-storage/tests/support/mod.rs"]
 mod fixtures;
+
+#[cfg(test)]
+mod kind_tests;
 
 #[cfg(test)]
 mod schedule_tests;

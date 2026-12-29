@@ -294,7 +294,9 @@ pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Resu
     let rows = dashboard_storage::todo_repo::open_roots(c)?;
     let mut views = Vec::new();
     for node in todo_service::family_nodes(c, rows, Window::Current, today)? {
-        if node.todo.status != TodoStatus::Open {
+        if node.todo.status != TodoStatus::Open
+            || node.todo.kind == dashboard_domain::TodoKind::Event
+        {
             continue;
         }
         let tag = node

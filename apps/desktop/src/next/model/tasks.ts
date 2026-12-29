@@ -1,8 +1,8 @@
 import type { DayAgenda, Tag, TodoView } from "../api/types";
+import { DEFAULT_EVENT_COLOR } from "../days/color";
 import { formatShortDay } from "./day";
-import { repeatOf, taskKey, todoIds, todoRef, withRepeat } from "./repeat";
+import { repeatOf, repeatText, taskKey, todoIds, todoRef, withRepeat } from "./repeat";
 import {
-  firstDay,
   hasDay,
   lastDay,
   relativeDay,
@@ -10,8 +10,14 @@ import {
 } from "./schedule";
 import type { DayLabel, TaskChip, TaskItem } from "./types";
 
-export function openFirst<T extends { done: boolean }>(items: T[]): T[] {
-  return [...items].sort((a, b) => Number(a.done) - Number(b.done));
+/** 不用再管的：做完的待办、已结束的日程。 */
+export function isOver({ done, event }: Pick<TaskItem, "done" | "event">): boolean {
+  return done || event?.state === "ended";
+}
+
+/** 不用再管的排到后面，其余保持原来的顺序。 */
+export function openFirst<T extends Pick<TaskItem, "done" | "event">>(items: T[]): T[] {
+  return [...items].sort((a, b) => Number(isOver(a)) - Number(isOver(b)));
 }
 
 const keyOf = (view: TodoView) => taskKey(view.id, view.occurrence);
@@ -27,10 +33,15 @@ function mapSingle(view: TodoView, tags: readonly Tag[]): TaskItem {
     title: view.title,
     notes: view.notes,
     done,
+    ...(view.kind === "event" && {
+      event: { state: view.event_state ?? "upcoming", color: view.color ?? DEFAULT_EVENT_COLOR },
+    }),
     schedule: view.effective,
     repeat: (view.repeat ?? "none") === "none" ? undefined : repeatOf(view),
     completedDay: done ? view.completed_day : null,
     tag: tag ? { id: tag.id, name: tag.name, color: tag.color } : null,
+    ...(view.location && { location: view.location }),
+    ...(!done && view.is_overdue && { overdue: true }),
     overdueDays: !done && view.is_overdue ? view.overdue_days : 0,
     linkCount: view.link_count ?? 0,
     imageCount: view.image_count ?? 0,
@@ -113,10 +124,11 @@ export function buildTodayTasks(
 
 /** 因子任务今天到期才出现的父任务：到期的子任务都做完，今天这件就算完成。 */
 function doneToday(task: TaskItem): boolean {
-  if (task.done || !task.dueToday?.length) return task.done;
+  if (isOver(task) || !task.dueToday?.length) return isOver(task);
   return task.children.every((c) => c.done || !task.dueToday!.includes(c.id));
 }
 
+/** 没结束的日程算「还剩」，已结束的算「做完」（023 U3）。 */
 export function summarize(tasks: TaskItem[]): { total: number; done: number; remaining: number } {
   const done = tasks.filter(doneToday).length;
   return { total: tasks.length, done, remaining: tasks.length - done };
@@ -136,14 +148,16 @@ export function findTask(tasks: TaskItem[], id: string): TaskItem | null {
   return null;
 }
 
+/** 日程不能打勾，原样返回。 */
 export function applyDone(tasks: TaskItem[], id: string, done: boolean): TaskItem[] {
   let found = false;
   const updated = tasks.map((task) => {
-    if (task.id === id) {
+    if (task.id === id && !task.event) {
       found = true;
       return {
         ...task,
         done,
+        overdue: done ? undefined : task.overdue,
         completedDay: done ? task.completedDay : null,
         overdueDays: done ? 0 : task.overdueDays,
       };
@@ -174,8 +188,21 @@ export function applyDeleted(tasks: TaskItem[], keys: ReadonlySet<string>): Task
     );
 }
 
+/** 「延期 2 天」；今天过了钟点的写「已逾期」。没逾期为空字符串。 */
+export function lateText({ overdue, overdueDays }: Pick<TaskItem, "overdue" | "overdueDays">): string {
+  if (overdueDays > 0) return `延期 ${overdueDays} 天`;
+  return overdue ? "已逾期" : "";
+}
+
+/** 「进行中」「已结束」；待办、没开始的日程、当天的全天日程为空字符串。 */
+export function eventStateText({ event, schedule }: Pick<TaskItem, "event" | "schedule">): string {
+  if (event?.state === "ended") return "已结束";
+  return event?.state === "ongoing" && !schedule.all_day ? "进行中" : "";
+}
+
 /**
- * 标题下面的一排胶囊，顺序固定：日期或时间（延期时只写延期）→ 标签 → 链接 → 图片。
+ * 标题下面的一排胶囊，顺序固定：日期或时间（逾期时只写逾期）→ 标签 → 链接 → 图片。
+ * 日程在时间后面写状态和重复，标签后面写地点（023 ADDED-17）。
  */
 export function taskChips(
   task: TaskItem,
@@ -188,19 +215,27 @@ export function taskChips(
   } = {},
 ): TaskChip[] {
   const chips: TaskChip[] = [];
-  if (task.overdueDays > 0) {
-    chips.push({ kind: "overdue", text: `延期 ${task.overdueDays} 天` });
+  const late = lateText(task);
+  if (late) {
+    chips.push({ kind: "overdue", text: late });
   } else {
+    const when = () => scheduleText(task.schedule, today, {
+      hideDay: onDay ?? (dayLabel === "today" ? today : undefined),
+    });
     const text = dayLabel === "completed"
       ? relativeDay(task.completedDay ?? today, today)
-      : withRepeat(scheduleText(task.schedule, today, {
-        hideDay: onDay ?? (dayLabel === "today" ? today : undefined),
-      }), task.repeat);
+      : task.event ? when() : withRepeat(when(), task.repeat);
     if (text) chips.push({ kind: "time", text });
+  }
+  if (task.event) {
+    const state = eventStateText(task);
+    if (state) chips.push({ kind: task.event.state === "ongoing" ? "ongoing" : "meta", text: state });
+    if (task.repeat) chips.push({ kind: "meta", text: repeatText(task.repeat) });
   }
   if (task.tag && !hideTag) {
     chips.push({ kind: "tag", text: task.tag.name, color: task.tag.color });
   }
+  if (task.event && task.location) chips.push({ kind: "meta", text: task.location });
   if (task.linkCount > 0) chips.push({ kind: "meta", text: `链接 ${task.linkCount}` });
   if (task.imageCount > 0) chips.push({ kind: "meta", text: `图片 ${task.imageCount}` });
   return chips;
@@ -210,9 +245,11 @@ export function taskChips(
 export function whenLabel(task: TaskItem, today: string): string {
   const last = lastDay(task.schedule);
   if (task.overdueDays > 0 && last) {
-    return withRepeat(`${formatShortDay(last)} · 延期 ${task.overdueDays} 天`, task.repeat);
+    return withRepeat(`${formatShortDay(last)} · ${lateText(task)}`, task.repeat);
   }
-  return firstDay(task.schedule) ? withRepeat(scheduleText(task.schedule, today), task.repeat) : "";
+  if (!last) return "";
+  const text = [scheduleText(task.schedule, today), lateText(task)].filter(Boolean).join(" · ");
+  return withRepeat(text, task.repeat);
 }
 
 export function linkHost(url: string): string {

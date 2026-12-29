@@ -35,7 +35,7 @@ fn t13_reminder_round_trip_and_prompt() {
     )
     .unwrap();
     let read = || dashboard_core::todo_service::search(&f.c, "早课", None).unwrap();
-    assert_eq!(read()[0].todo.remind_minutes, Some(60));
+    assert_eq!(read()[0].todo.reminders, [60]);
     assert!(svc::undo(&f.c, &a.commit_id).unwrap().kept.is_empty());
     assert!(read().is_empty());
 }

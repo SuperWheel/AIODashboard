@@ -1,7 +1,7 @@
 import { addDays, formatShortDay, formatWeekday, weekdayIndex } from "../model/day";
 import { everyText, isWorkdays, NO_REPEAT, repeatText, WORKDAYS, weekdaysText, type RepeatRule } from "../model/repeat";
 import { diffDays } from "./dates";
-import { setStartDay, type ScheduleDraft } from "./schedule";
+import { setDueDay, setStartDay, type ScheduleDraft } from "./schedule";
 
 export type RepeatPreset = "none" | "daily" | "workdays" | "weekly" | "monthly" | "yearly";
 export type RepeatUnit = "daily" | "weekly" | "monthly" | "yearly";
@@ -26,7 +26,7 @@ export const UNITS: { key: RepeatUnit; name: string }[] = [
 
 export const MAX_INTERVAL = 99;
 
-/** 各次从哪天推算：开始日期，只填了截止时是截止日期。 */
+/** 各次从哪天推算：日程是开始日期，待办是到期日期。 */
 export const repeatDay = (d: ScheduleDraft) => d.startDay ?? d.endDay;
 
 /** null 是自定义的规则。 */
@@ -52,12 +52,12 @@ export const customStart = (rule: RepeatRule): RepeatRule => (rule.unit === "non
 
 const weekdayOf = (day: string) => weekdayIndex(day) + 1;
 
-/** 没选过周几时，就是开始日期的那个周几。 */
+/** 没选过周几时，就是第一天的那个周几。 */
 export function pickedWeekdays(rule: RepeatRule, day: string): readonly number[] {
   return rule.weekdays.length ? rule.weekdays : [weekdayOf(day)];
 }
 
-/** 至少留一个。只剩开始日期的周几时记成空，以后改日期会跟着变。 */
+/** 至少留一个。只剩第一天的周几时记成空，以后改日期会跟着变。 */
 export function toggleWeekday(rule: RepeatRule, weekday: number, day: string): RepeatRule {
   const old = pickedWeekdays(rule, day);
   const next = old.includes(weekday) ? old.filter((d) => d !== weekday) : [...old, weekday].sort();
@@ -73,7 +73,7 @@ export function stepInterval(rule: RepeatRule, by: 1 | -1): RepeatRule {
   return { ...rule, interval: Math.min(Math.max(rule.interval + by, 1), MAX_INTERVAL) };
 }
 
-/** 开始日期不是选中的周几时，保存时后端会移到之后最近的一个（022 ADDED-2）。 */
+/** 填的日期不是选中的周几时，保存时后端会移到之后最近的一个（022 ADDED-2）。 */
 export function firstRepeatDay({ weekdays }: RepeatRule, day: string): string {
   if (!weekdays.length) return day;
   return addDays(day, Math.min(...weekdays.map((d) => (d - weekdayOf(day) + 7) % 7)));
@@ -109,12 +109,14 @@ export function repeatNote(rule: RepeatRule, d: ScheduleDraft, today: string): s
   if (preset !== "weekly" && preset !== "monthly" && preset !== "yearly") return repeatSentence(rule, day ?? today, today);
   const hint = presetHint(preset, day ?? today);
   const text = preset === "weekly" ? `每${hint}` : `${everyText(rule)} ${hint}`;
-  return `${text}重复，${day ? `跟着${d.startDay ? "开始" : "结束"}日期走` : "开始日期会填成今天"}`;
+  const which = d.kind === "event" ? "开始日期" : "到期日期";
+  return `${text}重复，${day ? `跟着${which}走` : `${which}会填成今天`}`;
 }
 
 /** 各次都从日期推算，没有日期时补成今天。 */
 export function pickRepeat(d: ScheduleDraft, rule: RepeatRule, today: string): ScheduleDraft {
-  return rule.unit === "none" || repeatDay(d) ? d : setStartDay(d, today);
+  if (rule.unit === "none" || repeatDay(d)) return d;
+  return d.kind === "event" ? setStartDay(d, today) : setDueDay(d, today);
 }
 
 /** 日期都清掉之后没法重复。 */

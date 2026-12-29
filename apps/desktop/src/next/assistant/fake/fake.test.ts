@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   scheduleOf, SpeechError, type AssistantClient, type AssistantEvent, type Draft, type ItemsDraft, type SendRequest,
 } from "../client";
+import { dueAt } from "../../model/schedule";
 import { createFakeClient } from "./fakeClient";
 import { createFakeSpeech } from "./fakeSpeech";
-import { memoryStore } from "./store";
+import { fakeTodo, memoryStore } from "./store";
 
 const sample = "明天下午三点跟导师开会，开会前把开题报告改完，另外周五上午去体检";
 const edit = "把体检改到周六上午，顺便提醒我带上体检单";
@@ -48,13 +49,13 @@ describe("createFakeClient", () => {
     expect(text).toBe("帮你梳理好了，看看对不对。");
     expect(draft.template).toBe("list");
     expect(lines(draft)).toEqual([
-      ["新建", "改完开题报告", "明天 15:00 前"],
-      ["新建", "去体检", "1月1日上午"],
+      ["新建", "改完开题报告", "明天 15:00 到期"],
+      ["新建", "去体检", "1月1日到期"],
       ["新建", "和导师开会", "明天 15:00–16:00"],
     ]);
     expect(api.written()).toEqual([]);
     const summary = async () => (await api.listSessions()).find((s) => s.session_id === id);
-    const tags = [{ label: "待办 3", tone: "result" }];
+    const tags = [{ label: "待办 2", tone: "result" }, { label: "日程 1", tone: "result" }];
     expect(await summary()).toMatchObject({
       title: "开题报告、体检和导师会议",
       tags: [...tags, { label: "等你确认", tone: "status" }],
@@ -81,8 +82,8 @@ describe("createFakeClient", () => {
     const { draft, text } = await items(api, request(edit, first.id, revises));
     expect(text).toBe("改好了，再看一眼。");
     expect(lines(draft)).toEqual([
-      ["新建", "改完开题报告", "明天 15:00 前"],
-      ["新建", "去体检", "明天上午"],
+      ["新建", "改完开题报告", "明天 15:00 到期"],
+      ["新建", "去体检", "明天到期"],
       ["新建", "带上体检单", null],
     ]);
     const { messages } = await api.loadSession(first.id);
@@ -91,7 +92,7 @@ describe("createFakeClient", () => {
     expect(api.written()).toEqual([]);
   });
 
-  it("改到晚上十一点时会议跨日，截止的改期后还是截止", async () => {
+  it("改到晚上十一点时会议跨日，待办改期后还是一个到期时间", async () => {
     const api = client();
     const { id } = await send(api, request("整理成待办"));
     const meeting = await items(api, request(sample, id));
@@ -109,13 +110,13 @@ describe("createFakeClient", () => {
     const { draft: changed } = await items(api, request("体检改到周六下午两点，再加带上体检单", id));
     const target_id = draft.items[1].item_id;
     expect(changed.items).toMatchObject([
-      { verb: "修改", target_id, title: "去体检", fields: [{ text: "明天 14:00", before_text: "1月1日上午" }] },
+      { verb: "修改", target_id, title: "去体检", fields: [{ text: "明天 14:00 到期", before_text: "1月1日到期" }] },
       { verb: "新建", title: "带上体检单", target_id: null },
     ]);
     const commit = await api.confirm(changed.draft_id, all(changed).item_ids);
     await api.undo(commit.commit_id);
     const again = await items(api, request("体检改到周天", id));
-    expect(again.draft.items[0].fields[0].before_text).toBe("1月1日上午");
+    expect(again.draft.items[0].fields[0].before_text).toBe("1月1日到期");
   });
 
   it("确认之后又改过的那条撤销时保留，并说明原因", async () => {
@@ -134,19 +135,52 @@ describe("createFakeClient", () => {
   it("按标点切分，去掉连接词和时间", async () => {
     const { draft } = await items(client(), request("去体检，，另外今天上午买菜。还有明天下午3点取件；然后后天晚上散步、\n看书"));
     expect(lines(draft)).toEqual([
-      ["新建", "去体检", null], ["新建", "买菜", "今天上午"], ["新建", "取件", "明天 15:00"],
-      ["新建", "散步", "后天晚上"], ["新建", "看书", null],
+      ["新建", "去体检", null], ["新建", "买菜", "今天到期"], ["新建", "取件", "明天 15:00 到期"],
+      ["新建", "散步", "后天到期"], ["新建", "看书", null],
     ]);
   });
 
   it("一句话里混着新建、改期和生日，出一张清单卡", async () => {
     const api = createFakeClient({
       now, delay: async () => {},
-      store: memoryStore([{ id: "exam", title: "去体检", schedule: { start: { day: "2026-12-26", time: null, period: "morning" }, end: null, all_day: false } }]),
+      store: memoryStore([fakeTodo("exam", "去体检", dueAt("2026-12-26"))]),
     });
     const { draft } = await items(api, request("明天下午三点跟导师开会，体检改到周天上午，再记一下妈妈 31 号生日"));
     expect(draft.items.map((i) => [i.object, i.verb, i.title, i.tag ?? null])).toEqual([
-      ["待办", "新建", "和导师开会", null], ["待办", "修改", "去体检", null], ["特殊日", "新建", "妈妈生日", "生日"],
+      ["日程", "新建", "和导师开会", null], ["待办", "修改", "去体检", null], ["特殊日", "新建", "妈妈生日", "生日"],
+    ]);
+  });
+
+  it("说清起止的是日程：时间、湖蓝、准时都写在卡片上，确认后写进去", async () => {
+    const store = memoryStore();
+    const api = createFakeClient({ now, delay: async () => {}, store });
+    const { draft } = await items(api, request("明天下午三点到四点开评审会"));
+    expect(draft).toMatchObject({ template: "single", items: [{ object: "日程", verb: "新建", title: "开评审会" }] });
+    expect(draft.items[0].fields.map((f) => [f.label, f.text])).toEqual([
+      ["标题", "开评审会"], ["时间", "明天 15:00–16:00"], ["颜色", "湖蓝"], ["提醒", "准时"],
+    ]);
+    await api.confirm(draft.draft_id, all(draft).item_ids);
+    expect(await store.todos()).toMatchObject([{ kind: "event", title: "开评审会", reminders: [0], color: "#4C97D8" }]);
+  });
+
+  it("换类型和改提醒写着改前改后，撤销恢复原值", async () => {
+    const report = fakeTodo("report", "交报告", dueAt("2026-12-26", "15:00"));
+    const store = memoryStore([report]);
+    const api = createFakeClient({ now, delay: async () => {}, store });
+    const { draft, id } = await items(api, request("把交报告改成日程"));
+    expect(draft.items).toMatchObject([{ object: "待办", verb: "修改", target_id: "report", fields: [
+      { label: "类型", text: "日程", before_text: "待办" },
+      { label: "时间", text: "明天 15:00–16:00", before_text: "明天 15:00 到期" },
+      { label: "颜色", text: "湖蓝" },
+    ] }]);
+    const commit = await api.confirm(draft.draft_id, all(draft).item_ids);
+    expect(await store.todos()).toMatchObject([{ kind: "event", title: "交报告", reminders: [0] }]);
+    await api.undo(commit.commit_id);
+    expect(await store.todos()).toEqual([report]);
+
+    const remind = await items(api, request("交报告提前 15 分钟和 1 天提醒我", id));
+    expect(remind.draft.items[0].fields).toMatchObject([
+      { label: "提醒", value: [15, 1440], text: "提前 15 分钟、提前 1 天", before_text: "准时" },
     ]);
   });
 

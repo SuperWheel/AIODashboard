@@ -22,7 +22,7 @@ export default function HomePage({
   active: boolean;
   refreshKey: number;
   onOpenTodo: () => void;
-  /** 详情里点「编辑」。不传时按钮不可用 */
+  /** 点日程行，或详情里点「编辑」。不传时日程行点了没反应，按钮不可用 */
   onEditTodo?: (id: string) => void;
   /** 热力图和「今天」之间的特殊日那一排，间距由这一页给 */
   daysStrip?: ReactNode;
@@ -55,6 +55,7 @@ export default function HomePage({
             onOpenTodo={onOpenTodo}
             onToggleDone={list.toggleDone}
             onOpenDetail={openDetail}
+            onOpenEvent={onEditTodo}
             swipe={swipe}
             swipeOpenId={swipeOpenId}
           />
