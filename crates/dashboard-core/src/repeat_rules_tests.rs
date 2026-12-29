@@ -116,7 +116,7 @@ fn b6_b7_normalize_and_shortest_gap() {
     assert!(rule.weekdays.is_empty());
     assert_eq!(
         json!(moved)["start"],
-        json!({"day":"2026-12-30","time":"10:00","period":null})
+        json!({"day":"2026-12-30","time":"10:00"})
     );
     assert_eq!(
         json!(moved)["end"],
@@ -441,7 +441,7 @@ fn b6_union_keeps_anchor_on_clock_only_edit() {
     let t = get_todo(&c, ID).unwrap();
     assert_eq!(t.repeat_weekdays, [1, 3, 7]);
     let mut submitted = t.schedule;
-    submitted.start.as_mut().unwrap().time = Some("11:00".into());
+    submitted.end.as_mut().unwrap().time = Some("11:00".into());
     let patch = EditTodo {
         schedule: Some(Some(submitted.clone())),
         ..Default::default()

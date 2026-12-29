@@ -216,7 +216,7 @@ pub(crate) fn decode_schedule(v: &Value) -> CoreResult<Schedule> {
     {
         return Err(invalid_field("schedule"));
     }
-    decode(v)
+    decode::<dashboard_domain::LegacySchedule>(v).map(Into::into)
 }
 
 fn occurrence_field(

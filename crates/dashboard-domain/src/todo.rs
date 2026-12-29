@@ -71,6 +71,7 @@ pub enum DayPeriod {
 pub struct ScheduleStart {
     pub day: Option<String>,
     pub time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub period: Option<DayPeriod>,
 }
 
@@ -84,12 +85,57 @@ pub struct ScheduleEnd {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Schedule {
+    #[serde(deserialize_with = "public_start")]
     pub start: Option<ScheduleStart>,
     pub end: Option<ScheduleEnd>,
     pub all_day: bool,
 }
 
+// 协议 18 的开始、结束点都只接受 day 和 time，包括 period:null 也要拒绝。
+fn public_start<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ScheduleStart>, D::Error> {
+    Ok(
+        Option::<ScheduleEnd>::deserialize(d)?.map(|v| ScheduleStart {
+            day: v.day,
+            time: v.time,
+            period: None,
+        }),
+    )
+}
+
+/// 仅用于已持久化的快照、旧变更、草稿和撤销数据，保留 period 供旧格式回放。
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LegacySchedule {
+    start: Option<ScheduleStart>,
+    end: Option<ScheduleEnd>,
+    all_day: bool,
+}
+
+impl From<LegacySchedule> for Schedule {
+    fn from(v: LegacySchedule) -> Self {
+        Self {
+            start: v.start,
+            end: v.end,
+            all_day: v.all_day,
+        }
+    }
+}
+
+fn legacy_schedule<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Schedule, D::Error> {
+    LegacySchedule::deserialize(d).map(Into::into)
+}
+
 impl Schedule {
+    pub fn due_on(day: &str) -> Self {
+        Self {
+            end: Some(ScheduleEnd {
+                day: Some(day.into()),
+                time: None,
+            }),
+            ..Self::default()
+        }
+    }
+
     pub fn on(day: &str) -> Self {
         Self {
             start: Some(ScheduleStart {
@@ -179,6 +225,7 @@ impl RepeatSpec {
 pub struct TodoOccurrence {
     pub completed_at: DateTime<Utc>,
     pub completed_day: String,
+    #[serde(deserialize_with = "legacy_schedule")]
     pub schedule: Schedule,
 }
 
@@ -187,6 +234,7 @@ pub struct Todo {
     pub id: String,
     pub title: String,
     pub notes: String,
+    #[serde(deserialize_with = "legacy_schedule")]
     pub schedule: Schedule,
     #[serde(default)]
     pub repeat: TodoRepeat,
@@ -195,13 +243,13 @@ pub struct Todo {
     #[serde(default)]
     pub repeat_weekdays: Vec<u8>,
     pub location: String,
+    #[serde(skip_serializing)]
     pub remind_minutes: Option<i64>,
-    // 协议 17 只返回旧字段。023 切片 2 升协议后再输出三个生效值。
-    #[serde(default, skip_serializing)]
+    #[serde(default)]
     pub kind: TodoKind,
-    #[serde(default, skip_serializing)]
+    #[serde(default)]
     pub color: Option<String>,
-    #[serde(default, skip_serializing)]
+    #[serde(default)]
     pub reminders: Vec<i64>,
     pub tag_id: Option<String>,
     pub parent_id: Option<String>,

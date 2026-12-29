@@ -57,7 +57,9 @@ fn t1_create_reminder() {
     assert!(todo::show(&c, &t.id)
         .unwrap()
         .view
-        .remind_at
+        .remind_times
+        .into_iter()
+        .next()
         .unwrap()
         .ends_with("09:00"));
     assert!(undo(&c, &a).unwrap().kept.is_empty());
@@ -127,7 +129,13 @@ fn t2_t4_details_stale_clear_and_partial_undo() {
         let mut expected = json!({"remind_minutes":0,"location":"教室","notes":"书"});
         expected[key] = other;
         for k in ["remind_minutes", "location", "notes"] {
-            assert_eq!(json!(get())[k], expected[k]);
+            let t = get();
+            let actual = if k == "remind_minutes" {
+                json!(t.remind_minutes)
+            } else {
+                json!(t)[k].clone()
+            };
+            assert_eq!(actual, expected[k]);
         }
     }
 }

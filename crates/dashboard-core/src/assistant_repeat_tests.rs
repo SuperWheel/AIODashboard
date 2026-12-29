@@ -156,7 +156,7 @@ fn i3_clock_edit_stale_and_undo() {
     let a = commit(&c, &d);
     assert_eq!(json!(raw(&c, &id).schedule)["start"]["day"], "2025-12-29");
     assert_eq!(
-        json!(todo::get_todo(&c, &id).unwrap().schedule)["start"]["time"],
+        json!(todo::get_todo(&c, &id).unwrap().schedule)["end"]["time"],
         "10:00"
     );
     assert!(undo(&c, &a).unwrap().kept.is_empty());

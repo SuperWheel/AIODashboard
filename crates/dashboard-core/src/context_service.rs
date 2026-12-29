@@ -68,6 +68,31 @@ pub struct LocalNow {
     pub minute: u32,
 }
 
+// 旧的统计、助手和按日测试只传日期。指定历史日时从当天零点算起。
+impl From<&str> for LocalNow {
+    fn from(day: &str) -> Self {
+        let now = local_now();
+        if day == now.day {
+            now
+        } else {
+            Self {
+                day: day.into(),
+                minute: 0,
+            }
+        }
+    }
+}
+impl From<&String> for LocalNow {
+    fn from(day: &String) -> Self {
+        day.as_str().into()
+    }
+}
+impl From<&LocalNow> for LocalNow {
+    fn from(now: &LocalNow) -> Self {
+        now.clone()
+    }
+}
+
 pub fn local_now_at<T: TimeZone>(at: DateTime<T>) -> LocalNow {
     LocalNow {
         day: crate::logical_day::fmt_day(at.date_naive()),
@@ -258,7 +283,8 @@ pub fn missed_days_last_7d(conn: &Connection) -> CoreResult<i64> {
 
 pub fn context_today(conn: &Connection) -> CoreResult<TodayContext> {
     let now = Utc::now();
-    let today = local_today();
+    let local = local_now();
+    let today = local.day.clone();
 
     let views = today_task_views(conn)?;
     let completed = views
@@ -277,9 +303,11 @@ pub fn context_today(conn: &Connection) -> CoreResult<TodayContext> {
     let inbox_open = ds::inbox_repo::count_open(conn)?;
     let recent_notes = ds::note_repo::recent(conn, 3)?;
 
-    let today_todos = crate::todo_service::agenda_on(conn, &today, &today)?;
+    let mut today_todos = crate::todo_service::agenda_on(conn, &today, &local)?;
+    today_todos.planned.sort_by_key(crate::todo_view::finished);
     Ok(TodayContext {
-        overdue_todo_count: today_todos.carried.len(),
+        overdue_todo_count: today_todos.carried.len()
+            + today_todos.planned.iter().filter(|v| v.is_overdue).count(),
         undated_todo_count: crate::todo_service::undated_count(conn)?,
         today_todos,
         generated_at: now,

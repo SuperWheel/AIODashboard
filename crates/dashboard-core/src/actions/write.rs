@@ -87,8 +87,8 @@ fn record(item: &CardItem, id: String) -> UndoItem {
     }
 }
 fn current(c: &Connection, id: &str) -> CoreResult<Option<TodoView>> {
-    match todos::show(c, id) {
-        Ok(detail) if detail.view.todo.id == id => Ok(Some(detail.view)),
+    match todos::write_view(c, id) {
+        Ok(view) if view.todo.id == id => Ok(Some(view)),
         Ok(_) | Err(CoreError::NotFound(_)) => Ok(None),
         Err(e) => Err(e),
     }

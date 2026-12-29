@@ -1,5 +1,4 @@
 use super::*;
-use crate::todo_view::OccurrenceState;
 use chrono::NaiveDate;
 use dashboard_domain::TodoUndo;
 use dashboard_storage::sync_repo;
@@ -30,7 +29,7 @@ impl Series {
         Ok(Rule::of(&root).map(|rule| Self {
             root,
             rule,
-            today: local_today(),
+            today: local_now().day,
         }))
     }
 
@@ -78,7 +77,33 @@ impl Series {
             .expand(Window::Current, Some(day), [day].into(), &records)?
             .pop()
             .ok_or_else(invalid_day)?;
-        todo_view::project(&node, &self.today)
+        let mut view = todo_view::project(&node, &self.today)?;
+        // 写入完成快照仍使用原记录或按起点平移的时间，不把读投影写回。
+        let original = |row: &TodoRow| match records.get(&row.id).and_then(|m| m.get(&day)) {
+            Some(v) => Ok(v.schedule.clone()),
+            None => self.at(row, day),
+        };
+        view.todo.schedule = original(&self.root)?;
+        view.effective = view.todo.schedule.clone();
+        for child in &mut view.children {
+            let row = family
+                .children
+                .iter()
+                .find(|r| r.id == child.todo.id)
+                .ok_or_else(invalid_day)?;
+            child.todo.schedule = original(row)?;
+            child.effective = if child.todo.status == TodoStatus::Done {
+                child.todo.schedule.clone()
+            } else {
+                schedule::child_effective(
+                    &child.todo.schedule,
+                    &view.todo.schedule,
+                    &view.effective,
+                )
+                .0
+            };
+        }
+        Ok(view)
     }
 }
 
@@ -128,14 +153,7 @@ pub(super) fn present(tx: &Connection, row: TodoRow) -> CoreResult<Todo> {
     let todo = if let Some(series) = Series::of(tx, &row)? {
         let day = series.current(tx)?;
         let v = record(tx, &row, series.rule, day)?;
-        let mut t = repeat::instance(
-            &row,
-            Some(series.rule),
-            day,
-            OccurrenceState::Current,
-            v.as_ref(),
-        )?
-        .todo;
+        let mut t = repeat::occurrence_todo(&row, Some(series.rule), day, v.as_ref())?;
         if series.root.id == row.id {
             t.set_repeat(series.rule.spec());
         }
@@ -305,7 +323,7 @@ pub(super) fn reparent(
     }
     let old = prev.as_ref().map(|r| r.current(tx)).transpose()?;
     let new = next.as_ref().map(|r| r.current(tx)).transpose()?;
-    let shown = current_view(tx, &t.id)?;
+    let shown = write_view(tx, &t.id)?;
     let s = if let Some(r) = next {
         r.anchor(tx, &shown.todo.schedule)?
     } else if let (Some(r), Some(day)) = (&prev, old) {

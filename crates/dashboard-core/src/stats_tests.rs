@@ -536,16 +536,20 @@ fn t12_range_matches_daily_agendas_and_month() {
     for d in &days {
         let g = agenda_on(&c, &d.day, TODAY).unwrap();
         assert_eq!(d.total_count, g.total_count);
-        assert_eq!(d.has_open, g.total_count > g.done_count);
+        let unfinished_events = d.event_count - d.ended_event_count;
+        assert_eq!(d.has_open, g.total_count > g.done_count + unfinished_events);
         assert_eq!(d.level, stats::level(g.total_count));
         assert_eq!(d.planned_count, g.planned.len());
-        assert_eq!(d.open_count + d.done_count, d.planned_count);
+        assert_eq!(
+            d.open_count + d.done_count + unfinished_events,
+            d.planned_count
+        );
         assert_eq!(d.carried_count, g.carried.len());
     }
     let d = &days[1];
     assert_eq!(
         (d.total_count, d.planned_count, d.done_count, d.level),
-        (3, 2, 1, 2)
+        (2, 1, 1, 1)
     );
     // 特殊日逐日与当天清单一致，且不改变任何数量。
     let before = json!(days);
@@ -579,9 +583,13 @@ fn t12_range_matches_daily_agendas_and_month() {
     let counts = range_summary_on(&legacy, "2026-12-01", "2026-12-31", today).unwrap();
     for d in counts {
         let g = agenda_on(&legacy, &d.day, today).unwrap();
+        let unfinished_events = d.event_count - d.ended_event_count;
         assert_eq!(
             (d.total_count, d.has_open),
-            (g.total_count, g.total_count > g.done_count)
+            (
+                g.total_count,
+                g.total_count > g.done_count + unfinished_events
+            )
         );
     }
 }

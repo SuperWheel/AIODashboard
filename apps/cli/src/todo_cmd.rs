@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use dashboard_core::{
     blob_store,
-    context_service::local_today,
+    context_service::local_now,
     tag_service,
     todo_service::{self as service, CreateChildInput, CreateTodoInput, EditTodo},
     todo_view::{self, DayAgenda, TodoView},
@@ -279,18 +279,23 @@ fn line(t: &Todo, schedule: &Schedule, overdue: Option<i64>) -> String {
     } else {
         " "
     };
-    let mut text = format!("[{mark}] {}", schedule_text(schedule, overdue.is_some()));
+    let mut text = format!(
+        "[{mark}] {}",
+        schedule_text(schedule, overdue.is_some_and(|d| d > 0))
+    );
     if t.repeat != TodoRepeat::None {
         text.push_str("  ");
         text.push_str(&dashboard_core::repeat::text(&t.repeat_spec()));
     }
-    if let Some(days) = overdue {
+    if overdue == Some(0) {
+        text.push_str("（今天已逾期）");
+    } else if let Some(days) = overdue {
         text.push_str(&format!("（逾期 {days} 天）"));
     }
     if !t.location.is_empty() {
         text.push_str(&format!("  地点 {}", t.location));
     }
-    if let Some(minutes) = t.remind_minutes {
+    for minutes in &t.reminders {
         text.push_str(&format!("  提前 {minutes} 分钟提醒"));
     }
     if let Some(tag) = &t.tag_id {
@@ -300,11 +305,24 @@ fn line(t: &Todo, schedule: &Schedule, overdue: Option<i64>) -> String {
 }
 
 pub(super) fn view_line(v: &TodoView) -> String {
-    line(
+    let text = line(
         &v.todo,
         &v.effective,
         v.is_overdue.then_some(v.overdue_days),
-    )
+    );
+    use dashboard_core::kind::EventState;
+    match v.event_state {
+        None => text,
+        Some(state) => format!(
+            "【{}】{}",
+            match state {
+                EventState::Upcoming => "未开始",
+                EventState::Ongoing => "进行中",
+                EventState::Ended => "已结束",
+            },
+            text.trim_start_matches("[ ] ")
+        ),
+    }
 }
 
 fn view_text(v: &TodoView) -> String {
@@ -480,7 +498,7 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                 let mut items = if undated {
                     service::undated(&conn)?
                 } else if overdue {
-                    service::day_agenda(&conn, &local_today())?.carried
+                    service::overdue(&conn)?
                 } else {
                     service::list_range(&conn, from.as_deref(), to.as_deref())?
                 };
@@ -492,10 +510,10 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                     data: json!(items),
                 }
             } else {
-                let today = local_today();
-                let mut agenda = service::day_agenda(&conn, day.as_deref().unwrap_or(&today))?;
+                let now = local_now();
+                let mut agenda = service::day_agenda(&conn, day.as_deref().unwrap_or(&now.day))?;
                 if let Some(tag) = tag {
-                    agenda.retain_tag(&tag, &today);
+                    agenda.retain_tag(&tag, &now);
                 }
                 Out {
                     text: agenda_text(&agenda),
@@ -510,11 +528,13 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                     .iter()
                     .map(|d| {
                         format!(
-                            "{}  共 {} 件  计划内完成 {}/{}  顺延 {}  特殊日 {}",
+                            "{}  共 {} 件  待办完成 {}/{}  日程已结束 {}/{}  顺延 {}  特殊日 {}",
                             d.day,
                             d.total_count,
-                            d.done_count,
-                            d.planned_count,
+                            d.done_count - d.ended_event_count,
+                            d.planned_count - d.event_count,
+                            d.ended_event_count,
+                            d.event_count,
                             d.carried_count,
                             d.special_days.len()
                         )

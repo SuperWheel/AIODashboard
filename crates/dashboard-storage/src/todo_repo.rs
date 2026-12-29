@@ -405,7 +405,7 @@ pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Vec<Tod
 pub fn open_roots(c: &Connection) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND parent_id IS NULL
-         AND (repeat!='none' OR status='open')"
+         AND (repeat!='none' OR status='open' OR kind='event')"
     ))?;
     let rows = stmt.query_map([], map)?;
     rows.collect()
@@ -413,9 +413,19 @@ pub fn open_roots(c: &Connection) -> Result<Vec<TodoRow>> {
 
 pub fn open_through(c: &Connection, to: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
-        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND (repeat!='none' OR (status='open' AND COALESCE(start_day,end_day)<=?1))"
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND (repeat!='none' OR ((status='open' OR kind='event') AND COALESCE(start_day,end_day)<=?1))"
     ))?;
     let rows = stmt.query_map([to], map)?;
+    rows.collect()
+}
+
+/// 统计候选。重复日程的结束日期由 core 展开，带子任务的原始行也由 core 判定。
+pub fn events_between(c: &Connection, from: &str, to: &str) -> Result<Vec<TodoRow>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND kind='event'
+         AND (repeat!='none' OR end_day BETWEEN ?1 AND ?2)"
+    ))?;
+    let rows = stmt.query_map([from, to], map)?;
     rows.collect()
 }
 
@@ -423,10 +433,10 @@ pub fn ordinary_counts_through(
     c: &Connection,
     to: &str,
 ) -> Result<std::collections::BTreeMap<String, usize>> {
-    let mut stmt=c.prepare("SELECT t.completed_day,COUNT(*) FROM todos t WHERE t.deleted_at IS NULL
-         AND t.status='done' AND t.completed_day<=?1 AND t.title!='' AND t.repeat='none'
+    let mut stmt=c.prepare(&format!("SELECT t.completed_day,COUNT(*) FROM todos t WHERE t.deleted_at IS NULL
+         AND t.status='done' AND t.completed_day<=?1 AND t.title!='' AND t.repeat='none' AND NOT {EFFECTIVE_EVENT_SQL}
          AND NOT EXISTS (SELECT 1 FROM todos p WHERE p.id=t.parent_id AND p.parent_id IS NULL
-         AND (p.deleted_at IS NOT NULL OR p.title='' OR p.repeat!='none')) GROUP BY t.completed_day")?;
+         AND (p.deleted_at IS NOT NULL OR p.title='' OR p.repeat!='none')) GROUP BY t.completed_day"))?;
     let rows = stmt.query_map([to], |r| Ok((r.get(0)?, r.get(1)?)))?;
     rows.collect()
 }
@@ -478,6 +488,21 @@ pub fn children_many(c: &Connection, ids: &[&str]) -> Result<Vec<TodoRow>> {
         "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND parent_id IN (SELECT value FROM json_each(?1))"
     ))?;
     let rows = stmt.query_map([id_list(ids)?], map)?;
+    rows.collect()
+}
+
+/// 过渡期仅写过单次提醒的条目。一次查询整组，不能把显式空数组读成旧提醒。
+pub fn legacy_reminder_ids(
+    c: &Connection,
+    ids: &[&str],
+) -> Result<std::collections::HashSet<String>> {
+    let mut stmt = c.prepare(
+        "SELECT entity_id FROM sync_field_clock
+        WHERE field='remind_minutes' AND entity_id IN (SELECT value FROM json_each(?1))
+        AND NOT EXISTS (SELECT 1 FROM sync_field_clock f
+          WHERE f.entity_id=sync_field_clock.entity_id AND f.field='reminders')",
+    )?;
+    let rows = stmt.query_map([id_list(ids)?], |r| r.get(0))?;
     rows.collect()
 }
 

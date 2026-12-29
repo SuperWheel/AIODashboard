@@ -34,18 +34,18 @@
 
 测试组 E、G。
 
-- [ ] 写 E、G 组测试（先失败）；造数据直接写库
-- [ ] 原始行和生效值分成两个类型，全部查询经过换算
-- [ ] `todo_repo`：`open_roots`、`open_through` 放宽，`ordinary_counts_through` 排除日程，新增 `events_between`；`occurrence_repo` 的按天计数排除日程
-- [ ] `Schedule` 的解析分成对外的新写法和读旧数据的宽松写法（design「旧写法还留在哪些地方」）
-- [ ] 逐个过 design「有记录才算完成」列出的位置
-- [ ] `repeat.rs`：`plain`、`instance`、`expand` 接入换算；重复日程各次的状态
-- [ ] `todo_view.rs`：视图字段（`kind`、`color`、`reminders`、`remind_times`、`event_state`）、排序、按日计数（`event_count`、`ended_event_count`）
-- [ ] 收 `today: &str` 的函数改成收「现在」，全仓搜索逐个过。后端梳理列出的有：`todo_service` 的 `family_nodes`、`load_range`、`agenda_on`、`calendar_rows`、`heatmap_on`、`month_summary_on`、`range_summary_on`、`search_on`、`search_all`，以及十来处直接调 `local_today()` 的；`todo_view` 的 `overdue_days`、`project`、`retain_tag`、`day_agenda`、`month_summary`、`range_summary`、`heatmap`；`context_today`
-- [ ] 去掉 `schedule::borrow` 和 `effective_from = "children"`（U19）
-- [ ] `context_today` 的剩余数（U3）
-- [ ] protocol：`SCHEMA_VERSION = "18"`；现有断言一起改
-- [ ] `check.sh rust` 通过；016、022 的用例原样通过
+- [x] 写 E、G 组测试（先失败）；造数据直接写库
+- [x] 原始行和生效值分成两个类型，全部查询经过换算
+- [x] `todo_repo`：`open_roots`、`open_through` 放宽，`ordinary_counts_through` 排除日程，新增 `events_between`；`occurrence_repo` 的按天计数排除日程
+- [x] `Schedule` 的解析分成对外的新写法和读旧数据的宽松写法（design「旧写法还留在哪些地方」）
+- [x] 逐个过 design「有记录才算完成」列出的位置
+- [x] `repeat.rs`：`plain`、`instance`、`expand` 接入换算；重复日程各次的状态
+- [x] `todo_view.rs`：视图字段（`kind`、`color`、`reminders`、`remind_times`、`event_state`）、排序、按日计数（`event_count`、`ended_event_count`）
+- [x] 收 `today: &str` 的函数改成收「现在」，全仓搜索逐个过。后端梳理列出的有：`todo_service` 的 `family_nodes`、`load_range`、`agenda_on`、`calendar_rows`、`heatmap_on`、`month_summary_on`、`range_summary_on`、`search_on`、`search_all`，以及十来处直接调 `local_today()` 的；`todo_view` 的 `overdue_days`、`project`、`retain_tag`、`day_agenda`、`month_summary`、`range_summary`、`heatmap`；`context_today`
+- [x] 去掉 `schedule::borrow` 和 `effective_from = "children"`（U19）
+- [x] `context_today` 的剩余数（U3）
+- [x] protocol：`SCHEMA_VERSION = "18"`；现有断言一起改
+- [ ] `check.sh rust` 通过（671 过、2 不过，不过的是两项覆盖检查，见实施记录）；016、022 的场景都在，涉及协议 18 的断言跟着改了
 
 ## 切片 3：写入和同步（后端 Codex，依赖 2；可与切片 4 并行）
 
@@ -167,6 +167,18 @@
 - 同步来的 `reminders` 必须已经是升序、不重复，否则整个字段跳过（spec ADDED-14 原文就是这样要求的）；本地写入才会帮着排序去重。
 - 补读到旧版本跳过的字段时会补写该字段的时间戳，不产生新的同步操作。
 - `fixed_day` 固定在当天 00:00；要固定到分钟用 `fixed_now(day, minute)`。
+
+### 切片 2（读取，Codex）
+
+- 门禁（主导会话在沙盒外分四步复跑）：fmt 通过；clippy（全工作区，含桌面端）通过；`cargo test --workspace --no-fail-fast` 671 过、2 不过、6 忽略；`cargo build --workspace` 通过。不过的是 `coverage::real_coverage`、`coverage::broken_coverage`（见上面「覆盖门禁在切片 6 之前是红的」）。
+- Codex 的沙盒不能监听本地端口，助手模拟服务、插件回环、同步服务这 50 项测试在它那边跑不了，以主导会话的复跑为准。它申请过沙盒外运行，转交的会话没有放行。
+- 测试先行：先因缺三个查询入口编译失败，补入口后 15 项按预期失败（E3 的行为本来就对），实现后 16 项新测试通过。收尾修正的 4 项回归测试也是先失败。
+- 测试对应：E1–E11 在 `todo_tests.rs`（`e1_migration_matrix_all_reads` … `e11_legacy_period_snapshot_is_read_as_due_date`，另有 `e8_context_counts_same_day_overdue_without_carrying`），G1–G4、G6 在 `repeat_tests.rs`（`g1_event_occurrences_follow_time_only` 等；同文件里另有更早变更包的同前缀函数）。G5 没有单独的测试。
+- **两处口径以 spec 为准，是任务说明和测试清单写错了**，已改回并改了清单的 E6、E8：月汇总和区间汇总的 `done_count` 含已结束的日程（ADDED-6）；`overdue_todo_count` 含当天过了钟点的（ADDED-4）。
+- 三个新字段去掉了切片 1 留的 `skip_serializing`；`Todo` 的 JSON 去掉了 `remind_minutes`（Rust 内部字段还在，切片 3 去掉）。
+- 过渡代码，切片 3 收回：`legacy_reminder_ids`（旧入口仍写单个提醒时，读取时换成数组）；助手和重复写入里读旧字段的适配（动到 `actions/write.rs`、`write/details.rs`、`repeat_write.rs`）；收旧日期参数的转换适配（统计、助手还在用，所以不是所有调用都改成了「现在」）。
+- 范围外的测试跟着改了：`apps/desktop/src-tauri/src/todo_commands.rs` 的 `day_counts_response_matches_typescript`（补两个新字段）、`apps/sync-server/tests/client.rs` 的 5 条（待办读出来只有 `end`）。其中 `h7_tagged_interval_and_concurrent_completion_converge` 改成两台设备读出来的互相比，留了注释：写入接上类型后（切片 3）这里应读成日程。
+- 另改了 `todo summary` 的文字输出：待办完成数里扣掉已结束的日程，免得重复。
 
 ### 切片 8（面板和提醒抽屉，Opus）
 

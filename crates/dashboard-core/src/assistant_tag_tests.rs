@@ -293,7 +293,7 @@ fn t6_undo_independent_fields() {
     assert_eq!(svc::undo(&c, &id).unwrap().kept[0].reason, "标签已被修改");
     let next = get(&c, &t);
     assert_eq!(next.title, t.title);
-    assert_eq!(next.schedule, t.schedule);
+    assert_eq!(next.schedule, Schedule::due_on(&local_today()));
     assert_ne!(next.tag_id, Some(old.id.clone()));
     let id = commit(&c, &draft(&c, vec![update("t1", "旧")]));
     tags::set_deleted(&c, next.tag_id.as_ref().unwrap(), true, Actor::User).unwrap();

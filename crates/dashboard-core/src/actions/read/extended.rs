@@ -74,7 +74,7 @@ pub(in crate::actions) fn todo_show(c: &Connection, _: &str, a: &Value) -> CoreR
             links.push(json!({"title":link.meta.title,"url":url}));
         }
     }
-    out.extra = json!({"status":t.status,"schedule":v.effective,"remind_minutes":t.remind_minutes,"remind_at":v.remind_at,"notes":comments,"location":t.location,"tag":tag,"parent":parent,"children":children,"links":links,"image_count":v.image_count});
+    out.extra = json!({"status":t.status,"schedule":v.effective,"remind_minutes":t.remind_minutes,"remind_at":v.remind_times.first(),"notes":comments,"location":t.location,"tag":tag,"parent":parent,"children":children,"links":links,"image_count":v.image_count});
     crate::actions::write::repeat_args(&mut out.extra, &spec);
     Ok(out)
 }

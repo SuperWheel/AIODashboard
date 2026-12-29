@@ -1,5 +1,5 @@
 #[path = "../../dashboard-storage/tests/support/kind.rs"]
-mod migration;
+pub(super) mod migration;
 
 use crate::{
     context_service::{local_now_at, LocalNow},

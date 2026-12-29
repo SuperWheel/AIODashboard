@@ -24,7 +24,7 @@ fn before(s: &str) -> Option<Schedule> {
 }
 
 fn period(p: DayPeriod) -> Option<Schedule> {
-    Some(serde_json::from_value(json!({"start":{"period":p}})).unwrap())
+    Some(decode_schedule(&json!({"start":{"period":p}})).unwrap())
 }
 
 fn day(offset: i64) -> String {
@@ -156,7 +156,7 @@ fn time_accepts_three_forms_and_rejects_bad_values() {
     let moved = move_todo(&c, &t.id, Some(&day(-2)), CLI).unwrap();
     assert_eq!(moved.schedule, on_day(Some(-2), at("20:00")));
     let view = &day_agenda(&c, &local_today()).unwrap().carried[0];
-    assert!(view.is_overdue && view.todo.schedule == on_day(Some(-2), at("20:00")));
+    assert!(view.is_overdue && view.todo.schedule == on_day(Some(-2), before("20:00")));
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn time_orders_only_until_manual_sort() {
     let agenda = day_agenda(&c, &local_today()).unwrap();
     assert_eq!(
         titles(&agenda.planned),
-        ["0700", "morning", "before15", "1630", "evening", "none"]
+        ["0700", "before15", "1630", "none", "evening", "morning"]
     );
     edit(
         &c,
@@ -199,7 +199,7 @@ fn children_follow_or_precede_parent_but_never_later() {
     let follow = child(&c, &p, "follow", None, None);
     assert!(
         follow.schedule == Schedule::default()
-            && show(&c, &follow.id).unwrap().view.effective == p.schedule
+            && show(&c, &follow.id).unwrap().view.effective == on_day(Some(5), before("15:00"))
     );
     assert_eq!(raw(&c, &follow).parent_id.as_deref(), Some(p.id.as_str()));
     child(&c, &p, "early", Some(3), at("20:00"));
@@ -236,22 +236,25 @@ fn children_follow_or_precede_parent_but_never_later() {
         (5, at("15:00"), "parent"),
         (5, before("15:00"), "parent"),
     ]) {
-        assert_eq!(v.effective, on_day(Some(offset), time));
+        assert_eq!(
+            v.effective,
+            kind::effective_schedule(v.todo.kind, &on_day(Some(offset), time))
+        );
         assert_eq!(v.effective_from, source);
     }
     let single = show(&c, &follow.id).unwrap().view;
-    assert_eq!(single.effective, on_day(Some(5), at("15:00")));
+    assert_eq!(single.effective, on_day(Some(5), before("15:00")));
 }
 
 #[test]
-fn parent_without_time_uses_latest_child_of_its_day() {
+fn parent_without_time_stays_date_only() {
     let c = db();
     let p = top(&c, "p", 5, None);
     child(&c, &p, "earlier-day", Some(4), at("23:00"));
     let view = show(&c, &p.id).unwrap().view;
     assert_eq!(
         (view.effective, view.effective_from),
-        (p.schedule.clone(), "self")
+        (Schedule::due_on(&day(5)), "self")
     );
     child(&c, &p, "a", None, at("10:00"));
     child(&c, &p, "b", Some(5), before("18:30"));
@@ -260,19 +263,19 @@ fn parent_without_time_uses_latest_child_of_its_day() {
     let view = show(&c, &p.id).unwrap().view;
     assert_eq!(
         (view.effective.clone(), view.effective_from),
-        (on_day(Some(5), before("18:30")), "children")
+        (Schedule::due_on(&day(5)), "self")
     );
-    // 没有自己时间的同日子任务，用推出来的父任务时间
+    // 没有自己时间的子任务只跟随父任务日期
     let listed = view.children.iter().find(|v| v.todo.id == follow.id);
     let single = show(&c, &follow.id).unwrap().view;
     for v in [listed.unwrap(), &single] {
         assert_eq!(
             (&v.effective, v.effective_from),
-            (&on_day(Some(5), before("18:30")), "parent")
+            (&Schedule::due_on(&day(5)), "parent")
         );
     }
     assert_eq!(titles(&view.children)[0], "earlier-day");
-    assert_eq!(view.todo.schedule, Schedule::on(&day(5)));
+    assert_eq!(view.todo.schedule, Schedule::due_on(&day(5)));
     assert!(raw(&c, &p).schedule == Schedule::on(&day(5)));
 }
 
@@ -332,13 +335,13 @@ fn moving_parent_shifts_own_days_only() {
     );
     assert_eq!(
         show(&c, &follow.id).unwrap().view.effective,
-        Schedule::on(&day(2))
+        Schedule::due_on(&day(2))
     );
 
     let back = move_todo(&c, &own.id, None, CLI).unwrap();
     assert!(
         back.schedule == at("20:00").unwrap()
-            && show(&c, &own.id).unwrap().view.effective == on_day(Some(2), at("20:00"))
+            && show(&c, &own.id).unwrap().view.effective == on_day(Some(2), before("20:00"))
     );
     let count = ops(&c);
     move_todo(&c, &own.id, None, CLI).unwrap();
@@ -486,9 +489,10 @@ fn agenda_counts_match_design_example() {
     assert_eq!((v.child_done_count, v.child_total_count), (3, 4));
     assert_eq!((v.link_count, v.image_count, v.overdue_days), (1, 0, 2));
     assert_eq!(titles(&v.children)[0], "发出邮件");
-    assert!(
-        v.children.iter().all(|k| !k.is_overdue),
-        "跟随的不重复报延期"
+    assert_eq!(
+        v.children.iter().filter(|k| k.is_overdue).count(),
+        1,
+        "未完成子任务按跟随的时间判断"
     );
     let month = month_summary(&c, &local_today()[..7]).unwrap();
     let today = month.iter().find(|d| d.day == local_today()).unwrap();
@@ -678,8 +682,8 @@ fn child_may_arrive_first_and_is_clamped_when_later() {
     ]);
     assert_eq!(v.as_array().unwrap().len(), 1);
     let k = &v[0]["children"][0];
-    assert_eq!(k["effective"]["start"]["day"], "2026-01-02");
-    assert_eq!(k["effective"]["start"]["time"], "10:00");
+    assert_eq!(k["effective"]["end"]["day"], "2026-01-02");
+    assert_eq!(k["effective"]["end"]["time"], "10:00");
     assert_eq!(k["effective_from"], "parent");
     assert_eq!(k["is_overdue"], false, "自己的日期没过，不算逾期");
 }
@@ -755,7 +759,7 @@ fn clamped_child_is_not_overdue_and_earlier_group_sorts_by_time() {
     let v = &agenda.carried[0].children[0];
     assert_eq!(
         (v.effective.clone(), v.is_overdue),
-        (Schedule::on(&day(-1)), false)
+        (Schedule::due_on(&day(-1)), false)
     );
 
     for (title, on, time) in [("old-20", -3, at("20:00")), ("new-09", -2, at("09:00"))] {

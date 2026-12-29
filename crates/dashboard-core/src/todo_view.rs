@@ -6,11 +6,13 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use crate::{
+    context_service::LocalNow,
+    kind::{self, EventState},
     logical_day,
     schedule::{self, placement, validate_day},
     CoreError, CoreResult,
 };
-use dashboard_domain::{Schedule, Todo, TodoStatus};
+use dashboard_domain::{Schedule, Todo, TodoKind, TodoStatus};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -43,20 +45,37 @@ impl TodoNode {
     }
 }
 
+/// 只能由读取投影构造，防止将存储层的原始时间直接加入清单。
+#[derive(Debug, Clone)]
+pub struct EffectiveTodo(Todo);
+
+impl std::ops::Deref for EffectiveTodo {
+    type Target = Todo;
+    fn deref(&self) -> &Todo {
+        &self.0
+    }
+}
+
+impl EffectiveTodo {
+    pub(crate) fn retain_tag(&mut self, active: &std::collections::HashSet<String>) {
+        self.0.tag_id = self.0.tag_id.take().filter(|id| active.contains(id));
+    }
+}
+
 /// 一条顶层待办及其子任务，附带附件数量。子任务自己的 `children` 恒为空。
 #[derive(Debug, Clone)]
 pub struct TodoNode {
-    pub todo: Todo,
+    pub todo: EffectiveTodo,
     pub occurrence: Option<Occurrence>,
     pub link_count: usize,
     pub image_count: usize,
     pub children: Vec<TodoNode>,
 }
 
-impl From<Todo> for TodoNode {
-    fn from(todo: Todo) -> Self {
+impl TodoNode {
+    pub(crate) fn new(todo: Todo, has_children: bool) -> Self {
         Self {
-            todo,
+            todo: EffectiveTodo(kind::effective(todo, has_children)),
             occurrence: None,
             link_count: 0,
             image_count: 0,
@@ -65,7 +84,7 @@ impl From<Todo> for TodoNode {
     }
 }
 
-/// 编辑面板读取原值，列表读取生效值。
+/// 自身的时间已经按类型换算，effective 另外包含父任务跟随和截短。
 #[derive(Debug, Clone, Serialize)]
 pub struct TodoView {
     #[serde(flatten)]
@@ -73,7 +92,8 @@ pub struct TodoView {
     pub occurrence: Option<Occurrence>,
     pub effective: Schedule,
     pub effective_from: &'static str,
-    pub remind_at: Option<String>,
+    pub remind_times: Vec<String>,
+    pub event_state: Option<EventState>,
     pub is_overdue: bool,
     pub overdue_days: i64,
     pub carried_forward: bool,
@@ -103,6 +123,8 @@ pub struct DayCounts {
     pub day: String,
     pub planned_count: usize,
     pub open_count: usize,
+    pub event_count: usize,
+    pub ended_event_count: usize,
     pub done_count: usize,
     pub carried_count: usize,
     pub total_count: usize,
@@ -131,42 +153,28 @@ pub fn is_child_of(todo: &Todo, parent: &Todo) -> bool {
     todo.parent_id.as_deref() == Some(parent.id.as_str()) && parent.parent_id.is_none()
 }
 
-pub fn overdue_days(t: &Todo, today: &str) -> CoreResult<i64> {
-    if let Some((_, last)) = placement(t) {
-        if t.status == TodoStatus::Open && last < today {
-            return logical_day::days_between(last, today);
-        }
-    }
-    Ok(0)
+pub fn overdue_days(t: &Todo, now: impl Into<LocalNow>) -> CoreResult<i64> {
+    let schedule = kind::effective_schedule(t.kind, &t.schedule);
+    Ok(kind::overdue(t, &schedule, None, false, &now.into())?.1)
 }
 
 fn view(
     node: &TodoNode,
-    today: &str,
+    now: &LocalNow,
     effective: Schedule,
     source: &'static str,
     clamped: bool,
 ) -> CoreResult<TodoView> {
-    let days = if clamped || !node.current() {
-        0
-    } else {
-        overdue_days(&node.todo, today)?
-    };
+    let state = node.occurrence.as_ref().map(|o| o.state);
+    let (is_overdue, days) = kind::overdue(&node.todo, &effective, state, clamped, now)?;
     Ok(TodoView {
-        todo: node.todo.clone(),
+        todo: node.todo.0.clone(),
         occurrence: node.occurrence.clone(),
-        remind_at: if node
-            .occurrence
-            .as_ref()
-            .is_some_and(|o| o.state == OccurrenceState::Missed)
-        {
-            None
-        } else {
-            schedule::remind_at(&node.todo, &effective)
-        },
+        remind_times: kind::remind_times(&node.todo, &effective, state, now),
+        event_state: kind::event_state(node.todo.kind, &effective, now),
         effective,
         effective_from: source,
-        is_overdue: days > 0,
+        is_overdue,
         overdue_days: days,
         carried_forward: false,
         children: vec![],
@@ -177,19 +185,15 @@ fn view(
     })
 }
 
-pub fn project(node: &TodoNode, today: &str) -> CoreResult<TodoView> {
+pub fn project(node: &TodoNode, now: impl Into<LocalNow>) -> CoreResult<TodoView> {
+    let now = now.into();
     let own = &node.todo.schedule;
-    let borrowed = if node.frozen() {
-        None
+    let effective = if schedule::dates(own).is_some() {
+        own.clone()
     } else {
-        schedule::borrow(own, node.children.iter().map(|c| &c.todo))
+        Schedule::default()
     };
-    let (effective, source) = match borrowed {
-        Some(s) => (s, "children"),
-        None if schedule::dates(own).is_none() => (Schedule::default(), "self"),
-        None => (own.clone(), "self"),
-    };
-    let mut v = view(node, today, effective, source, false)?;
+    let mut v = view(node, &now, effective, "self", false)?;
     v.children = node
         .children
         .iter()
@@ -202,7 +206,7 @@ pub fn project(node: &TodoNode, today: &str) -> CoreResult<TodoView> {
             };
             view(
                 c,
-                today,
+                &now,
                 s,
                 if inherited { "parent" } else { "self" },
                 clamped,
@@ -219,8 +223,34 @@ fn is_done(v: &TodoView) -> bool {
     v.todo.status == TodoStatus::Done
 }
 
+pub(crate) fn finished(v: &TodoView) -> bool {
+    is_done(v) || v.event_state == Some(EventState::Ended)
+}
+
 /// 未完成在前 → 手动排序 → 时间先后（没有时间的在最后）→ 创建先后。
 pub(crate) fn order(a: &TodoView, b: &TodoView, day: Option<&str>) -> Ordering {
+    if a.todo.kind == TodoKind::Event || b.todo.kind == TodoKind::Event {
+        let start = |v: &TodoView| {
+            if v.todo.kind != TodoKind::Event {
+                return u32::MAX;
+            }
+            let Some(first) = &v.effective.start else {
+                return 0;
+            };
+            if v.effective.all_day || day.is_some_and(|d| first.day.as_deref() != Some(d)) {
+                return 0;
+            }
+            1 + first
+                .time
+                .as_deref()
+                .and_then(schedule::clock_minute)
+                .unwrap_or(0)
+        };
+        return start(a)
+            .cmp(&start(b))
+            .then(a.todo.created_at.cmp(&b.todo.created_at))
+            .then(a.todo.id.cmp(&b.todo.id));
+    }
     let end = |v: &TodoView| schedule::sort_minute(&v.effective, day);
     is_done(a)
         .cmp(&is_done(b))
@@ -258,7 +288,7 @@ pub(crate) fn by_day(rows: &mut [TodoView]) {
     });
 }
 
-fn child_due_done(v: &TodoView, day: &str, today: &str) -> Option<bool> {
+fn child_due_done(v: &TodoView, day: &str, now: &LocalNow) -> Option<bool> {
     let mut due = v
         .children
         .iter()
@@ -266,7 +296,7 @@ fn child_due_done(v: &TodoView, day: &str, today: &str) -> Option<bool> {
             schedule::dates(&c.todo.schedule).is_some_and(|(first, last)| {
                 first <= day && day <= last
                     || last < day && c.todo.completed_day.as_deref() == Some(day)
-                    || day == today && c.is_overdue
+                    || day == now.day && c.is_overdue
             })
         })
         .peekable();
@@ -280,7 +310,7 @@ pub fn retain_tag(items: &mut Vec<TodoView>, tag_id: &str) {
 }
 
 impl DayAgenda {
-    pub fn retain_tag(&mut self, tag_id: &str, today: &str) {
+    pub fn retain_tag(&mut self, tag_id: &str, now: &LocalNow) {
         retain_tag(&mut self.planned, tag_id);
         retain_tag(&mut self.carried, tag_id);
         retain_tag(&mut self.completed_earlier, tag_id);
@@ -288,14 +318,14 @@ impl DayAgenda {
         let done = self
             .child_due
             .iter()
-            .filter(|v| child_due_done(v, &self.day, today) == Some(true))
+            .filter(|v| child_due_done(v, &self.day, now) == Some(true))
             .count();
         self.update_counts(done);
     }
 
     fn update_counts(&mut self, due_done: usize) {
         self.done_count = due_done
-            + self.planned.iter().filter(|v| is_done(v)).count()
+            + self.planned.iter().filter(|v| finished(v)).count()
             + self.completed_earlier.len();
         self.total_count = self.planned.len()
             + self.carried.len()
@@ -304,7 +334,9 @@ impl DayAgenda {
     }
 }
 
-pub fn day_agenda(rows: &[TodoNode], day: &str, today: &str) -> CoreResult<DayAgenda> {
+pub fn day_agenda(rows: &[TodoNode], day: &str, now: impl Into<LocalNow>) -> CoreResult<DayAgenda> {
+    let now = now.into();
+    let today = now.day.as_str();
     validate_day(day)?;
     let mut result = DayAgenda {
         day: day.into(),
@@ -315,22 +347,25 @@ pub fn day_agenda(rows: &[TodoNode], day: &str, today: &str) -> CoreResult<DayAg
         let t = &node.todo;
         let range = placement(t);
         if range.is_some_and(|(first, last)| first <= day && day <= last) {
-            let mut v = project(node, today)?;
-            v.carried_forward = day < today && v.is_overdue;
+            let mut v = project(node, &now)?;
+            v.carried_forward = day < today && v.overdue_days > 0;
             result.planned.push(v);
         } else if schedule::dates(&t.schedule).is_none_or(|(first, _)| first > day) {
             if node.children.is_empty() {
                 continue;
             }
-            let v = project(node, today)?;
-            if let Some(done) = child_due_done(&v, day, today) {
+            let v = project(node, &now)?;
+            if let Some(done) = child_due_done(&v, day, &now) {
                 due_done += usize::from(done);
                 result.child_due.push(v);
             }
         } else if day == today && t.status == TodoStatus::Open && node.current() {
-            result.carried.push(project(node, today)?);
+            let v = project(node, &now)?;
+            if v.overdue_days > 0 {
+                result.carried.push(v);
+            }
         } else if t.completed_day.as_deref() == Some(day) {
-            result.completed_earlier.push(project(node, today)?);
+            result.completed_earlier.push(project(node, &now)?);
         }
     }
     result.planned.sort_by(|a, b| order(a, b, Some(day)));
@@ -349,33 +384,50 @@ pub(crate) fn month_bounds(month: &str) -> CoreResult<(String, String)> {
     logical_day::month_range(&first)
 }
 
-pub fn month_summary(rows: &[TodoNode], month: &str, today: &str) -> CoreResult<Vec<DayCounts>> {
+pub fn month_summary(
+    rows: &[TodoNode],
+    month: &str,
+    now: impl Into<LocalNow>,
+) -> CoreResult<Vec<DayCounts>> {
     let (from, to) = month_bounds(month)?;
-    range_summary(rows, &from, &to, today)
+    range_summary(rows, &from, &to, &now.into())
 }
 
 pub(crate) fn range_summary(
     rows: &[TodoNode],
     from: &str,
     to: &str,
-    today: &str,
+    now: &LocalNow,
 ) -> CoreResult<Vec<DayCounts>> {
     logical_day::days_inclusive(from, to)?
         .into_iter()
         .map(|day| {
-            let agenda = day_agenda(rows, &day, today)?;
-            // 原有完成数仅含计划内，格子深浅还要算补做和提前到期的子任务。
+            let agenda = day_agenda(rows, &day, now)?;
+            // 计划内完成数含已结束的日程。补做和提前到期的子任务另计入当天总数。
             let planned_count = agenda.planned.len();
-            let done_count = agenda.planned.iter().filter(|v| is_done(v)).count();
+            let done_count = agenda.planned.iter().filter(|v| finished(v)).count();
+            let event_count = agenda
+                .planned
+                .iter()
+                .filter(|v| v.todo.kind == TodoKind::Event)
+                .count();
+            let ended_event_count = agenda
+                .planned
+                .iter()
+                .filter(|v| v.event_state == Some(EventState::Ended))
+                .count();
+            let unfinished_events = event_count - ended_event_count;
             Ok(DayCounts {
+                event_count,
+                ended_event_count,
                 day,
                 planned_count,
                 done_count,
-                open_count: planned_count - done_count,
+                open_count: planned_count - done_count - unfinished_events,
                 carried_count: agenda.carried.len(),
                 total_count: agenda.total_count,
                 level: crate::stats::level(agenda.total_count),
-                has_open: agenda.total_count > agenda.done_count,
+                has_open: agenda.total_count > agenda.done_count + unfinished_events,
                 special_days: vec![],
             })
         })
@@ -384,7 +436,13 @@ pub(crate) fn range_summary(
 
 /// 窗口从 `weeks - 1` 周前的周一到今天。`done` 是按完成日汇总的数量，可以早于窗口，
 /// 供连续天数向前追溯。今天还没有完成时，连续天数从昨天算起。
-pub fn heatmap(done: &BTreeMap<String, usize>, weeks: u32, today: &str) -> CoreResult<TodoHeatmap> {
+pub fn heatmap(
+    done: &BTreeMap<String, usize>,
+    weeks: u32,
+    now: impl Into<LocalNow>,
+) -> CoreResult<TodoHeatmap> {
+    let now = now.into();
+    let today = now.day.as_str();
     if !(1..=53).contains(&weeks) {
         return Err(CoreError::Validation("周数须在 1–53 之间".into()));
     }

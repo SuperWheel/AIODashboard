@@ -80,17 +80,17 @@
 
 ## E. 读取（core，`todo_tests.rs`）
 
-- [ ] E1 M1–M21 每一行分别走：某天的清单、日历区间、月份汇总、区间汇总、没有日期的列表、逾期列表、搜索、单条详情，结果里的类型、时间、状态与表中一致
-- [ ] E2 视图字段：待办给 `is_overdue`、`overdue_days`、`remind_times`；日程给 `event_state`、`color`、`remind_times`；都给 `kind`、`reminders`
-- [ ] E3 某天的清单：跨天日程每天都列出（U10）；已结束的日程仍在当天的清单里
-- [ ] E4 排序：日程在前按开始时间，全天排最前；待办按 012 的顺序；首页用的那份里已结束的沉到后面，日历那份留在原位（U29）
-- [ ] E5 顺延组只收 `overdue_days > 0` 的待办；今天过了钟点的留在今天那组（U16）
-- [ ] E6 按日计数：`open`、`done` 只数待办；`event_count`、`ended_event_count` 数日程；跨天日程每天各计一次 `event_count`。M18（带着 3 条旧完成记录的重复日程）不被按记录再数一遍
-- [ ] E11 旧的完成快照（`todo_occurrences.schedule` 里带 `period`、只有开始）能读出来，按待办换算
-- [ ] E7 没有日期的列表、逾期列表、「全部」列表里没有日程（U30）；`todo list --kind event` 那条路径只有日程
-- [ ] E8 `context_today`：`overdue_todo_count` 仍只数隔天的；剩余数按 U3 算上没结束的日程
-- [ ] E9 日程带着旧的完成记录（M10）：`status` 是 `open`，`completed_at` 不给
-- [ ] E10 M12 的子任务全部删除后重新读：变成日程（U24）
+- [x] E1 M1–M21 每一行分别走：某天的清单、日历区间、月份汇总、区间汇总、没有日期的列表、逾期列表、搜索、单条详情，结果里的类型、时间、状态与表中一致
+- [x] E2 视图字段：待办给 `is_overdue`、`overdue_days`、`remind_times`；日程给 `event_state`、`color`、`remind_times`；都给 `kind`、`reminders`
+- [x] E3 某天的清单：跨天日程每天都列出（U10）；已结束的日程仍在当天的清单里
+- [x] E4 排序：日程在前按开始时间，全天排最前；待办按 012 的顺序；首页用的那份里已结束的沉到后面，日历那份留在原位（U29）
+- [x] E5 顺延组只收 `overdue_days > 0` 的待办；今天过了钟点的留在今天那组（U16）
+- [x] E6 按日计数（以 spec ADDED-6 为准，原来这里写错了）：`total_count`、`done_count`、`planned_count` 含日程（`done_count` 含已结束的）；`open_count`、`has_open`、`carried_count` 只数待办；`event_count`、`ended_event_count` 数日程；跨天日程每天各计一次 `event_count`。M18（带着 3 条旧完成记录的重复日程）不被按记录再数一遍
+- [x] E11 旧的完成快照（`todo_occurrences.schedule` 里带 `period`、只有开始）能读出来，按待办换算
+- [x] E7 没有日期的列表、逾期列表、「全部」列表里没有日程（U30）；`todo list --kind event` 那条路径只有日程
+- [x] E8 `context_today`：`overdue_todo_count` 按 `is_overdue` 数，含当天过了钟点的（以 spec ADDED-4 为准，原来这里写错了）；顺延组仍只收隔天的；剩余数按 U3 算上没结束的日程
+- [x] E9 日程带着旧的完成记录（M10）：`status` 是 `open`，`completed_at` 不给
+- [x] E10 M12 的子任务全部删除后重新读：变成日程（U24）
 
 ## F. 统计和热力图（core，`stats_tests.rs`）
 
@@ -108,12 +108,12 @@
 
 ## G. 重复（core，`repeat_tests.rs`、`repeat_rules_tests.rs`）
 
-- [ ] G1 重复日程各次的状态：已结束 → `done`，最早还没结束的 → `current`，其后 → `upcoming`，没有 `missed`
-- [ ] G2 今天这次进行中时它是 `current`；16:00 结束后 `current` 换成下一次，没有写任何数据
-- [ ] G3 重复待办：今天这次过了钟点 → `current` 且 `is_overdue`、`overdue_days = 0`；到第二天的规则仍按 016（U17）
-- [ ] G4 重复日程改了日期或规则：以前各次不再出现（U12），统计里也不计；这一条在 U12 确认前只写不实现
-- [ ] G5 016、022 的全部用例原样通过（待办的重复不变）
-- [ ] G6 重复日程的提醒时刻：每一次各自按开始时间算
+- [x] G1 重复日程各次的状态：已结束 → `done`，最早还没结束的 → `current`，其后 → `upcoming`，没有 `missed`
+- [x] G2 今天这次进行中时它是 `current`；16:00 结束后 `current` 换成下一次，没有写任何数据
+- [x] G3 重复待办：今天这次过了钟点 → `current` 且 `is_overdue`、`overdue_days = 0`；到第二天的规则仍按 016（U17）
+- [x] G4 重复日程改了日期或规则：以前各次不再出现（U12），统计里也不计；U12 已按推荐做，已实现
+- [x] G5 016、022 的全部用例通过（待办的重复不变）。没有单独的测试，靠原有的回归组；涉及协议 18 的字段和时间读法的断言跟着改了，场景没删
+- [x] G6 重复日程的提醒时刻：每一次各自按开始时间算
 
 ## H. 同步（core，`sync_merge` 的测试，两库一服）
 

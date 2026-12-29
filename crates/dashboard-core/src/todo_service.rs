@@ -3,7 +3,7 @@ mod repeat_write;
 use chrono::{DateTime, Utc};
 use dashboard_domain::{
     id_prefix, new_id, Actor, AttachmentKind, AttachmentMeta, Recurrence, RepeatSpec, Schedule,
-    Todo, TodoAttachment, TodoOccurrence, TodoRepeat, TodoStatus,
+    Todo, TodoAttachment, TodoKind, TodoOccurrence, TodoRepeat, TodoStatus,
 };
 use dashboard_storage::{
     attachment_repo, occurrence_repo, tag_repo, task_repo::TaskQuery, todo_repo,
@@ -21,7 +21,8 @@ use std::path::Path;
 
 use crate::{
     blob_store,
-    context_service::local_today,
+    context_service::{local_now, LocalNow},
+    kind,
     logical_day::{self, parse_day},
     repeat::{self, Family, Records, Rule, Window},
     schedule::{self, validate_day},
@@ -235,6 +236,11 @@ fn visible(conn: &Connection, id: &str) -> CoreResult<TodoRow> {
 }
 
 fn display_tag(conn: &Connection, mut t: Todo) -> CoreResult<Todo> {
+    if (t.remind_minutes.is_some() || !t.reminders.is_empty())
+        && !todo_repo::legacy_reminder_ids(conn, &[&t.id])?.is_empty()
+    {
+        t.reminders = t.remind_minutes.into_iter().collect();
+    }
     if let Some(id) = &t.tag_id {
         if tag_repo::get(conn, id)?.is_none_or(|tag| tag.deleted_at.is_some()) {
             t.tag_id = None;
@@ -251,10 +257,10 @@ fn current_view(conn: &Connection, input: &str) -> CoreResult<TodoView> {
     let row = lookup(conn, input)?;
     let missing = || CoreError::NotFound(format!("todo {input}"));
     let id = row.id.clone();
-    let today = local_today();
-    let nodes = top_level(conn, vec![row], Window::Current, &today)?;
+    let now = local_now();
+    let nodes = top_level(conn, vec![row], Window::Current, &now)?;
     let root = nodes.first().ok_or_else(missing)?;
-    let view = todo_view::project(root, &today)?;
+    let view = todo_view::project(root, &now)?;
     if view.todo.id == id {
         return Ok(view);
     }
@@ -264,6 +270,23 @@ fn current_view(conn: &Connection, input: &str) -> CoreResult<TodoView> {
         .ok_or_else(missing)
 }
 
+/// 仅用于旧写入、草稿校验和撤销。保留原始端点，不能把读取投影作为写前值。
+pub(crate) fn write_view(conn: &Connection, id: &str) -> CoreResult<TodoView> {
+    with_snapshot(conn, |tx| {
+        let mut view = current_view(tx, id)?;
+        let row = visible(tx, id)?;
+        let parent = parent_of(tx, &row)?;
+        let raw = present(tx, row)?;
+        view.todo.schedule = raw.schedule;
+        view.effective = if let Some(p) = parent {
+            schedule::child_effective(&view.todo.schedule, &p.schedule, &p.schedule).0
+        } else {
+            view.todo.schedule.clone()
+        };
+        Ok(view)
+    })
+}
+
 fn load_records(
     conn: &Connection,
     window: Window<'_>,
@@ -271,7 +294,7 @@ fn load_records(
 ) -> CoreResult<Records> {
     let values = match window {
         Window::Current => return Ok(Records::new()),
-        Window::Calendar(a, b) | Window::Range(a, b) => occurrence_repo::between(conn, a, b)?,
+        Window::Calendar(a, b) | Window::Range(a, b, _) => occurrence_repo::between(conn, a, b)?,
         Window::Stats(a, b) => occurrence_repo::completed_between(conn, a, b)?,
     };
     let mut records = Records::new();
@@ -317,8 +340,12 @@ fn expand_family(
     family: Family,
     window: Window<'_>,
     today: chrono::NaiveDate,
+    now: &LocalNow,
     records: &mut Records,
 ) -> CoreResult<Vec<TodoNode>> {
+    if kind::effective_kind(&family.root, !family.children.is_empty()) == TodoKind::Event {
+        return family.events(window, now, today);
+    }
     let current = if let Some(rule) = Rule::of(&family.root) {
         for row in family.rows() {
             if let Some((day, v)) = repeat::legacy(row, rule)? {
@@ -350,8 +377,9 @@ pub(crate) fn family_nodes(
     conn: &Connection,
     mut rows: Vec<TodoRow>,
     window: Window<'_>,
-    today: &str,
+    now: impl Into<LocalNow>,
 ) -> CoreResult<Vec<TodoNode>> {
+    let now = now.into();
     let mut records = load_records(conn, window, &mut rows)?;
     if rows.is_empty() {
         return Ok(vec![]);
@@ -386,10 +414,12 @@ pub(crate) fn family_nodes(
         .map(|r| r.root.id.as_str())
         .collect::<Vec<_>>();
     for child in todo_repo::children_many(conn, &ids)? {
-        if child.title.is_empty() {
-            continue;
-        }
         if let Some(p) = child.parent_id.as_ref().and_then(|id| roots.get_mut(id)) {
+            if child.title.is_empty() {
+                // 未收齐的子任务也算未删除，须与 EFFECTIVE_EVENT_SQL 一致。
+                p.root.kind = TodoKind::Todo;
+                continue;
+            }
             p.children.push(child);
         }
     }
@@ -399,10 +429,26 @@ pub(crate) fn family_nodes(
         .map(|r| r.id.as_str())
         .collect::<Vec<_>>();
     let counts = todo_repo::attachment_counts(conn, &ids)?;
-    let today = parse_day(today)?;
+    // 过渡期旧写入口只改 remind_minutes。显式同步过 reminders（包括空数组）时以新字段为准。
+    let legacy = todo_repo::legacy_reminder_ids(conn, &ids)?;
+    for f in roots.values_mut() {
+        for row in std::iter::once(&mut f.root).chain(&mut f.children) {
+            if legacy.contains(&row.id) {
+                row.reminders = row.remind_minutes.into_iter().collect();
+            }
+        }
+    }
+    let today = parse_day(&now.day)?;
     let mut nodes = vec![];
     for family in roots.into_values() {
-        nodes.extend(expand_family(conn, family, window, today, &mut records)?);
+        nodes.extend(expand_family(
+            conn,
+            family,
+            window,
+            today,
+            &now,
+            &mut records,
+        )?);
     }
     let attach = |v: &mut TodoNode| {
         if let Some(&pair) = counts.get(&v.todo.id) {
@@ -420,15 +466,15 @@ fn top_level(
     conn: &Connection,
     rows: Vec<TodoRow>,
     window: Window<'_>,
-    today: &str,
+    now: &LocalNow,
 ) -> CoreResult<Vec<TodoNode>> {
     let active: HashSet<_> = tag_repo::list(conn)?.into_iter().map(|t| t.id).collect();
-    let mut nodes = family_nodes(conn, rows, window, today)?;
+    let mut nodes = family_nodes(conn, rows, window, now)?;
     for root in &mut nodes {
         for t in
             std::iter::once(&mut root.todo).chain(root.children.iter_mut().map(|v| &mut v.todo))
         {
-            t.tag_id = t.tag_id.take().filter(|id| active.contains(id));
+            t.retain_tag(&active);
         }
     }
     Ok(nodes)
@@ -442,23 +488,34 @@ pub fn show(conn: &Connection, id: &str) -> CoreResult<TodoDetail> {
     })
 }
 
-fn load_range(conn: &Connection, from: &str, to: &str, today: &str) -> CoreResult<Vec<TodoNode>> {
+fn load_range(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+    now: &LocalNow,
+) -> CoreResult<Vec<TodoNode>> {
     with_snapshot(conn, |conn| {
+        let today = now.day.as_str();
         let before = (from <= today && today <= to).then_some(today);
         top_level(
             conn,
             todo_repo::candidates(conn, from, to, before)?,
             Window::Calendar(from, to),
-            today,
+            now,
         )
     })
 }
 
-pub(crate) fn agenda_on(conn: &Connection, day: &str, today: &str) -> CoreResult<DayAgenda> {
+pub(crate) fn agenda_on(
+    conn: &Connection,
+    day: &str,
+    now: impl Into<LocalNow>,
+) -> CoreResult<DayAgenda> {
+    let now = now.into();
     with_snapshot(conn, |conn| {
-        let mut agenda = todo_view::day_agenda(&load_range(conn, day, day, today)?, day, today)?;
-        let rows = crate::special_day_service::list_on(conn, today)?;
-        agenda.special_days = crate::special_day::occurring_on(&rows, day, today)?;
+        let mut agenda = todo_view::day_agenda(&load_range(conn, day, day, &now)?, day, &now)?;
+        let rows = crate::special_day_service::list_on(conn, &now.day)?;
+        agenda.special_days = crate::special_day::occurring_on(&rows, day, &now.day)?;
         Ok(agenda)
     })
 }
@@ -477,25 +534,26 @@ pub(crate) fn calendar_rows(
     conn: &Connection,
     from: &str,
     to: &str,
-    today: &str,
+    now: impl Into<LocalNow>,
 ) -> CoreResult<(Vec<TodoNode>, Vec<crate::special_day::SpecialDayView>)> {
+    let now = now.into();
     with_snapshot(conn, |conn| {
         Ok((
-            load_range(conn, from, to, today)?,
-            crate::special_day_service::list_on(conn, today)?,
+            load_range(conn, from, to, &now)?,
+            crate::special_day_service::list_on(conn, &now.day)?,
         ))
     })
 }
 
 pub fn calendar(conn: &Connection, from: &str, to: &str) -> CoreResult<Vec<DayAgenda>> {
     check_calendar_range(from, to)?;
-    let today = local_today();
-    let (nodes, rows) = calendar_rows(conn, from, to, &today)?;
+    let now = local_now();
+    let (nodes, rows) = calendar_rows(conn, from, to, &now)?;
     logical_day::days_inclusive(from, to)?
         .iter()
         .map(|d| {
-            let mut agenda = todo_view::day_agenda(&nodes, d, &today)?;
-            agenda.special_days = crate::special_day::occurring_on(&rows, d, &today)?;
+            let mut agenda = todo_view::day_agenda(&nodes, d, &now)?;
+            agenda.special_days = crate::special_day::occurring_on(&rows, d, &now.day)?;
             Ok(agenda)
         })
         .collect()
@@ -519,11 +577,11 @@ pub(crate) fn undated_count(conn: &Connection) -> CoreResult<usize> {
 }
 
 pub fn undated(conn: &Connection) -> CoreResult<Vec<TodoView>> {
-    let today = local_today();
+    let now = local_now();
     let mut rows = with_snapshot(conn, |conn| {
-        top_level(conn, undated_roots(conn)?, Window::Current, &today)?
+        top_level(conn, undated_roots(conn)?, Window::Current, &now)?
             .iter()
-            .map(|n| todo_view::project(n, &today))
+            .map(|n| todo_view::project(n, &now))
             .collect::<CoreResult<Vec<_>>>()
     })?;
     todo_view::by_day(&mut rows);
@@ -532,11 +590,16 @@ pub fn undated(conn: &Connection) -> CoreResult<Vec<TodoView>> {
 
 /// 完成热力图。顶层待办与子任务都计数，父任务已删除的不计。
 pub fn heatmap(conn: &Connection, weeks: u32) -> CoreResult<TodoHeatmap> {
-    heatmap_on(conn, weeks, &local_today())
+    heatmap_on(conn, weeks, local_now())
 }
-pub(crate) fn heatmap_on(conn: &Connection, weeks: u32, today: &str) -> CoreResult<TodoHeatmap> {
-    let done = with_snapshot(conn, |conn| completion_counts(conn, today))?;
-    todo_view::heatmap(&done, weeks, today)
+pub(crate) fn heatmap_on(
+    conn: &Connection,
+    weeks: u32,
+    now: impl Into<LocalNow>,
+) -> CoreResult<TodoHeatmap> {
+    let now = now.into();
+    let done = with_snapshot(conn, |conn| completion_counts(conn, &now.day))?;
+    todo_view::heatmap(&done, weeks, &now)
 }
 
 pub(crate) fn completion_counts(
@@ -548,6 +611,11 @@ pub(crate) fn completion_counts(
         *done.entry(day).or_default() += count;
     }
     for row in todo_repo::legacy_completions_through(conn, to)? {
+        if kind::effective_kind(&row, false) == TodoKind::Event
+            && todo_repo::children(conn, &row.id)?.is_empty()
+        {
+            continue;
+        }
         let parent = match &row.parent_id {
             Some(id) => todo_repo::get(conn, id)?.filter(|p| todo_view::is_child_of(&row, p)),
             None => None,
@@ -576,37 +644,39 @@ pub(crate) fn completion_counts(
 }
 
 pub fn day_agenda(conn: &Connection, day: &str) -> CoreResult<DayAgenda> {
-    agenda_on(conn, day, &local_today())
+    agenda_on(conn, day, local_now())
 }
 
 pub fn month_summary(conn: &Connection, month: &str) -> CoreResult<Vec<DayCounts>> {
-    month_summary_on(conn, month, &local_today())
+    month_summary_on(conn, month, local_now())
 }
 
 pub(crate) fn month_summary_on(
     conn: &Connection,
     month: &str,
-    today: &str,
+    now: impl Into<LocalNow>,
 ) -> CoreResult<Vec<DayCounts>> {
+    let now = now.into();
     let (start, end) = todo_view::month_bounds(month)?;
-    range_summary_on(conn, &start, &end, today)
+    range_summary_on(conn, &start, &end, &now)
 }
 
 pub fn range_summary(conn: &Connection, from: &str, to: &str) -> CoreResult<Vec<DayCounts>> {
-    range_summary_on(conn, from, to, &local_today())
+    range_summary_on(conn, from, to, local_now())
 }
 
 pub(crate) fn range_summary_on(
     conn: &Connection,
     from: &str,
     to: &str,
-    today: &str,
+    now: impl Into<LocalNow>,
 ) -> CoreResult<Vec<DayCounts>> {
+    let now = now.into();
     check_calendar_range(from, to)?;
-    let (nodes, rows) = calendar_rows(conn, from, to, today)?;
-    let mut days = todo_view::range_summary(&nodes, from, to, today)?;
+    let (nodes, rows) = calendar_rows(conn, from, to, &now)?;
+    let mut days = todo_view::range_summary(&nodes, from, to, &now)?;
     for d in &mut days {
-        d.special_days = crate::special_day::occurring_on(&rows, &d.day, today)?;
+        d.special_days = crate::special_day::occurring_on(&rows, &d.day, &now.day)?;
     }
     Ok(days)
 }
@@ -616,25 +686,44 @@ pub fn list_range(
     from: Option<&str>,
     to: Option<&str>,
 ) -> CoreResult<Vec<TodoView>> {
+    let kind = (from.is_none() && to.is_none()).then_some(TodoKind::Todo);
+    list_range_kind(conn, from, to, kind)
+}
+
+pub fn overdue(conn: &Connection) -> CoreResult<Vec<TodoView>> {
+    let now = local_now();
+    let agenda = agenda_on(conn, &now.day, &now)?;
+    let mut rows = agenda.carried;
+    rows.extend(agenda.planned.into_iter().filter(|v| v.is_overdue));
+    Ok(rows)
+}
+
+pub fn list_range_kind(
+    conn: &Connection,
+    from: Option<&str>,
+    to: Option<&str>,
+    kind: Option<TodoKind>,
+) -> CoreResult<Vec<TodoView>> {
     let (from, to) = (from.unwrap_or("0001-01-01"), to.unwrap_or("9999-12-31"));
     validate_day(from)?;
     validate_day(to)?;
     if from > to {
         return Err(CoreError::Validation("起始日不能晚于截止日".into()));
     }
-    let today = local_today();
+    let now = local_now();
     let nodes = with_snapshot(conn, |conn| {
         top_level(
             conn,
             todo_repo::candidates(conn, from, to, None)?,
-            Window::Range(from, to),
-            &today,
+            Window::Range(from, to, kind),
+            &now,
         )
     })?;
     let mut rows = nodes
         .iter()
+        .filter(|n| kind.is_none_or(|k| k == n.todo.kind))
         .filter(|n| schedule::placement(&n.todo).is_some_and(|(a, b)| a <= to && b >= from))
-        .map(|n| todo_view::project(n, &today))
+        .map(|n| todo_view::project(n, &now))
         .collect::<CoreResult<Vec<_>>>()?;
     todo_view::by_day(&mut rows);
     Ok(rows)
@@ -991,7 +1080,7 @@ pub(crate) fn set_done_tx(
     }
     let children = children_of(tx, &t)?;
     let next = if done {
-        let today = local_today();
+        let today = local_now().day;
         let patch = completion(Some((Utc::now(), &today)));
         for c in children.iter().filter(|c| c.status == TodoStatus::Open) {
             change(tx, &c.id, patch.clone(), actor.clone(), "todo.done")?;
@@ -1247,7 +1336,7 @@ pub fn import_once_tasks(
     actor: Actor,
 ) -> CoreResult<ImportReport> {
     write(conn, |tx| {
-        let today = local_today();
+        let today = local_now().day;
         let mut report = ImportReport {
             dry_run,
             task_ids: vec![],
@@ -1281,15 +1370,16 @@ pub fn import_once_tasks(
 }
 
 pub fn search(conn: &Connection, query: &str, limit: Option<usize>) -> CoreResult<Vec<TodoView>> {
-    search_on(conn, query, limit, &local_today())
+    search_on(conn, query, limit, local_now())
 }
 
 pub(crate) fn search_on(
     conn: &Connection,
     query: &str,
     limit: Option<usize>,
-    today: &str,
+    now: impl Into<LocalNow>,
 ) -> CoreResult<Vec<TodoView>> {
+    let now = now.into();
     let query = query.trim().to_lowercase();
     let limit = limit.unwrap_or(50);
     if query.is_empty() {
@@ -1298,13 +1388,18 @@ pub(crate) fn search_on(
     if !(1..=200).contains(&limit) {
         return Err(CoreError::Validation("搜索条数须为 1–200".into()));
     }
-    Ok(search_all(conn, &query, today)?
+    Ok(search_all(conn, &query, &now)?
         .into_iter()
         .take(limit)
         .collect())
 }
 
-pub(crate) fn search_all(conn: &Connection, query: &str, today: &str) -> CoreResult<Vec<TodoView>> {
+pub(crate) fn search_all(
+    conn: &Connection,
+    query: &str,
+    now: impl Into<LocalNow>,
+) -> CoreResult<Vec<TodoView>> {
+    let now = now.into();
     let (nodes, hits) = with_snapshot(conn, |conn| -> CoreResult<_> {
         let mut rows = todo_repo::search(conn, query)?;
         rows.retain(|t| {
@@ -1313,15 +1408,16 @@ pub(crate) fn search_all(conn: &Connection, query: &str, today: &str) -> CoreRes
                 .any(|field| field.to_lowercase().contains(query))
         });
         let hits: HashSet<_> = rows.iter().map(|t| t.id.clone()).collect();
-        Ok((top_level(conn, rows, Window::Current, today)?, hits))
+        Ok((top_level(conn, rows, Window::Current, &now)?, hits))
     })?;
     let mut results = vec![];
     for node in nodes {
-        let root = todo_view::project(&node, today)?;
+        let root = todo_view::project(&node, &now)?;
         for v in std::iter::once(&root)
             .chain(&root.children)
             .filter(|v| hits.contains(&v.todo.id))
         {
+            let today = now.day.as_str();
             let distance = match schedule::dates(&v.effective) {
                 Some((a, b)) => logical_day::days_between(today, today.clamp(a, b))?.abs(),
                 None => i64::MAX,

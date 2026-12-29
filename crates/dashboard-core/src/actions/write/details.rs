@@ -154,7 +154,8 @@ pub(super) fn update_fields(
     a: &Value,
     v: &TodoView,
 ) -> CoreResult<()> {
-    let old = json!(v.todo);
+    let mut old = json!(v.todo);
+    old["remind_minutes"] = json!(v.todo.remind_minutes);
     let s = row.args.get("schedule").map(parse_time).transpose()?;
     for (k, label) in DETAILS {
         let Some(value) = a.get(k) else { continue };
@@ -190,7 +191,8 @@ pub(super) fn apply_fields(
     v: &TodoView,
     patch: &mut Value,
 ) -> CoreResult<()> {
-    let old = json!(v.todo);
+    let mut old = json!(v.todo);
+    old["remind_minutes"] = json!(v.todo.remind_minutes);
     for (k, label) in DETAILS {
         if let Some(value) = row.args.get(k) {
             if old[k] != row.before[k] {

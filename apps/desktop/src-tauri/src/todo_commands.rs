@@ -313,6 +313,8 @@ mod tests {
             day: "2026-12-24".into(),
             planned_count: 3,
             open_count: 1,
+            event_count: 2,
+            ended_event_count: 1,
             done_count: 2,
             carried_count: 4,
             total_count: 7,
@@ -323,7 +325,8 @@ mod tests {
         assert_eq!(
             json!(counts),
             json!({
-                "day":"2026-12-24", "planned_count":3, "open_count":1, "done_count":2,
+                "day":"2026-12-24", "planned_count":3, "open_count":1,
+                "event_count":2, "ended_event_count":1, "done_count":2,
                 "carried_count":4, "total_count":7, "level":4, "has_open":true, "special_days":[]
             })
         );

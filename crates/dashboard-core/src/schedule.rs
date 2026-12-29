@@ -193,39 +193,6 @@ pub(crate) fn check_child(s: &Schedule, parent: &Schedule) -> CoreResult<()> {
     Ok(())
 }
 
-/// 只从自己的日期取同日钟点，避免父子之间循环推导。
-pub(crate) fn borrow<'a>(
-    parent: &Schedule,
-    children: impl Iterator<Item = &'a Todo>,
-) -> Option<Schedule> {
-    if parent.all_day || latest(parent).is_some() || parent.start.is_some() == parent.end.is_some()
-    {
-        return None;
-    }
-    let (day, _) = dates(parent)?;
-    let child = children
-        .filter(|c| c.deleted_at.is_none())
-        .filter(|c| dates(&c.schedule).is_none_or(|(a, b)| a == day && b == day))
-        .filter_map(|c| Some((latest(&c.schedule)?, c)))
-        .max_by_key(|(minute, c)| (*minute, &c.id))?
-        .1;
-    let s = fill_days(&child.schedule, day, day);
-    if parent.start.is_some() {
-        return Some(s);
-    }
-    let time = s
-        .end
-        .and_then(|v| v.time)
-        .or_else(|| s.start.and_then(|v| v.time))?;
-    Some(Schedule {
-        end: Some(ScheduleEnd {
-            day: Some(day.into()),
-            time: Some(time),
-        }),
-        ..Default::default()
-    })
-}
-
 /// 返回生效值、是否取自父任务、是否被截短。截短只影响展示。
 pub(crate) fn child_effective(
     s: &Schedule,
@@ -330,29 +297,6 @@ pub(crate) fn moved(s: &Schedule, day: Option<&str>, child: bool) -> CoreResult<
 
 /// 最多提前 366 天。只挡住明显填错的数，不限定档位。
 pub(crate) const REMIND_MAX: i64 = 366 * 1440;
-
-pub fn remind_at(t: &Todo, effective: &Schedule) -> Option<String> {
-    if t.status == TodoStatus::Done || t.deleted_at.is_some() || effective.all_day {
-        return None;
-    }
-    let (day, time) = if let Some(a) = &effective.start {
-        (&a.day, &a.time)
-    } else {
-        let b = effective.end.as_ref()?;
-        (&b.day, &b.time)
-    };
-    let offset = chrono::Duration::try_minutes(t.remind_minutes?)?;
-    let minute = clock_minute(time.as_deref()?)?;
-    let base =
-        logical_day::parse_day(day.as_deref()?)
-            .ok()?
-            .and_hms_opt(minute / 60, minute % 60, 0)?;
-    Some(
-        base.checked_sub_signed(offset)?
-            .format("%Y-%m-%dT%H:%M")
-            .to_string(),
-    )
-}
 
 pub fn schedule_text(s: &Schedule, overdue: bool) -> String {
     let point = |day: Option<&str>, clock: Option<&str>| {

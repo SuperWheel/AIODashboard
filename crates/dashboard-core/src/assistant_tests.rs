@@ -215,7 +215,10 @@ fn a3_schedule_roundtrip() {
     let todos = created(&c);
     assert_eq!(todos.len(), schedules.len());
     for (t, s) in todos.iter().zip(schedules) {
-        assert_eq!(t.schedule, serde_json::from_value::<Schedule>(s).unwrap());
+        assert_eq!(
+            t.schedule,
+            Schedule::from(serde_json::from_value::<dashboard_domain::LegacySchedule>(s).unwrap())
+        );
     }
     // 没提到时间时，模型常常直接省略 schedule。
     for row in [
@@ -554,7 +557,7 @@ fn c2_per_field_local_reverted_and_remote() {
         assert_eq!(undo(&c, &id).unwrap().kept.len(), 1);
         let current = todo::get_todo(&c, &t.id).unwrap();
         assert_eq!(current.title, expected);
-        assert_eq!(current.schedule, t.schedule);
+        assert_eq!(current.schedule, Schedule::due_on(&day(0)));
         assert!(confirm(&c, &d.draft_id, &ids(&d)).is_err());
     }
 }
@@ -787,7 +790,7 @@ fn d2_only_in_range_open_and_redacted() {
     for (i, title) in ["边界", "继承", "末尾"].iter().enumerate() {
         assert_eq!(
             data[i],
-            json!({"code":format!("t{}",i+1),"title":title,"repeat":"none","repeat_interval":1,"repeat_weekdays":[],"effective":Schedule::on(&day(if i==2{14}else{-7}))})
+            json!({"code":format!("t{}",i+1),"title":title,"repeat":"none","repeat_interval":1,"repeat_weekdays":[],"effective":Schedule::due_on(&day(if i==2{14}else{-7}))})
         );
     }
     for secret in ["tdo_", "隐藏", "example.org", "att_"] {
@@ -987,7 +990,7 @@ fn b7_check_effective_time_and_preserve_unrelated_fields() {
     let id = commit(&c, &d);
     let t = todo::get_todo(&c, &child.id).unwrap();
     assert_eq!(t.title, "手动改名");
-    assert_eq!(t.schedule, Schedule::on(&day(0)));
+    assert_eq!(t.schedule, Schedule::due_on(&day(0)));
     assert_eq!(list_sessions(&c, 1).unwrap()[0].tags[0].label, "已改期");
     assert!(undo(&c, &id).unwrap().kept.is_empty());
     assert_eq!(todo::get_todo(&c, &child.id).unwrap().title, "手动改名");
