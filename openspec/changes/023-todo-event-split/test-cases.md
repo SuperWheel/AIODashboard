@@ -129,19 +129,19 @@
 
 ## I. 命令行和协议（`apps/cli/src/todo_cmd.rs` 的单测、`apps/cli/tests/integration.rs`）
 
-- [ ] I1 `meta.schema_version = "18"`（现有四处断言一起改）
-- [ ] I2 `todo add --due 2026-12-30T15:00`、`--due 2026-12-30`、不带 `--due`：JSON 里的 `kind`、`schedule`、`reminders`、`remind_times`
-- [ ] I3 `todo add --kind event --start … --end …`、`--all-day`、`--color '#C4588F'`；只给 `--start` 时结束自动补
-- [ ] I4 `--remind 0 --remind 15 --remind 1440`、`--no-remind`、不带；超过 5 个、负数 → 退出码 2
-- [ ] I5 待办用 `--start`（旧脚本）：按兼容规则搬到到期，JSON 里只有 `end`；`/morning` 的写法 → 退出码 2 并说明改法
-- [ ] I6 `todo edit --kind event`（换类型）、`--kind todo`；有子任务时 → 退出码 2
-- [ ] I7 `todo done <日程>` → 退出码 2，JSON 错误信封
-- [ ] I8 `todo list --kind event`、`--kind todo`、不带；`--day`、`--from/--to`、`--overdue`、`--undated` 的结果里 `kind` 字段都在
-- [ ] I9 `todo show`：日程给 `event_state`；文字输出写「日程」「进行中」「已结束」「已逾期」「延期 N 天」
-- [ ] I10 `--stdin`：新键 `kind`、`color`、`reminders` 接受；旧键 `remind_minutes`、`schedule.start.period` 拒绝并说明
-- [ ] I11 `stats` 的 JSON 有 `event_count`；`heatmap` 的 JSON 有每天的 `event_count`
-- [ ] I12 链路（日期相对真实的今天取，不固定时间）：建到期在昨天的待办 → 列表里延期 1 天 → 做完 → 统计加 1；建昨天 15:00–16:00 的日程 → `ended`，统计里昨天加 1 → 改成待办 → 延期 1 天；建明天的日程 → `upcoming`。精确到分的边界只在 core 单测里验（C 组），链路测试不为它加固定时间的开关
-- [ ] I13 `check.sh coverage` 通过：`PACKED` 里去掉 `schedule.start.period`，加上 `kind`、`color`、`reminders`
+- [x] I1 `meta.schema_version = "18"`（现有四处断言一起改）
+- [x] I2 `todo add --due 2026-12-30T15:00`、`--due 2026-12-30`、不带 `--due`：JSON 里的 `kind`、`schedule`、`reminders`、`remind_times`
+- [x] I3 `todo add --kind event --start … --end …`、`--all-day`、`--color '#C4588F'`；只给 `--start` 时结束自动补
+- [x] I4 `--remind 0 --remind 15 --remind 1440`、`--no-remind`、不带；超过 5 个、负数 → 退出码 2
+- [x] I5 待办用 `--start`（旧脚本）：按兼容规则搬到到期，JSON 里只有 `end`；`/morning` 的写法 → 退出码 2 并说明改法
+- [x] I6 `todo edit --kind event`（换类型）、`--kind todo`；有子任务时 → 退出码 2
+- [x] I7 `todo done <日程>` → 退出码 2，JSON 错误信封
+- [x] I8 `todo list --kind event`、`--kind todo`、不带；`--day`、`--from/--to`、`--overdue`、`--undated` 的结果里 `kind` 字段都在
+- [x] I9 `todo show`：日程给 `event_state`；文字输出写「日程」「进行中」「已结束」「已逾期」「延期 N 天」
+- [x] I10 `--stdin`：新键 `kind`、`color`、`reminders` 接受；旧键 `remind_minutes`、`schedule.start.period` 拒绝并说明
+- [x] I11 `stats` 的 JSON 有 `event_count`；`heatmap` 的 JSON 有每天的 `event_count`
+- [x] I12 链路（日期相对真实的今天取，不固定时间）：建到期在昨天的待办 → 列表里延期 1 天 → 做完 → 统计加 1；建昨天 15:00–16:00 的日程 → `ended`，统计里昨天加 1 → 改成待办 → 延期 1 天；建明天的日程 → `upcoming`。精确到分的边界只在 core 单测里验（C 组），链路测试不为它加固定时间的开关
+- [x] I13 `check.sh coverage` 通过：`PACKED` 里去掉 `schedule.start.period`，加上 `kind`、`color`、`reminders`
 
 ## J. 助手和自检门禁（`crates/dashboard-core/src/assistant_*_tests.rs`、`dashboard-assistant` 的测试、`apps/cli/src/coverage.rs`）
 

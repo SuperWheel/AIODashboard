@@ -115,19 +115,20 @@ plugin_close_context plugin_load_source plugin_set_enabled plugin_call plugin_di
 type Rename = (&'static str, &'static str, &'static str);
 // 一个参数里编码了多个字段，clap 只能看见参数名，增加路径时必须核对解析函数。
 #[rustfmt::skip]
-const PACKED: &[(&str, &str)] = &[
-    ("schedule.start.day", "start"), ("schedule.start.time", "start"),
-    ("schedule.start.period", "start"), ("schedule.all_day", "all_day"),
-    ("schedule.end.day", "end"), ("schedule.end.time", "end"),
-    ("reminders.days_before", "remind"), ("reminders.time", "remind"),
+const PACKED: &[(&str, &[&str])] = &[
+    ("schedule.start.day", &["start"]), ("schedule.start.time", &["start"]),
+    ("schedule.all_day", &["all_day"]),
+    // 待办到期和日程结束共用 end，两个入口都必须存在。
+    ("schedule.end.day", &["end", "due"]), ("schedule.end.time", &["end", "due"]),
+    ("reminders.days_before", &["remind"]), ("reminders.time", &["remind"]),
 ];
-const REMIND: Rename = ("remind_minutes", "remind", "remind_minutes");
+const REMIND: Rename = ("reminders", "remind", "reminders");
 const TAG: Rename = ("tag_id", "tag", "tag");
-const DAY: &[Rename] = &[("reminders", "remind", "reminders")];
+const DAY: &[Rename] = &[REMIND];
 type Binding<'a> = (&'a str, &'a str, &'a str, &'a str, &'a [Rename]);
 #[rustfmt::skip]
 const ROUTES: &[Binding] = &[
-    ("todo_create", "todo add", "todo.create", "CreateTodoInput", &[REMIND, TAG, ("parent_id", "parent", "parent"), ("children.title", "children", "children")]),
+    ("todo_create", "todo add:no_remind", "todo.create", "CreateTodoInput", &[REMIND, TAG, ("parent_id", "parent", "parent"), ("children.title", "children", "children")]),
     // 批量复用同一个 CreateTodoInput；逐字段检查由上一行负责。
     ("todo_create_batch", "todo add:stdin", "todo.create", "", &[]),
     ("todo_edit", "todo edit:no_schedule no_remind no_tag", "todo.update", "EditTodo", &[REMIND, TAG]),
@@ -142,7 +143,7 @@ const ROUTES: &[Binding] = &[
     ("todo_reorder_attachment", "todo move-attachment:sort_order", "", "", &[]),
     ("todo_detach", "todo detach", "", "", &[]),
     ("todo_show", "todo show", "todo.show:target", "", &[]),
-    ("todo_day_agenda", "todo list:day overdue tag", "day.agenda:day|todo.list:scope tag", "", &[]),
+    ("todo_day_agenda", "todo list:day overdue tag kind", "day.agenda:day|todo.list:scope tag", "", &[]),
     ("todo_calendar todo_range", "todo list:from to", "day.agenda:day to", "", &[]),
     ("todo_undated", "todo list:undated", "todo.list:scope", "", &[]),
     ("todo_month_summary todo_range_summary", "todo summary:from to", "day.agenda:day to", "", &[]),
@@ -210,9 +211,7 @@ fn accepts(tree: &clap::Command, path: &str, arg: &str, value: &str) -> bool {
             argv.extend(["--kind", "birthday"]);
         }
     }
-    // 单独传陌生单词会被当作日期，必须强制走时段分支。
-    let prefix = if arg == "start" { "2099-01-02/" } else { "" };
-    let flag = format!("--{}={prefix}{value}", arg.replace('_', "-"));
+    let flag = format!("--{}={value}", arg.replace('_', "-"));
     argv.push(&flag);
     tree.clone().try_get_matches_from(argv).is_ok()
 }
@@ -231,20 +230,26 @@ fn gap(d: &Inputs, row: &Binding, field: &str, layer: Layer, path: &str) -> Opti
     if d.fields[input].iter().any(|f| f.starts_with(&prefix)) {
         return None;
     }
-    let mut arg = rename.map_or(leaf, |r| r.1);
-    if leaf.contains('.') && !rename.is_some_and(|r| r.0 == leaf) {
-        let Some((_, id)) = PACKED.iter().find(|r| r.0 == leaf) else {
+    let arg = rename.map_or(leaf, |r| r.1);
+    let args = if leaf.contains('.') && !rename.is_some_and(|r| r.0 == leaf) {
+        let Some((_, ids)) = PACKED.iter().find(|r| r.0 == leaf) else {
             return Some(format!(
                 "没有子字段 {leaf} 的对应参数，请核对解析函数并更新 {TABLE} 的 PACKED"
             ));
         };
-        arg = id;
+        *ids
+    } else {
+        std::slice::from_ref(&arg)
+    };
+    for &arg in args {
+        if !d.cli[path].contains(arg) {
+            return Some(format!("缺少参数 {arg}"));
+        }
+        if !value.is_empty() && !accepts(&d.tree, path, arg, value) {
+            return Some(format!("参数 {arg} 不接受可选值 {value}，请核对解析函数"));
+        }
     }
-    if !d.cli[path].contains(arg) {
-        return Some(format!("缺少参数 {arg}"));
-    }
-    (!value.is_empty() && !accepts(&d.tree, path, arg, value))
-        .then(|| format!("参数 {arg} 不接受可选值 {value}，请核对解析函数"))
+    None
 }
 
 fn problems(d: &Inputs) -> Vec<String> {
@@ -479,8 +484,12 @@ fn broken_coverage() {
     check!(d, d.fields.get_mut("EditTodo").unwrap().insert("schedule.start.period=noon".into())
         => ("缺命令行", "todo_edit.schedule.start.period=noon", todo), ("缺助手", "todo_edit.schedule.start.period=noon", ACTIONS));
     check!(d, d.actions.get_mut("todo.create").unwrap().remove("repeat=daily") => ("缺助手", "todo_create.repeat=daily", ACTIONS));
-    check!(d, d.actions.get_mut("todo.update").unwrap().remove("schedule.start.period=morning")
-        => ("缺助手", "todo_edit.schedule.start.period=morning", ACTIONS));
+    check!(d, d.actions.get_mut("todo.update").unwrap().remove("kind=event")
+        => ("缺助手", "todo_edit.kind=event", ACTIONS));
+    check!(d, d.actions.get_mut("todo.create").unwrap().remove("kind")
+        => ("缺助手", "todo_create.kind", ACTIONS));
+    check!(d, d.cli.get_mut("todo add").unwrap().remove("color")
+        => ("缺命令行", "todo_create.color", todo));
     check!(d, d.actions.get_mut("special_day.update").unwrap().remove("reminders.time") => ("缺助手", "special_day_edit.reminders.time", ACTIONS));
     check!(d, d.fields.get_mut("Todo").unwrap().insert("priority".into()) => ("领域字段未接入", "Todo.priority", core));
     check!(d, d.fields.get_mut("Schedule").unwrap().insert("zone".into()) => ("领域字段未接入", "Schedule.zone", core));
@@ -491,7 +500,7 @@ fn broken_coverage() {
     } => ("缺命令行", "todo_edit.repeat=biweekly", todo));
     check!(d, d.handlers.remove("todo_commands::tag_edit")
         => ("对应表过期", "tag_edit", TABLE), ("例外键不存在", "tag_edit.sort_order", EXCEPTIONS));
-    check!(d, d.actions.get_mut("todo.create").unwrap().remove("remind_minutes") => ("缺助手", "remind_minutes", ACTIONS));
+    check!(d, d.actions.get_mut("todo.create").unwrap().remove("reminders") => ("缺助手", "todo_create.reminders", ACTIONS));
     check!(d, d.cli.get_mut("todo add").unwrap().remove("remind") => ("缺命令行", "缺少参数 remind", todo));
     check!(d, d.fields.get_mut("CreateTodoInput").unwrap().insert("priority".into())
         => ("缺命令行", "priority", todo), ("缺助手", "priority", ACTIONS));
@@ -511,4 +520,29 @@ fn broken_coverage() {
     check!(d, d.cli.remove("todo show") => ("缺命令行", "todo show", todo));
     check!(d, d.actions.remove("todo.show") => ("缺助手", "todo.show", ACTIONS));
     check!(d, d.actions.insert("todo.pin".into(), Names::new()) => ("动作未引用", "todo.pin", TABLE));
+}
+
+#[test]
+fn i13_split_cli_bindings() {
+    let mut d = inputs();
+    assert!(!PACKED
+        .iter()
+        .any(|(field, _)| *field == "schedule.start.period"));
+    for path in ["todo add", "todo edit"] {
+        for arg in ["kind", "color", "due", "remind", "no_remind"] {
+            assert!(d.cli[path].contains(arg), "{path} 缺少 {arg}");
+        }
+        for arg in ["color", "due", "end", "remind"] {
+            assert!(d.cli.get_mut(path).unwrap().remove(arg));
+            let errors = problems(&d);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.contains(&format!("{path} 缺少参数 {arg}"))),
+                "{errors:#?}"
+            );
+            d.cli.get_mut(path).unwrap().insert(arg.into());
+        }
+    }
+    assert!(d.cli["todo list"].contains("kind"));
 }

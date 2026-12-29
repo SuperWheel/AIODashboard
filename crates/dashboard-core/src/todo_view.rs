@@ -310,12 +310,24 @@ pub fn retain_tag(items: &mut Vec<TodoView>, tag_id: &str) {
     items.retain(|v| v.todo.tag_id.as_deref() == Some(tag_id));
 }
 
+pub fn retain_kind(items: &mut Vec<TodoView>, kind: TodoKind) {
+    items.retain(|v| v.todo.kind == kind);
+}
+
 impl DayAgenda {
     pub fn retain_tag(&mut self, tag_id: &str, now: &LocalNow) {
-        retain_tag(&mut self.planned, tag_id);
-        retain_tag(&mut self.carried, tag_id);
-        retain_tag(&mut self.completed_earlier, tag_id);
-        retain_tag(&mut self.child_due, tag_id);
+        self.filter_groups(|items| retain_tag(items, tag_id), now);
+    }
+
+    pub fn retain_kind(&mut self, kind: TodoKind, now: &LocalNow) {
+        self.filter_groups(|items| retain_kind(items, kind), now);
+    }
+
+    fn filter_groups(&mut self, filter: impl Fn(&mut Vec<TodoView>), now: &LocalNow) {
+        filter(&mut self.planned);
+        filter(&mut self.carried);
+        filter(&mut self.completed_earlier);
+        filter(&mut self.child_due);
         let done = self
             .child_due
             .iter()

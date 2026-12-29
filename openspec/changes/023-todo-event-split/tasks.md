@@ -76,12 +76,12 @@
 
 测试组 I。
 
-- [ ] 写 I 组测试（先失败），含 `integration.rs` 的链路
-- [ ] `todo_cmd.rs`：`--kind`、`--due`、`--color`、`--remind` 多值、`list --kind`
-- [ ] 待办用 `--start` 的兼容、`/morning` 的拒绝说明
-- [ ] 文字输出、`--stdin` 的新旧键
-- [ ] `coverage.rs`：`PACKED`、`REMIND`
-- [ ] `check.sh rust`、`check.sh coverage` 通过
+- [x] 写 I 组测试（先失败），含 `integration.rs` 的链路
+- [x] `todo_cmd.rs`：`--kind`、`--due`、`--color`、`--remind` 多值、`list --kind`
+- [x] 待办用 `--start` 的兼容、`/morning` 的拒绝说明
+- [x] 文字输出、`--stdin` 的新旧键
+- [x] `coverage.rs`：`PACKED`、`REMIND`
+- [ ] `check.sh rust`、`check.sh coverage` 通过（717 过、2 不过；覆盖检查只剩助手那一半的 10 条，切片 6 接）
 
 ## 切片 6：助手（后端 Codex，依赖 5）
 
@@ -168,6 +168,17 @@
 - 补读到旧版本跳过的字段时会补写该字段的时间戳，不产生新的同步操作。
 - `fixed_day` 固定在当天 00:00；要固定到分钟用 `fixed_now(day, minute)`。
 
+### 切片 5（命令行，Codex）
+
+- 门禁（主导会话在沙盒外分四步复跑）：fmt、clippy、build 通过；测试 717 过、2 不过、7 忽略。
+- 覆盖检查：命令行那一半的 10 条缺口和旧改名映射的 2 条都消掉了。`real_coverage` 还报 10 条，全是助手的（`todo.create`、`todo.update` 各缺 `kind`、`kind=todo`、`kind=event`、`color`、`reminders`），切片 6 接。`broken_coverage` 被这 10 条挡在第一步，后面故意弄坏的分支要等切片 6 之后才会完整跑到。没有加例外。
+- 测试先行：I 组 14 项定向测试，实现前 1 过 13 不过（I7 给日程打勾被拒绝，切片 3 已经做了）。I5 后来补的粗略时段提示断言单独跑过红灯。
+- 测试对应：`apps/cli/tests/integration.rs` 的 `split::i1_i2_due_and_defaults`、`split::i3_event_time_and_color`、`split::i4_multiple_reminders`、`split::i5_legacy_start`、`split::i6_change_kind`、`split::i7_event_cannot_complete`、`split::i8_list_kind_and_counts`、`split::i9_show_state_and_text`、`split::i10_stdin_keys`、`split::i11_stats_and_heatmap`、`split::i12_yesterday_to_tomorrow`；`coverage::i13_split_cli_bindings`。I9 的「当天逾期」文字没有固定时间的开关，靠本地时间过了 00:00 来验。
+- 桥接中途断过一次，同一个 Codex 会话续接，续接时没有再传推理强度；工作区里已写的改动保留。
+- `--json` 输出这一片没有新增或改名的字段。
+- 动了一处 core：`todo_view.rs` 加 `retain_kind` 和共用的 `filter_groups`（原来只能按标签筛，筛完要重算完成数，规则留在 core 里）。
+- Codex 代定：`--remind` 可以重复给，也可以逗号分隔，可以混用；`--kind event` 和 `--undated`、`--overdue` 一起给时返回空数组；六个中文颜色名（暖金、玫红、藤紫、湖蓝、青玉、石墨）由命令行换成色值；`--stdin` 里的 `remind_minutes`、`period` 即使传 null 也拒绝；`--start`、`--due`、`--end` 遇到 `/morning` 这类写法都给出改写的例子。
+
 ### 切片 3（写入和同步，Codex）
 
 - 门禁（主导会话在沙盒外分四步复跑）：fmt、clippy、build 通过；测试 695 过、2 不过、6 忽略。不过的仍是两项覆盖检查。同步服务的 `h7_tagged_interval_and_concurrent_completion_converge`（现在按日程断言）和新增的 `h8_event_and_todo_exchange_then_convert`（两库一服）这次实际跑过并通过。
@@ -182,7 +193,7 @@
 ### 切片 4（统计和热力图，Codex，在单独的工作区里做）
 
 - 在 `.claude/worktrees/r3-023-slice4`（本地分支 `claude/r3-023-slice4`）里和切片 3 并行做，做完拣回主分支。
-- 门禁（那个工作区里沙盒外复跑）：fmt、clippy、build 通过；测试 681 过、2 不过、7 忽略。拣回主分支后的数字见提交说明。
+- 门禁（那个工作区里沙盒外复跑）：fmt、clippy、build 通过；测试 681 过、2 不过、7 忽略。拣回主分支后（切片 3、4 合在一起）复跑：705 过、2 不过、7 忽略，三个两边都改过的文件自动合并，没有冲突。
 - 测试先行：F1–F11（`f1_end_day_and_minute` … `f11_year_1000_tasks_50_daily_events`）先写，10 条失败、F8 本来就过（待办原来就按天比）。
 - F11 的耗时：1000 条已完成待办加 50 条从两年前起每天重复的日程，读 2026 自然年，一次约 665 毫秒（调试构建，内存库，不含造数；18250 次已结束日程）。Codex 测的，是 `#[ignore]` 的手动计时测试，没有时限断言。
 - 字段和前端的 `stats/types.ts`、`api/types.ts` 逐项对过，没有出入。
