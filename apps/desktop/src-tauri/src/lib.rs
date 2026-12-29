@@ -10,6 +10,8 @@ pub mod plugin_cron;
 mod plugin_import;
 mod special_day_commands;
 mod stats_commands;
+mod system_commands;
+mod system_host;
 mod todo_commands;
 
 use dashboard_core as core;
@@ -785,6 +787,19 @@ pub fn run() {
             assistant_commands::assistant_models_probe,
             assistant_commands::assistant_model_check,
             get_today,
+            system_commands::connector_list,
+            system_commands::connector_show,
+            system_commands::connector_set,
+            system_commands::system_calendar_request,
+            system_commands::system_calendar_calendars,
+            system_commands::system_calendar_range,
+            system_commands::system_calendar_open,
+            system_commands::system_settings_open,
+            system_commands::reminder_status,
+            system_commands::reminder_request,
+            system_commands::reminder_refresh,
+            system_commands::reminder_take_missed,
+            system_commands::reminder_take_opened,
             special_day_commands::special_day_list,
             special_day_commands::special_day_home,
             special_day_commands::special_day_show,
@@ -879,6 +894,7 @@ pub fn run() {
             plugin_disable_all
         ])
         .plugin(assistant_host::plugin())
+        .plugin(system_host::plugin())
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, _event| {
