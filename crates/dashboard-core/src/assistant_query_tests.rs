@@ -46,6 +46,16 @@ fn t10_queries() {
     ] {
         assert!(show.to_string().contains(s), "{s}");
     }
+    let children = todo::show(&c, t["id"].as_str().unwrap())
+        .unwrap()
+        .view
+        .children;
+    let child = run(&c, "todo.show", json!({"target":children[0].todo.id}));
+    assert!(child["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["title"] == "父任务" && row["text"] == "私密"));
     assert_eq!(
         query(&c, &mut r, "todo.list", json!({"scope":"overdue"}))["total"],
         1

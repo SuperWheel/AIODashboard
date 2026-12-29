@@ -45,6 +45,13 @@ pub(in crate::actions) fn todo_show(c: &Connection, _: &str, a: &Value) -> CoreR
     out.info("备注", &comments);
     out.info("标签", tag.as_deref().unwrap_or("没有标签"));
     out.info("图片", format!("{} 张", v.image_count));
+    let parent = match &t.parent_id {
+        Some(id) => Some(todo_service::get_todo(c, id)?.title),
+        None => None,
+    };
+    if let Some(title) = &parent {
+        out.info("父任务", title);
+    }
     let mut children = vec![];
     for child in v.children {
         let t = child.todo;
@@ -66,7 +73,7 @@ pub(in crate::actions) fn todo_show(c: &Connection, _: &str, a: &Value) -> CoreR
             links.push(json!({"title":link.meta.title,"url":url}));
         }
     }
-    out.extra = json!({"status":t.status,"schedule":v.effective,"repeat":t.repeat,"remind_minutes":t.remind_minutes,"remind_at":v.remind_at,"notes":comments,"location":t.location,"tag":tag,"children":children,"links":links,"image_count":v.image_count});
+    out.extra = json!({"status":t.status,"schedule":v.effective,"repeat":t.repeat,"remind_minutes":t.remind_minutes,"remind_at":v.remind_at,"notes":comments,"location":t.location,"tag":tag,"parent":parent,"children":children,"links":links,"image_count":v.image_count});
     Ok(out)
 }
 pub(in crate::actions) fn special_show(c: &Connection, _: &str, a: &Value) -> CoreResult<Results> {
