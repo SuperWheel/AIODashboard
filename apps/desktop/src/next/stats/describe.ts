@@ -45,8 +45,16 @@ export interface LinePoint {
   detail: string;
 }
 
-function splitText(done: number, onTime: number): string {
-  return done > 0 ? `按时 ${onTime} 件 · 顺延 ${done - onTime} 件` : "";
+type Split = Pick<DayStat, "on_time_count" | "late_count" | "event_count">;
+
+/** 「按时 5 件 · 顺延 1 件」，只看待办。 */
+function onTimeText({ on_time_count, late_count }: Split): string {
+  return on_time_count + late_count > 0 ? `按时 ${on_time_count} 件 · 顺延 ${late_count} 件` : "";
+}
+
+/** 日程不分按时和顺延，单独写，加起来才是完成数。 */
+function splitText(stat: Split): string {
+  return [onTimeText(stat), stat.event_count > 0 && `日程 ${stat.event_count} 件`].filter(Boolean).join(" · ");
 }
 
 function dayPoint(stat: DayStat | undefined, day: string, today: string) {
@@ -56,7 +64,7 @@ function dayPoint(stat: DayStat | undefined, day: string, today: string) {
     current: day === today,
     title: `${weekdayName(day)} · ${slashDay(day)}`,
     valueText: `${stat?.done_count ?? 0} 件`,
-    detail: stat ? splitText(stat.done_count, stat.on_time_count) : "",
+    detail: stat ? splitText(stat) : "",
   };
 }
 
@@ -116,16 +124,16 @@ export function monthlyPoints(period: StatsPeriod, months: MonthStat[], today: s
   return monthPoints(period, months, today, (m) => ({
     value: m.done_count,
     valueText: `${m.done_count} 件`,
-    detail: splitText(m.done_count, m.on_time_count),
+    detail: splitText(m),
   }));
 }
 
-/** 没有完成过事情的月份没有按时率，曲线从旁边的月份直接连过去。 */
+/** 没有做完过待办的月份没有按时率，曲线从旁边的月份直接连过去。 */
 export function onTimePoints(period: StatsPeriod, months: MonthStat[], today: string) {
   return monthPoints(period, months, today, (m) => ({
-    value: m.done_count > 0 ? percent(m.on_time_count, m.done_count) : null,
-    valueText: `${percent(m.on_time_count, m.done_count)}%`,
-    detail: splitText(m.done_count, m.on_time_count),
+    value: m.on_time_rate,
+    valueText: m.on_time_rate === null ? "" : `${m.on_time_rate}%`,
+    detail: onTimeText(m),
   }));
 }
 

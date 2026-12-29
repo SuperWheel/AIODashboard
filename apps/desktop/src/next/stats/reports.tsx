@@ -9,7 +9,6 @@ import {
   onTimePoints,
   onTimeTrend,
   pendingLabel,
-  percent,
   topIndex,
   wordCloudTitle,
   yearHeatTitle,
@@ -109,7 +108,7 @@ export function WeekReport(props: ReportProps) {
       <FiguresCard
         figures={[
           { label: "完成", value: report.done_count, unit: "件" },
-          { label: "按时", value: percent(report.on_time_count, report.done_count), unit: "%" },
+          { label: "按时", value: report.on_time_rate, unit: "%" },
           { label: "剩余", value: report.open_count, unit: "件" },
         ]}
       />
@@ -146,7 +145,8 @@ export function MonthReport(props: ReportProps) {
   const { report, period, today, weekStart, loadDay, selection, onSelect } = props;
   const averages = weekdayAverages(report.days);
   const top = topIndex(averages);
-  const late = report.done_count - report.on_time_count;
+  // 这一块只讲待办，日程没有按时不按时
+  const planned = report.on_time_count + report.late_count + report.open_count;
   // 过去的月份没有「当前连续」，写那个月里最长的一段
   const streak = period.to >= today ? report.current_streak : report.longest_streak;
   return (
@@ -154,7 +154,7 @@ export function MonthReport(props: ReportProps) {
       <FiguresCard
         figures={[
           { label: "完成", value: report.done_count, unit: "件" },
-          { label: "按时", value: percent(report.on_time_count, report.done_count), unit: "%" },
+          { label: "按时", value: report.on_time_rate, unit: "%" },
           { label: "连续", value: streak, unit: "天" },
         ]}
       />
@@ -172,8 +172,8 @@ export function MonthReport(props: ReportProps) {
       </Card>
       <WordsCard {...props} />
       <TagsCard {...props} />
-      <Card title="完成情况" note={<>计划 <StatNumber value={report.done_count + report.open_count} /> 件</>}>
-        <OutcomeBar onTime={report.on_time_count} late={late} open={report.open_count} />
+      <Card title="完成情况" note={<>计划 <StatNumber value={planned} /> 件</>}>
+        <OutcomeBar onTime={report.on_time_count} late={report.late_count} open={report.open_count} />
       </Card>
       <Card title="一周里哪天完成得多" note={top >= 0 ? `周${WEEKDAYS[top]}最多` : undefined}>
         <WeekdayBars averages={averages} weekStart={weekStart} />

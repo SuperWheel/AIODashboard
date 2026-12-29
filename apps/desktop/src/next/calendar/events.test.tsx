@@ -1,0 +1,177 @@
+import type { ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { createDemoSource } from "../api/demo";
+import type { CreateTodoParams, EventState } from "../api/types";
+import { daysOn } from "../days/schedule";
+import { deleteQuestion } from "../model/deletion";
+import { openOnTap } from "../home/eventTap";
+import { minuteOf, msToNextMinute } from "../model/day";
+import { dueAt } from "../model/schedule";
+import type { TaskItem } from "../model/types";
+import DayCell from "./DayCell";
+import { DayList, type RowActions } from "./DayList";
+import DayPopover from "./DayPopover";
+import { createCalendarSource } from "./source";
+import type { CalendarDay } from "./types";
+
+vi.mock("react", async (original) => {
+  const react = await original<typeof import("react")>();
+  return { ...react, useLayoutEffect: react.useEffect };
+});
+
+const today = "2026-12-29";
+const noop = () => {};
+const at = (from: string, to: string, day = today): CreateTodoParams["schedule"] => ({
+  start: { day, time: from }, end: { day, time: to }, all_day: false,
+});
+/** 固定在 12-29 10:00，只放自己给的几条 */
+async function calendar(items: CreateTodoParams[], done: string[] = []) {
+  const todo = createDemoSource(today, [], () => new Date(2026, 11, 29, 10));
+  const { planned, carried, completed_earlier } = await todo.dayAgenda(today);
+  await todo.setDeletedMany([...planned, ...carried, ...completed_earlier].map((t) => t.id), true);
+  const made = await todo.createBatch(items);
+  for (const { id, title } of made) if (done.includes(title)) await todo.setDone(id, true);
+  return createCalendarSource(todo);
+}
+const mixed: CreateTodoParams[] = [
+  { title: "交报告", schedule: dueAt(today, "20:00") },
+  { title: "交表", schedule: dueAt(today, "09:00") },
+  { title: "跑步", schedule: dueAt(today) },
+  { title: "周会", schedule: at("15:00", "16:00") },
+  { title: "站会", schedule: at("08:30", "08:45"), color: "#C08424" },
+  { title: "校庆", schedule: { start: { day: today, time: null }, end: { day: today, time: null }, all_day: true } },
+];
+
+const actions: RowActions = {
+  onToggleDone: noop, onOpenDetail: noop, onOpenSpecial: noop, onOpenEvent: noop, swipeOpenId: null,
+  swipe: { onOpenChange: noop, onRequestDelete: noop },
+};
+const specials = daysOn([{
+  id: "s", name: "在一起", kind: "anniversary", date: "2023-12-29", repeat: "yearly", note: null, color: "#C4588F", reminders: [],
+}], today, today);
+const titlesIn = (html: string, titles: string[]) =>
+  [...titles].sort((a, b) => html.indexOf(`>${a}<`) - html.indexOf(`>${b}<`));
+
+describe("K4.3 某天的清单", () => {
+  it("日程在前、待办在后，已结束的日程留在原位，做完的待办最后", async () => {
+    const { tasks } = await (await calendar(mixed, ["跑步"])).plan(today);
+    expect(tasks.map((t) => t.title)).toEqual(["校庆", "站会", "周会", "交表", "交报告", "跑步"]);
+  });
+
+  it("徽标：已结束的日程算已做，特殊日不计；只有待办能打勾", async () => {
+    const plan = await (await calendar(mixed, ["跑步"])).plan(today);
+    const html = renderToStaticMarkup(
+      <DayList day={today} direction={0} today={today} state={{ plan, failed: false }} specials={specials}
+        actions={actions} onAdd={noop} onRetry={noop} />,
+    );
+    expect(html).toContain('aria-label="已完成 2 件，共 6 件"');
+    expect(html.match(/role="checkbox"/g)).toHaveLength(3);
+    expect(html.match(/aria-label="日程"/g)).toHaveLength(3);
+    const order = ["在一起 3 周年", "校庆", "站会", "周会", "交表"];
+    expect(titlesIn(html, order)).toEqual(order);
+    expect(html).toContain("已逾期");
+  });
+
+  it("点开日程是编辑面板；待办点一下没有反应", async () => {
+    const onOpenEvent = vi.fn();
+    const { tasks } = await (await calendar(mixed)).plan(today);
+    const row = (title: string) => tasks.find((t) => t.title === title)!;
+    openOnTap(row("周会"), onOpenEvent)?.();
+    expect(onOpenEvent).toHaveBeenCalledWith(row("周会").id);
+    expect(openOnTap(row("交报告"), onOpenEvent)).toBeUndefined();
+    // 没给入口的页面（首页）点了不打开
+    expect(openOnTap(row("周会"))).toBeUndefined();
+  });
+
+  it("「接下来」不列已结束的日程", async () => {
+    const source = await calendar(mixed);
+    expect((await source.upcoming(today, today)).map((t) => t.title)).not.toContain("站会");
+  });
+
+  it("左滑删除日程时问的是日程", async () => {
+    const { tasks } = await (await calendar(mixed)).plan(today);
+    const question = (title: string) => deleteQuestion([tasks.find((t) => t.title === title)!]);
+    expect(question("周会")).toBe("删除这条日程？");
+    expect(question("交报告")).toBe("删除这条待办？");
+  });
+});
+
+describe("K4.3 整月展开时点开的小卡片", () => {
+  const event = (state: EventState): TaskItem => ({
+    id: "e", title: "站会", notes: "", done: false, event: { state, color: "#C08424" },
+    schedule: at("08:30", "08:45")!, completedDay: null, tag: null, overdueDays: 0, linkCount: 0, imageCount: 0,
+    createdAt: "", children: [],
+  });
+  const popover = (tasks: TaskItem[]) => renderToStaticMarkup(
+    <DayPopover day={today} today={today} state={{ plan: { day: today, tasks }, failed: false }} specials={[]}
+      anchor={{} as HTMLElement} onClose={noop} onToggleDone={noop} onOpenDetail={noop} onOpenSpecial={noop} onOpenEvent={noop} />,
+  );
+
+  it("日程用图标，没有勾选框，写出状态", () => {
+    const html = popover([event("ended")]);
+    expect(html).toMatch(/aria-label="日程"[^>]*style="color:#C08424"[^>]*><svg[^>]*width="18"/);
+    expect(html).not.toContain('role="checkbox"');
+    expect(html).toContain("08:30–08:45 · 已结束");
+    expect(html).toContain("opacity:0.6");
+    expect(popover([event("upcoming")])).not.toContain("opacity:0.6");
+  });
+
+  it("今天过了钟点的待办写「已逾期」", () => {
+    const { event: _, ...plain } = event("ended");
+    expect(popover([{ ...plain, schedule: dueAt(today, "09:00"), overdue: true }])).toContain("已逾期");
+  });
+});
+
+describe("K4.4 日历格子", () => {
+  const cell = (info: CalendarDay, more: Partial<ComponentProps<typeof DayCell>> = {}) => renderToStaticMarkup(
+    <DayCell day={info.day} info={info} inMonth isToday={false} selected={false} lineWidth={41} onPick={noop} {...more} />,
+  );
+  const info = (fields: Partial<CalendarDay>): CalendarDay =>
+    ({ day: "2026-12-30", total: 0, open: 0, done: 0, events: 0, entries: [], ...fields });
+  const dot = "background:var(--nx-ink)";
+
+  it("小点只看待办：只有日程的日子没有点，底色照样算上日程", () => {
+    const html = cell(info({ total: 2, events: 2 }));
+    expect(html).not.toContain(dot);
+    expect(html).toContain("cal-lv-2");
+    expect(cell(info({ total: 2, open: 1, events: 1 }))).toContain(dot);
+  });
+
+  it("读屏文字把待办和日程分开说", () => {
+    const label = (fields: Partial<CalendarDay>) => /aria-label="([^"]*)"/.exec(cell(info(fields)))![1];
+    expect(label({ total: 3, done: 2, events: 1 })).toBe("12月30日 周三，做完 2 件，1 个日程");
+    expect(label({ total: 4, open: 3, events: 1 })).toBe("12月30日 周三，还有 3 件没做，1 个日程");
+    expect(label({ total: 1, events: 1 })).toBe("12月30日 周三，1 个日程");
+    expect(label({ total: 3, open: 1, done: 2 })).toBe("12月30日 周三，做完 2 件，还有 1 件没做");
+    expect(label({})).toBe("12月30日 周三，没有安排");
+  });
+
+  it("件数由数据源给的合计换算：日程不算进「没做」和「做完」", async () => {
+    const [day] = await (await calendar(mixed, ["跑步"])).days(today, today);
+    expect(day).toMatchObject({ total: 6, open: 2, done: 1, events: 3 });
+  });
+
+  it("色块：没结束的日程用自己的颜色，已结束的和做完的一样，当天过了钟点的算逾期", async () => {
+    const [day] = await (await calendar(mixed, ["跑步"])).days(today, today);
+    expect(day.entries.map((e) => [e.label, e.kind, e.color])).toEqual([
+      ["校庆", "event", "#4C97D8"], ["站会", "done", undefined], ["周会", "event", "#4C97D8"],
+      ["交表", "late", undefined], ["交报告", "open", undefined], ["跑步", "done", undefined],
+    ]);
+    expect(cell(day, { fullRow: 114 })).toMatch(/class="cal-line cal-line-event" style="--c:#4C97D8"/);
+  });
+});
+
+describe("K4.7 到下一个整分重读", () => {
+  it("10:00:20 → 40 秒后", () => {
+    expect(msToNextMinute(new Date(2026, 11, 29, 10, 0, 20))).toBe(40_000);
+    expect(msToNextMinute(new Date(2026, 11, 29, 10, 0, 0))).toBe(60_000);
+  });
+
+  it("过了整分才算新的一分钟，同一分钟里不重复读", () => {
+    const minute = (h: number, m: number, s: number, ms = 0) => minuteOf(new Date(2026, 11, 29, h, m, s, ms));
+    expect(minute(10, 0, 20)).toBe(minute(10, 0, 59, 999));
+    expect(minute(10, 1, 0)).toBe(minute(10, 0, 20) + 1);
+    expect(minute(11, 0, 0)).toBe(minute(10, 0, 0) + 60);
+  });
+});

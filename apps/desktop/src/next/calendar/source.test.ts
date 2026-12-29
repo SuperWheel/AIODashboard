@@ -9,11 +9,11 @@ const create = () => {
 };
 
 describe("由待办换算出日历", () => {
-  it("27 号有四条，按时间排，有起止的单独标出", async () => {
+  it("27 号有四条，按时间排，日程单独标出", async () => {
     const [day] = await create().source.days("2026-12-27", "2026-12-27");
-    expect(day).toMatchObject({ total: 4, open: 4 });
+    expect(day).toMatchObject({ total: 4, open: 3, done: 0, events: 1 });
     expect(day.entries.map((e) => [e.label, e.kind])).toEqual([
-      ["和导师开会", "timed"], ["改完开题报告", "open"], ["给奶奶打电话", "open"], ["整理衣柜", "open"],
+      ["和导师开会", "event"], ["改完开题报告", "open"], ["给奶奶打电话", "open"], ["整理衣柜", "open"],
     ]);
   });
 

@@ -4,26 +4,30 @@ import type { DayAgenda } from "../api/types";
 import { addDays } from "../model/day";
 import { byTime } from "../model/groups";
 import { todoRef } from "../model/repeat";
-import { buildTasks, buildTodayTasks } from "../model/tasks";
+import { buildTasks, buildTodayTasks, isOver, lateText } from "../model/tasks";
 import type { TaskItem } from "../model/types";
-import type { CalendarDay, CalendarSource, EntryKind } from "./types";
+import type { CalendarDay, CalendarEntry, CalendarSource } from "./types";
 
 /** 后端一次最多给 124 天（012 ADDED-3） */
 const MAX_DAYS = 124;
 
-function entryKind(task: TaskItem): EntryKind {
-  if (task.done) return "done";
-  if (task.overdueDays > 0) return "late";
-  return task.schedule.start?.time && task.schedule.end?.time ? "timed" : "open";
+function toEntry(task: TaskItem): CalendarEntry {
+  const entry = { id: task.id, label: task.title };
+  if (isOver(task)) return { ...entry, kind: "done" };
+  if (task.event) return { ...entry, kind: "event", color: task.event.color };
+  return { ...entry, kind: lateText(task) ? "late" : "open" };
 }
 
 function toCalendarDay(agenda: DayAgenda): CalendarDay {
-  const tasks = byTime(buildTodayTasks(agenda), agenda.day);
+  const { day, total_count: total, done_count, planned } = agenda;
+  // 两个合计都含日程，日程只会出现在 planned 里
+  const events = planned.filter((view) => view.kind === "event");
+  const done = done_count - events.filter((view) => view.event_state === "ended").length;
   return {
-    day: agenda.day,
-    total: agenda.total_count,
-    open: agenda.total_count - agenda.done_count,
-    entries: tasks.map((task) => ({ id: task.id, label: task.title, kind: entryKind(task) })),
+    day, total, done,
+    events: events.length,
+    open: total - events.length - done,
+    entries: byTime(buildTodayTasks(agenda), day).map(toEntry),
   };
 }
 
@@ -44,7 +48,7 @@ export function createCalendarSource(todo: TodoSource): CalendarSource {
     },
     async upcoming(from, to) {
       const [views, tags] = await Promise.all([todo.range(from, to), loadTags(todo)]);
-      return byTime(buildTasks(views, tags)).filter((task) => !task.done);
+      return byTime(buildTasks(views, tags)).filter((task) => !isOver(task));
     },
     async setDone(key, done) {
       const { id, occurrence } = todoRef(key);

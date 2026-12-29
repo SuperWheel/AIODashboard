@@ -128,14 +128,14 @@
 
 测试组 K4。
 
-- [ ] 写 K4 组测试（先失败）
-- [ ] `home/TaskCard.tsx`、`home/TaskChips.tsx`、`home/Hero.tsx`、`home/TodayCard.tsx`、`home/TaskDetailDialog.tsx`
-- [ ] `calendar/DayList.tsx`、`calendar/source.ts`、`calendar/DayCell.tsx`、`calendar/DayPopover.tsx`、`calendar/calendar.css`、`calendar/useCalendar.ts`
-- [ ] `stats/source.ts`、`stats/describe.ts`、`stats/reports.tsx`
-- [ ] `todo/TodoPage.tsx`、`todo/form.ts`、`todo/PickRow.tsx`
-- [ ] 到下一个整分重读的定时
-- [ ] 390×844 对照 `GlassSplitHome`、`GlassSplitCalendar` 截图
-- [ ] `check.sh frontend` 通过
+- [x] 写 K4 组测试（先失败）
+- [x] `home/TaskCard.tsx`、`home/TaskChips.tsx`、`home/Hero.tsx`、`home/TodayCard.tsx`、`home/TaskDetailDialog.tsx`
+- [x] `calendar/DayList.tsx`、`calendar/source.ts`、`calendar/DayCell.tsx`、`calendar/DayPopover.tsx`、`calendar/calendar.css`、`calendar/useCalendar.ts`
+- [x] `stats/source.ts`、`stats/describe.ts`、`stats/reports.tsx`
+- [x] `todo/TodoPage.tsx`、`todo/form.ts`、`todo/PickRow.tsx`
+- [x] 到下一个整分重读的定时
+- [x] 390×844 对照 `GlassSplitHome`、`GlassSplitCalendar` 截图
+- [x] `check.sh frontend` 通过
 
 ## 切片 10：收尾（主导会话）
 
@@ -167,6 +167,20 @@
 - 同步来的 `reminders` 必须已经是升序、不重复，否则整个字段跳过（spec ADDED-14 原文就是这样要求的）；本地写入才会帮着排序去重。
 - 补读到旧版本跳过的字段时会补写该字段的时间戳，不产生新的同步操作。
 - `fixed_day` 固定在当天 00:00；要固定到分钟用 `fixed_now(day, minute)`。
+
+### 切片 9（首页、日历、统计、待办页的日程行，Opus）
+
+- 门禁：`check.sh frontend` 通过，vitest 101 个文件 1118 项（切片 7 之后是 1089 项），`tsc && vite build` 通过。实现的会话跑了一次，主导会话核对 diff 和截图后复跑一次。
+- 测试先行：29 条新测试先于实现写，首次运行 24 条失败、5 条当时就过（如 `msToNextMinute`，本来就有）。
+- 截图 11 张（示例数据源，390×844 两倍图，本机无界面浏览器截的）在共享笔记目录 `023-截图/`。主导会话对照了 `GlassSplitHome`、`GlassSplitCalendar` 两张画板：日程行的图标取色、没有勾选框、胶囊、已结束变灰与画板一致；示例数据不同。
+- 浏览器里实测过：日程 17:59 是「进行中」、18:00 后变「已结束」；16:30 到期的待办 16:30 不逾期、16:31 变「已逾期」；日历里日程行短按开编辑、长按开详情、左滑出操作。
+- 没在浏览器里看过的：统计页含日程的小窗、完成列表和没有按时率时的「–」（示例数据里统计没有日程，只有静态渲染测试）。
+- 改了范围外的共用文件：`model/types.ts`（`TaskItem.location`、胶囊加 `ongoing`）、`model/tasks.ts`、`model/day.ts`（`minuteOf`）、`model/deletion.ts`（日程的删除问句）、`api/demoCalendar.ts`。
+- 代定（主导会话认可）：地点胶囊只给日程显示；日程的链接、图片胶囊排在地点后面；左滑删除日程问「删除这条日程？」；整月色块上日程颜色太浅时用现成的 `coverColor` 压深（白字要看得清）；待办页没有另加整分定时，它本来每 4 秒重读一次。
+- **等主会话或用户定的**：
+  1. 首页点日程行现在没有反应（长按看详情），spec 只写了日历里点开是编辑面板。要首页也能点开，给 `TaskCard` 传 `onOpenEvent` 即可。
+  2. 月报「完成情况」的「计划 N 件」改成了按时 + 顺延 + 未完成，只算待办（原来是完成 + 未完成，会把日程混进去）。
+- 留给切片 8：从日历点开日程，面板还是「编辑待办」，带勾选框、子任务和「删除待办」。
 
 ### 切片 7（前端数据层，Opus）
 

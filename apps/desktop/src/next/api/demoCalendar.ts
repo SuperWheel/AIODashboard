@@ -50,7 +50,10 @@ const TODAY: CreateTodoParams[] = [
 ];
 
 const COMING: CreateTodoParams[] = [
-  { title: "和导师开会", schedule: at("2026-12-27", "15:00", "16:00"), reminders: [0, 15] },
+  {
+    title: "和导师开会", schedule: at("2026-12-27", "15:00", "16:00"), reminders: [0, 15],
+    tagId: "tag-study", location: "行政楼 302",
+  },
   { title: "给奶奶打电话", schedule: dueAt("2026-12-27") },
   { title: "整理衣柜", schedule: dueAt("2026-12-27") },
   { title: "组会", schedule: at("2026-12-28", "10:00", "11:30"), color: "#087F5B" },

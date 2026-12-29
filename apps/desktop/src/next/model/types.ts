@@ -31,6 +31,8 @@ export interface TaskItem {
   /** 完成那天的逻辑日；没完成，或刚勾选还没重新读取时为 null */
   completedDay: string | null;
   tag: TaskTag | null;
+  /** 没填就没有 */
+  location?: string;
   /** 过了到期时间还没做完；今天过了钟点的 overdueDays 是 0 */
   overdue?: boolean;
   /** 隔天的才算延期，0 = 没延期 */
@@ -53,7 +55,7 @@ export type DayLabel = "today" | "full" | "completed";
 
 /** 卡片标题下面的一枚胶囊。 */
 export type TaskChip =
-  | { kind: "overdue" | "time" | "meta"; text: string }
+  | { kind: "overdue" | "time" | "ongoing" | "meta"; text: string }
   | { kind: "tag"; text: string; color: string };
 
 export type HeatLevel = 0 | 1 | 2 | 3 | 4;

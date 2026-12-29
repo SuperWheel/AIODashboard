@@ -4,7 +4,7 @@ import type { TodoSource } from "../api/source";
 import { daysOn } from "../days/schedule";
 import type { DayView, SpecialDay } from "../days/types";
 import { useClock } from "../home/useClock";
-import { addDays, localDay, monthOf, type WeekStart } from "../model/day";
+import { addDays, localDay, minuteOf, monthOf, type WeekStart } from "../model/day";
 import { EnterStagger, type CalendarView } from "../motion";
 import { useTaskLayer } from "../todo/useTaskLayer";
 import { calendarPages, monthTitle, type Cursor } from "./dates";
@@ -32,7 +32,7 @@ export interface CalendarPageProps {
   focus?: { day?: string } | null;
   /** 「添加日程」和「添加到这一天」，开始日期预填成 date */
   onNewEvent: (date: string) => void;
-  /** 任务详情里点「编辑」 */
+  /** 任务详情里点「编辑」，或者点一下日程行 */
   onEditTodo: (id: string) => void;
   /** 点特殊日那一行 */
   onOpenSpecial: (view: DayView) => void;
@@ -70,7 +70,8 @@ export default function CalendarPage({
   source, specials, weekStart, refreshKey = 0, focus,
   onNewEvent, onEditTodo, onOpenSpecial, onMore,
 }: CalendarPageProps) {
-  const today = localDay(useClock());
+  const now = useClock();
+  const today = localDay(now);
   const [{ cursor, direction }, setPage] = useState<{ cursor: Cursor; direction?: -1 | 1 }>(
     () => {
       const selected = focus?.day ?? today;
@@ -119,6 +120,7 @@ export default function CalendarPage({
     opened: opened?.day ?? null,
     upcoming: weekly ? `${nextFrom}/${nextTo}` : null,
     refreshKey,
+    minute: minuteOf(now),
   });
   const specialsByDay = useMemo(() => {
     const map = new Map<string, DayView[]>();
@@ -156,7 +158,7 @@ export default function CalendarPage({
   const closeOpened = useCallback(() => setOpened(null), []);
 
   const actions = {
-    onToggleDone: data.toggleDone, onOpenDetail: openDetail, onOpenSpecial, swipe, swipeOpenId,
+    onToggleDone: data.toggleDone, onOpenDetail: openDetail, onOpenSpecial, onOpenEvent: onEditTodo, swipe, swipeOpenId,
   };
   const round = "nx-glass flex size-[46px] flex-none items-center justify-center rounded-full p-0";
 
@@ -231,6 +233,7 @@ export default function CalendarPage({
         onToggleDone={data.toggleDone}
         onOpenDetail={openDetail}
         onOpenSpecial={onOpenSpecial}
+        onOpenEvent={onEditTodo}
       />
       {layer}
       <MoreMenu
