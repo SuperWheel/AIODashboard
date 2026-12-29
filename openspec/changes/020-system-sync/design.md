@@ -60,9 +60,9 @@
 ### 决策 7：身份以本机对应表为准，标记用来核对和找回
 
 - **选择**：标记写在 `CUSTOM_APP_PACKAGE` 和 `CUSTOM_APP_URI`，后者是应用内地址加待办编号和关联编号，不含标题。改和删之前，编号、日历、标记三样都要对上。
-- **理由**：普通应用写不了扩展属性和同步列。清空日历存储后编号会从头开始，只看编号可能改到别人的日程。
+- **理由**：不用特殊身份写不了扩展属性和同步列。清空日历存储后编号会从头开始，只看编号可能改到别人的日程。
 - **否决：用 `UID_2445`**。日历服务拿它认日程，有应用占用后引发了同步问题。
-- **否决：自称同步适配器**（`CALLER_IS_SYNCADAPTER`）。源码没有拦，但会跳过云端上传和软删除，改动传不到云端，也可能弄乱别人账号的数据。**代码里不允许出现。**
+- **否决：用同步适配器的身份**（`CALLER_IS_SYNCADAPTER`）**写日程**。源码没有拦，但会跳过云端上传和软删除，改动传不到云端，也可能弄乱别人账号的数据。只有决策 13 的一处例外。
 - **后果**：标记经云端一圈是否还在，要真机测（T-0）。不在时改为核对编号、日历和内容，见 spec ADDED-10。
 
 ### 决策 8：三方比对，逐字段合并
@@ -75,7 +75,7 @@
 | 变了 | 变成一样 | 只更新基准 |
 | 变了 | 变成不同 | 听 AIOlist 的，系统的值存进冲突记录（A10） |
 
-- 字段分四组：标题、时间（起止和全天一起）、地点、重复。一组整个替换，不会拼出谁也没选过的时间。
+- 字段分五组：标题、时间（起止和全天一起）、地点、重复、提醒（提前量和闹钟提醒一起）。一组整个替换，不会拼出谁也没选过的时间。
 - **否决：谁改得晚听谁的**。系统日历不提供修改时间。
 
 ### 决策 9：读不到不等于被删
@@ -90,7 +90,9 @@
 | 同一日历一次有 3 条以上属于「删了」 | 停下，问用户 |
 
 - 按编号查 `Events`，不用 `Instances`。后者只包含正在显示的日历和一段日期。
-- **后果**：用户一次清掉很多写出的条目时，会多问一句。
+- 判定为「删了」之后，待办走 `todo_service` 的删除入口，是可恢复的删除，来源写「系统日历」。
+- **后果**：在系统里删掉后，最快要等第二次比对，AIOlist 里才消失。两次比对至少隔 10 秒，应用在前台时自动做第二次。
+- **后果**：用户一次清掉 3 条以上写出的条目时，会多问一句。
 
 ### 决策 10：三个开关分开
 
@@ -109,23 +111,76 @@
 - 每月 29、30 日不用 `BYSETPOS`。安卓的展开器只在「按周几」的每月规则里认它，否则忽略，会在一个月里出现两次。
 - 022 的三个字段是换算的输入。022 没合并前不写这一部分。
 
+### 决策 13：闹钟提醒写进小米日历的扩展属性
+
+- **选择**：写三样。
+  1. 日程本身，普通方式。
+  2. 一条 `METHOD_ALERT` 提醒，普通方式。
+  3. 开了闹钟提醒时，日程的扩展属性 `agenda_info` 里把 `need_alarm` 设为 `true`，并把日程的 `HAS_EXTENDED_PROPERTIES` 设为 1。
+- **理由**：小米日历的「闹钟提醒」开关读的是第 3 样，只写 `HAS_ALARM` 没有用。安卓原版日历只处理 `METHOD_ALERT`，写 `METHOD_ALARM` 在别的手机上可能连普通提醒都没有。
+- **后果**：扩展属性只有带同步适配器参数才能写，这是唯一的例外。限制：
+  - 只写 `ExtendedProperties` 这一张表里 `agenda_info` 这一项，日程、提醒、删除都不用这个身份。
+  - 只写 `origin = aiolist` 且三样身份都对得上的日程。
+  - 账号参数取自日程所在的日历。原来有别的键就保留，只改 `need_alarm`。
+  - 全部收在 Kotlin 的一个函数里，测试检查别处没有出现这个参数。
+- **后果**：这样写不会触发云端上传，换手机后闹钟提醒可能没有。账号同步也可能把它去掉，所以每次比对时核对，缺了补一次。
+- **后果**：这是小米没有公开的格式，系统升级后可能失效。失效时退回普通提醒，并在待办上写明。
+
+### 决策 14：提醒全部交给系统日历
+
+- **选择**：AIOlist 不登记定时器、不发通知。
+- **理由**：用户指定。系统日历不受 AIOlist 被省电清理的影响，也不用再要通知和准时闹钟两个权限，不会弹两次。
+- **后果**：没连接系统日历就没有提醒，所以面板必须写明（ADDED-16）。
+- **后果**：生日、纪念日不写进系统（A14），它们的提醒暂时没有人弹，界面同样要写明。
+- **后果**：两台手机登同一个账号时，两台都会弹（A17）。
+
+### 决策 15：提前勾掉的那次，只去掉那次的提醒
+
+- **选择**：不重复的，直接删掉我们写的提醒。重复的，用系统的「只改这一次」（`CONTENT_EXCEPTION_URI`）给那次建一条例外，标题和时间照旧，再删掉例外上的提醒。取消完成时把提醒加回例外上。
+- **理由**：用户要求完成后不改系统里的内容，但系统日历不知道已经做完，不处理就会照样响。源码确认建例外时会把提醒一起复制过去，可以单独删。
+- **否决：用 `EXDATE` 排除那次**。那次会从系统日历里消失。
+- **后果**：例外是单独一条日程，和主条目记在同一个关联的基准里。比对时认得是自己建的，不当成「用户单独改了某一次」。
+- **后果**：改期或改重复规则后，旧例外要一起清掉。
+- **后果**：不同账号对例外的处理可能不同，放进 T-0 测。不行就保持那次会响，在界面写明，不改用 `EXDATE`。
+
+### 决策 16：默认日历怎么找
+
+- **选择**：在能写入、正在显示的日历里，取 `IS_PRIMARY` 为 1 的。刚好一个就用它，否则请用户选一次。
+- **理由**：安卓没有「默认日历是哪个」的统一接口。`IS_PRIMARY` 按账号算，登了两个账号就可能有两个。系统日历 App 里用户设的默认账号，是否读得到要看 T-0。
+- **后果**：只登一个账号的手机不用选。
+
+### 决策 17：日程和待办的划分不在本包里定
+
+- **选择**：第 1 片只显示系统日程，用单独的类型 `SystemEvent`，和待办没有任何共用字段。第 2 片等 R1–R6 定了再开工。
+- **理由**：划分会改 012 的数据模型，影响首页、统计、助手和多设备同步，应单独立一个变更包。
+- **后果**：关联表的 `todo_id` 到时可能要能指向日程，开工前再核对。
+
+### 决策 18：删除原有日程只能由用户当场确认触发
+
+- **选择**：删 `origin = system` 的日程，或没有关联的系统日程，走单独的方法，必须带上确认时看到的编号、日历、标题、时间。队列执行器不能调用它。
+- **理由**：用户要求不管谁写的都跟着删。系统日历没有回收站，删除会传到同账号的其他设备，所以自动流程一律不能碰，只有当场点的才执行。
+- **后果**：在别的设备上删的，本机显示「待确认删除」，点了才删。
+- **后果**：只删一次用状态为「已取消」的例外，删整个系列才删主条目。
+
 ## 数据模型
 
 第 1 片只用 `app_settings`，新增这些键：`connector.calendar.show`、`connector.calendar.calendars`（编号、账号类型、账号名、名称）、`connector.calendar.assistant`、`connector.permission_asked`。
 
-第 2 片加 SCHEMA_V19，三张表都只在本机，不进多设备同步：
+第 2 片加 SCHEMA_V19。`todos` 的新列随多设备同步，三张表只在本机。升级时按 016 的办法，从 `sync_ops` 补读旧版本跳过的 `remind_alarm`。
 
 ```sql
+ALTER TABLE todos ADD COLUMN remind_alarm INTEGER NOT NULL DEFAULT 0 CHECK(remind_alarm IN (0,1));
+
 CREATE TABLE system_calendar_links (
   id            TEXT PRIMARY KEY,                       -- scl_…
   todo_id       TEXT NOT NULL,
-  origin        TEXT NOT NULL CHECK(origin IN ('aiolist','system')),  -- 谁先有的；system 的永远不删
+  origin        TEXT NOT NULL CHECK(origin IN ('aiolist','system')),  -- 谁先有的；system 的要用户在本机确认后才删
   calendar_id   INTEGER NOT NULL,
   calendar_key  TEXT NOT NULL,                          -- 账号类型 + 账号名 + 日历名的散列，核对用
   event_id      INTEGER,                                -- creating 时为空
   baseline      TEXT,                                   -- 上次一致的内容，JSON
   state         TEXT NOT NULL CHECK(state IN
-                ('creating','linked','suspect_missing','removed_by_user','needs_check','archived')),
+                ('creating','linked','suspect_missing','needs_check','delete_pending','archived')),
   note          TEXT,                                   -- 规则不同、缺 2 月等，固定代码，不含内容
   updated_at    TEXT NOT NULL
 );
@@ -143,7 +198,7 @@ CREATE TABLE system_sync_queue (
 CREATE TABLE system_sync_conflicts (
   id           TEXT PRIMARY KEY,
   link_id      TEXT NOT NULL,
-  field        TEXT NOT NULL CHECK(field IN ('title','time','location','repeat')),
+  field        TEXT NOT NULL CHECK(field IN ('title','time','location','repeat','remind')),
   system_value TEXT NOT NULL,                           -- 30 天后清掉
   created_at   TEXT NOT NULL
 );
@@ -156,18 +211,18 @@ CREATE TABLE system_sync_conflicts (
 
 | 层 | 第 1 片 | 第 2–4 片 |
 |---|---|---|
-| domain | `SystemCalendar`、`SystemEvent`、`ConnectorState` | `SystemCalendarLink`、换算后的条目 |
+| domain | `SystemCalendar`、`SystemEvent`、`ConnectorState` | `Todo.remind_alarm`、`SystemCalendarLink`、换算后的条目 |
 | storage | 只用 `settings_repo` | V19、`system_link_repo` |
 | core | `connectors/`：登记、`SystemBridge`、日期换算、隐私开关 | 换算、合并、队列执行、删除判断、首次清单 |
 | protocol / CLI | `connector list`、`connector show`；协议加一 | `connector links` |
 | Tauri | `connector_list`、`connector_set`、`system_calendar_calendars`、`system_calendar_range` | `system_calendar_preview`、`_enable`、`_disable`、`_to_todo`、`_resolve` |
-| 前端 | 「系统连接」页、选日历、日历页显示 | 首次清单、冲突提示、转成待办、闹钟按钮 |
+| 前端 | 「系统连接」页、选日历、日历页显示 | 面板的「闹钟提醒」和「现在不会提醒」提示、首次清单、冲突提示、转成待办 |
 
 安卓原生（新文件 `SystemCalendar.kt`，由 `AioMobilePlugin` 注册）：
 
 - 第 1 片：权限状态和申请、列日历、按范围读 `Instances`、前台时监听变化并通知前端、打开某条日程。只声明 `READ_CALENDAR`。
-- 第 2–4 片：按编号读一批、按标记查找、新建、修改、删除，每次返回影响行数；加声明 `WRITE_CALENDAR`。每个修改和删除都要求调用方传来预期的日历和标记，**在 Kotlin 里再核对一遍**，对不上返回 0 行。
-- 第 5 片：打开系统时钟、读下一次闹钟、通知和定时、开机后重新登记。
+- 第 2–4 片：按编号读一批、按标记查找、新建、修改、删除，每次返回影响行数；加声明 `WRITE_CALENDAR`。每个修改和删除都要求调用方传来预期的日历和标记（原有日程没有标记，改传标题和时间），**在 Kotlin 里再核对一遍**，对不上返回 0 行。
+- 第 2 片另加：写提醒、写闹钟提醒（决策 13）、报告是不是小米系统。
 - 报错只回固定代码，不带日程内容和账号名。
 
 ## 红线核对
@@ -187,6 +242,7 @@ CREATE TABLE system_sync_conflicts (
 ## 协议迁移说明（17 → 18，合并时写进 dev-log）
 
 - 新增命令 `connector list`、`connector show`（第 2 片加 `connector links`），新增动作 `connector.list`、`system_calendar.agenda`。
+- 第 2 片：待办增加 `remind_alarm`，`todo add`、`todo edit` 增加 `--remind-alarm`。
 - 已有命令、字段、退出码都不变。
 - 第 1 片单独发布就升一次；后面的片同一版发布时不再升，跨版发布时各升一次。
 
@@ -197,7 +253,7 @@ CREATE TABLE system_sync_conflicts (
 | 备注写不写进系统 | 不写 | 可能是私人内容，会随账号上云 |
 | 只有开始钟点的放多长 | 30 分钟 | 太短在日历里看不清 |
 | 上午、下午、晚上 | 写成全天 | 编一个钟点会让人误以为定了时间 |
-| 重复待办完成一次 | 系统里不变 | 改单次要建例外，不同账号处理不一致 |
+| 完成后还没响的提醒 | 去掉，标题和时间不动 | 见决策 15 |
 | 过去多久的不再跟踪 | 结束后 30 天 | Google 日历会清掉一年以前的，早点放手更安全 |
 | 换时区 | 未来的条目重写，钟点不变 | 待办存的是钟面时间 |
 
@@ -205,10 +261,11 @@ CREATE TABLE system_sync_conflicts (
 
 | 风险 | 怎么防 |
 |---|---|
-| 误删用户的日程 | 只删 `origin = aiolist` 且三样对得上的；Kotlin 再核对一遍；带参与人的不动 |
-| 手机返回空数据，待办成批丢失 | 决策 9；系统里删除永远不删待办 |
+| 误删用户的日程 | 自动流程只删 `origin = aiolist` 且三样对得上的；原有日程只在用户当场确认后删（决策 18）；Kotlin 再核对一遍 |
+| 手机返回空数据，待办成批丢失 | 决策 9：读不到不算删，3 条以上先问；跟着删的待办都能恢复 |
 | 重复条目 | 决策 6；首次清单查重；同一日历只让一台写 |
+| 用户以为设了闹钟，结果没响 | 写完读回核对；没写进去、没连接、没权限都在待办上写明；只在测过的系统上显示开关 |
 | 来回触发 | 决策 5 的读回基准；测试直接数写入次数 |
-| 写进工作账号被同事看到 | 用户自己选日历，写明账号名 |
+| 写进工作账号被同事看到 | 首次确认页写明日历名和账号名，用户确认才写 |
 | 日程里藏着给助手的指令 | 按不可信内容处理，写入仍要用户确认 |
 | 和 021、022 改同一批文件 | 两个都合并后再开工 |
