@@ -281,5 +281,7 @@ UPDATE todos SET reminders = json_array(remind_minutes)
 - **和同时进行的会话重叠**：主会话在改重复面板和小抽屉（`sheet/RepeatPicker.tsx`、`motion/`、`sheet/ui.tsx`）。本包的切片 8 也改 `sheet/TodoSheet.tsx`、`sheet/ui.tsx`，开工前先并入。
 - **020 排在后面**：本包定下的 `remind_times`、默认提醒、09:00 基准，020 都要用。020 的 spec 里有三处和本包不一致（见 spec「给 020 的输入」），由 020 的会话改。
 - **旧版本设备**：看到的日程能打勾、看不到颜色和多个提醒。约定都升级后再用。
+- **`todo_repo` 按列的序号读**：`COLS` 是一份列清单，`map` 里用序号取值（`remind_minutes` 现在是第 18 个），`upsert` 逐列手写。加三列时清单、序号、写入三处要一起改，漏一处就读错列或写丢。A1、A6 和「写入再读出一致」的用例能拦住。
+- **同步字段重名**：`reminders`、`color` 这两个字段名特殊日已经在用，`sync_merge` 按实体类型分发。待办的这两个字段取值规则不同（待办的 `reminders` 是分钟数，上限 527040），不能直接复用特殊日的校验。
 - **撤销要认新字段**：助手的撤销按字段的时间戳判断「之后有没有被别人改过」，现在监视的是 `remind_minutes`、`schedule` 等八个字段。要换成 `reminders` 并加上 `kind`、`color`；换类型同时改了 `kind` 和 `schedule`，撤销时要像重复规则那样整组检查、整组恢复，不能只恢复一半。
 - **前端没有点击交互的组件测试**：现在只有 `renderToStaticMarkup`。抽屉的确定与放弃、切换类型这类交互，测试覆盖的是纯函数和状态函数，点按手感靠截图和模拟器。

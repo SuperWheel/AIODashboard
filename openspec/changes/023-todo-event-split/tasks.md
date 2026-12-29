@@ -21,7 +21,7 @@
 - [ ] 在内存库上试跑 V19 的 SQL，确认 `json_array`、`CHECK`、加列默认值在 bundled SQLite 上可用
 - [ ] 写 A 组测试（先失败）
 - [ ] domain：`TodoKind`；`Todo` 增 `kind`、`color`、`reminders`（`remind_minutes` 这一片先留着）
-- [ ] storage：`SCHEMA_V19`、`MAX_VERSION = 19`、`todo_repo::backfill_kind_fields`、三列的读写、「生效类型」的 SQL 写法
+- [ ] storage：`SCHEMA_V19`、`MAX_VERSION = 19`、`todo_repo::backfill_kind_fields`、三列的读写（`COLS`、`map` 的序号、`upsert` 三处一起改）、「生效类型」的 SQL 写法
 - [ ] 写 B、C 组测试（先失败）
 - [ ] core：新文件 `kind.rs`（生效类型和时间、按类型校验、换类型换算、日程状态、逾期、提醒整理、提醒时刻、颜色）
 - [ ] core：`context_service::local_now`，`local_today` 从它取；测试里的固定办法
@@ -38,7 +38,7 @@
 - [ ] 逐个过 design「有记录才算完成」列出的位置
 - [ ] `repeat.rs`：`plain`、`instance`、`expand` 接入换算；重复日程各次的状态
 - [ ] `todo_view.rs`：视图字段（`kind`、`color`、`reminders`、`remind_times`、`event_state`）、排序、按日计数（`event_count`、`ended_event_count`）
-- [ ] 收 `today: &str` 的函数改成收「现在」，全仓搜索逐个过
+- [ ] 收 `today: &str` 的函数改成收「现在」，全仓搜索逐个过。后端梳理列出的有：`todo_service` 的 `family_nodes`、`load_range`、`agenda_on`、`calendar_rows`、`heatmap_on`、`month_summary_on`、`range_summary_on`、`search_on`、`search_all`，以及十来处直接调 `local_today()` 的；`todo_view` 的 `overdue_days`、`project`、`retain_tag`、`day_agenda`、`month_summary`、`range_summary`、`heatmap`；`context_today`
 - [ ] 去掉 `schedule::borrow` 和 `effective_from = "children"`（U19）
 - [ ] `context_today` 的剩余数（U3）
 - [ ] protocol：`SCHEMA_VERSION = "18"`；现有断言一起改
