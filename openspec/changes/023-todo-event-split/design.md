@@ -140,8 +140,38 @@ UPDATE todos SET reminders = json_array(remind_minutes)
   - `open_roots`、`open_through`：`status='open'` 放宽成「或 `kind='event'`」，由 core 再按生效类型筛。否则旧数据里打过勾的日程读不出来。
   - `completed_between`、`legacy_completions_through`：照常取，core 丢掉生效类型是日程的。
   - `ordinary_counts_through`：在 SQL 里聚合，要加「不是日程」的条件。这里要用到「生效类型」的 SQL 写法（`kind='event'`、顶层、起止都有日期、没有未删除的子任务），和 core 的纯函数用同一组用例对照，保证两处一致。
+  - `occurrence_repo` 里按天数完成记录的那条（直接 `COUNT(*)`）：同样要排除日程，否则 M18 那种带着旧记录的重复日程会被数两遍。
   - 新增 `events_between(from, to)`：`kind='event'` 且未删除，重复的全取，不重复的按结束日期落在区间内取。统计和热力图用。
 - 迁移 SQL 先在内存库上试跑（切片 1 的第一件事），再写正式的迁移测试。
+
+## 旧写法还留在哪些地方
+
+`period` 和 `remind_minutes` 不只在 `todos` 的列里。下面每一处都要能继续读，只有新的写入入口（命令行参数、`--stdin`、助手动作参数、Tauri 命令参数）拒绝旧写法。
+
+| 位置 | 里面有什么 | 怎么处理 |
+|---|---|---|
+| `todos.start_period`、`remind_minutes` | 旧值 | 列不动。`start_period` 读取时丢掉；`remind_minutes` 只在回放旧变更时用 |
+| `todo_occurrences.schedule` | 每次完成时的时间快照（JSON），可能带 `period`、只有开始 | 读取时走同一个换算；不改写 |
+| `sync_ops.patch`、`sync_field_clock` | 旧变更原文和各字段的时间戳 | 回放时旧写法照常接受；`schedule` 的解析仍认 `period` |
+| `assistant_drafts.payload` | 还没确认的卡片参数 | 确认时按兼容规则换成新写法再写入（测试 J7） |
+| `assistant_commits.undo` | 撤销用的操作前字段，键名是 `remind_minutes` | 撤销时认旧键，恢复成一个元素的 `reminders` |
+| `aiolist://new/todo` 的地址 | `start`、`period`、单个 `remind` | 前端解析继续认旧参数（测试 K1.8），生成只用新参数 |
+
+所以 `Schedule` 的反序列化要分两个：对外的新写法（拒绝 `period`），和读旧数据用的宽松写法。两者不能共用一个类型，否则不是新入口放进了旧写法，就是旧数据读不出来。
+
+## 「有记录才算完成」写在哪些地方
+
+日程是第三种情况：没有完成记录，但已经结束。现有代码里默认「完成 = 有记录」的地方，切片 2、3、4 要逐个过：
+
+- `repeat.rs` 的 `instance`（有记录 → 完成）和 `current`（跳过已完成的各次）
+- `todo_service/repeat_write.rs`：按有没有记录决定写不写、能不能取消完成
+- `todo_view.rs`：只看 `status == Done`
+- `stats.rs` 的 `entries`：要求完成状态、完成日、完成时刻都在
+- `occurrence_repo` 的按天计数、`todo_repo` 的 `status='done'` 查询
+- `sync_merge` 的 `completion`：只接受「没完成且字段为空」或「已完成且字段齐全」。日程不写这个字段，这里不用改，但日程收到旧版本写来的 `completion` 时要照常存下
+- 前端：`model/tasks.ts`、`model/groups.ts`、`calendar/source.ts`、`api/types.ts` 的 `TodoStatus`
+
+做法是不加第三种 `status`：日程的 `status` 恒为 `open`，另给 `event_state`。这样旧调用方不会读到不认识的状态值，代价是上面每一处都要先看类型再看状态。
 
 ## 两台设备同时操作
 
@@ -237,7 +267,7 @@ UPDATE todos SET reminders = json_array(remind_minutes)
 | 3 前端不碰数据库 | 只调用 Tauri command，没有新命令 |
 | 4 变更留痕并刷新快照 | 写入沿用 `todo_service::write` + `local_change`。日程到点不是变更，不写、不刷新 |
 | 5 Domain 零基础设施依赖 | 新类型只依赖 serde |
-| 6 时间边界 | 「今天」和「现在」只取自 `context_service`；日期和钟点都是本地的，不换算时区；`completed_at` 仍存 UTC |
+| 6 时间边界 | 「今天」和「现在」只取自 `context_service`；日期和钟点都是本地的，不换算时区；`completed_at` 仍存 UTC。现状是待办的生产代码用的是 `local_today`，`local_today_range` 只有定义和一处测试在用；本包沿用 `local_today` 这一路并在同一个文件里加 `local_now`，不改 AGENTS.md 的写法（要不要改由主会话定） |
 | 7 迁移只增不改 | 只新增 V19；不改已有列里的数据 |
 | 8 AI 协议 | 升到 18，有字段替换，迁移说明见 spec MODIFIED-9 |
 | 9 库代码禁 unwrap/expect | 遵守 |
@@ -251,4 +281,5 @@ UPDATE todos SET reminders = json_array(remind_minutes)
 - **和同时进行的会话重叠**：主会话在改重复面板和小抽屉（`sheet/RepeatPicker.tsx`、`motion/`、`sheet/ui.tsx`）。本包的切片 8 也改 `sheet/TodoSheet.tsx`、`sheet/ui.tsx`，开工前先并入。
 - **020 排在后面**：本包定下的 `remind_times`、默认提醒、09:00 基准，020 都要用。020 的 spec 里有三处和本包不一致（见 spec「给 020 的输入」），由 020 的会话改。
 - **旧版本设备**：看到的日程能打勾、看不到颜色和多个提醒。约定都升级后再用。
+- **撤销要认新字段**：助手的撤销按字段的时间戳判断「之后有没有被别人改过」，现在监视的是 `remind_minutes`、`schedule` 等八个字段。要换成 `reminders` 并加上 `kind`、`color`；换类型同时改了 `kind` 和 `schedule`，撤销时要像重复规则那样整组检查、整组恢复，不能只恢复一半。
 - **前端没有点击交互的组件测试**：现在只有 `renderToStaticMarkup`。抽屉的确定与放弃、切换类型这类交互，测试覆盖的是纯函数和状态函数，点按手感靠截图和模拟器。

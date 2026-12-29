@@ -33,7 +33,9 @@
 
 - [ ] 写 E、G 组测试（先失败）；造数据直接写库
 - [ ] 原始行和生效值分成两个类型，全部查询经过换算
-- [ ] `todo_repo`：`open_roots`、`open_through` 放宽，`ordinary_counts_through` 排除日程，新增 `events_between`
+- [ ] `todo_repo`：`open_roots`、`open_through` 放宽，`ordinary_counts_through` 排除日程，新增 `events_between`；`occurrence_repo` 的按天计数排除日程
+- [ ] `Schedule` 的解析分成对外的新写法和读旧数据的宽松写法（design「旧写法还留在哪些地方」）
+- [ ] 逐个过 design「有记录才算完成」列出的位置
 - [ ] `repeat.rs`：`plain`、`instance`、`expand` 接入换算；重复日程各次的状态
 - [ ] `todo_view.rs`：视图字段（`kind`、`color`、`reminders`、`remind_times`、`event_state`）、排序、按日计数（`event_count`、`ended_event_count`）
 - [ ] 收 `today: &str` 的函数改成收「现在」，全仓搜索逐个过
@@ -85,7 +87,7 @@
 - [ ] 写 J 组测试（先失败）
 - [ ] `actions/mod.rs`：`todo.create`、`todo.update` 的参数说明；`todo.list` 的 `kind`；`open.new` 的 `type: event`
 - [ ] `actions/write.rs`、`write/details.rs`、`labels.rs`：卡片标题和字段、提议时的校验、默认提醒写进卡片、旧卡片的兼容
-- [ ] 撤销：新建日程、换类型、改提醒
+- [ ] 撤销：新建日程、换类型（`kind` 和 `schedule` 整组检查、整组恢复）、改提醒；监视的字段换成 `reminders` 并加上 `kind`、`color`；旧撤销记录的 `remind_minutes` 仍能用
 - [ ] `actions/read.rs`、`read/extended.rs`：查询结果的新字段
 - [ ] `actions/navigation.rs`：`aiolist://new/event`、`new/todo` 的 `due` 和多个 `remind`
 - [ ] `dashboard-assistant/src/prompt.rs`：三段新说明，去掉 `period`、`remind_minutes`
@@ -152,4 +154,4 @@
 - 2026-12-29：四件套和测试用例清单初稿。只读了代码和文档，没有跑任何门禁、构建或测试。
 - 自己读代码核实过的：domain 的 `Schedule` 和 `Todo`、storage 的迁移写法和 `todo_repo` 的查询、core 的 `schedule.rs`、`todo_view.rs`、`context_service.rs`、`stats.rs`、`sync_merge.rs`、`todo_service.rs` 的函数清单、`repeat.rs`、`special_day.rs`、助手的动作清单、命令行的 `todo_cmd.rs` 和 `coverage.rs`。
 - 前端现状来自一次只读梳理（Opus），design 里的前端文件清单按它写，没有逐个文件自己复核。
-- 另派了一次后端只读梳理（Codex），写初稿时还没有交回；交回后要对照它核一遍 design 的各层落位和测试文件位置。
+- 另派了一次后端只读梳理（Codex）。它在初稿提交（`1fc232f`）之后交回，全文约 20 万字符，我读了其中的「今天」入口、旧库构造、同步跳过规则、撤销数据、耦合点末尾几节和不确定项，据此补了 design 的「旧写法还留在哪些地方」「有记录才算完成写在哪些地方」两节和几条用例。其余章节（各层逐项的行号）没有逐条读，实现各切片时由负责的后端会话对照原文。它的结论来自读源码，没有跑构建和测试，也没有读真实的用户数据库。

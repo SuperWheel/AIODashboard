@@ -23,7 +23,7 @@
 
 ## A. 迁移（storage，`crates/dashboard-storage/src/todo_tests.rs`）
 
-- [ ] A1 V18 → V19：M1–M21 每一行的 `kind`、`reminders` 与表中一致；`color` 全为 NULL；其余列（含 `start_period`、`remind_minutes`、完成状态、`todo_occurrences`）逐行不变
+- [ ] A1 V18 → V19：M1–M21 每一行的 `kind`、`reminders` 与表中一致；`color` 全为 NULL；其余列（含 `start_period`、`remind_minutes`、完成状态、`todo_occurrences`）逐行不变。旧库沿用 022 的办法构造：建到 V18、`CREATE TEMP TABLE old AS SELECT * FROM todos`，升级后用 `EXCEPT` 比
 - [ ] A2 不产生变更记录：`sync_ops`、`sync_field_clock`、activity log 的行数和内容不变
 - [ ] A3 迁移重复执行无副作用；中途失败整体回滚，`user_version` 仍是 18；版本高于 19 拒绝打开
 - [ ] A4 补读：`sync_ops` 里旧版本跳过的 `kind`、`color`、`reminders` 升级后生效；同一字段多条取时间戳最新的合法值；比 `sync_field_clock` 里现有时间戳旧的不覆盖；非法值（`kind: "note"`、`color: "blue"`、`reminders` 有负数或超过 5 个）跳过
@@ -54,7 +54,7 @@
 - [ ] C4 只有日期：当天 23:59 不逾期；第二天 00:00 逾期，`overdue_days = 1`
 - [ ] C5 没有到期时间：任何时刻都不逾期
 - [ ] C6 已完成的待办不逾期；子任务日期跟父任务时按父任务的日期和自己的钟点算
-- [ ] C7 时区：把系统时区设成 UTC+8 和 UTC−8，同一个 UTC 时刻下的本地日期和逾期各自正确（沿用 `local_today_range` 测试的做法）
+- [ ] C7 时区：「现在」由一个带时区的时刻换算（纯函数），同一个 UTC 时刻在 UTC+8 和 UTC−8 下给出各自的本地日期和分钟，逾期各自正确。不靠改系统时区来测
 - [ ] C8 日程状态：spec ADDED-6 的验收表 7 行逐行断言 `event_state`
 - [ ] C9 日程边界：15:00–16:00，现在 14:59 `upcoming`、15:00 `ongoing`、15:59 `ongoing`、16:00 `ended`
 - [ ] C10 全天日程：第一天之前 `upcoming`，其间每一天 `ongoing`，最后一天 23:59 `ongoing`，下一天 00:00 `ended`（U7）
@@ -85,7 +85,8 @@
 - [ ] E3 某天的清单：跨天日程每天都列出（U10）；已结束的日程仍在当天的清单里
 - [ ] E4 排序：日程在前按开始时间，全天排最前；待办按 012 的顺序；首页用的那份里已结束的沉到后面，日历那份留在原位（U29）
 - [ ] E5 顺延组只收 `overdue_days > 0` 的待办；今天过了钟点的留在今天那组（U16）
-- [ ] E6 按日计数：`open`、`done` 只数待办；`event_count`、`ended_event_count` 数日程；跨天日程每天各计一次 `event_count`
+- [ ] E6 按日计数：`open`、`done` 只数待办；`event_count`、`ended_event_count` 数日程；跨天日程每天各计一次 `event_count`。M18（带着 3 条旧完成记录的重复日程）不被按记录再数一遍
+- [ ] E11 旧的完成快照（`todo_occurrences.schedule` 里带 `period`、只有开始）能读出来，按待办换算
 - [ ] E7 没有日期的列表、逾期列表、「全部」列表里没有日程（U30）；`todo list --kind event` 那条路径只有日程
 - [ ] E8 `context_today`：`overdue_todo_count` 仍只数隔天的；剩余数按 U3 算上没结束的日程
 - [ ] E9 日程带着旧的完成记录（M10）：`status` 是 `open`，`completed_at` 不给
@@ -150,6 +151,8 @@
 - [ ] J4 `todo.update` 改提醒：两个写「准时、提前 15 分钟」，三个以上逐个列出
 - [ ] J5 `todo.complete` 指向日程：不出卡片，回给模型的结果说明日程不用勾
 - [ ] J6 撤销：新建日程撤销后删除；换类型撤销后类型、时间、勾都回到原样；改提醒撤销后回到原来的数组
+- [ ] J6b 撤销的冲突判断认新字段：换类型之后另一台设备改了时间 → 类型和时间都不恢复并说明原因；改提醒之后别处又改了提醒 → 不恢复
+- [ ] J6c 升级前留下的撤销记录（键名是 `remind_minutes`）还能撤销，恢复成一个元素的 `reminders`
 - [ ] J7 升级前生成、还没确认的旧卡片（带 `remind_minutes`、`period`）：确认时按兼容规则写入，不报错
 - [ ] J8 查询动作（`day.agenda`、`todo.list`、`todo.search`、`todo.show`、`stats.summary`、`stats.completed`）的结果里有 `kind`、`event_state`、`reminders`；`todo.list` 的 `kind` 参数
 - [ ] J9 `open.new {type: event}` 给出 `aiolist://new/event?…`；`type: todo` 带 `due` 和多个 `remind`
@@ -168,7 +171,7 @@
 - [ ] K1.5 `model/groups.ts`：分组和排序与 E4、E5 一致
 - [ ] K1.6 `sheet/value.ts`：`toCreateParams`、`todoChanges` 在待办、日程、换类型三种情况下给出的参数；没改的字段不出现在变更里
 - [ ] K1.7 `sheet/remind.ts`：面板那一行的写法（0 个、1 个、2 个、3 个以上）；自定义换算（2 小时 → 120，1 周 → 10080）；超过 366 天、到 5 个之后不能再加；说明行按时间先后列出时刻
-- [ ] K1.8 `links/parse.ts`：`aiolist://new/event?…`、`new/todo` 的 `due` 和多个 `remind`；旧地址（单个 `remind`、`start`）仍能解析
+- [ ] K1.8 `links/parse.ts`：`aiolist://new/event?…`、`new/todo` 的 `due` 和多个 `remind`；旧地址（单个 `remind`、`start`、`period`）仍能解析；`remind` 超过 527040 或超过 5 个时丢掉并不报错（现在只检查位数）
 - [ ] K1.9 `model/heatmap.ts`：连续天数用后端给的 `streak_days`
 
 ### K2 新建和编辑面板
