@@ -9,6 +9,7 @@
 
 mod action_cmd;
 mod assistant_cmd;
+mod connector_cmd;
 #[cfg(test)]
 mod coverage;
 mod output;
@@ -52,6 +53,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// 查看系统连接和本机关联
+    Connector {
+        #[command(subcommand)]
+        cmd: connector_cmd::ConnectorCmd,
+    },
+    /// 查看接下来的提醒
+    Reminder {
+        #[command(subcommand)]
+        cmd: connector_cmd::ReminderCmd,
+    },
     /// 列出或执行助手动作
     Action {
         #[command(subcommand)]
@@ -694,6 +705,8 @@ fn dispatch(cmd: Commands, json_mode: bool) -> CoreResult<Out> {
     match cmd {
         Commands::Action { cmd } => action_cmd::run(cmd),
         Commands::Assistant { cmd } => assistant_cmd::run(cmd),
+        Commands::Connector { cmd } => connector_cmd::connector(cmd),
+        Commands::Reminder { cmd } => connector_cmd::reminder(cmd),
         Commands::Settings { cmd } => settings_cmd::run(cmd),
         Commands::SpecialDay { cmd } => special_day_cmd::run(cmd, json_mode),
         Commands::Stats { cmd } => stats_cmd::run(cmd),

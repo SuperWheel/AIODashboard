@@ -104,7 +104,7 @@ fn inputs() -> Inputs {
     let proposal = dashboard_core::assistant_service::propose(
         &db,
         &actions::new_refs(&brief),
-        serde_json::json!({"actions":[{"action":"todo.create","args":{"title":"覆盖检查","kind":"event","color":"青玉","schedule":{"start":{"day":"2099-01-01","time":"09:00"}},"reminders":[0,15]}}]}),
+        serde_json::json!({"actions":[{"action":"todo.create","args":{"title":"覆盖检查","kind":"event","color":"青玉","schedule":{"start":{"day":"2099-01-01","time":"09:00"}},"reminders":[0,15],"remind_alarm":true}}]}),
     );
     if let Ok(actions::Proposed {
         proposal: actions::Proposal::Card(card),
@@ -185,6 +185,17 @@ const ROUTES: &[Binding] = &[
     ("special_day_set_deleted", "special-day delete|special-day restore", "", "", &[]),
     ("stats_report", "stats report:scope anchor rolling", "stats.summary:scope anchor rolling", "", &[]),
     ("stats_completed", "stats completed:from to", "stats.completed:day to", "", &[]),
+    ("connector_list", "connector list", "connector.list", "", &[]),
+    ("connector_show system_calendar_calendars", "connector show:name", "connector.list", "", &[]),
+    ("system_calendar_range system_calendar_detail", "connector show:name", "system_calendar.agenda:day to", "", &[]),
+    ("system_export_status system_export_item", "connector links", "connector.list", "", &[]),
+    // CLI 只展示关联状态，写操作只能从手机的确认卡片执行。
+    ("system_export_preview system_export_sync system_export_decide system_export_rewrite system_export_restore system_export_revert", "connector links", "system_calendar.export:targets", "", &[]),
+    ("system_calendar_convert system_calendar_keep_original", "connector links", "system_calendar.to_todo:targets", "", &[]),
+    ("system_calendar_delete system_calendar_confirm_delete", "connector links", "system_calendar.delete:targets", "", &[]),
+    ("reminder_status reminder_refresh reminder_take_missed", "reminder upcoming:limit", "reminder.upcoming:limit", "", &[]),
+    ("connector_set system_export_confirm system_export_disable", "", "", "", &[]),
+    ("system_calendar_request system_export_request reminder_request system_calendar_open system_settings_open reminder_take_opened", "", "", "", &[]),
     ("preferences_get", "settings get", "settings.get", "", &[]),
     ("preferences_set", "settings set", "settings.update", "preferences", &[]),
     ("sync_config_get", "sync config", "", "", &[]),
@@ -286,7 +297,7 @@ fn problems(d: &Inputs) -> Vec<String> {
             issue!("【PACKED 过期】{field} 已不存在，请更新 {TABLE}。");
         }
     }
-    for field in ["kind", "color", "reminders", "schedule"] {
+    for field in ["kind", "color", "reminders", "schedule", "remind_alarm"] {
         if !d.todo_card.contains(field) {
             issue!("【缺确认卡片字段】todo.create 缺少 {field}，请核对 crates/dashboard-core/src/actions/write.rs。");
         }
@@ -599,5 +610,27 @@ fn j12_split_assistant_bindings() {
                 || data.fields["CreateSpecialDayInput"].contains(*field),
             "PACKED 过期 {field}"
         );
+    }
+}
+
+#[test]
+fn system_coverage_tracks_each_binding() {
+    let real = inputs();
+    for (path,param,cli,commands) in [
+        ("connector links","",true,"system_export_status system_export_item system_export_preview system_export_sync system_export_decide system_export_rewrite system_export_restore system_export_revert system_calendar_convert system_calendar_keep_original system_calendar_delete system_calendar_confirm_delete"),
+        ("reminder upcoming","limit",true,"reminder_status reminder_refresh reminder_take_missed"),
+        ("system_calendar.delete","targets",false,"system_calendar_delete system_calendar_confirm_delete"),
+        ("system_calendar.to_todo","targets",false,"system_calendar_convert system_calendar_keep_original"),
+        ("system_calendar.export","targets",false,"system_export_preview system_export_sync system_export_decide system_export_rewrite system_export_restore system_export_revert"),
+    ]{
+        let mut d=real.clone();
+        let layer=if cli{&mut d.cli}else{&mut d.actions};
+        if param.is_empty(){assert!(layer.remove(path).is_some());}
+        else{assert!(layer.get_mut(path).unwrap().remove(param));}
+        let errors=problems(&d);
+        assert_eq!(errors.len(),commands.split_whitespace().count(),"{errors:?}");
+        for cmd in commands.split_whitespace(){
+            assert!(errors.iter().any(|e|e.contains(cmd)&&e.contains(path)&&e.contains(param)),"{cmd} {errors:?}");
+        }
     }
 }

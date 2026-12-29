@@ -2020,7 +2020,7 @@ fn g14_action_cli() {
             .as_array()
             .unwrap()
             .len(),
-        26
+        32
     );
     let t = run(
         &[
@@ -2235,7 +2235,7 @@ fn t15_action_tags_cli() {
         v["data"].clone()
     };
     let list = run(&["action", "list", "--json"]);
-    assert_eq!(list.as_array().unwrap().len(), 26);
+    assert_eq!(list.as_array().unwrap().len(), 32);
     let action =
         |name, args: Value| run(&["action", "run", name, "--args", &args.to_string(), "--json"]);
     let t = action(
@@ -3065,6 +3065,70 @@ mod split {
         assert_eq!(
             todo(&["show", next["id"].as_str().unwrap()])["event_state"],
             "upcoming"
+        );
+    }
+}
+
+#[test]
+fn t1_t2_t3_connectors_reminders_and_system_writes() {
+    use serde_json::json;
+    let env = Env::new();
+    let list = command_json(&env, "connector", &["list"]);
+    assert_eq!(list[0]["state"], "mobile_only");
+    assert_eq!(list[0]["note"], "只在手机上可用");
+    assert_eq!(
+        command_json(&env, "connector", &["show", "系统日历"])["id"],
+        "system_calendar"
+    );
+    assert_eq!(env.cli(&["connector", "show", "unknown", "--json"]).0, 3);
+    assert_eq!(command_json(&env, "connector", &["links"]), json!([]));
+    use dashboard_storage::system_link_repo::{self, Key, Record};
+    system_link_repo::insert(
+        &env.core_conn(),
+        &Record {
+            id: "scl_local".into(),
+            key: Key::todo("tdo_local"),
+            origin: "system".into(),
+            calendar_id: "5".into(),
+            calendar_key: "不可公开".into(),
+            event_id: Some("61".into()),
+            baseline: Some(json!({"title":"私密标题","location":"地址"}).to_string()),
+            recent: None,
+            state: "linked".into(),
+            note: None,
+            updated_at: chrono::Utc::now(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        command_json(&env, "connector", &["links"]),
+        json!([{"id":"scl_local","entity_id":"tdo_local","event_id":"61","state":"linked"}])
+    );
+    assert_eq!(
+        command_json(&env, "reminder", &["upcoming", "--limit", "1"]),
+        json!([])
+    );
+    assert_eq!(
+        env.cli(&["reminder", "upcoming", "--limit", "0", "--json"])
+            .0,
+        2
+    );
+    for name in [
+        "system_calendar.export",
+        "system_calendar.to_todo",
+        "system_calendar.delete",
+    ] {
+        assert_eq!(
+            env.cli(&[
+                "action",
+                "run",
+                name,
+                "--args",
+                r#"{"targets":["s1"]}"#,
+                "--json"
+            ])
+            .0,
+            4
         );
     }
 }
