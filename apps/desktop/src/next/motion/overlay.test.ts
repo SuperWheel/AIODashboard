@@ -73,6 +73,10 @@ describe("抽屉", () => {
     expect(sheetLayers(0.3).tail).toBe(sheetLayers(0).tail);
   });
 
+  it("渐变磨砂在后半程淡入", () => {
+    expect([1, 0.5, 0.25, 0, -0.1].map(value => sheetLayers(value).mist)).toEqual([0, 0, 0.5, 1, 1]);
+  });
+
   it("按面板高度换算，回弹中重新接手不重复施加阻尼", () => {
     expect(sheetDrag(0.5, 100, 500)).toBeCloseTo(0.7);
     const up = sheetDrag(0, -80, 500);

@@ -9,6 +9,15 @@
   mask-image: linear-gradient(180deg, transparent 0, #000 12px);
 }
 
+/* 小抽屉。画板是 0.9 透明度加 30px 模糊；面板自己不放模糊层（见 motion/README.md），这里取它叠好之后的颜色 */
+.nxs-drawer {
+  max-height: calc(100% - max(54px, calc(var(--nx-safe-t) + 10px)));
+  padding-bottom: calc(26px + var(--nx-safe-b));
+  background: linear-gradient(180deg, #f4f6f9, #edf0f4);
+  border-color: rgb(255 255 255 / 0.95);
+  box-shadow: 0 -16px 44px rgb(16 24 40 / 0.16), 0 -1px 0 rgb(20 24 33 / 0.04), inset 0 1px 0 #fff;
+}
+
 .nxs-wheel { scroll-snap-type: y mandatory; overscroll-behavior: contain; }
 .nxs-wheel > * { scroll-snap-align: center; }
 

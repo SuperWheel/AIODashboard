@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TodoRepeat } from "../api/types";
 import { NO_REPEAT, repeatText, type RepeatRule } from "../model/repeat";
 import {
-  firstRepeatDay, movedText, pickedWeekdays, pickRepeat, presetHint, presetOf, PRESETS, repeatAfter, repeatProblem,
+  firstRepeatDay, movedText, pickedWeekdays, pickRepeat, presetHint, presetOf, PRESETS, repeatAfter, repeatNote, repeatProblem,
   repeatSentence, setUnit, stepInterval, toggleWeekday,
 } from "./repeat";
 import { clearEnd, clearStart, draftOf, EMPTY_SCHEDULE, setStartDay, type ScheduleDraft } from "./schedule";
@@ -94,6 +94,29 @@ describe("自定义", () => {
     expect(say(rule("daily", 3))).toBe("每 3 天重复，第一次是 12月27日");
     expect(say(rule("monthly", 2))).toBe("每 2 个月的 27 日重复，第一次是 12月27日");
     expect(say(rule("yearly"))).toBe("每年的 12月27日重复，第一次是 12月27日");
+  });
+});
+
+describe("抽屉最下面的说明", () => {
+  const start = setStartDay(empty, sunday);
+  const say = (d: ScheduleDraft) => PRESETS.map((p) => repeatNote(p.rule, d, today));
+
+  it("每周、每月、每年跟着日期走，其余写第一次是哪天", () => {
+    expect(say(start)).toEqual([
+      "只有这一次，不重复",
+      "每天重复，第一次是 12月27日",
+      "每周的周一至周五重复，第一次是 12月28日",
+      "每周日重复，跟着开始日期走",
+      "每月 27 日重复，跟着开始日期走",
+      "每年 12月27日重复，跟着开始日期走",
+    ]);
+    expect(repeatNote(rule("weekly", 2, [3, 7]), start, today)).toBe(repeatSentence(rule("weekly", 2, [3, 7]), sunday, today));
+  });
+
+  it("只有结束日期时写结束，没有日期时写会填成今天", () => {
+    expect(say({ ...empty, endDay: sunday })[3]).toBe("每周日重复，跟着结束日期走");
+    expect(say(empty)[4]).toBe("每月 28 日重复，开始日期会填成今天");
+    expect(say(empty)[1]).toBe("每天重复，第一次是 12月28日");
   });
 });
 

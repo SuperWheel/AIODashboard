@@ -6,7 +6,7 @@ import { useOverlay } from "./Popup";
 import { SPRING } from "./tokens";
 import { useDrag } from "./useDrag";
 import { usePresence } from "./usePresence";
-import { createSpringAnimation } from "./useSpring";
+import { createSpringAnimation, type Track } from "./useSpring";
 import "./overlays.css";
 
 const DRAG_ZONE = 72;
@@ -17,6 +17,8 @@ export type BottomSheetProps = ComponentPropsWithoutRef<"div"> & {
   label: string;
   dismissible?: boolean;
   scrimClassName?: string;
+  /** 叠在另一个面板上时用：背后不压暗，换成越靠近面板越糊的渐变磨砂 */
+  mist?: boolean;
   initialFocusRef?: RefObject<HTMLElement>;
   zIndex?: CSSProperties["zIndex"];
 };
@@ -31,10 +33,15 @@ function scroller(target: Element, panel: HTMLElement) {
   return null;
 }
 
+// 祖先带透明度时里面的模糊会失效，所以渐变磨砂逐层改透明度，外层只平移。
+function frostLayers(frost: HTMLElement | null) {
+  return frost?.classList.contains("mo-sheet-mist") ? [...frost.children] as HTMLElement[] : [frost];
+}
+
 /** 可下拉关闭的底部面板。例：<BottomSheet open={show} onClose={close} label="新建待办">…</BottomSheet> */
 export function BottomSheet({ open, onClose, ...props }: BottomSheetProps) {
   const { mounted, children: retained, onExitComplete } = usePresence(open, props);
-  const { dismissible = true, initialFocusRef, scrimClassName, label, children, className, style, zIndex, ...rest } = retained;
+  const { dismissible = true, initialFocusRef, scrimClassName, mist = false, label, children, className, style, zIndex, ...rest } = retained;
   const panel = useRef<HTMLDivElement | null>(null);
   const scrim = useRef<HTMLDivElement>(null);
   const tail = useRef<HTMLDivElement>(null);
@@ -43,7 +50,7 @@ export function BottomSheet({ open, onClose, ...props }: BottomSheetProps) {
   const frost = useRef<HTMLDivElement>(null);
   const reduced = useReducedMotion();
   const [motion] = useState(() => createSpringAnimation(1));
-  const split = scrimClassName == null;
+  const split = scrimClassName == null && !mist;
 
   function settle(show: boolean) {
     const el = panel.current;
@@ -51,12 +58,13 @@ export function BottomSheet({ open, onClose, ...props }: BottomSheetProps) {
     el.style.transform = style?.transform ?? "";
     tail.current.style.transform = "";
     scrim.current.style.opacity = "";
-    if (frost.current) frost.current.style.opacity = "";
+    const frosts = frostLayers(frost.current);
+    for (const layer of frosts) if (layer) layer.style.opacity = "";
     motion.to(show ? 0 : 1, SPRING.sheet, reduced, [
       [el, t => ({ transform: sheetLayers(t).panel })],
       [scrim.current, t => ({ opacity: sheetLayers(t).dim })],
       [tail.current, t => ({ transform: sheetLayers(t).tail })],
-      [frost.current, t => ({ opacity: sheetLayers(t).frost })],
+      ...frosts.map((layer): Track => [layer, t => ({ opacity: sheetLayers(t)[mist ? "mist" : "frost"] })]),
     ], show ? undefined : animated => {
       if (animated) flushSync(onExitComplete);
       else onExitComplete();
@@ -93,7 +101,7 @@ export function BottomSheet({ open, onClose, ...props }: BottomSheetProps) {
       if (panel.current) panel.current.style.transform = frame.panel;
       if (tail.current) tail.current.style.transform = frame.tail;
       if (scrim.current) scrim.current.style.opacity = String(frame.dim);
-      if (frost.current) frost.current.style.opacity = String(frame.frost);
+      for (const layer of frostLayers(frost.current)) if (layer) layer.style.opacity = String(mist ? frame.mist : frame.frost);
     },
     onEnd({ velocity, cancelled }) {
       const { height } = drag.current;
@@ -129,22 +137,24 @@ export function BottomSheet({ open, onClose, ...props }: BottomSheetProps) {
     const observer = new ResizeObserver(([entry]) => {
       const height = entry.borderBoxSize?.[0]?.blockSize ?? el.offsetHeight;
       extension.style.height = height + "px";
-      if (blur) blur.style.height = `clamp(0px, calc(100% - ${height}px + var(--mo-radius)), 100%)`;
+      if (blur && mist) blur.style.transform = `translateY(calc(var(--mo-radius) - ${height}px))`;
+      else if (blur) blur.style.height = `clamp(0px, calc(100% - ${height}px + var(--mo-radius)), 100%)`;
     });
     observer.observe(el, { box: "border-box" });
     return () => observer.disconnect();
-  }, [mounted, host, split]);
+  }, [mounted, host, split, mist]);
 
   useLayoutEffect(() => {
     if (mounted) settle(open);
     return () => { motion.stop(); };
-  }, [mounted, open, motion, host, reduced, split, dismissible, onExitComplete]);
+  }, [mounted, open, motion, host, reduced, split, mist, dismissible, onExitComplete]);
 
   if (!mounted) return null;
   return render(<>
     {split && <div ref={frost} aria-hidden="true" className="mo-sheet-frost" />}
+    {mist && <div ref={frost} aria-hidden="true" className="mo-sheet-mist"><div /><div /><div /></div>}
     <div ref={scrim} aria-hidden="true" onMouseDown={event => event.preventDefault()}
-      className={"mo-scrim " + (scrimClassName ?? "mo-sheet-scrim mo-sheet-dim")} onClick={close} />
+      className={"mo-scrim " + (scrimClassName ?? (mist ? "" : "mo-sheet-scrim mo-sheet-dim"))} onClick={close} />
     <div ref={tail} aria-hidden="true" className="mo-sheet-tail" />
     <div ref={ref} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}
       {...rest} className={"mo-sheet " + (className ?? "")} style={style}>

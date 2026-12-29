@@ -26,6 +26,7 @@
   }
 
   .mo-sheet-frost,
+  .mo-sheet-mist,
   .mo-sheet {
     --mo-radius: 32px;
   }
@@ -41,6 +42,42 @@
   .mo-sheet-scrim:not(.mo-sheet-dim) {
     -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
+  }
+
+  /* 三层越往下越糊，下沿垫在面板的圆角后面。只画用得到的那一段，跟着面板高度平移。 */
+  .mo-sheet-mist {
+    position: absolute;
+    inset: auto 0 0;
+    pointer-events: none;
+  }
+
+  .mo-sheet-mist > div {
+    position: absolute;
+    inset: auto 0 0;
+    height: calc(var(--mo-mist-from) + var(--mo-radius));
+    -webkit-backdrop-filter: blur(var(--mo-mist-blur));
+    backdrop-filter: blur(var(--mo-mist-blur));
+    -webkit-mask-image: linear-gradient(180deg, transparent, #000 var(--mo-mist-solid));
+    mask-image: linear-gradient(180deg, transparent, #000 var(--mo-mist-solid));
+  }
+
+  .mo-sheet-mist > :nth-child(1) {
+    --mo-mist-blur: 2px;
+    --mo-mist-from: 388px;
+    --mo-mist-solid: 152px;
+  }
+
+  .mo-sheet-mist > :nth-child(2) {
+    --mo-mist-blur: 6px;
+    --mo-mist-from: 270px;
+    --mo-mist-solid: 160px;
+  }
+
+  .mo-sheet-mist > :nth-child(3) {
+    --mo-mist-blur: 16px;
+    --mo-mist-from: 169px;
+    --mo-mist-solid: 152px;
+    background: linear-gradient(180deg, rgb(226 232 236 / 0.2), rgb(226 232 236 / 0.5) 169px);
   }
 
   .mo-sheet,

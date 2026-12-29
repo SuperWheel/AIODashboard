@@ -10,6 +10,8 @@ const DISMISS_FRACTION = 0.4;
 const DISMISS_SPEED = 900;
 const MIN_CELL_SCALE = 0.3;
 const FROST_RANGE = 0.12;
+// 渐变磨砂露出来的面积大，跟着后半程淡入淡出，关闭时才不会一两帧就没了。
+const MIST_RANGE = 0.5;
 const RESISTANCE = 0.55;
 
 export function clampToBounds(point: Point, size: Size, bounds: Rect): Point {
@@ -66,5 +68,6 @@ export function sheetLayers(fraction: number) {
     tail: `translate3d(0, ${Math.min(0, fraction) * 100}%, 0)`,
     dim: 1 - clamp(fraction),
     frost: progress(fraction, FROST_RANGE, 0),
+    mist: progress(fraction, MIST_RANGE, 0),
   };
 }

@@ -33,6 +33,13 @@ const meeting: Partial<TodoFormValue> = {
   remind_minutes: 0,
 };
 
+const report = (repeat: TodoFormValue["repeat"]): Partial<TodoFormValue> => ({
+  title: "改完开题报告",
+  schedule: { start: { day: "2026-12-28", time: "15:00", period: null }, end: null, all_day: false },
+  remind_minutes: 15,
+  repeat,
+});
+
 const image = (id: string, title: string, color: string) => ({
   id,
   title,
@@ -84,18 +91,14 @@ export const SAMPLE_BOARDS: Record<string, { name: string; sheet: SampleBoard }>
     name: "重复 · 预设",
     sheet: {
       form: "todo", mode: "new", initialPanel: "repeat",
-      initial: { ...meeting, repeat: { unit: "weekly", interval: 1, weekdays: [] } },
+      initial: report({ unit: "weekly", interval: 1, weekdays: [] }),
     },
   },
   GlassRepeatCustom: {
     name: "重复 · 自定义",
     sheet: {
       form: "todo", mode: "new", initialPanel: "repeat",
-      initial: {
-        ...meeting,
-        repeat: { unit: "weekly", interval: 2, weekdays: [3, 7] },
-        children: [{ id: null, title: "带上开题报告初稿" }],
-      },
+      initial: report({ unit: "weekly", interval: 2, weekdays: [1, 3] }),
     },
   },
   GlassEventCountdown: {
