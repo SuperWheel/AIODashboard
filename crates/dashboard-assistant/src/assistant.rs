@@ -347,7 +347,7 @@ impl Assistant {
             pending,
             ..Output::default()
         };
-        let mut retried_copy = false;
+        let mut retried_answer = false;
         let outcome = loop {
             let brief = svc::todo_brief(&c)?;
             if ctx.as_ref().is_some_and(|s| {
@@ -416,23 +416,24 @@ impl Assistant {
                 .models
                 .engine
                 .turn(&spec, &session, &message, &mut handler);
-            // 只重复旧回答且没有新卡片或查询结果时，重建上下文重答一次。
-            // 复用本轮用户消息和附件，不重放已经产生结果的工具。
+            let result = handler.output.check_completion(result);
             let copy = result.is_ok()
-                && handler.finish_prefix()
-                && handler.output.proposal.is_none()
-                && handler.output.results.is_empty();
-            if copy && retried_copy {
+                && (handler.finish_prefix()
+                    || (handler.output.asked_for_answer && handler.output.text.trim().is_empty()));
+            // 两种重答共用一次机会。复用本轮输入和附件，不重放已产生结果的工具。
+            let retry =
+                !handler.output.has_result() && (copy || result == Err(EngineError::Incomplete));
+            if retry && copy && retried_answer {
                 return Err(AssistantError {
                     code: ErrorCode::Incompatible,
                     message: "助手重复了上次的回答，请再试一次。".into(),
                 });
             }
             let lost = resume && result == Err(EngineError::SessionLost);
-            if !copy && !lost {
+            if !lost && (!retry || retried_answer) {
                 break result;
             }
-            retried_copy |= copy;
+            retried_answer |= retry;
             check_turn()?;
             handler.reset();
             emit_process(handler.emit, handler.log.restart(Instant::now()));
@@ -440,6 +441,7 @@ impl Assistant {
             output.proposal = None;
             output.rejected = 0;
             output.asked_for_answer = false;
+            output.unanswered_error = false;
             self.forget(ctx);
         };
         // 系统日程只入本轮上下文，下一轮从已脱敏的会话重建。
@@ -593,9 +595,33 @@ struct Output {
     results: Vec<ResultCard>,
     proposal: Option<Proposal>,
     rejected: usize,
+    drafting: bool,
+    unanswered_error: bool,
     calls: u64,
     // 已发出的步骤，以及该步是否已发过思考文字。
     shown: HashMap<String, bool>,
+}
+impl Output {
+    fn has_result(&self) -> bool {
+        self.proposal.is_some() || !self.results.is_empty()
+    }
+
+    fn check_completion(&self, result: Result<(), EngineError>) -> Result<(), EngineError> {
+        // 只有当前请求已开始生成工具参数时，才把通用的流错误按中断处理。
+        let interrupted = self.drafting
+            && matches!(
+                result,
+                Err(EngineError::Service(
+                    ErrorCode::Incompatible | ErrorCode::Unreachable
+                ))
+            );
+        if interrupted
+            || (result.is_ok() && !self.has_result() && (self.drafting || self.unanswered_error))
+        {
+            return Err(EngineError::Incomplete);
+        }
+        result
+    }
 }
 struct Handler<'a> {
     assistant: &'a Assistant,
@@ -740,6 +766,7 @@ impl TurnHandler for Handler<'_> {
         self.assistant.check(self.n).is_err()
     }
     fn attempt(&mut self, step: u64) {
+        self.output.drafting = false;
         self.record(|log, now| log.attempt(step, now));
     }
     fn thinking(&mut self, delta: &str) {
@@ -749,9 +776,13 @@ impl TurnHandler for Handler<'_> {
         self.record(ProcessLog::text);
     }
     fn tool_draft(&mut self, name: &str) {
+        self.output.drafting = true;
         self.record(|log, now| log.tool_draft(name, now));
     }
     fn text(&mut self, delta: &str) {
+        if !delta.trim().is_empty() {
+            self.output.unanswered_error = false;
+        }
         if !delta.is_empty() {
             self.text_started();
             self.replay(delta);
@@ -780,6 +811,7 @@ impl TurnHandler for Handler<'_> {
         }
         self.output.text.clear();
         self.output.prefix.clear();
+        self.output.drafting = false;
         (self.emit)(AssistantEvent::Reset)
     }
     fn tool(&mut self, name: &str, args: Value) -> ToolReply {
@@ -791,6 +823,7 @@ impl TurnHandler for Handler<'_> {
         if self.stopped() {
             return end;
         }
+        self.output.drafting = false;
         self.output.calls += 1;
         let id = format!("c{}", self.output.calls);
         let action = args["action"].as_str().unwrap_or_default();
@@ -847,8 +880,12 @@ impl TurnHandler for Handler<'_> {
             _ => CoreError::Validation("只能使用 query 和 propose".into()),
         };
         self.record(|log, now| log.tool_finished(&id, false, None, None, now));
+        // 校验失败后仍允许模型补充解释或追问，不能把调用前的正文当成补答。
+        self.output.unanswered_error = true;
         if self.output.rejected >= 3 {
-            self.text("没能整理好这张卡片，请换个说法再试。");
+            if !self.output.results.is_empty() {
+                self.text("没能整理好这张卡片，请换个说法再试。");
+            }
             return end;
         }
         let text = match err {
