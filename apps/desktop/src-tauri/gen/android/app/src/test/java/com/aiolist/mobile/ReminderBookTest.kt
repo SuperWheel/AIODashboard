@@ -40,37 +40,37 @@ class ReminderBookTest {
         assertEquals(mapOf(item.key to time), book.rebuild(before, utc).schedule)
         val west = ZoneId.of("America/New_York")
         assertEquals(mapOf(item.key to time + 5 * 3_600_000), book.rebuild(before, west).schedule)
-        assertTrue(book.rebuild(time + 61_000, utc).schedule.isEmpty())
+        assertTrue(book.rebuild(time + 61_000, utc, precise = true).schedule.isEmpty())
         assertEquals(listOf(item.title), book.takeMissed(time + 61_000))
     }
 
     @Test fun deliverySurvivesRestartClockRollbackAndPlanReplacement() {
         book.sync(listOf(item), false, before, utc)
         assertEquals(item, book.ready(item.key, time, utc))
-        val ticket = book.posted(item)
+        val ticket = book.posted(item, time)
         val file = File(folder.root, "book")
         book.save(file)
         val restored = ReminderBook.read(file)
         assertNull(restored.ready(item.key, time, utc))
         assertTrue(restored.rebuild(before, utc).schedule.isEmpty())
         assertTrue(restored.sync(listOf(item), false, before, utc).schedule.isEmpty())
-        assertTrue(restored.collect(time + 61_000, utc).isEmpty())
+        assertTrue(restored.collect(time + 61_000, utc, precise = true).isEmpty())
         assertTrue(restored.takeMissed(time + 61_000).isEmpty())
-        assertTrue(restored.open(ticket))
+        assertTrue(restored.open(ticket, time))
         assertEquals(item.link, restored.takeOpened())
     }
 
     @Test fun onlySingleUseLocalTicketsResolveAfterSync() {
         book.sync(listOf(item), false, before, utc)
-        assertFalse(book.open(item.key))
-        val ticket = book.posted(item)
+        assertFalse(book.open(item.key, time))
+        val ticket = book.posted(item, time)
         book.sync(emptyList(), false, time, utc)
         for (bad in listOf("", item.key, item.link, "forged", ticket + "1")) {
-            assertFalse(book.open(bad))
+            assertFalse(book.open(bad, time))
         }
         assertNull(book.takeOpened())
-        assertTrue(book.open(ticket))
-        assertFalse(book.open(ticket))
+        assertTrue(book.open(ticket, time))
+        assertFalse(book.open(ticket, time))
         assertEquals(item.link, book.takeOpened())
         assertNull(book.takeOpened())
     }
@@ -88,7 +88,7 @@ class ReminderBookTest {
 
     @Test fun graceSurvivesSyncEvenWhenCoreOmitsTheJustDueItem() {
         book.sync(listOf(item), false, before, utc)
-        assertTrue(book.sync(emptyList(), false, time + 60_000, utc).cancel.isEmpty())
+        assertTrue(book.sync(emptyList(), false, time + 60_000, utc, precise = true).cancel.isEmpty())
         assertEquals(item, book.ready(item.key, time + 60_000, utc))
         assertTrue(book.takeMissed(time + 60_000).isEmpty())
         assertEquals(setOf(item.key), book.collect(time + 60_001, utc))
@@ -101,13 +101,13 @@ class ReminderBookTest {
         for (age in listOf(60_001L, 86_400_000L, 86_400_001L)) {
             val plan = ReminderBook()
             plan.sync(listOf(item), false, before, utc)
-            assertEquals(setOf(item.key), plan.sync(emptyList(), false, time + age, utc).cancel)
+            assertEquals(setOf(item.key), plan.sync(emptyList(), false, time + age, utc, precise = true).cancel)
             val missed = plan.takeMissed(time + age)
             assertEquals(if (age <= 86_400_000) listOf(item.title) else emptyList(), missed)
             assertTrue(plan.takeMissed(time + age).isEmpty())
         }
         book.sync(listOf(item), false, before, utc)
-        book.collect(time + 61_000, utc)
+        book.collect(time + 61_000, utc, precise = true)
         assertTrue(book.takeMissed(time + 86_400_001).isEmpty())
     }
 
@@ -119,7 +119,7 @@ class ReminderBookTest {
         val read = ReminderBook.read(file)
         assertTrue(read.showTitle)
         assertEquals(item, read.ready(item.key, time, utc))
-        read.collect(time + 61_000, utc)
+        read.collect(time + 61_000, utc, precise = true)
         read.save(file)
         assertEquals(listOf(item.title), ReminderBook.read(file).takeMissed(time + 61_000))
         val bytes = file.readBytes()
@@ -144,10 +144,67 @@ class ReminderBookTest {
 
     @Test fun lateBroadcastCannotResurrectAMissedOrExpiredItem() {
         book.sync(listOf(item), false, before, utc)
-        assertNull(book.ready(item.key, time + 60_001, utc))
+        assertNull(book.ready(item.key, time - 1, utc))
+        assertEquals(item, book.ready(item.key, time + 86_400_000, utc))
         assertNull(book.ready(item.key, time + 86_400_001, utc))
-        book.collect(time + 60_001, utc)
+        book.collect(time + 60_001, utc, precise = true)
+        assertNull(book.ready(item.key, time + 60_001, utc))
         assertEquals(listOf(item.title), book.takeMissed(time + 60_001))
+    }
+
+    @Test fun permissionChangesDoNotReplaceAnAlreadyDueTimerDuringSync() {
+        book.sync(listOf(item), false, before, utc, precise = true)
+        val changes = book.sync(emptyList(), false, time + 300_000, utc, precise = false)
+        assertTrue(changes.cancel.isEmpty() && changes.schedule.isEmpty())
+        assertEquals(item, book.ready(item.key, time + 300_000, utc))
+        assertTrue(book.collect(time + 300_000, utc, precise = false).isEmpty())
+        assertEquals(setOf(item.key), book.collect(time + 300_000, utc, precise = true))
+    }
+
+    @Test fun previousVersionIsIgnoredEvenWithAValidChecksum() {
+        val file = File(folder.root, "book")
+        book.sync(listOf(item), true, before, utc)
+        book.save(file)
+        val bytes = file.readBytes()
+        val buffer = java.nio.ByteBuffer.wrap(bytes)
+        assertEquals(2, buffer.getInt(8))
+        buffer.putInt(8, 1)
+        buffer.putLong(0, java.util.zip.CRC32().apply { update(bytes, 8, bytes.size - 8) }.value)
+        file.writeBytes(bytes)
+        assertEquals(0, ReminderBook.read(file).size)
+    }
+
+    @Test fun finishedAndTicketsExpireOnlyAfterSevenDays() {
+        val file = File(folder.root, "book")
+        book.sync(listOf(item), false, before, utc)
+        val ticket = book.posted(item, time)
+        book.save(file)
+        val limit = time + 7 * 86_400_000L
+        val future = item.copy(at = "2027-01-07T08:00")
+        assertTrue(ReminderBook.read(file).open(ticket, limit))
+        val restored = ReminderBook.read(file)
+        assertTrue(restored.sync(listOf(future), false, limit, utc).schedule.isEmpty())
+        assertTrue(item.key in restored.sync(listOf(future), false, limit + 1, utc).schedule)
+        assertFalse(restored.open(ticket, limit + 1))
+        assertFalse(ReminderBook.read(file).open(ticket, limit + 1))
+    }
+
+    @Test fun inexactBroadcastFiveMinutesLateStillFires() {
+        book.sync(listOf(item), false, before, utc, precise = false)
+        assertEquals(item, book.ready(item.key, time + 300_000, utc))
+    }
+
+    @Test fun openingAppBeforeInexactBroadcastLeavesItPending() {
+        book.sync(listOf(item), false, before, utc, precise = false)
+        for (now in listOf(time + 300_000, time + 900_000)) {
+            assertTrue(book.collect(now, utc).isEmpty())
+            assertTrue(book.takeMissed(now).isEmpty())
+            val changes = book.sync(emptyList(), false, now, utc, precise = false)
+            assertTrue(changes.cancel.isEmpty() && changes.schedule.isEmpty())
+            assertEquals(item, book.ready(item.key, now, utc))
+        }
+        assertEquals(setOf(item.key), book.collect(time + 900_001, utc))
+        assertEquals(listOf(item.title), book.takeMissed(time + 900_001))
     }
 
     @Test fun strictLocalMinutesAndDstGap() {

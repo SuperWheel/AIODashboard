@@ -86,17 +86,16 @@ internal class Reminders(private val context: Context) {
     fun takeMissed(): List<String> {
         val book = ReminderBook.read(file)
         val now = System.currentTimeMillis()
-        val hadMissed = book.hasMissed
-        val cancel = book.collect(now, ZoneId.systemDefault())
+        val cancel = book.collect(now, ZoneId.systemDefault(), exact())
         for (key in cancel) alarms.cancel(timer(key))
         val titles = book.takeMissed(now)
-        if (cancel.isNotEmpty() || hadMissed) book.save(file)
+        book.save(file)
         return titles
     }
 
     private fun open(ticket: String): Boolean {
         val book = ReminderBook.read(file)
-        if (!book.open(ticket)) return false
+        if (!book.open(ticket, System.currentTimeMillis())) return false
         book.save(file)
         return true
     }
@@ -132,7 +131,7 @@ internal class Reminders(private val context: Context) {
             .setSmallIcon(R.drawable.ic_reminder)
             .setAutoCancel(true)
         val notification = builder().setContentTitle(item.title).setContentText(item.body)
-            .setContentIntent(click(book.posted(item)))
+            .setContentIntent(click(book.posted(item, now)))
             .setOnlyAlertOnce(true)
         if (book.showTitle) {
             notification.setVisibility(Notification.VISIBILITY_PUBLIC)

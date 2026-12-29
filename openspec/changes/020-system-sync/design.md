@@ -329,10 +329,10 @@ pub trait SystemCalendarWriter: SystemBridge {
 
 - 标记是 `aiolist://system/<关联编号>?item=<待办或特殊日编号>`，写进 `CUSTOM_APP_URI`；`CUSTOM_APP_PACKAGE` 写应用包名。
 - 每个改和删，Kotlin 先按 `Guard` 重新读一遍，日历、账号、证明都对上才动，对不上返回 0。
-- `has_guests`：除了组织者和自己以外还有参与人。为真时 Kotlin 拒绝 `update`、`set_reminders`、`occurrence`；`delete` 只接受 `Seen`。
+- `has_guests`：除了组织者和自己以外还有参与人。为真时 Kotlin 拒绝一切修改和删除，返回 `calendar_guests`。
 - 日历写入不带同步适配器参数，只有 `set_alarm` 一处例外（决策 13）。
 - 权限：`WRITE_CALENDAR` 到第 2 片加进清单，打开「写进系统日历」时才申请。
-- Kotlin 命令名和上面的方法一一对应：`calendarEntries`、`calendarMarked`、`calendarInsert`、`calendarUpdate`、`calendarDelete`、`calendarDeleteOnce`、`calendarSetReminders`、`calendarOccurrence`、`calendarSetAlarm`。参数里 `guard` 是 `{event_id, calendar_id, account_type, account_name, calendar_name, proof: {marker} 或 {seen: {title, begin, end}}}`，新建时是 `calendar` 加 `marker`。改和删返回 `{rows}`，新建和建例外返回 `{event_id}`，闹钟返回 `{alarm}`。
+- Kotlin 命令名和上面的方法一一对应：`calendarEntries`、`calendarMarked`、`calendarInsert`、`calendarUpdate`、`calendarDelete`、`calendarDeleteOnce`、`calendarSetReminders`、`calendarOccurrence`、`calendarSetAlarm`。条目内容的参数名是 `entry`；`calendarMarked` 返回 `{entries}`；`calendarEntries` 传完整的 `calendar`，好核对账号和日历名；核对不上的一律返回 `{rows: 0}`，不管原本返回什么。参数里 `guard` 是 `{event_id, calendar_id, account_type, account_name, calendar_name, proof: {marker} 或 {seen: {title, begin, end}}}`，新建时是 `calendar` 加 `marker`。改和删返回 `{rows}`，新建和建例外返回 `{event_id}`，闹钟返回 `{alarm}`。
 - `calendarRequest` 多收一个可选的 `write`，为真时连写权限一起申请；`calendarAccess`、`calendarRequest` 都多返回 `write`：`granted` 或 `denied`。
 - 错误代码除了 `calendar_permission`、`calendar_unavailable`，再加 `calendar_guests`（有参与人）和 `calendar_readonly`（只读日历）。
 

@@ -28,7 +28,7 @@ class SystemAccessTest {
     }
 
     private fun writesCalendar(source: String): Boolean {
-        val operation = """\b(insert|bulkInsert|update|delete|applyBatch)\s*\("""
+        val operation = """\b(insert|bulkInsert|update|delete|applyBatch|newInsert|newUpdate|newDelete)\s*\("""
         if ("CalendarContract" in source || "com.android.calendar" in source) {
             return Regex(operation).containsMatchIn(source)
         }
@@ -43,19 +43,30 @@ class SystemAccessTest {
         assertFalse(writesCalendar("RecentPhotos(host.contentResolver); secrets(args).delete()"))
     }
 
-    @Test fun calendarIsReadOnlyInMainSourcesAndManifest() {
+    @Test fun onlyWriterMayChangeCalendarAndOnlyAlarmUsesAdapter() {
         val root = File("src/main")
         val manifest = File(root, "AndroidManifest.xml").readText()
         assertTrue(manifest.contains("android.permission.READ_CALENDAR"))
-        assertFalse(manifest.contains("WRITE_CALENDAR"))
+        assertTrue(manifest.contains("android.permission.WRITE_CALENDAR"))
         assertFalse(manifest.contains("SET_ALARM"))
         assertFalse(manifest.contains("USE_EXACT_ALARM"))
         val files = root.walkTopDown().filter { it.extension in setOf("kt", "java") }.toList()
         assertTrue(files.any { it.name == "SystemCalendar.kt" })
+        val writer = files.single { it.name == "SystemCalendarWriter.kt" }
         for (file in files) {
             val source = file.readText()
-            assertFalse(file.name, source.contains("WRITE_CALENDAR"))
-            assertFalse(file.name, writesCalendar(source))
+            assertEquals(file.name, file == writer, writesCalendar(source))
+            if (file != writer) assertFalse(file.name, "CALLER_IS_SYNCADAPTER" in source)
+            assertFalse(file.name, "caller_is_syncadapter" in source)
+            assertFalse(file.name, Regex("""(?:newInsert|newUpdate|newDelete|insert|update|delete)\s*\(\s*(?:CalendarContract\.)?Attendees\b""")
+                .containsMatchIn(source))
         }
+        val source = writer.readText()
+        val adapter = Regex("""\bCALLER_IS_SYNCADAPTER\b""").findAll(source).single()
+        val alarm = source.substringAfter("fun setAlarm(").substringBefore("\n    }")
+        assertTrue(adapter.value in alarm)
+        assertFalse("HAS_ALARM" in source)
+        assertEquals(1, Regex("""Attendees\.CONTENT_URI""").findAll(source).count())
+        assertTrue("query(Attendees.CONTENT_URI" in source)
     }
 }

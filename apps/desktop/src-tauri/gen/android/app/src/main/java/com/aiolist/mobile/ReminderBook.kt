@@ -14,7 +14,7 @@ import java.time.format.ResolverStyle
 import java.util.UUID
 import java.util.zip.CRC32
 
-private const val GRACE = 60_000L
+private const val VERSION = 2
 private const val DAY = 86_400_000L
 private val minute = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm")
     .withResolverStyle(ResolverStyle.STRICT)
@@ -39,17 +39,17 @@ internal data class AlarmChanges(val cancel: Set<String>, val schedule: Map<Stri
 
 internal class ReminderBook {
     private data class Missed(val time: Long, val title: String)
+    private data class Ticket(val link: String, val time: Long)
 
     private val pending = mutableMapOf<String, Reminder>()
-    private val finished = mutableSetOf<String>()
-    private val tickets = mutableMapOf<String, String>()
+    private val finished = mutableMapOf<String, Long>()
+    private val tickets = mutableMapOf<String, Ticket>()
     private val missed = mutableListOf<Missed>()
     private var opened: String? = null
     private var exact = false
     var showTitle = false
         private set
     val size get() = pending.size
-    val hasMissed get() = missed.isNotEmpty()
 
     fun sync(
         items: List<Reminder>, show: Boolean, now: Long, zone: ZoneId, precise: Boolean = false
@@ -60,19 +60,20 @@ internal class ReminderBook {
             item.validate()
             reminderMillis(item.at, zone)
         }
-        val cancel = collect(now, zone).toMutableSet()
+        val cancel = collect(now, zone, precise).toMutableSet()
         val schedule = mutableMapOf<String, Long>()
         showTitle = show
         // core 只给未来项。刚到点的旧闹钟可能还在广播队列里。
+        val due = pending.filterValues { reminderMillis(it.at, zone) <= now }.keys
         for ((key, old) in pending.toMap()) {
-            if (key !in next && reminderMillis(old.at, zone) <= now) continue
+            if (key in due) continue
             if (next[key]?.at != old.at) {
                 pending.remove(key)
                 cancel.add(key)
             }
         }
         for ((key, item) in next) {
-            if (key in finished) continue
+            if (key in finished || key in due) continue
             if (key !in pending) {
                 val time = times.getValue(key)
                 if (time <= now) continue
@@ -81,27 +82,38 @@ internal class ReminderBook {
             pending[key] = item
         }
         // 撤回精确权限会清掉原来的精确闹钟，不一定收到授权广播。
-        return if (exact != precise) rearm(cancel, zone, precise) else AlarmChanges(cancel, schedule)
+        if (exact != precise) {
+            exact = precise
+            for ((key, time) in times) {
+                if (key in pending && key !in due) schedule[key] = time
+            }
+        }
+        return AlarmChanges(cancel, schedule)
     }
 
-    fun rebuild(now: Long, zone: ZoneId, precise: Boolean = false) =
-        rearm(collect(now, zone), zone, precise)
-
-    private fun rearm(cancel: Set<String>, zone: ZoneId, precise: Boolean): AlarmChanges {
+    fun rebuild(now: Long, zone: ZoneId, precise: Boolean = false): AlarmChanges {
+        val cancel = collect(now, zone, precise)
         exact = precise
         return AlarmChanges(cancel, pending.mapValues { reminderMillis(it.value.at, zone) })
     }
 
-    fun collect(now: Long, zone: ZoneId): Set<String> {
+    private fun prune(now: Long) {
+        finished.values.removeAll { now - it > 7 * DAY }
+        tickets.values.removeAll { now - it.time > 7 * DAY }
+    }
+
+    fun collect(now: Long, zone: ZoneId, precise: Boolean = exact): Set<String> {
+        prune(now)
+        val grace = if (precise) 60_000L else 900_000L
         missed.removeAll { now - it.time > DAY }
         val cancel = mutableSetOf<String>()
         val iterator = pending.values.iterator()
         while (iterator.hasNext()) {
             val item = iterator.next()
             val time = reminderMillis(item.at, zone)
-            if (now - time <= GRACE) continue
+            if (now - time <= grace) continue
             if (now - time <= DAY) missed.add(Missed(time, item.title))
-            finished.add(item.key)
+            finished[item.key] = now
             cancel.add(item.key)
             iterator.remove()
         }
@@ -115,20 +127,22 @@ internal class ReminderBook {
     }
 
     fun ready(key: String, now: Long, zone: ZoneId) = pending[key]?.takeIf {
-        now - reminderMillis(it.at, zone) in 0L..GRACE
+        now - reminderMillis(it.at, zone) in 0L..DAY
     }
 
-    fun posted(item: Reminder): String {
+    fun posted(item: Reminder, now: Long): String {
+        prune(now)
         check(pending.remove(item.key) == item)
-        finished.add(item.key)
+        finished[item.key] = now
         // 业务编号可以猜到。通知只携带随机的一次性凭据，换清单后仍能点开。
         val ticket = UUID.randomUUID().toString()
-        tickets[ticket] = item.link
+        tickets[ticket] = Ticket(item.link, now)
         return ticket
     }
 
-    fun open(ticket: String): Boolean {
-        val link = tickets.remove(ticket) ?: return false
+    fun open(ticket: String, now: Long): Boolean {
+        prune(now)
+        val link = tickets.remove(ticket)?.link ?: return false
         if (!validLink(link)) return false
         opened = link
         return true
@@ -139,7 +153,7 @@ internal class ReminderBook {
     fun save(file: File) {
         val buffer = ByteArrayOutputStream()
         DataOutputStream(buffer).use { out ->
-            out.writeInt(1)
+            out.writeInt(VERSION)
             out.writeBoolean(showTitle)
             out.writeBoolean(exact)
             out.writeInt(pending.size)
@@ -151,11 +165,15 @@ internal class ReminderBook {
                 out.writeUTF(item.link)
             }
             out.writeInt(finished.size)
-            finished.forEach(out::writeUTF)
+            for ((key, time) in finished) {
+                out.writeUTF(key)
+                out.writeLong(time)
+            }
             out.writeInt(tickets.size)
-            for ((ticket, link) in tickets) {
+            for ((ticket, value) in tickets) {
                 out.writeUTF(ticket)
-                out.writeUTF(link)
+                out.writeUTF(value.link)
+                out.writeLong(value.time)
             }
             out.writeInt(missed.size)
             for (entry in missed) {
@@ -184,7 +202,7 @@ internal class ReminderBook {
             return try {
                 val input = DataInputStream(bytes.inputStream())
                 require(input.readLong() == CRC32().apply { update(bytes, 8, bytes.size - 8) }.value)
-                require(input.readInt() == 1)
+                require(input.readInt() == VERSION)
                 ReminderBook().apply {
                     showTitle = input.readBoolean()
                     exact = input.readBoolean()
@@ -195,8 +213,8 @@ internal class ReminderBook {
                         LocalDateTime.parse(item.at, minute)
                         pending[item.key] = item
                     }
-                    repeat(input.readInt()) { finished.add(input.readUTF()) }
-                    repeat(input.readInt()) { tickets[input.readUTF()] = input.readUTF() }
+                    repeat(input.readInt()) { finished[input.readUTF()] = input.readLong() }
+                    repeat(input.readInt()) { tickets[input.readUTF()] = Ticket(input.readUTF(), input.readLong()) }
                     repeat(input.readInt()) { missed.add(Missed(input.readLong(), input.readUTF())) }
                     opened = input.readUTF().takeIf(::validLink)
                     require(input.available() == 0)

@@ -36,6 +36,7 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
     }
 
     private val calendar by lazy { SystemCalendar(host.contentResolver) }
+    private val writer by lazy { SystemCalendarWriter(host.contentResolver, host.packageName) }
     private val reminders by lazy { Reminders(host.applicationContext) }
     private val prefs by lazy { host.getSharedPreferences("system-access", Activity.MODE_PRIVATE) }
     private val main = Handler(Looper.getMainLooper())
@@ -108,9 +109,10 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
         host.shouldShowRequestPermissionRationale(name))
 
     private fun status(name: String): JSObject {
-        if (name == permission.READ_CALENDAR) {
+        if (name != permission.POST_NOTIFICATIONS) {
             observe()
-            return JSObject().put("access", access(name))
+            return JSObject().put("access", access(permission.READ_CALENDAR))
+                .put("write", if (granted(permission.WRITE_CALENDAR)) "granted" else "denied")
         }
         val post = if (Build.VERSION.SDK_INT >= 33) access(permission.POST_NOTIFICATIONS) else null
         val enabled = checkNotNull(host.getSystemService(NotificationManager::class.java))
@@ -120,7 +122,7 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
     }
 
     private fun failure(name: String) =
-        if (name == permission.READ_CALENDAR) CALENDAR_ERROR else REMINDER_ERROR
+        if (name == permission.POST_NOTIFICATIONS) REMINDER_ERROR else CALENDAR_ERROR
 
     private fun resolveStatus(name: String, calls: List<Invoke>) {
         val result = runCatching { status(name) }.getOrNull()
@@ -131,7 +133,7 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
 
     // 同一种请求共享结果，两种不同的请求也不能争用系统权限框。
     private val waiting = linkedMapOf<String, MutableList<Invoke>>()
-    private var launcher: ActivityResultLauncher<String>? = null
+    private var launcher: ActivityResultLauncher<Array<String>>? = null
 
     private fun request(invoke: Invoke, name: String) {
         host.runOnUiThread {
@@ -148,15 +150,19 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
         val name = waiting.keys.firstOrNull() ?: return
         try {
             val legacy = name == permission.POST_NOTIFICATIONS && Build.VERSION.SDK_INT < 33
-            if (legacy || access(name) in listOf("granted", "blocked")) {
+            val permissions = if (name == permission.WRITE_CALENDAR)
+                arrayOf(permission.READ_CALENDAR, permission.WRITE_CALENDAR) else arrayOf(name)
+            if (legacy || permissions.any { access(it) == "blocked" } || permissions.all(::granted)) {
                 finishRequest(name, false)
                 return
             }
             launcher = (host as AppCompatActivity).activityResultRegistry.register(
-                "aio-system-$name", ActivityResultContracts.RequestPermission()
+                "aio-system-$name", ActivityResultContracts.RequestMultiplePermissions()
             ) { finishRequest(name, false) }
-            launcher?.launch(name)
-            prefs.edit().putBoolean(name, true).apply()
+            launcher?.launch(permissions)
+            prefs.edit().apply {
+                for (item in permissions) putBoolean(item, true)
+            }.apply()
         } catch (_: Exception) {
             finishRequest(name, true)
         }
@@ -185,15 +191,25 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
     }
 
     @Command
-    fun calendarRequest(invoke: Invoke) = request(invoke, permission.READ_CALENDAR)
+    fun calendarRequest(invoke: Invoke) {
+        val write = runCatching { invoke.getArgs().opt("write") == true }.getOrDefault(false)
+        request(invoke, if (write) permission.WRITE_CALENDAR else permission.READ_CALENDAR)
+    }
 
-    private fun read(invoke: Invoke, query: () -> JSObject) {
+    private fun calendarCall(invoke: Invoke, write: Boolean = false, query: () -> JSObject) {
         calendarWorker.execute {
             try {
-                if (!granted(permission.READ_CALENDAR)) throw SecurityException()
+                fun checkPermission() {
+                    if (!granted(permission.READ_CALENDAR) || (write && !granted(permission.WRITE_CALENDAR))) {
+                        throw SecurityException()
+                    }
+                }
+                checkPermission()
                 val result = query()
-                if (!granted(permission.READ_CALENDAR)) throw SecurityException()
+                checkPermission()
                 invoke.resolve(result)
+            } catch (error: CalendarRejected) {
+                invoke.reject(error.code)
             } catch (_: SecurityException) {
                 invoke.reject("calendar_permission")
             } catch (_: Exception) {
@@ -203,10 +219,55 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
     }
 
     @Command
-    fun calendarList(invoke: Invoke) = read(invoke) { calendar.list() }
+    fun calendarList(invoke: Invoke) = calendarCall(invoke) { calendar.list() }
 
     @Command
-    fun calendarInstances(invoke: Invoke) = read(invoke) { calendar.instances(invoke.getArgs()) }
+    fun calendarInstances(invoke: Invoke) = calendarCall(invoke) { calendar.instances(invoke.getArgs()) }
+
+    @Command
+    fun calendarEntries(invoke: Invoke) = calendarCall(invoke) {
+        writer.entries(invoke.getArgs())
+    }
+
+    @Command
+    fun calendarMarked(invoke: Invoke) = calendarCall(invoke) {
+        writer.marked(invoke.getArgs())
+    }
+
+    @Command
+    fun calendarInsert(invoke: Invoke) = calendarCall(invoke, write = true) {
+        writer.create(invoke.getArgs())
+    }
+
+    @Command
+    fun calendarUpdate(invoke: Invoke) = calendarCall(invoke, write = true) {
+        writer.edit(invoke.getArgs())
+    }
+
+    @Command
+    fun calendarDelete(invoke: Invoke) = calendarCall(invoke, write = true) {
+        writer.remove(invoke.getArgs())
+    }
+
+    @Command
+    fun calendarDeleteOnce(invoke: Invoke) = calendarCall(invoke, write = true) {
+        writer.deleteOnce(invoke.getArgs())
+    }
+
+    @Command
+    fun calendarSetReminders(invoke: Invoke) = calendarCall(invoke, write = true) {
+        writer.setReminders(invoke.getArgs())
+    }
+
+    @Command
+    fun calendarOccurrence(invoke: Invoke) = calendarCall(invoke, write = true) {
+        writer.occurrence(invoke.getArgs())
+    }
+
+    @Command
+    fun calendarSetAlarm(invoke: Invoke) = calendarCall(invoke, write = true) {
+        writer.setAlarm(invoke.getArgs())
+    }
 
     private fun open(invoke: Invoke, failure: String, intent: () -> Intent) {
         host.runOnUiThread {
