@@ -185,6 +185,12 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
         super.onDestroy(activity)
     }
 
+    // 仅看机型，不申请权限，也不查询日历。
+    @Command
+    fun calendarCapabilities(invoke: Invoke) {
+        invoke.resolve(JSObject().put("alarm_supported", supportsAlarm(Build.MANUFACTURER, Build.BRAND)))
+    }
+
     @Command
     fun calendarAccess(invoke: Invoke) {
         host.runOnUiThread { resolveStatus(permission.READ_CALENDAR, listOf(invoke)) }

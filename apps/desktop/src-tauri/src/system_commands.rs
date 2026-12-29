@@ -115,3 +115,123 @@ pub(crate) async fn reminder_take_missed(host: State<'_, Arc<Host>>) -> R<Missed
 pub(crate) async fn reminder_take_opened(host: State<'_, Arc<Host>>) -> R<Option<String>> {
     blocking(host, Host::opened).await
 }
+
+use dashboard_core::system_sync::{Key, Request};
+use serde_json::Value;
+
+#[tauri::command]
+pub(crate) async fn system_export_status(host: State<'_, Arc<Host>>) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Status)).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_export_request(host: State<'_, Arc<Host>>) -> R<Value> {
+    blocking(host, move |h| h.export(Request::RequestAccess)).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_export_preview(
+    host: State<'_, Arc<Host>>,
+    calendar_id: Option<String>,
+) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Preview(calendar_id))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_export_confirm(
+    host: State<'_, Arc<Host>>,
+    token: String,
+    include: Vec<Key>,
+) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Confirm(token, include))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_export_disable(host: State<'_, Arc<Host>>, mode: String) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Disable(mode))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_export_sync(host: State<'_, Arc<Host>>) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Sync)).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_export_decide(
+    host: State<'_, Arc<Host>>,
+    items: Vec<Key>,
+    choice: String,
+) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Decide(items, choice))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_export_rewrite(host: State<'_, Arc<Host>>) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Rewrite)).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_export_restore(host: State<'_, Arc<Host>>, items: Vec<Key>) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Restore(items))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_export_revert(host: State<'_, Arc<Host>>, id: String) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Revert(id))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_export_item(
+    host: State<'_, Arc<Host>>,
+    kind: String,
+    id: String,
+) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Info(Key { kind, id }))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_calendar_detail(
+    host: State<'_, Arc<Host>>,
+    event_id: String,
+    calendar_id: String,
+    begin: i64,
+) -> R<Value> {
+    blocking(host, move |h| {
+        h.export(Request::Detail(event_id, calendar_id, begin))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn system_calendar_convert(
+    host: State<'_, Arc<Host>>,
+    token: String,
+    scope: String,
+) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Convert(token, scope))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_calendar_delete(
+    host: State<'_, Arc<Host>>,
+    token: String,
+    scope: String,
+) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Delete(token, scope))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_calendar_confirm_delete(
+    host: State<'_, Arc<Host>>,
+    items: Vec<Key>,
+) -> R<Value> {
+    blocking(host, move |h| h.export(Request::ConfirmDelete(items))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_calendar_keep_original(
+    host: State<'_, Arc<Host>>,
+    items: Vec<Key>,
+) -> R<Value> {
+    blocking(host, move |h| h.export(Request::KeepOriginal(items))).await
+}

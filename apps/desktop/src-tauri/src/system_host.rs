@@ -2,7 +2,8 @@ use dashboard_core::{
     connectors::{Access, RawInstance, SystemBridge, SystemCalendar},
     reminder_plan,
     system_sync::{
-        CalendarAccess, EntryBatch, EntryWrite, Guard, SystemCalendarWriter, SystemEntry,
+        CalendarAccess, EntryBatch, EntryWrite, Guard, Request, Session, SystemCalendarWriter,
+        SystemEntry,
     },
     CoreError, CoreResult,
 };
@@ -16,6 +17,7 @@ pub(crate) struct Host {
     handle: tauri::plugin::PluginHandle<tauri::Wry>,
     #[cfg(target_os = "android")]
     changes: std::sync::mpsc::SyncSender<()>,
+    session: Session,
     scheduled: Mutex<Vec<String>>,
 }
 
@@ -28,10 +30,13 @@ pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             handle: _api.register_android_plugin("com.aiolist.mobile", "AioSystemPlugin")?,
             #[cfg(target_os = "android")]
             changes,
+            session: Session::default(),
             scheduled: Mutex::default(),
         });
         #[cfg(target_os = "android")]
-        start_worker(host.clone(), rx)?;
+        start_worker(app.clone(), host.clone(), rx)?;
+        #[cfg(target_os = "android")]
+        dashboard_core::actions::install_calendar(host.clone());
         app.manage(host);
         Ok(())
     });
@@ -47,23 +52,52 @@ pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 }
 
 #[cfg(target_os = "android")]
-fn start_worker(host: Arc<Host>, rx: std::sync::mpsc::Receiver<()>) -> std::io::Result<()> {
+fn start_worker(
+    app: tauri::AppHandle,
+    host: Arc<Host>,
+    rx: std::sync::mpsc::Receiver<()>,
+) -> std::io::Result<()> {
     use std::{sync::mpsc::RecvTimeoutError, time::Duration};
+    thread_local! { static WORKING:std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
     let signal = host.changes.clone();
     // 信号只表示需要重算，队列里已有一个时不必让写入方等待。
     dashboard_core::snapshot::on_change(move || {
-        let _ = signal.try_send(());
+        if !WORKING.get() {
+            let _ = signal.try_send(());
+        }
     });
     let _ = host.changes.try_send(());
     std::thread::Builder::new()
         .name("aio-reminders".into())
         .spawn(move || {
-            while rx.recv().is_ok() {
+            WORKING.set(true);
+            loop {
+                if let Some(wait) = host.session.next_wake() {
+                    if matches!(rx.recv_timeout(wait), Err(RecvTimeoutError::Disconnected)) {
+                        break;
+                    }
+                } else if rx.recv().is_err() {
+                    break;
+                }
+
                 loop {
                     match rx.recv_timeout(Duration::from_millis(700)) {
                         Ok(()) => continue,
                         Err(RecvTimeoutError::Disconnected) => return,
                         Err(RecvTimeoutError::Timeout) => break,
+                    }
+                }
+                // 仅本线程的快照回调被抑制。同时发生的手动修改仍会唤醒下一轮。
+                if let Ok(c) = dashboard_storage::open_default() {
+                    let result = host
+                        .session
+                        .call(&c, Some(host.as_ref()), Request::Background);
+                    // 十秒复查可能删改本机条目。仅本轮有新变化时唤醒界面，前台读取累计结果。
+                    if result.is_ok_and(|r| r["changed"] == true) {
+                        for window in app.webview_windows().values() {
+                            let _ = window
+                                .eval("window.dispatchEvent(new Event('aio-calendar-changed'))");
+                        }
                     }
                 }
                 if host.sync().is_err() {
@@ -151,6 +185,20 @@ pub(crate) enum SettingsKind {
 }
 
 impl Host {
+    pub(crate) fn export(&self, req: Request) -> CoreResult<serde_json::Value> {
+        let c = dashboard_storage::open_default()?;
+        let phone = self.bridge().map(|_| self as &dyn SystemCalendarWriter);
+        #[cfg(target_os = "android")]
+        let wake = req.mutates()
+            && (!matches!(req, Request::Sync) || dashboard_core::system_sync::enabled(&c)?);
+        let result = self.session.call(&c, phone, req);
+        #[cfg(target_os = "android")]
+        if wake {
+            let _ = self.changes.try_send(());
+        }
+        result
+    }
+
     pub(crate) fn bridge(&self) -> Option<&dyn SystemBridge> {
         #[cfg(target_os = "android")]
         {
@@ -277,6 +325,14 @@ impl Host {
 }
 
 impl SystemBridge for Host {
+    fn markers(&self, id: &str) -> CoreResult<Vec<(String, String)>> {
+        Ok(self
+            .marked(id)?
+            .into_iter()
+            .filter(|e| !e.deleted && !e.cancelled)
+            .filter_map(|e| Some((e.event_id, e.marker?)))
+            .collect())
+    }
     fn calendar_access(&self) -> CoreResult<Access> {
         Ok(self.permissions()?.access)
     }
@@ -303,6 +359,16 @@ impl SystemBridge for Host {
 }
 
 impl SystemCalendarWriter for Host {
+    fn alarm_supported(&self) -> CoreResult<bool> {
+        #[derive(Deserialize)]
+        struct Capabilities {
+            alarm_supported: bool,
+        }
+        Ok(self
+            .call::<Capabilities>("calendarCapabilities", json!({}))?
+            .alarm_supported)
+    }
+
     fn permissions(&self) -> CoreResult<CalendarAccess> {
         self.call("calendarAccess", json!({}))
     }
@@ -378,6 +444,7 @@ mod tests {
     #[test]
     fn unsupported_platform_never_requests_permission_or_schedules() {
         let host = Host {
+            session: Session::default(),
             scheduled: Mutex::default(),
         };
         assert!(host.bridge().is_none());

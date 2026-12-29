@@ -4,6 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CalendarRulesTest {
+    @Test fun capabilityDoesNotRequireAnExistingEntry() {
+        assertTrue(supportsAlarm("XIAOMI", "generic"))
+        assertTrue(supportsAlarm("generic", "PoCo"))
+        assertFalse(supportsAlarm("generic", "generic"))
+    }
+
     private val app = "app"
     private val marker = "aiolist://system/1?item=2"
     private val calendar = CalendarKey("2", "type", "account", "name")
