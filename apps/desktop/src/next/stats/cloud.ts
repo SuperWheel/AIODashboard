@@ -76,23 +76,21 @@ export function wordBox(word: Pick<PlacedWord, "text" | "x" | "y" | "size" | "ro
 }
 
 /** 两个转过角度的矩形是否重叠（分离轴）。 */
+function projection(box: Box, ax: number, ay: number) {
+  return box.halfW * Math.abs(box.cos * ax + box.sin * ay) +
+    box.halfH * Math.abs(-box.sin * ax + box.cos * ay);
+}
+
 export function overlaps(a: Box, b: Box): boolean {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
-  if (Math.hypot(dx, dy) >= a.reach + b.reach) return false;
-  for (const { cos, sin } of [a, b]) {
-    for (const [ax, ay] of [[cos, sin], [-sin, cos]]) {
-      const reach = [a, b].reduce(
-        (sum, r) =>
-          sum +
-          r.halfW * Math.abs(r.cos * ax + r.sin * ay) +
-          r.halfH * Math.abs(-r.sin * ax + r.cos * ay),
-        0,
-      );
-      if (Math.abs(dx * ax + dy * ay) >= reach) return false;
-    }
-  }
-  return true;
+  const reach = a.reach + b.reach;
+  if (dx * dx + dy * dy >= reach * reach) return false;
+  // 碰撞检测在最内层，避免为每次试排分配四组轴和闭包。
+  return Math.abs(dx * a.cos + dy * a.sin) < projection(a, a.cos, a.sin) + projection(b, a.cos, a.sin) &&
+    Math.abs(-dx * a.sin + dy * a.cos) < projection(a, -a.sin, a.cos) + projection(b, -a.sin, a.cos) &&
+    Math.abs(dx * b.cos + dy * b.sin) < projection(a, b.cos, b.sin) + projection(b, b.cos, b.sin) &&
+    Math.abs(-dx * b.sin + dy * b.cos) < projection(a, -b.sin, b.cos) + projection(b, -b.sin, b.cos);
 }
 
 function inside(box: Box): boolean {
@@ -113,7 +111,7 @@ function pickRotation(roll: number): PlacedWord["rotate"] {
  * 横向矩形词云。先把每个词按次数定大小，从中心沿椭圆螺旋往外找空位；
  * 再用重复的小词填满剩下的空隙，边上的允许被裁掉一部分。
  */
-export function layoutWords(words: WordStat[]): PlacedWord[] {
+function* placeWords(words: WordStat[]): Generator<void, PlacedWord[]> {
   const sorted = words
     .filter((w) => w.text.trim() !== "" && w.count > 0)
     .sort((a, b) => b.count - a.count || (a.text < b.text ? -1 : a.text > b.text ? 1 : 0))
@@ -127,13 +125,15 @@ export function layoutWords(words: WordStat[]): PlacedWord[] {
   const boxes: Box[] = [];
   const tryPlace = (word: PlacedWord, whole: boolean) => {
     const box = wordBox(word);
-    if ((whole && !inside(box)) || boxes.some((other) => overlaps(box, other))) return false;
+    if (whole && !inside(box)) return false;
+    for (const other of boxes) if (overlaps(box, other)) return false;
     placed.push(word);
     boxes.push(box);
     return true;
   };
 
-  sorted.forEach(({ text, count }, i) => {
+  let tries = 0;
+  words: for (const [i, { text, count }] of sorted.entries()) {
     let size = wordSize(count, min, max);
     // 最大的几个词横着放，一眼能读
     let rotate = i < 4 ? 0 : pickRotation(random());
@@ -142,18 +142,20 @@ export function layoutWords(words: WordStat[]): PlacedWord[] {
     const turn = random() * Math.PI * 2;
     for (; size >= 7; size -= 2, rotate = 0) {
       for (let step = 0; step < 900; step++) {
+        if (++tries % 256 === 0) yield;
         const angle = turn + step * 0.31;
         const radius = step * 0.105;
         const x = CLOUD_WIDTH / 2 + radius * Math.cos(angle) * 1.75;
         const y = CLOUD_HEIGHT / 2 + radius * Math.sin(angle) * 0.88;
-        if (tryPlace({ text, x, y, size, rotate, tone }, true)) return;
+        if (tryPlace({ text, x, y, size, rotate, tone }, true)) continue words;
       }
     }
-  });
+  }
 
   const repeats = new Map<string, number>();
   for (const size of FILL_SIZES) {
     for (let i = 0; i < FILL_TRIES; i++) {
+      if (++tries % 256 === 0) yield;
       const { text } = sorted[Math.floor(random() * sorted.length)];
       const x = Math.round(random() * CLOUD_WIDTH * 2) / 2;
       const y = Math.round(random() * CLOUD_HEIGHT * 2) / 2;
@@ -165,4 +167,28 @@ export function layoutWords(words: WordStat[]): PlacedWord[] {
     }
   }
   return placed;
+}
+
+// 报告刷新会替换词数组，旧布局随旧数据回收。
+const layouts = new WeakMap<WordStat[], PlacedWord[]>();
+
+export function prepareWords(words: WordStat[]) {
+  const work = placeWords(words);
+  return (budget = Infinity) => {
+    if (layouts.has(words)) return true;
+    const start = performance.now();
+    do {
+      const result = work.next();
+      if (result.done) {
+        layouts.set(words, result.value);
+        return true;
+      }
+    } while (performance.now() - start < budget);
+    return false;
+  };
+}
+
+export function layoutWords(words: WordStat[]): PlacedWord[] {
+  if (!layouts.has(words)) prepareWords(words)();
+  return layouts.get(words)!;
 }
