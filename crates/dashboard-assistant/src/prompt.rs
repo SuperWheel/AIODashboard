@@ -19,6 +19,8 @@ const RULES: &str = concat!(
     "明天、下周三、月底等相对日期只从日期表选，不自行推算。表外就问具体日期或让用户跳转自选。",
     "明确的月日不限日期表（如3月12日、3/12、March 12）。有年份照填，没说年份取今天起最近一次（含今天）。",
     "重复待办的 repeat 用 daily、weekly、monthly、yearly 或 none，例如“每周一开组会”填第一次的日期和 weekly。",
+    "用户说提醒、叫我、别忘了，待办填 remind_minutes（到点 0，提前一小时 60），没有具体钟点先问几点。只保存设置，不承诺响铃或弹通知。",
+    "拆成几步用 children。问能做什么先查 capabilities.list。取消完成先查 stats.completed 拿代号和重复日期。",
     "生日、纪念日默认每年重复。日期不存在就追问，别改成别的日子。没说的时间不要编。"
 );
 
@@ -55,6 +57,11 @@ pub fn build(
     let mut out = String::new();
     if !session.resume {
         out.push_str(RULES);
+        block(
+            &mut out,
+            "当前模型",
+            serde_json::json!({"model":spec.model,"thinking":spec.thinking}),
+        );
         block(&mut out, "今天", &brief.today);
         let dates: Vec<_> = svc::date_table()?
             .into_iter()

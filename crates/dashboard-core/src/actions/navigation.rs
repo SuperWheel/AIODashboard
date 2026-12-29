@@ -132,7 +132,7 @@ pub(super) fn new_todo(
     title: Option<&str>,
     s: &Schedule,
     tag: Option<&str>,
-    repeat: Option<&str>,
+    args: &Value,
 ) -> String {
     let point = |day: &Option<String>, time: &Option<String>| {
         day.as_ref().map(|d| match time {
@@ -147,7 +147,7 @@ pub(super) fn new_todo(
         dashboard_domain::DayPeriod::Afternoon => "afternoon",
         dashboard_domain::DayPeriod::Evening => "evening",
     });
-    url(
+    let base = url(
         "new/todo",
         &[
             ("title", title),
@@ -156,24 +156,87 @@ pub(super) fn new_todo(
             ("period", period),
             ("all_day", s.all_day.then_some("1")),
             ("tag", tag),
-            ("repeat", repeat.filter(|r| *r != "none")),
+            ("repeat", args["repeat"].as_str().filter(|r| *r != "none")),
         ],
-    )
+    );
+    let mut extra = Serializer::new(String::new());
+    if let Some(n) = args["remind_minutes"].as_i64() {
+        extra.append_pair("remind", &n.to_string());
+    }
+    for (key, param) in [("links", "link"), ("children", "child")] {
+        for v in args[key]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            extra.append_pair(param, v);
+        }
+    }
+    for k in ["location", "notes"] {
+        if let Some(v) = args[k].as_str() {
+            extra.append_pair(k, v);
+        }
+    }
+    append(base, extra.finish())
+}
+fn append(mut base: String, extra: String) -> String {
+    if !extra.is_empty() {
+        base.push(if base.contains('?') { '&' } else { '?' });
+        base.push_str(&extra);
+    }
+    base
 }
 pub(super) fn new_special(a: &Value) -> String {
-    url(
+    let base = url(
         "new/special-day",
         &[
             ("kind", a["kind"].as_str()),
             ("name", a["name"].as_str().map(str::trim)),
             ("day", a["day"].as_str()),
             ("repeat", a["repeat"].as_str()),
+            ("color", a["color"].as_str()),
+            ("notes", a["notes"].as_str()),
         ],
-    )
+    );
+    let mut extra = Serializer::new(String::new());
+    if let Some(values) = a["reminders"].as_array() {
+        if values.is_empty() {
+            extra.append_pair("remind", "none");
+        }
+        for v in values {
+            extra.append_pair(
+                "remind",
+                &format!(
+                    "{}@{}",
+                    v["days_before"],
+                    v["time"].as_str().unwrap_or_default()
+                ),
+            );
+        }
+    }
+    append(base, extra.finish())
 }
-pub(super) fn new_panel(_: &Connection, _: Option<&Refs>, a: &Value) -> CoreResult<DraftPayload> {
+pub(super) fn new_panel(c: &Connection, _: Option<&Refs>, a: &Value) -> CoreResult<DraftPayload> {
+    let mut args = a.clone();
+    let a = &mut args;
     if a["type"] == "todo" {
-        only(a, &["type", "title", "schedule", "repeat"])?;
+        super::write::normalize_todo(a)?;
+        only(
+            a,
+            &[
+                "type",
+                "title",
+                "schedule",
+                "repeat",
+                "location",
+                "notes",
+                "remind_minutes",
+                "children",
+                "links",
+                "tag",
+            ],
+        )?;
         let title = a["title"].as_str().map(todo_title).transpose()?;
         let s = if a["schedule"].is_null() {
             Schedule::default()
@@ -181,13 +244,36 @@ pub(super) fn new_panel(_: &Connection, _: Option<&Refs>, a: &Value) -> CoreResu
             decode_schedule(&a["schedule"])?
         };
         schedule::validate(&s, false)?;
+        let tag = a["tag"]
+            .as_str()
+            .map(|name| {
+                crate::tag_service::list(c)?
+                    .into_iter()
+                    .find(|t| t.name.to_lowercase() == name.trim().to_lowercase())
+                    .map(|t| t.id)
+                    .ok_or_else(|| invalid("面板只能预填已有标签，请查 tag.list"))
+            })
+            .transpose()?;
         Ok(link(
-            new_todo(title.as_deref(), &s, None, a["repeat"].as_str()),
+            new_todo(title.as_deref(), &s, tag.as_deref(), a),
             title.as_deref().unwrap_or("新建待办"),
             (s != Schedule::default()).then(|| schedule::schedule_text(&s, false)),
         ))
     } else {
-        only(a, &["type", "kind", "name", "day", "repeat"])?;
+        only(
+            a,
+            &[
+                "type",
+                "kind",
+                "name",
+                "day",
+                "repeat",
+                "reminders",
+                "color",
+                "notes",
+            ],
+        )?;
+        super::write::normalize_special(a)?;
         if !matches!(a["repeat"].as_str(), None | Some("yearly" | "none")) {
             return Err(invalid("特殊日只能选择每年重复或不重复"));
         }

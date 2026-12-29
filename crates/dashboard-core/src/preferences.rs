@@ -36,7 +36,7 @@ pub(crate) fn validate(patch: &Value, assistant: bool) -> CoreResult<()> {
     }
     for (k, v) in map {
         let choices = options(k);
-        if (assistant && !KEYS[..4].contains(&k.as_str())) || choices.is_null() {
+        if (assistant && k == "assistant_host") || choices.is_null() {
             return Err(CoreError::Validation(format!("不支持设置 {k}")));
         }
         if !choices.as_array().is_some_and(|a| a.contains(v)) {
@@ -60,6 +60,18 @@ pub fn get(c: &Connection) -> CoreResult<Value> {
         }
         Ok(out)
     })
+}
+
+/// 全部设置的当前取值，没存过的给默认值。
+pub fn current(c: &Connection) -> CoreResult<Value> {
+    let mut out = json!({});
+    for k in KEYS {
+        out[k] = options(k)[0].clone();
+    }
+    if let (Some(all), Value::Object(stored)) = (out.as_object_mut(), get(c)?) {
+        all.extend(stored);
+    }
+    Ok(out)
 }
 
 pub(crate) fn effective(c: &Connection, patch: &Value) -> CoreResult<Value> {

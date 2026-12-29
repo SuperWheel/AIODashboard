@@ -574,8 +574,19 @@ fn f2_reminders_follow_effective_wall_clock() {
     )
     .unwrap();
     assert_eq!(at(&t).as_deref(), Some("2026-01-31T23:55"));
-    assert!(patch(&c, &t, json!({"remind_minutes":10081})).is_err());
-    patch(&c, &t, json!({"remind_minutes":10080})).unwrap();
+    // 不限预设档位：任意整数分钟，最多 366 天。
+    for (minutes, expected) in [
+        (7, "2026-02-01T00:03"),
+        (95, "2026-01-31T22:35"),
+        (20_000, "2026-01-18T02:50"),
+        (schedule::REMIND_MAX, "2025-01-31T00:10"),
+    ] {
+        patch(&c, &t, json!({"remind_minutes":minutes})).unwrap();
+        assert_eq!(at(&t).as_deref(), Some(expected));
+    }
+    for bad in [-1, schedule::REMIND_MAX + 1] {
+        assert!(patch(&c, &t, json!({"remind_minutes":bad})).is_err());
+    }
     set_done(&c, &t.id, true, None, CLI).unwrap();
     assert_eq!(at(&t), None);
     set_done(&c, &t.id, false, None, CLI).unwrap();

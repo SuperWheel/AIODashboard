@@ -9,7 +9,10 @@
 
 mod action_cmd;
 mod assistant_cmd;
+#[cfg(test)]
+mod coverage;
 mod output;
+mod settings_cmd;
 mod special_day_cmd;
 mod stats_cmd;
 mod sync_cmd;
@@ -54,10 +57,15 @@ enum Commands {
         #[command(subcommand)]
         cmd: action_cmd::ActionCmd,
     },
-    /// 只读查看本机助手会话
+    /// 只读查看本机助手会话和当前模型
     Assistant {
         #[command(subcommand)]
         cmd: assistant_cmd::AssistantCmd,
+    },
+    /// 本机偏好设置
+    Settings {
+        #[command(subcommand)]
+        cmd: settings_cmd::SettingsCmd,
     },
     /// 特殊日（生日、纪念日、倒数日，支持完整 ID 或唯一后缀）
     SpecialDay {
@@ -686,6 +694,7 @@ fn dispatch(cmd: Commands, json_mode: bool) -> CoreResult<Out> {
     match cmd {
         Commands::Action { cmd } => action_cmd::run(cmd),
         Commands::Assistant { cmd } => assistant_cmd::run(cmd),
+        Commands::Settings { cmd } => settings_cmd::run(cmd),
         Commands::SpecialDay { cmd } => special_day_cmd::run(cmd, json_mode),
         Commands::Stats { cmd } => stats_cmd::run(cmd),
         Commands::Sync { cmd } => sync_cmd::run(cmd),

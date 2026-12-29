@@ -416,7 +416,11 @@ pub fn confirm(c: &Connection, draft_id: &str, item_ids: &[String]) -> CoreResul
             return Err(CoreError::Conflict("草稿已被替换".into()));
         }
         rules::check_items(d.payload.items())?;
-        if selected.iter().any(|i| i.target_id.is_some()) && !include_todos(tx)? {
+        if selected
+            .iter()
+            .any(|i| i.target_id.is_some() || i.args.get("parent").is_some())
+            && !include_todos(tx)?
+        {
             return Err(stale("已关闭附带近期待办"));
         }
         let message = format!("已确认 {} 项。", selected.len());
@@ -454,7 +458,7 @@ pub fn undo(c: &Connection, commit_id: &str) -> CoreResult<UndoResult> {
         }
         let mut d = draft(tx, &commit.draft_id)?;
         let mut result = UndoResult::default();
-        for record in &commit.undo {
+        for record in commit.undo.iter().rev() {
             let item = d
                 .payload
                 .items()

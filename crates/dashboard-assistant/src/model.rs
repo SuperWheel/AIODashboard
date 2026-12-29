@@ -25,21 +25,54 @@ impl FileSettings {
     pub fn new(dir: impl AsRef<Path>) -> Self {
         Self(dir.as_ref().join("providers.json"))
     }
+
+    // 缺文件使用默认设置，损坏时由调用方决定是否隔离文件。
+    fn read_validated(&self) -> CoreResult<Option<Settings>> {
+        let bytes = match fs::read(&self.0) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Some(Settings::default()))
+            }
+            _ => return Err(storage_error()),
+        };
+        Ok(serde_json::from_slice::<Settings>(&bytes)
+            .ok()
+            .and_then(|mut s| {
+                s.validate().ok()?;
+                Some(s)
+            }))
+    }
+
+    /// 只投影公开字段，不调用会查询密钥存储的 Providers::settings。
+    pub fn current_model(&self) -> CoreResult<Value> {
+        let settings = self.read_validated()?.ok_or_else(storage_error)?;
+        let data = serde_json::to_value(settings).map_err(|_| storage_error())?;
+        let id = data["service_id"].as_str().ok_or_else(storage_error)?;
+        let (name, model) = if id == OFFICIAL {
+            ("DeepSeek 官方", &data["official_model"])
+        } else {
+            let row = data["services"]
+                .as_array()
+                .and_then(|rows| rows.iter().find(|r| r["id"] == id))
+                .ok_or_else(storage_error)?;
+            (
+                row["name"].as_str().ok_or_else(storage_error)?,
+                &row["model"],
+            )
+        };
+        Ok(json!({
+            "service_id":id, "service_name":name, "model":model,
+            "thinking":data["thinking"], "official":id == OFFICIAL
+        }))
+    }
 }
 fn storage_error() -> CoreError {
     CoreError::Unavailable("助手设置读写失败".into())
 }
 impl SettingsStore for FileSettings {
     fn load(&self) -> CoreResult<Settings> {
-        let bytes = match fs::read(&self.0) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settings::default()),
-            _ => return Err(storage_error()),
-        };
-        if let Ok(mut s) = serde_json::from_slice::<Settings>(&bytes) {
-            if s.validate().is_ok() {
-                return Ok(s);
-            }
+        if let Some(settings) = self.read_validated()? {
+            return Ok(settings);
         }
         let path = self.0.with_extension(format!(
             "broken-{}",

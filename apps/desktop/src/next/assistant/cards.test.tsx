@@ -69,6 +69,28 @@ describe("清单卡", () => {
     expect(button(html, "确认加入")).not.toContain("disabled");
   });
 
+  it("新建带上的提醒、地点、备注写在标题下面，改动写改前和改后", () => {
+    const list = (...items: CardItem[]) => card({ draft: { ...draft, items } });
+    const created = list(item({
+      title: "去西站", fields: [
+        field({ key: "title", text: "去西站" }),
+        field({ key: "remind_minutes", label: "提醒", type: "choice", value: 15, text: "提前 15 分钟" }),
+        field({ key: "location", label: "地点", text: "西站" }),
+        field({ key: "notes", label: "备注", text: "带身份证" }),
+      ],
+    }), report);
+    expect(created).toMatch(/去西站.*提醒.*提前 15 分钟.*地点.*西站.*备注.*带身份证/);
+    expect(created).not.toContain("原来");
+    const edited = list(item({
+      title: "去西站", verb: "修改", target_id: "t", fields: [
+        field({ key: "remind_minutes", label: "提醒", type: "choice", value: null, text: "不提醒", before: 15, before_text: "提前 15 分钟" }),
+        field({ key: "notes", label: "备注", text: "带伞", before: "", before_text: "没有备注" }),
+      ],
+    }), report);
+    expect(edited).toMatch(/提醒.*提前 15 分钟.*改成.*不提醒.*备注.*没有备注.*改成.*带伞/);
+    expect(edited).not.toContain("原来");
+  });
+
   it("去掉的条目变淡并从合计里减掉，只剩修改时按钮跟着变", () => {
     const html = card({ excluded: ["a", "c", "d"] });
     expect(html.match(/aria-checked="true"/g)).toHaveLength(1);

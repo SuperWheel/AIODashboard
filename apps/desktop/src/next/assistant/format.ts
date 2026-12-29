@@ -97,9 +97,9 @@ export function itemTime(item: CardItem, now: Date): string | null {
   return undated && !field.before_text ? null : fieldText(field, now);
 }
 
-/** 标题、时间改动前是什么样，写在「原来」后面。标签另有一行 */
+/** 标题、时间改动前是什么样，写在「原来」后面。标签和其他明细另有一行 */
 export function itemBefore(item: CardItem, now: Date): string | null {
-  return item.fields.flatMap((f) => (isPick(f) || f.type === "tag" ? [] : fieldBefore(f, now) ?? [])).join(" · ") || null;
+  return item.fields.flatMap((f) => (isDetail(f) || f.type === "tag" ? [] : fieldBefore(f, now) ?? [])).join(" · ") || null;
 }
 
 /** 去哪里的名字。日期只会出现在日历的地址里，别的名字可能是用户写的标题，原样显示。 */
@@ -108,9 +108,16 @@ export const linkLabel = ({ url, label }: { url: string; label: string }, now: D
 
 const isPick = (f: CardField) => f.type === "choice" || f.type === "color";
 
-/** 改了哪几个选项，清单里逐行写「改前 → 改后」。「完成」这个动作已经说明了状态，不用再写。 */
+/** 标题、时间、标签之外的明细：提醒、地点、备注、链接、子任务…… */
+const isDetail = (f: CardField) => isPick(f) || (f.type === "text" && f.key !== "title" && f.key !== "name");
+
+/** 改了哪几项明细，清单里逐行写「改前 → 改后」。「完成」这个动作已经说明了状态，不用再写。 */
 export const itemPicks = (item: CardItem) =>
-  item.fields.filter((f) => isPick(f) && f.before_text && f.text !== `已${item.verb}`);
+  item.fields.filter((f) => isDetail(f) && f.before_text && f.text !== `已${item.verb}`);
+
+/** 新带上的明细，清单里接着写在标题下面。标题和类型已经在上面了 */
+export const itemExtras = (item: CardItem) =>
+  item.fields.filter((f) => isDetail(f) && !f.before_text && f.text !== item.title && f.text !== item.tag);
 
 /** 写入之后那一行里的名字。几项设置是一条，写改了哪几项。 */
 export const itemName = (item: CardItem) =>

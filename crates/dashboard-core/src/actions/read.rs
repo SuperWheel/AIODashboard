@@ -1,3 +1,4 @@
+mod extended;
 use super::{
     decode,
     navigation::{self, detail, url},
@@ -16,6 +17,7 @@ use crate::{
     CoreResult,
 };
 use dashboard_domain::{id_prefix, new_id, ResultCard, ResultHeadline, ResultRow, TodoStatus};
+pub(super) use extended::*;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
@@ -23,6 +25,9 @@ pub(super) struct Results {
     card: ResultCard,
     ids: Vec<String>,
     stats: Option<StatsReport>,
+    extra: Value,
+    child_ids: Vec<String>,
+    row_details: Vec<Value>,
 }
 impl Results {
     fn new(title: String, url: String) -> Self {
@@ -39,6 +44,9 @@ impl Results {
             },
             ids: vec![],
             stats: None,
+            extra: json!({}),
+            child_ids: vec![],
+            row_details: vec![],
         }
     }
     fn push(&mut self, path: &str, id: String, title: String, text: String) {
@@ -84,7 +92,12 @@ impl Results {
     ) -> CoreResult<QueryOutcome> {
         let for_model = if !enabled && name == "todo.list" {
             "附带近期待办已关闭。请告诉用户，没有把待办内容发给你，无法归类。".into()
-        } else if !enabled && name != "stats.summary" {
+        } else if !enabled
+            && !matches!(
+                name,
+                "stats.summary" | "settings.get" | "sync.status" | "capabilities.list"
+            )
+        {
             "已向用户展示查询结果。附带近期待办已关闭，不能读取内容。".into()
         } else {
             let rows = self
@@ -105,6 +118,11 @@ impl Results {
                             v["tag"] = json!(tag);
                         }
                     }
+                    if let Some(extra) = self.row_details.get(i).and_then(Value::as_object) {
+                        for (k, value) in extra {
+                            v[k] = value.clone();
+                        }
+                    }
                     if let Some(id) = self.ids.get(i) {
                         v["code"] = json!(refs.register(id));
                     }
@@ -118,11 +136,18 @@ impl Results {
             if let Some(report) = &self.stats {
                 add_stats(&mut output, report, enabled)?;
             }
+            for (i, id) in self.child_ids.iter().enumerate() {
+                self.extra["children"][i]["code"] = json!(refs.register(id));
+            }
+            if let Some(map) = self.extra.as_object() {
+                for (k, v) in map {
+                    output[k] = v.clone();
+                }
+            }
             output.to_string()
         };
         if name == "todo.list" {
             self.card.rows.clear();
-            self.card.more = 0;
         }
         Ok(QueryOutcome {
             for_model,
@@ -203,10 +228,20 @@ pub(super) fn stats(c: &Connection, today: &str, a: &Value) -> CoreResult<Result
     } else {
         WeekStart::Monday
     };
-    let report =
-        stats_service::report_on(c, decode(&json!(scope))?, false, None, Some(start), today)?;
+    let report = stats_service::report_on(
+        c,
+        decode(&json!(scope))?,
+        a["rolling"] == true,
+        a["anchor"].as_str(),
+        Some(start),
+        today,
+    )?;
     let mut out = Results::new(
-        format!("{}统计", navigation::scope(scope)),
+        if report.rolling || a.get("anchor").is_some() {
+            format!("{} 至 {} 统计", report.from, report.to)
+        } else {
+            format!("{}统计", navigation::scope(scope))
+        },
         url("stats", &[("scope", Some(scope))]),
     );
     out.card.headline = Some(ResultHeadline {
@@ -229,7 +264,14 @@ pub(super) fn stats(c: &Connection, today: &str, a: &Value) -> CoreResult<Result
     Ok(out)
 }
 pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Results> {
-    let all = args["scope"] == "all";
+    let filter = args["tag"].as_str().map(str::trim);
+    let scope = args["scope"]
+        .as_str()
+        .unwrap_or(if filter.is_some() { "all" } else { "untagged" });
+    if scope == "untagged" && filter.is_some() {
+        return Err(super::invalid("按标签查询请去掉 untagged"));
+    }
+    let all = scope != "untagged";
     let offset = args
         .get("offset")
         .map(decode::<usize>)
@@ -247,8 +289,17 @@ pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Resu
             .tag_id
             .as_ref()
             .and_then(|id| tags.iter().find(|t| t.id == *id));
-        if all || tag.is_none() {
-            views.push((todo_view::project(&node, today)?, tag));
+        if filter.is_some_and(|name| tag.is_none_or(|t| t.name != name)) {
+            continue;
+        }
+        let v = todo_view::project(&node, today)?;
+        if match scope {
+            "undated" => schedule::dates(&v.todo.schedule).is_none(),
+            "overdue" => v.is_overdue,
+            "untagged" => tag.is_none(),
+            _ => true,
+        } {
+            views.push((v, tag));
         }
     }
     views.sort_by(|(a, _), (b, _)| {
@@ -264,6 +315,11 @@ pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Resu
         (false, 0) => "没有需要归类的待办",
         (true, _) => "未完成待办",
         (false, _) => "待归类",
+    };
+    let title = match scope {
+        "overdue" => "逾期待办",
+        "undated" => "没有日期的待办",
+        _ => title,
     };
     let mut out = Results::new(title.into(), url("todo", &[]));
     out.card.total = Some(total);
@@ -297,31 +353,65 @@ pub(super) fn search(c: &Connection, today: &str, a: &Value) -> CoreResult<Resul
     }
     Ok(out)
 }
+fn range(a: &Value) -> CoreResult<(&str, &str)> {
+    let start = a["day"].as_str().unwrap_or_default();
+    let end = a["to"].as_str().unwrap_or(start);
+    if !(0..31).contains(&logical_day::days_between(start, end)?) {
+        return Err(super::invalid("结束日不能早于开始日，含首尾最多 31 天"));
+    }
+    Ok((start, end))
+}
 pub(super) fn agenda(c: &Connection, today: &str, a: &Value) -> CoreResult<Results> {
-    let day = a["day"].as_str().unwrap_or_default();
+    let (day, to) = range(a)?;
     let mut out = Results::new(
-        format!("{day} 安排"),
+        if day == to {
+            format!("{day} 安排")
+        } else {
+            format!("{day} 至 {to} 安排")
+        },
         url("calendar", &[("day", Some(day))]),
     );
-    let agenda = todo_service::agenda_on(c, day, today)?;
-    for v in agenda
-        .planned
-        .into_iter()
-        .chain(agenda.carried)
-        .chain(agenda.child_due)
-    {
-        out.todo(v);
-    }
-    for v in agenda.special_days {
-        out.special(v);
+    let (nodes, special) = todo_service::calendar_rows(c, day, to, today)?;
+    for d in logical_day::days_inclusive(day, to)? {
+        let agenda = todo_view::day_agenda(&nodes, &d, today)?;
+        for v in agenda
+            .planned
+            .into_iter()
+            .chain(agenda.carried)
+            .chain(agenda.child_due)
+        {
+            let status = if v.todo.status == TodoStatus::Done {
+                "已完成"
+            } else {
+                "未完成"
+            };
+            out.push(
+                "todo",
+                v.todo.id,
+                v.todo.title,
+                format!("{d} · {} · {status}", schedule_text(&v.effective, false)),
+            );
+        }
+        for v in crate::special_day::occurring_on(&special, &d, today)? {
+            out.special(v);
+        }
     }
     Ok(out)
 }
-pub(super) fn upcoming(c: &Connection, today: &str, _: &Value) -> CoreResult<Results> {
-    let mut out = Results::new("最近的特殊日".into(), url("days", &[]));
+pub(super) fn upcoming(c: &Connection, today: &str, a: &Value) -> CoreResult<Results> {
+    let past = a["past"] == true;
+    let mut out = Results::new(
+        if past {
+            "已过去的特殊日"
+        } else {
+            "最近的特殊日"
+        }
+        .into(),
+        url("days", &[]),
+    );
     let mut rows = special_day_service::list_on(c, today)?;
-    rows.retain(|v| !v.is_past);
-    rows.sort_by_key(|v| v.occurrence.days_until);
+    rows.retain(|v| v.is_past == past);
+    rows.sort_by_key(|v| v.occurrence.days_until.abs());
     for v in rows {
         out.special(v);
     }

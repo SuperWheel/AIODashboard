@@ -590,3 +590,62 @@ pub(crate) fn undo_occurrence(
     change(tx, id, patch, author, "todo.reopen")?;
     Ok(None)
 }
+
+// 取消完成会连带同一批完成的子任务，或重开父任务。保留原记录和时刻，
+// 重开后只允许撤销这一批未被再次修改的完成状态。
+pub(crate) fn reopen_before(tx: &Connection, id: &str, key: Option<&str>) -> CoreResult<Value> {
+    let t = visible(tx, id)?;
+    let series = Series::of(tx, &t)?;
+    let date = match (&series, key) {
+        (Some(_), None) => {
+            return Err(CoreError::Validation(
+                "重复待办请从 stats.completed 查出计划日期并填写 day，指明取消完成哪一次".into(),
+            ))
+        }
+        (None, Some(_)) => return Err(CoreError::Validation("普通待办请省略 day".into())),
+        (_, key) => key.map(parse_day).transpose()?,
+    };
+    let state = |row: &TodoRow| -> CoreResult<Option<(DateTime<Utc>, Value)>> {
+        if let (Some(s), Some(day)) = (&series, date) {
+            return Ok(record(tx, row, s.rule, day)?.map(|v| {
+                let mut patch = json!({});
+                put(&mut patch, day, Some(&v));
+                (v.completed_at, patch)
+            }));
+        }
+        Ok(row
+            .completed_at
+            .zip(row.completed_day.as_deref())
+            .map(|(at, d)| (at, completion(Some((at, d))))))
+    };
+    let (at, patch) = state(&t)?
+        .ok_or_else(|| CoreError::Validation("这次待办尚未完成，请先查 stats.completed".into()))?;
+    let mut fields = json!({});
+    fields[id] = patch;
+    if let Some(p) = parent_row(tx, &t)? {
+        if let Some((_, patch)) = state(&p)? {
+            fields[&p.id] = patch;
+        }
+    } else {
+        for child in children_of(tx, &t)? {
+            if let Some((_, patch)) = state(&child)?.filter(|(time, _)| *time == at) {
+                fields[&child.id] = patch;
+            }
+        }
+    }
+    Ok(fields)
+}
+
+pub(crate) fn reopen_undo(tx: &Connection, states: &Value) -> CoreResult<Vec<TodoUndo>> {
+    let mut rows = vec![];
+    if let Some(states) = states.as_object() {
+        for (id, before) in states {
+            rows.push(TodoUndo {
+                id: id.clone(),
+                before: before.clone(),
+                clocks: guard_clocks(tx, id, before)?,
+            });
+        }
+    }
+    Ok(rows)
+}

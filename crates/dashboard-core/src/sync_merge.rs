@@ -89,18 +89,23 @@ fn invalid_field(field: &str) -> CoreError {
     CoreError::Validation(format!("无效变更字段 {field}"))
 }
 
+pub(crate) fn validate_link(value: &str) -> CoreResult<()> {
+    if !url::Url::parse(value).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
+    {
+        return Err(CoreError::Validation(
+            "链接仅支持 http/https 且须包含主机名".into(),
+        ));
+    }
+    Ok(())
+}
+
 fn validate_meta(m: &AttachmentMeta) -> CoreResult<()> {
     if !m.todo_id.starts_with("tdo_") {
         return Err(invalid_field("todo_id"));
     }
     match m.kind {
         AttachmentKind::Link => {
-            let url = m.url.as_deref().and_then(|s| url::Url::parse(s).ok());
-            if !url.is_some_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host()) {
-                return Err(CoreError::Validation(
-                    "链接仅支持 http/https 且须包含主机名".into(),
-                ));
-            }
+            validate_link(m.url.as_deref().unwrap_or_default())?;
             if m.blob_sha256.is_some()
                 || m.mime.is_some()
                 || m.size_bytes.is_some()
@@ -259,8 +264,11 @@ fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResu
         }
         "remind_minutes" => {
             let minutes: Option<i64> = decode(v)?;
-            if minutes.is_some_and(|n| !(0..=10080).contains(&n)) {
-                return Err(CoreError::Validation("提醒须提前 0–10080 分钟".into()));
+            if minutes.is_some_and(|n| !(0..=schedule::REMIND_MAX).contains(&n)) {
+                return Err(CoreError::Validation(format!(
+                    "提醒须提前 0–{} 分钟",
+                    schedule::REMIND_MAX
+                )));
             }
             t.remind_minutes = minutes;
         }

@@ -63,11 +63,14 @@ scripts/check.sh          # 分层门禁（frontend / rust / full；full 与 CI 
 7. tests     集成测试进 apps/cli/tests/integration.rs
 ```
 
+走完后跑 `bash scripts/check.sh coverage`：界面能做的事没接进命令行或助手会失败，不开放的在 `crates/dashboard-core/src/actions/exceptions.rs` 写明理由。
+
 ## 常用命令
 
 ```bash
 bash scripts/check.sh frontend # 纯 React / TypeScript / CSS 改动：vitest + 前端 build
 bash scripts/check.sh rust     # 纯 Rust 改动：fmt + clippy + test + build
+bash scripts/check.sh coverage # 检查界面功能是否已接入命令行和助手
 bash scripts/check.sh full     # 跨层、协议、迁移、发布：完整门禁
 cargo test --workspace         # 只跑 Rust 测试
 cd apps/desktop && npm run tauri dev    # 启动桌面端

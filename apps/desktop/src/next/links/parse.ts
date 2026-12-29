@@ -2,6 +2,8 @@ import type { SpecialDay } from "../days/types";
 import type { RowKey } from "../settings/catalog";
 import type { PageKey } from "../shell/pages";
 import type { DayPeriod, Schedule, TodoRepeat } from "../api/types";
+import { normalizeHex } from "../sheet/color";
+import type { DayRemind } from "../sheet/types";
 import type { StatsScope } from "../stats/types";
 
 /**
@@ -16,8 +18,24 @@ export type LinkTarget =
   | { to: "settings"; row?: RowKey }
   | { to: "todo_detail"; id: string }
   | { to: "special_day"; id: string }
-  | { to: "new_todo"; title: string; schedule: Schedule | null; repeat?: TodoRepeat; tag?: string }
-  | { to: "new_day"; kind: SpecialDay["kind"]; name: string; day: string | null; repeat: SpecialDay["repeat"] | null };
+  | ({ to: "new_todo"; title: string; schedule: Schedule | null; repeat?: TodoRepeat; tag?: string } & TodoExtras)
+  | ({ to: "new_day"; kind: SpecialDay["kind"]; name: string; day: string | null; repeat: SpecialDay["repeat"] | null } & DayExtras);
+
+/** 021：地址里写了才有，没写的用面板自己的默认值 */
+export interface TodoExtras {
+  /** 提前几分钟，0 是到点 */
+  remind?: number;
+  location?: string;
+  notes?: string;
+  links?: string[];
+  children?: string[];
+}
+export interface DayExtras {
+  /** null 是写明了不提醒 */
+  remind?: DayRemind | null;
+  color?: string;
+  notes?: string;
+}
 
 /** 设置只有「模型服务」是单独一页，其余是同一页里的分组，落在组里的第一行 */
 const SETTING_ROWS = new Map<string, RowKey>([
@@ -59,6 +77,40 @@ function readSchedule(query: URLSearchParams): Schedule | null {
     end: reversed ? null : end,
     all_day: query.get("all_day") === "1",
   };
+}
+
+function readTodoExtras(query: URLSearchParams): TodoExtras {
+  const remind = query.get("remind") ?? "";
+  const [location, notes] = [query.get("location"), query.get("notes")];
+  const [links, children] = [query.getAll("link").filter(isWebUrl), query.getAll("child").filter((t) => t.trim())];
+  return {
+    ...(/^\d{1,6}$/.test(remind) && { remind: Number(remind) }),
+    ...(location && { location }),
+    ...(notes && { notes }),
+    ...(links.length > 0 && { links }),
+    ...(children.length > 0 && { children }),
+  };
+}
+
+const isWebUrl = (text: string) => /^https?:\/\/[^\s/]/i.test(text);
+
+/** 「1@09:00」是提前一天的九点，可以有几个；「none」是不提醒。面板上几个提醒共用一个时刻，取第一个的。 */
+function readDayRemind(query: URLSearchParams): DayRemind | null | undefined {
+  const all = query.getAll("remind");
+  if (all.includes("none")) return null;
+  const marks = all.flatMap((text) => {
+    const [, days, time] = /^(\d{1,2})@((?:[01]\d|2[0-3]):[0-5]\d)$/.exec(text) ?? [];
+    return days && time && Number(days) <= 30 ? [{ days: Number(days), time }] : [];
+  });
+  if (marks.length === 0) return undefined;
+  return { days_before: [...new Set(marks.map((m) => m.days))].sort((a, b) => b - a), time: marks[0].time };
+}
+
+function readDayExtras(query: URLSearchParams): DayExtras {
+  const remind = readDayRemind(query);
+  const color = normalizeHex(query.get("color") ?? "");
+  const notes = query.get("notes");
+  return { ...(remind !== undefined && { remind }), ...(color && { color }), ...(notes && { notes }) };
 }
 
 /** 认不出是哪个页面时返回 null；页面认得、后面写错的，回到那个页面。 */
@@ -105,6 +157,7 @@ export function parseLink(url: string): LinkTarget | null {
           schedule: readSchedule(query),
           ...(repeat && { repeat }),
           ...(tag && /^tag_[\w-]+$/.test(tag) && { tag }),
+          ...readTodoExtras(query),
         };
       }
       if (rest === "special-day") {
@@ -114,6 +167,7 @@ export function parseLink(url: string): LinkTarget | null {
           name: query.get("name") ?? "",
           day: readDay(query.get("day")),
           repeat: (["yearly", "none"] as const).find((r) => r === query.get("repeat")) ?? null,
+          ...readDayExtras(query),
         };
       }
       return null;

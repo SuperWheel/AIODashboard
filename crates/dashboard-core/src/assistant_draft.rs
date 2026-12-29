@@ -101,7 +101,10 @@ pub(crate) fn check_items(items: &[CardItem]) -> CoreResult<()> {
     let mut prefs = HashSet::new();
     for i in items {
         if i.target_id.as_ref().is_some_and(|id| !targets.insert(id)) {
-            return Err(CoreError::Validation("不能重复修改同一待办".into()));
+            return Err(CoreError::Validation(format!(
+                "不能重复修改同一{}",
+                i.object
+            )));
         }
         if i.action == "settings.update"
             && i.args
@@ -178,7 +181,19 @@ pub(crate) fn revision(
     let mut omitted = vec![];
     for (index, item) in selected(d, ids, true)?.into_iter().enumerate() {
         let mut args = item.args.clone();
-        if let Some(id) = &item.target_id {
+        if let Some(parent) = item.args["parent"].as_str() {
+            let Some(code) = refs.code(parent).filter(|_| enabled) else {
+                omitted.push(format!("第 {} 项的父任务不在本次清单中，已移除", index + 1));
+                continue;
+            };
+            args["parent"] = json!(code);
+        }
+        if item.action == "tag.update" {
+            if !enabled {
+                omitted.push(format!("第 {} 项的标签已移除", index + 1));
+                continue;
+            }
+        } else if let Some(id) = &item.target_id {
             let Some(code) = refs.code(id).filter(|_| enabled) else {
                 omitted.push(format!("第 {} 项的目标已不在本次清单中，已移除", index + 1));
                 continue;
@@ -200,6 +215,7 @@ pub(crate) fn tags(cards: &[(AssistantDraft, Option<CommitResult>)]) -> Vec<Sess
     let (mut todos, mut events) = (0, 0);
     let (mut edited, mut moved, mut pending) = (false, false, false);
     let mut classified = false;
+    let (mut reopened, mut tag_created, mut tag_edited, mut day_edited) = (0, 0, false, false);
     let (mut days, mut done, mut settings) = (0, 0, false);
     for (d, commit) in cards {
         pending |= d.status == DraftStatus::Pending && !d.payload.items().is_empty();
@@ -221,7 +237,12 @@ pub(crate) fn tags(cards: &[(AssistantDraft, Option<CommitResult>)]) -> Vec<Sess
                 "todo.update" if item.args.get("title").is_some() => edited = true,
                 "todo.update" if item.args.get("schedule").is_some() => moved = true,
                 "todo.update" if item.args.get("repeat").is_some() => edited = true,
-                "todo.update" => classified = true,
+                "todo.update" if item.args.get("tag").is_some() => classified = true,
+                "todo.update" => edited = true,
+                "todo.reopen" => reopened += 1,
+                "special_day.update" => day_edited = true,
+                "tag.create" => tag_created += 1,
+                "tag.update" => tag_edited = true,
                 "todo.complete" => done += 1,
                 "special_day.create" => days += 1,
                 "settings.update" => settings = true,
@@ -230,7 +251,12 @@ pub(crate) fn tags(cards: &[(AssistantDraft, Option<CommitResult>)]) -> Vec<Sess
         }
     }
     let mut tags = Vec::new();
-    for (label, n) in [("待办", todos), ("日程", events), ("特殊日", days)] {
+    for (label, n) in [
+        ("待办", todos),
+        ("日程", events),
+        ("特殊日", days),
+        ("标签", tag_created),
+    ] {
         if n > 0 {
             tags.push(SessionTag {
                 tone: TagTone::Result,
@@ -253,6 +279,15 @@ pub(crate) fn tags(cards: &[(AssistantDraft, Option<CommitResult>)]) -> Vec<Sess
     }
     if done > 0 {
         status(format!("已完成 {done}"));
+    }
+    if reopened > 0 {
+        status(format!("已取消完成 {reopened}"));
+    }
+    if tag_edited {
+        status("已修改标签".into());
+    }
+    if day_edited {
+        status("已修改特殊日".into());
     }
     if settings {
         status("改了设置".into());

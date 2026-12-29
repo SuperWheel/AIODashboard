@@ -168,7 +168,7 @@ fn a1_title_and_strict_fields() {
         assert!(!valid(&c, items(vec![new(title)])));
     }
     assert!(valid(&c, items(vec![new(&"字".repeat(500))])));
-    for key in ["notes", "links", "parent_id", "target_id"] {
+    for key in ["note", "links", "parent_id", "target_id"] {
         let mut row = new("一");
         row[key] = json!("多余");
         assert!(!valid(&c, items(vec![row])));
@@ -996,14 +996,14 @@ fn b7_check_effective_time_and_preserve_unrelated_fields() {
 #[test]
 fn g1_catalog_and_tools() {
     let list = actions::catalog();
-    assert_eq!(list.len(), 15);
+    assert_eq!(list.len(), 26);
     let tools = actions::tool_specs();
     assert_eq!(
         tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
         ["query", "propose"]
     );
     let alt = actions::action_tool_specs();
-    assert_eq!(alt.len(), 16);
+    assert_eq!(alt.len(), 27);
     assert!(alt.iter().any(|t| t.name == "say"));
     let mut seen = std::collections::HashSet::new();
     for a in list {
@@ -1133,7 +1133,7 @@ fn g5_settings_undo_per_key() {
     let c = db();
     for bad in [
         json!({"assistant_host":"device"}),
-        json!({"hold_to_talk":false}),
+        json!({"hold_to_talk":"false"}),
         json!({"theme":"bad"}),
         json!({}),
     ] {
@@ -1558,3 +1558,6 @@ fn s2_save_reply_limits_process_and_reads_legacy_messages() {
 
 #[path = "assistant_repeat_tests.rs"]
 mod repeat;
+
+#[path = "assistant_detail_tests.rs"]
+mod detail;
