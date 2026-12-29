@@ -322,3 +322,67 @@ fn old_text_split_between_stream_and_say_cannot_slip_through() {
     assert_eq!(send(&f, follow(&d, QUESTION)), (ANSWER.into(), 0));
     assert_kept(&f, &d, ANSWER);
 }
+
+#[test]
+fn event_after_undo_survives_interrupted_tool_retry() {
+    let f = fixture(None);
+    let d = start(&f, &["去西站"]);
+    let batch = svc::confirm(&f.c, &d.draft_id, &[d.payload.items()[0].item_id.clone()]).unwrap();
+    svc::undo(&f.c, &batch.commit_id).unwrap();
+    f.fake.push(interrupted_tool(ErrorCode::Incompatible));
+    f.fake.push(vec![Tool(
+        "propose".into(),
+        json!({
+            "actions":[{"action":"todo.create","args":{
+                "title":"看牙医","kind":"event",
+                "schedule":{"start":{"day":"2027-01-02","time":"10:00"}}
+            }}],
+            "say":"请确认日程"
+        }),
+    )]);
+    assert_eq!(
+        send(&f, follow(&d, "再加一条：周六上午 10 点去看牙医")),
+        ("请确认日程".into(), 1)
+    );
+    let history = svc::load_session(&f.c, &d.session_id).unwrap();
+    assert_eq!(history.messages.len(), 4);
+    let items = history.messages[3].draft.as_ref().unwrap().payload.items();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].title, "看牙医");
+    assert_eq!(items[0].args["schedule"]["end"]["time"], "11:00");
+    assert_eq!(items[0].args["reminders"], json!([0]));
+    let received = lock(&f.fake.received);
+    assert_eq!(received.len(), 3);
+    assert_ne!(received[1].0.id, received[2].0.id);
+    assert!(!received[2].0.resume);
+    assert!(received[2].1.contains("已撤销") && !received[2].1.contains("<当前草稿>"));
+}
+
+#[test]
+fn duplicate_card_without_followup_shares_retry_budget_with_cutoff() {
+    let f = fixture(None);
+    let d = start(&f, &["去西站"]);
+    f.fake.push(vec![card(&["去西站"], OLD)]);
+    f.fake.push(interrupted_tool(ErrorCode::Unreachable));
+    let err = f.app.send(follow(&d, QUESTION), &mut |_| {}).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unknown);
+    assert_eq!(lock(&f.fake.received).len(), 3);
+}
+
+#[test]
+fn cutoff_after_accepted_revision_does_not_replay_proposal() {
+    let f = fixture(None);
+    let d = start(&f, &["去西站"]);
+    let mut events = vec![card(&["去东站"], OLD)];
+    events.extend(interrupted_tool(ErrorCode::Incompatible));
+    f.fake.push(events);
+    let err = f.app.send(follow(&d, "改成东站"), &mut |_| {}).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unknown);
+    assert_eq!(lock(&f.fake.received).len(), 2);
+    let history = svc::load_session(&f.c, &d.session_id).unwrap();
+    assert_eq!(history.messages.len(), 3);
+    assert_eq!(
+        history.messages[1].draft.as_ref().unwrap().draft_id,
+        d.draft_id
+    );
+}

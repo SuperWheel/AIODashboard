@@ -79,6 +79,9 @@ impl Fixture {
         lock(&self.fake.received).last().unwrap().clone()
     }
     fn service(&self) -> String {
+        self.with_model(ModelOption::new("abc"))
+    }
+    fn with_model(&self, model: ModelOption) -> String {
         let settings = self
             .app
             .models
@@ -89,7 +92,7 @@ impl Fixture {
                 protocol: ApiProtocol::OpenaiCompletions,
                 base_url: "https://example.test".into(),
                 key: Some(KEY.into()),
-                models: vec![ModelOption::new("abc")],
+                models: vec![model],
                 model: "abc".into(),
             })
             .unwrap();
@@ -196,12 +199,14 @@ fn h4_reject_twice_then_conclude_and_empty_is_incompatible() {
     let f = fixture(None);
     let mut bad = vec![draft_event(&[]); 3];
     bad.push(draft_event(&["不应提出"]));
+    // 已经发出查询结果时保留原收尾，不能重放查询。
+    bad.insert(0, search("买菜"));
     let events = f.turn(None, bad);
     let events = check_sequence(
         events,
-        "session step step step step step step step text step process done",
+        "session step result step step step step step step step step text step process done",
     );
-    let [AssistantEvent::Session { session_id }, AssistantEvent::Text { delta }, AssistantEvent::Done] =
+    let [AssistantEvent::Session { session_id }, AssistantEvent::Result { .. }, AssistantEvent::Text { delta }, AssistantEvent::Done] =
         events.as_slice()
     else {
         panic!()
@@ -215,7 +220,7 @@ fn h4_reject_twice_then_conclude_and_empty_is_incompatible() {
             .iter()
             .map(|v| (v.error, v.conclude))
             .collect::<Vec<_>>(),
-        [(true, false), (true, false), (false, true)]
+        [(false, false), (true, false), (true, false), (false, true)]
     );
     assert_eq!(
         f.app
@@ -224,6 +229,27 @@ fn h4_reject_twice_then_conclude_and_empty_is_incompatible() {
             .code,
         ErrorCode::Incompatible
     )
+}
+
+#[test]
+fn invalid_proposals_exhaust_feedback_and_one_retry() {
+    let f = fixture(None);
+    for _ in 0..2 {
+        f.fake.push(vec![draft_event(&[]); 3]);
+    }
+    let mut events = vec![];
+    let err = f
+        .app
+        .send(request(None, "买菜"), &mut |e| events.push(json!(e)))
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unknown);
+    assert_eq!(lock(&f.fake.received).len(), 2);
+    assert_eq!(lock(&f.fake.replies).len(), 6);
+    assert!(!events
+        .iter()
+        .any(|e| e["type"] == "done" || e["type"] == "text"));
+    let id = events[0]["session_id"].as_str().unwrap();
+    assert_eq!(svc::load_session(&f.c, id).unwrap().messages.len(), 1);
 }
 #[test]
 fn h5_navigate_without_draft() {
@@ -1285,3 +1311,166 @@ mod revision_tests;
 
 #[path = "assistant_detail_tests.rs"]
 mod detail;
+
+fn interrupted_tool(error: ErrorCode) -> Vec<FakeEvent> {
+    vec![
+        Attempt(1),
+        Thinking("正在整理".into()),
+        Text("确认后就保存。".into()),
+        ToolDraft("propose".into()),
+        Error(EngineError::Service(error)),
+    ]
+}
+
+#[test]
+fn tool_cutoff_retries_once_then_keeps_failed_input() {
+    for code in [ErrorCode::Incompatible, ErrorCode::Unreachable] {
+        let f = fixture(None);
+        f.fake.push(interrupted_tool(code));
+        f.fake.push(interrupted_tool(code));
+        let mut events = vec![];
+        let err = f
+            .app
+            .send(request(None, "看牙医"), &mut |e| events.push(json!(e)))
+            .unwrap_err();
+        let steps = &events.last().unwrap()["steps"];
+        assert_eq!(steps[0]["status"], "done");
+        assert_eq!(steps[1]["kind"], "tools");
+        assert_eq!(steps[1]["status"], "failed");
+        assert_eq!(steps[1]["calls"][0]["status"], "failed");
+        assert!(events.iter().any(|e| e["delta"] == "确认后就保存。"));
+        assert_eq!(err.code, ErrorCode::Unknown, "{err:?}");
+        assert_eq!(err.message, "这次回答中途断了，请再试一次。");
+        assert_eq!(lock(&f.fake.received).len(), 2);
+        assert_eq!(events.iter().filter(|e| e["type"] == "reset").count(), 1);
+        let id = events[0]["session_id"].as_str().unwrap();
+        assert_eq!(svc::load_session(&f.c, id).unwrap().messages.len(), 1);
+        f.fake.push(vec![draft_event(&["看牙医"])]);
+        f.app
+            .send(request(Some(id), "看牙医"), &mut |_| {})
+            .unwrap();
+        assert_eq!(svc::load_session(&f.c, id).unwrap().messages.len(), 2);
+    }
+}
+
+#[test]
+fn malformed_tool_rebuilds_only_without_results() {
+    for bad in [
+        vec![Text("已准备好".into()), ToolDraft("propose".into())],
+        vec![
+            Text("已准备好".into()),
+            Tool(
+                "propose".into(),
+                json!({"actions":[{"action":"todo.create","args":{"kind":"event"}}]}),
+            ),
+        ],
+        vec![Tool(
+            "query".into(),
+            json!({"action":"invalid.action","args":{}}),
+        )],
+    ] {
+        let f = fixture(None);
+        f.fake.push(bad);
+        let events = wire(f.turn(None, vec![draft_event(&["看牙医"])]));
+        assert_eq!(events.iter().filter(|e| e["type"] == "draft").count(), 1);
+        assert_eq!(lock(&f.fake.received).len(), 2);
+    }
+    for (mut turn, expected) in [
+        (vec![search("看牙医")], ErrorCode::Unknown),
+        (vec![Attempt(1)], ErrorCode::Incompatible),
+        (
+            vec![ToolDraft("propose".into()), Attempt(2)],
+            ErrorCode::Incompatible,
+        ),
+    ] {
+        let f = fixture(None);
+        if expected == ErrorCode::Unknown {
+            turn.extend(interrupted_tool(ErrorCode::Incompatible));
+        } else {
+            turn.push(Error(EngineError::Service(ErrorCode::Incompatible)));
+        }
+        f.fake.push(turn);
+        let err = f.app.send(request(None, "查询"), &mut |_| {}).unwrap_err();
+        assert_eq!(err.code, expected);
+        assert_eq!(lock(&f.fake.received).len(), 1);
+    }
+}
+
+#[test]
+fn real_tool_cutoff() {
+    for case in [
+        "invalid",
+        "length",
+        "eof",
+        "partial",
+        "frame",
+        "disconnect",
+        "missing",
+        "action",
+        "unknown",
+        "valid",
+    ] {
+        let Some((_dir, engine)) = process::tests::real() else {
+            return;
+        };
+        let engine = Arc::new(engine);
+        let f = fixture(Some(engine.clone()));
+        let mut model = ModelOption::new("abc");
+        model.levels(Some(vec![ThinkingLevel::High]));
+        f.with_model(model);
+        let mut events = vec![];
+        let result = f
+            .app
+            .send(request(None, &format!("工具模拟{case}")), &mut |event| {
+                events.push(json!(event))
+            });
+        let requests = process::tests::requests(&engine);
+        assert_eq!(requests[0]["body"]["reasoning_effort"], "high");
+        assert!(events
+            .iter()
+            .any(|e| e["type"] == "text" && e["delta"].as_str().unwrap().contains("看牙医")));
+        if case == "valid" {
+            result.unwrap();
+            assert_eq!(requests.len(), 1);
+            assert!(events.iter().any(|e| e["type"] == "draft"));
+        } else {
+            let err = result.unwrap_err();
+            assert_eq!(err.code, ErrorCode::Unknown, "{case}: {err:?}");
+            let schema_error = matches!(case, "missing" | "action" | "unknown");
+            assert_eq!(requests.len(), if schema_error { 4 } else { 2 }, "{case}");
+            assert!(!events
+                .iter()
+                .any(|e| e["type"] == "draft" || e["type"] == "done"));
+            if !schema_error {
+                let steps = &events.last().unwrap()["steps"];
+                assert_eq!(steps[0]["status"], "done");
+                assert_eq!(steps[1]["kind"], "tools");
+                assert_eq!(steps[1]["status"], "failed");
+            }
+        }
+        f.app.shutdown();
+    }
+}
+
+#[test]
+fn real_incompatible_http_does_not_retry() {
+    for status in [400, 422] {
+        let Some((_dir, engine)) = process::tests::real() else {
+            return;
+        };
+        let engine = Arc::new(engine);
+        let f = fixture(Some(engine.clone()));
+        f.service();
+        let err = f
+            .app
+            .send(
+                request(None, &format!("模拟响应{status}格式错误")),
+                &mut |_| {},
+            )
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Incompatible);
+        assert_eq!(err.message, ErrorCode::Incompatible.message());
+        assert_eq!(process::tests::requests(&engine).len(), 1);
+        f.app.shutdown();
+    }
+}

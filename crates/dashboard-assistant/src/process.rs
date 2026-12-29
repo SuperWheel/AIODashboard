@@ -574,8 +574,14 @@ impl DshEngine {
                     &mut on,
                 )?;
                 rpc.call("session/wait", json!({"sessionId":id}), &mut on)?;
-                if !events.done || events.error.is_some() {
-                    return Err(Service(events.error.unwrap_or(ErrorCode::Incompatible)));
+                if let Some(error) = events.error {
+                    return Err(error);
+                }
+                if events.invalid_tool {
+                    return Err(Incomplete);
+                }
+                if !events.done {
+                    return Err(Service(ErrorCode::Incompatible));
                 }
                 atomic(&marker, route.as_bytes())?;
                 rpc.open.insert(id.clone());
@@ -717,7 +723,8 @@ struct Events {
     seen: HashSet<String>,
     index: Option<u64>,
     done: bool,
-    error: Option<ErrorCode>,
+    error: Option<EngineError>,
+    invalid_tool: bool,
     previous: String,
     current: String,
 }
@@ -739,11 +746,32 @@ impl Events {
                 if e["type"] == "turn/start" {
                     self.turn = e["data"]["turn"].as_u64()
                 }
-                if e["type"] == "turn/end" && e["data"]["turn"].as_u64() == self.turn {
-                    self.done = e["data"]["reason"]["kind"] == "completed"
+                if e["data"]["turn"].as_u64() != self.turn {
+                    return Ok(None);
+                }
+                if e["type"] == "tool/result" {
+                    // DSH 的参数校验在 aio/tool 之前。先允许模型在本轮自行纠正。
+                    self.invalid_tool = matches!(
+                        e["data"]["error"]["code"].as_str(),
+                        Some("INVALID_ARGS" | "UNKNOWN_TOOL")
+                    );
+                }
+                if e["type"] == "turn/end" {
+                    let reason = &e["data"]["reason"];
+                    self.done = reason["kind"] == "completed";
+                    // 仅检查结构化原因，错误原文可能包含用户的工具参数。
+                    if self.error.is_none()
+                        && (reason["kind"] == "max-tokens"
+                            || matches!(
+                                reason["error"]["code"].as_str(),
+                                Some("INVALID_TOOL_ARGUMENTS" | "STREAM_CLOSED" | "TRANSPORT")
+                            ))
+                    {
+                        self.error = Some(Incomplete);
+                    }
                 }
             }
-            "aio/error" => self.error = serde_json::from_value(p["code"].clone()).ok(),
+            "aio/error" => self.error = serde_json::from_value(p["code"].clone()).ok().map(Service),
             "aio/start" if p["session"] == id && p["turn"].as_u64() == self.turn => {
                 let step = p["step"].as_u64().ok_or(Failed)?;
                 let attempt = p["attempt"].as_str().ok_or(Failed)?;

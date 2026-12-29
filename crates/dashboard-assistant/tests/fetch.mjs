@@ -31,7 +31,8 @@ globalThis.fetch = async (url, init) => {
   if(last.includes('HTML'))return new Response('<html>'+leak,{status:502})
   const id = 'call_'+(++n)
   const slowClose = body.messages.some(m => m.role === 'user' && JSON.stringify(m).includes('迟关连接'))
-  const interrupted = last.includes('中途断流') || last.includes('流中停止')
+  const failure = last.match(/工具模拟(\w+)/)?.[1]
+  const interrupted = failure === 'disconnect' || last.includes('中途断流') || last.includes('流中停止')
   const e2e = last.includes('查统计再提醒我领包裹') || last.includes('迟关连接查统计')
   const create = (!slowClose && last.includes('件已完成')) || last.includes('迟关连接提草稿')
   const birthday = last.includes('妈妈的生日是 3 月 12 日')
@@ -40,7 +41,7 @@ globalThis.fetch = async (url, init) => {
   const swimming = last.includes('记下周末游泳')
   const classify = last.includes('帮我给练琴和读谱归类')
   const music = last.includes('练琴') && last.includes('读谱') && last.includes('s1') && last.includes('s2')
-  const tool = classify ? 'query' : swimming || music || birthday || create || course ? 'propose' : e2e ? 'query' : last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
+  const tool = failure ? 'propose' : classify ? 'query' : swimming || music || birthday || create || course ? 'propose' : e2e ? 'query' : last.includes('QUERY')?'query':last.includes('PROPOSE')?'propose':null
   const args = JSON.stringify(classify ? {action:'todo.list',args:{}}
     : course ? {actions:[{action:'todo.create',args:{title:'周一的课',schedule:{start:{day:'2027-01-04'}}}}],say:'周一 1 月 4 日只有 1 项，已放进卡片；周二到周五的没建。'}
     : swimming ? {actions:[{action:'todo.create',args:{title:'游泳',tag:'运动'}}],say:'请确认'}
@@ -79,7 +80,21 @@ globalThis.fetch = async (url, init) => {
       event({type:'content_block_delta',index:0,delta:{type:'input_json_delta',partial_json:args}})
     }else {
       if(slowClose)delta({reasoning_content:'正在整理'})
-      delta({role:'assistant',tool_calls:[{index:0,id,type:'function',function:{name:tool,arguments:args}}]})
+      let input = args
+      if(failure) {
+        delta({reasoning_content:'正在整理'})
+        delta({content:'周六上午 10 点看牙医，先按默认 1 小时排，设为日程，确认后就保存。'})
+        input = {
+          missing: '{}', unknown: '{}',
+          action: '{"actions":[{"action":"event.create","args":{}}]}',
+          valid: JSON.stringify({ actions: [{ action: 'todo.create', args: {
+            kind: 'event', title: '看牙医', schedule: { start: { day: '2027-01-02', time: '10:00' } },
+          } }] }),
+        }[failure] ?? '{"actions":['
+      }
+      delta({role:'assistant',tool_calls:[{index:0,id,type:'function',function:{name:failure === 'unknown' ? 'event' : tool,arguments:input}}]})
+      if(failure === 'frame') event({error:{message:'failed'}})
+      if(failure === 'partial') s+='data: {"choices":['
     }
   }else{
     if(anth)event({type:'content_block_start',index,content_block:{type:'text',text:''}})
@@ -96,8 +111,8 @@ globalThis.fetch = async (url, init) => {
     event({type:'content_block_stop',index})
     event({type:'message_delta',delta:{stop_reason:tool?'tool_use':'end_turn'},usage:{output_tokens:5}})
     event({type:'message_stop'})
-  }else if(!interrupted){
-    delta({},tool?'tool_calls':'stop')
+  }else if(!interrupted && !['eof','partial'].includes(failure)){
+    delta({},failure === 'length' ? 'length' : tool?'tool_calls':'stop')
     s+='data: [DONE]\n\n'
   }
   const b=Buffer.from(s)

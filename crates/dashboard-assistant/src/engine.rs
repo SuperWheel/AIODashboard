@@ -121,6 +121,8 @@ pub enum EngineError {
     Stopped,
     Timeout,
     Overlong,
+    // 仅在引擎和对话层之间传递，沿用前端断流时的 unknown。
+    Incomplete,
     Missing,
     Failed,
     Crashed,
@@ -133,13 +135,14 @@ impl EngineError {
             Self::Timeout | Self::Overlong => ErrorCode::Timeout,
             Self::Missing => ErrorCode::EngineMissing,
             Self::Failed => ErrorCode::EngineFailed,
-            Self::Crashed | Self::SessionLost => ErrorCode::Unknown,
+            Self::Crashed | Self::SessionLost | Self::Incomplete => ErrorCode::Unknown,
             Self::Service(c) => c,
         }
     }
     pub fn message(self) -> &'static str {
         match self {
             Self::Overlong => "这次回复超过 30 分钟还没完成，已停止。请把要求拆小一些再试。",
+            Self::Incomplete => "这次回答中途断了，请再试一次。",
             _ => self.code().message(),
         }
     }
