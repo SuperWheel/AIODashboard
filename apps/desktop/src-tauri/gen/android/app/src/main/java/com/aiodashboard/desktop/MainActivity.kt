@@ -98,22 +98,20 @@ class MainActivity : TauriActivity() {
             val ime = WindowInsets.Type.ime()
             val visible = insets.isVisible(ime)
             val height = if (visible) insets.getInsets(ime).bottom else 0
-            // 改变 WebView 高度会让所有层重新分块，同时缩小瓦片预算。只让网页外壳避开键盘。
+            // 改变 WebView 高度会让所有层重新分块，同时缩小瓦片预算。这里只报键盘高度，外壳让不让由网页决定（shell/keyboard.ts）。
             view.setPadding(0, 0, 0, 0)
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            val bottom = if (visible) 0 else bars.bottom
             webView.evaluateJavascript("""
                 (() => {
                   const root = document.documentElement;
                   if (!root) return;
                   const style = root.style;
-                  root.toggleAttribute('data-aio-keyboard', $visible);
                   style.setProperty('--aio-inset-top', ${bars.top} / window.devicePixelRatio + 'px');
-                  style.setProperty('--aio-inset-bottom', $bottom / window.devicePixelRatio + 'px');
-                  const keyboard = $height / window.devicePixelRatio + 'px';
-                  if (style.getPropertyValue('--aio-keyboard') !== keyboard) {
-                    style.setProperty('--aio-keyboard', keyboard);
-                    window.dispatchEvent(new Event('aiokeyboard'));
+                  style.setProperty('--aio-inset-bottom', ${bars.bottom} / window.devicePixelRatio + 'px');
+                  const ime = $height / window.devicePixelRatio + 'px';
+                  if (style.getPropertyValue('--aio-ime') !== ime) {
+                    style.setProperty('--aio-ime', ime);
+                    window.dispatchEvent(new Event('aioime'));
                   }
                 })()
             """.trimIndent(), null)

@@ -114,7 +114,7 @@ export function Assistant({
   }
 
   return (
-    <div ref={root} className="as-root pointer-events-none absolute inset-0 overflow-hidden">
+    <div ref={root} data-keyboard-lift className="as-root pointer-events-none absolute inset-0 overflow-hidden">
       <GlassVeil view={veilView(state)} />
       {open && (
         <div

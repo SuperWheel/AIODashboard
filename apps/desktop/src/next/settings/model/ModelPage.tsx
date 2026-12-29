@@ -93,6 +93,7 @@ export default function ModelPage({
       style={{ outline: "none" }}
     >
       <div
+        data-keyboard-scroll
         className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain scroll-pt-[calc(var(--nx-top)+48px)] px-[22px] pb-[calc(28px+env(safe-area-inset-bottom))]"
       >
         {source.sample && (

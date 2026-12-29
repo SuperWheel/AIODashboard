@@ -117,6 +117,7 @@ export function SheetContent({ title, canSave, saving, onSave, onClose, children
         </button>
       </header>
       <div
+        data-keyboard-scroll
         className="nxs-body nx-scroll -mx-[14px] flex min-h-0 flex-1 flex-col gap-[12px] overflow-y-auto overscroll-contain px-[14px] pt-[12px]"
         style={{ paddingBottom: "calc(24px + env(safe-area-inset-bottom))" }}
       >
