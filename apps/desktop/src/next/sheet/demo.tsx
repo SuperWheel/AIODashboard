@@ -45,9 +45,8 @@ function BoardSheet({
       {...board}
       tags={SAMPLE_TAGS}
       onCreateTag={createSampleTag}
-      onSwitchType={onCarry}
       onDelete={() => {
-        onLog("点了「删除待办」，这里该弹确认窗");
+        onLog("点了删除，这里该弹确认窗");
         onClose();
       }}
       onSave={(value: TodoFormValue) => {
@@ -61,6 +60,9 @@ function BoardSheet({
   );
 }
 
+/** 日历的加号是 CreateSheet，不在 SAMPLE_BOARDS 里 */
+const CALENDAR_ADD = "GlassSplitCalNew";
+
 function Demo() {
   const query = new URLSearchParams(location.search);
   const [key, setKey] = useState(query.get("board") ?? "GlassTodoNew");
@@ -68,7 +70,7 @@ function Demo() {
   const [round, setRound] = useState(0);
   const [log, setLog] = useState("");
   // 切过类型之后交给 CreateSheet，和日历页的真实接法一样
-  const [live, setLive] = useState<SheetKind | null>(null);
+  const [live, setLive] = useState<SheetKind | null>(key === CALENDAR_ADD ? "event" : null);
   const [carry, setCarry] = useState<SheetCarry>();
   const show = (next: string | null, kind: SheetKind | null = null, from?: SheetCarry) => {
     if (next) setKey(next);

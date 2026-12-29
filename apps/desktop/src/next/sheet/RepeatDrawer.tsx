@@ -30,6 +30,7 @@ export function RepeatRow({ autoOpen, ...form }: RepeatFormProps & {
         popup
         label="重复"
         value={repeatText(form.value)}
+        filled={form.value.unit !== "none"}
         open={open}
         onClick={(event) => {
           // 正在打字时先收起键盘；关上以后焦点也回到这一行

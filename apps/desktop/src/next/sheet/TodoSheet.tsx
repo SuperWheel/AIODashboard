@@ -1,24 +1,30 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { holdBytes } from "../api/fileBytes";
+import type { TodoKind } from "../api/types";
+import { DEFAULT_EVENT_COLOR } from "../days/color";
+import { CalendarIcon } from "../home/icons";
 import { localDay, localTime } from "../model/day";
 import { sameRepeat } from "../model/repeat";
-import { dueAt, firstDay } from "../model/schedule";
+import { firstDay } from "../model/schedule";
 import { FlipList, Presence } from "../motion";
+import { showNotice } from "../shell/Notice";
+import { ColorDots, ColorPalette } from "./ColorPicker";
 import { nextHour } from "./dates";
+import { DAY_COLORS } from "./days";
+import { eventBlocked, formValue, pickReminders, pickRule, setTime, startDraft, switchType, type TodoDraft } from "./draft";
 import { PlusIcon, TrashIcon } from "./icons";
 import { NewTagFields, useNewTag } from "./NewTag";
 import { DatePanel, TimeWheels } from "./pickers";
+import { RemindRow } from "./RemindDrawer";
 import * as repeats from "./repeat";
 import { RepeatRow } from "./RepeatDrawer";
 import * as when from "./schedule";
-import type {
-  RepeatRule, SheetCarry, SheetChild, SheetImage, SheetKind, SheetTag, TodoFormValue, TodoSheetMode,
-} from "./types";
+import type { DayKind, SheetCarry, SheetChild, SheetImage, SheetTag, TodoFormValue, TodoSheetMode } from "./types";
 import {
-  AddPill, Card, Choices, ClearButton, Divider, GrowingText, LineField, Pill, Reveal, Row,
+  AddPill, Card, ClearButton, Divider, GrowingText, KindSwitch, LineField, Pill, Reveal, Row,
   Sheet, SheetContent, Switch, TypeTabs, useAccordion, useSheetValue, ValueRow,
 } from "./ui";
-import { EMPTY_TODO, linkText, LOCATION_MAX, normalizeUrl } from "./value";
+import { linkText, LOCATION_MAX, normalizeUrl } from "./value";
 
 export interface TodoSheetProps {
   mode: TodoSheetMode;
@@ -26,9 +32,9 @@ export interface TodoSheetProps {
   open?: boolean;
   /** 同类面板退场途中再次打开时，重置表单。 */
   session?: number;
-  /** 编辑时是原来的内容；新建时可以带一部分预填 */
+  /** 编辑时是原来的内容；新建时可以带一部分预填，kind 是打开时先选中哪一种 */
   initial?: Partial<TodoFormValue>;
-  /** event：开始预填成这一天的下一个整点、一小时；new：只预填到期日期 */
+  /** 新建时预填的那一天：待办是到期日期，日程从这天的下一个整点起一小时 */
   presetDate?: string;
   tags: SheetTag[];
   /** 不传就没有「+ 新标签」 */
@@ -37,10 +43,10 @@ export interface TodoSheetProps {
   onClose(): void;
   /** 只在 edit 里出现；确认窗由调用方弹 */
   onDelete?(): void;
-  /** 只在 event 里出现那排类型；不传就不显示 */
-  onSwitchType?(kind: SheetKind, carry: SheetCarry): void;
+  /** 传了就在标题下面显示五个页签，顶栏写标题；不传时顶栏是「待办｜日程」 */
+  onSwitchType?(kind: DayKind, carry: SheetCarry): void;
   hideRemind?: boolean;
-  /** 编辑的是子任务：没有自己的子任务，允许只填时间（日期跟随父任务） */
+  /** 编辑的是子任务：没有自己的子任务，允许只填时间（日期跟随父任务），也不能改成日程 */
   subtask?: boolean;
   /** 正在保存时保存按钮不可用 */
   saving?: boolean;
@@ -51,79 +57,77 @@ export interface TodoSheetProps {
 }
 
 export type TodoPanel =
-  | "startDay" | "startTime" | "endDay" | "endTime"
-  | "repeat" | "remind" | "location" | "tag" | "link" | "image";
+  | "dueDay" | "dueTime" | "startDay" | "startTime" | "endDay" | "endTime"
+  | "color" | "repeat" | "remind" | "location" | "tag" | "link" | "image";
 
-const TITLES: Record<TodoSheetMode, string> = { new: "新建待办", edit: "编辑待办", event: "新建日程" };
+type TimePanel = Extract<TodoPanel, `${string}Time`>;
+
+const KIND_TEXT: Record<TodoKind, string> = { todo: "待办", event: "日程" };
 
 export function TodoSheet(props: TodoSheetProps) {
-  const title = props.mode === "edit" && props.subtask ? "编辑子任务" : TITLES[props.mode];
+  const what = props.subtask ? "子任务" : KIND_TEXT[props.initial?.kind ?? "todo"];
   return (
-    <Sheet open={props.open} title={title} onClose={props.onClose}>
-      <TodoForm key={props.session} {...props} title={title} />
+    <Sheet open={props.open} title={`${props.mode === "edit" ? "编辑" : "新建"}${what}`} onClose={props.onClose}>
+      <TodoForm key={props.session} {...props} />
     </Sheet>
   );
 }
 
-function initialValue({ mode, initial, presetDate }: TodoSheetProps, now: Date): TodoFormValue {
-  const value = { ...EMPTY_TODO, ...initial };
-  if (initial?.schedule || mode === "edit") return value;
-  if (mode === "event") {
-    return {
-      ...value,
-      kind: "event",
-      schedule: when.presetSchedule(presetDate ?? localDay(now), localTime(now)),
-      reminders: initial?.reminders ?? [0],
-    };
-  }
-  return presetDate ? { ...value, schedule: dueAt(presetDate) } : value;
-}
-
-/** 选了重复而没有日期时，在「开始」那一行填上今天。 */
-function withRepeatDay(draft: when.ScheduleDraft, rule: RepeatRule, today: string): when.ScheduleDraft {
-  return rule.unit === "none" || repeats.repeatDay(draft) ? draft : when.setStartDay(draft, today);
-}
-
-export function TodoForm(props: TodoSheetProps & { title: string }) {
-  const { mode, onSwitchType, subtask } = props;
+export function TodoForm(props: TodoSheetProps) {
+  const { mode, initial, onSwitchType, subtask } = props;
   const [now] = useState(() => props.now ?? new Date());
   const today = localDay(now);
-  const ctx: when.ScheduleContext = { today, child: subtask };
+  const nowTime = localTime(now);
+  const ctx: when.ScheduleContext = { today, nowTime, child: subtask };
 
-  const [value, setValue] = useSheetValue(() => initialValue(props, now));
-  const [draft, setDraft] = useSheetValue(() => withRepeatDay(when.draftOf(value.schedule), value.repeat, today));
+  const [draft, setDraft] = useSheetValue(() =>
+    startDraft({ mode, initial, presetDate: props.presetDate, subtask, today, nowTime }));
   const [newChild, setNewChild] = useState("");
   const [newLink, setNewLink] = useState("");
   const [linkError, setLinkError] = useState(false);
   const { current: panel, toggle, set: setPanel } = useAccordion<TodoPanel>(props.initialPanel);
 
-  const patch = (part: Partial<TodoFormValue>) => setValue((v) => ({ ...v, ...part }));
-  // 面板还是开始、结束两行：两头都填了日期的存成日程，其余存成待办
-  const settled = when.settle(draft, !subtask && value.children.length === 0 && !newChild.trim());
-  const schedule = when.toSchedule(settled);
-  const problem = when.scheduleProblem(draft);
-  const tooLong = repeats.repeatProblem(settled, value.repeat);
-  // 这里还是单选，只看第一个
-  const remind = value.reminders[0] ?? null;
+  const { fields, time } = draft;
+  const event = time.kind === "event";
+  const what = subtask ? "子任务" : KIND_TEXT[time.kind];
+  const color = fields.color ?? DEFAULT_EVENT_COLOR;
+  const [preset, setPreset] = useState(() => DAY_COLORS.find((c) => c.value === color)?.value ?? DEFAULT_EVENT_COLOR);
+
+  const patch = (part: Partial<TodoDraft["fields"]>) => setDraft((d) => ({ ...d, fields: { ...d.fields, ...part } }));
+  const change = (next: (time: when.ScheduleDraft) => when.ScheduleDraft) => setDraft((d) => setTime(d, next(d.time)));
+  const usePreset = (value: string) => {
+    setPreset(value);
+    patch({ color: value });
+    if (panel === "color") setPanel(null);
+  };
+  const switchTo = (kind: TodoKind) => {
+    setDraft((d) => switchType(d, kind, today, nowTime));
+    setPanel(null);
+  };
+
+  const blocked = eventBlocked(mode, initial?.children ?? [], draft, newChild);
+  const schedule = when.toSchedule(time);
+  const problem = when.scheduleProblem(time);
+  const tooLong = repeats.repeatProblem(time, fields.repeat);
   // 编辑重复待办时改的是以后每一次
-  const { repeat: oldRepeat, schedule: oldSchedule } = props.initial ?? {};
-  const movesAll = mode === "edit" && !subtask && value.repeat.unit !== "none"
-    && !!oldRepeat && sameRepeat(value.repeat, oldRepeat) && !!oldSchedule && firstDay(oldSchedule) !== firstDay(schedule);
+  const { repeat: oldRepeat, schedule: oldSchedule } = initial ?? {};
+  const movesAll = mode === "edit" && !subtask && fields.repeat.unit !== "none"
+    && !!oldRepeat && sameRepeat(fields.repeat, oldRepeat) && !!oldSchedule && firstDay(oldSchedule) !== firstDay(schedule);
   const note = [
     movesAll && "以后每一次都会改",
-    repeats.movedText(value.repeat, repeats.repeatDay(settled), today),
+    repeats.movedText(fields.repeat, repeats.repeatDay(time), today),
   ].filter(Boolean).join("，");
 
   const addLink = (): TodoFormValue["links"] | null => {
-    if (!newLink.trim()) return value.links;
+    if (!newLink.trim()) return fields.links;
     const url = normalizeUrl(newLink);
     if (!url) {
       setLinkError(true);
       return null;
     }
-    const links = value.links.some((l) => l.url === url)
-      ? value.links
-      : [...value.links, { id: null, url, title: null }];
+    const links = fields.links.some((l) => l.url === url)
+      ? fields.links
+      : [...fields.links, { id: null, url, title: null }];
     patch({ links });
     setNewLink("");
     return links;
@@ -136,65 +140,153 @@ export function TodoForm(props: TodoSheetProps & { title: string }) {
       setPanel("link");
       return;
     }
+    const value = formValue(draft);
     props.onSave({
       ...value,
       title: value.title.trim(),
       notes: value.notes.trim(),
       location: value.location.trim(),
-      kind: settled.kind,
-      color: settled.kind === "event" ? value.color : null,
-      schedule,
       links,
-      children: [...value.children, { id: null, title: newChild }]
+      children: event ? [] : [...value.children, { id: null, title: newChild }]
         .map((c) => ({ ...c, title: c.title.trim() }))
         .filter((c) => c.title),
     });
   };
 
-  const openTime = (side: "startTime" | "endTime") => {
+  const openTime = (side: TimePanel) => {
     // 滚轮总停在某个时间上，所以空着的时间一展开就先填一个
     if (panel !== side) {
-      if (side === "startTime" && !draft.startTime)
-        setDraft(when.setStartTime(draft, nextHour(localTime(now)), ctx));
-      if (side === "endTime" && !draft.endTime) {
-        const guess = draft.startTime ? when.setEndDay(draft, draft.endDay ?? draft.startDay ?? today) : null;
-        setDraft(guess?.endTime ? guess : when.setEndTime(draft, nextHour(localTime(now)), ctx));
-      }
+      const hour = nextHour(nowTime);
+      if (side === "dueTime" && !time.endTime) change((t) => when.setDueTime(t, hour, ctx));
+      if (side === "startTime" && !time.startTime) change((t) => when.setStartTime(t, hour, ctx));
+      if (side === "endTime" && !time.endTime) change((t) => when.setEndTime(t, hour, ctx));
     }
     toggle(side);
   };
 
-  const clear = (side: "start" | "end") => {
-    const next = side === "start" ? when.clearStart(draft) : when.clearEnd(draft);
-    setDraft(next);
-    patch({ repeat: repeats.repeatAfter(next, value.repeat) });
-    if (panel?.startsWith(side)) setPanel(null);
+  /** 一行时间和它下面展开的日历、滚轮。 */
+  const timeRow = (label: string, side: "due" | "start" | "end", last: boolean) => {
+    const [day, clock] = side === "start" ? [time.startDay, time.startTime] : [time.endDay, time.endTime];
+    const setDay = { due: when.setDueDay, start: when.setStartDay, end: when.setEndDay }[side];
+    const setClock = { due: when.setDueTime, start: when.setStartTime, end: when.setEndTime }[side];
+    return (
+      <>
+        <WhenRow
+          label={label}
+          day={day}
+          time={clock}
+          today={today}
+          allDay={time.allDay}
+          open={panel === `${side}Day` ? "day" : panel === `${side}Time` ? "time" : null}
+          onDay={() => toggle(`${side}Day`)}
+          onTime={() => openTime(`${side}Time`)}
+          onClear={side === "due" ? () => {
+            change(when.clearDue);
+            if (panel === "dueDay" || panel === "dueTime") setPanel(null);
+          } : undefined}
+        />
+        {side === "end" && problem && <RowNote alert>{problem}</RowNote>}
+        <Reveal open={panel === `${side}Day`} last={last}>
+          <DatePanel
+            value={day}
+            fallback={time.startDay ?? time.endDay ?? today}
+            today={today}
+            onChange={(value) => change((t) => setDay(t, value))}
+          />
+        </Reveal>
+        <Reveal open={panel === `${side}Time`} last={last}>
+          <TimeWheels value={clock} fallback={nextHour(nowTime)} onChange={(value) => change((t) => setClock(t, value, ctx))} />
+        </Reveal>
+      </>
+    );
   };
+
+  const details = (
+    <>
+      {!subtask && (
+        <>
+          <RepeatRow
+            value={fields.repeat}
+            schedule={time}
+            today={today}
+            autoOpen={props.initialPanel === "repeat"}
+            onChange={(rule) => setDraft((d) => pickRule(d, rule, today))}
+          />
+          {tooLong ? <RowNote alert>{tooLong}</RowNote> : note && <RowNote>{note}</RowNote>}
+        </>
+      )}
+      {!props.hideRemind && (
+        <RemindRow
+          value={fields.reminders}
+          schedule={schedule}
+          disabled={!when.canRemind(schedule)}
+          autoOpen={props.initialPanel === "remind"}
+          onChange={(reminders) => setDraft((d) => pickReminders(d, reminders))}
+        />
+      )}
+      <ValueRow
+        label="地点"
+        value={fields.location.trim() || "添加"}
+        filled={fields.location.trim() !== ""}
+        open={panel === "location"}
+        onClick={() => toggle("location")}
+      />
+      <Reveal open={panel === "location"} last>
+        <div className="px-[14px] py-[12px]">
+          <LineField
+            label="地点"
+            placeholder="在哪里"
+            value={fields.location}
+            maxLength={LOCATION_MAX}
+            autoFocus
+            onChange={(location) => patch({ location })}
+            onSubmit={() => setPanel(null)}
+          />
+        </div>
+      </Reveal>
+    </>
+  );
 
   return (
     <SheetContent
-      title={props.title}
-      canSave={Boolean(value.title.trim()) && !problem && !tooLong}
+      title={`${mode === "edit" ? "编辑" : "新建"}${what}`}
+      switcher={!onSwitchType && !subtask && (
+        <KindSwitch
+          value={time.kind}
+          blocked={blocked}
+          onChange={switchTo}
+          onBlocked={showNotice}
+        />
+      )}
+      canSave={Boolean(fields.title.trim()) && !problem && !tooLong}
       saving={props.saving}
       onSave={save}
       onClose={props.onClose}
     >
-      {mode === "event" && onSwitchType && (
+      {onSwitchType && (
         <TypeTabs
-          value="event"
+          value={time.kind}
+          blocked={blocked}
+          onBlocked={showNotice}
           onChange={(kind) =>
-            onSwitchType(kind, { title: value.title, notes: value.notes, day: draft.startDay ?? draft.endDay })
+            kind === "todo" || kind === "event"
+              ? switchTo(kind)
+              : onSwitchType(kind, { title: fields.title, notes: fields.notes, day: time.startDay ?? time.endDay })
           }
         />
       )}
 
       <Card>
         <div className="flex min-h-[56px] items-center gap-[12px] px-[18px]">
-          <span aria-hidden="true" className="box-border size-[22px] flex-none rounded-[7px] border-2 border-[var(--nx-box)] bg-white" />
+          {event ? (
+            <span className="flex flex-none" style={{ color }}><CalendarIcon size={22} /></span>
+          ) : (
+            <span aria-hidden="true" className="box-border size-[22px] flex-none rounded-[7px] border-2 border-[var(--nx-box)] bg-white" />
+          )}
           <input
             aria-label="标题"
-            value={value.title}
-            placeholder="准备做什么"
+            value={fields.title}
+            placeholder={event ? "有什么安排" : "准备做什么"}
             enterKeyHint="done"
             onChange={(e) => patch({ title: e.target.value })}
             onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
@@ -202,158 +294,52 @@ export function TodoForm(props: TodoSheetProps & { title: string }) {
           />
         </div>
         <Divider />
+        {event && (
+          <>
+            <div className="flex min-h-[56px] items-center pr-[8px] pl-[18px]">
+              <span className="flex-1 text-[16px] leading-[1.3] font-semibold">颜色</span>
+              <ColorDots value={color} picking={panel === "color"} onPick={usePreset} onTogglePalette={() => toggle("color")} />
+            </div>
+            <Reveal open={panel === "color"} last>
+              <ColorPalette value={color} onChange={(value) => patch({ color: value })} onUsePreset={() => usePreset(preset)} />
+            </Reveal>
+            <Divider />
+          </>
+        )}
         <GrowingText
           label="备注"
           placeholder="备注"
-          value={value.notes}
+          value={fields.notes}
           onChange={(notes) => patch({ notes })}
           className="min-h-[52px] px-[18px] pt-[14px] pb-[15px] text-[15px] leading-[1.5] text-[#2E3542]"
         />
       </Card>
 
-      <Card>
-        <Row label="全天">
-          <Switch
-            label="全天"
-            checked={draft.allDay}
-            onChange={(on) => {
-              setDraft(when.setAllDay(draft, on, ctx));
-              if (panel === "startTime" || panel === "endTime") setPanel(null);
-            }}
-          />
-        </Row>
-
-        <WhenRow
-          label="开始"
-          day={draft.startDay}
-          time={draft.startTime}
-          today={today}
-          allDay={draft.allDay}
-          open={panel === "startDay" ? "day" : panel === "startTime" ? "time" : null}
-          filled={when.hasStart(draft)}
-          spacer={when.hasEnd(draft)}
-          onDay={() => toggle("startDay")}
-          onTime={() => openTime("startTime")}
-          onClear={() => clear("start")}
-        />
-        <Reveal open={panel === "startDay"}>
-          <DatePanel
-            value={draft.startDay}
-            fallback={draft.endDay ?? today}
-            today={today}
-            onChange={(day) => setDraft((d) => when.setStartDay(d, day))}
-          />
-        </Reveal>
-        <Reveal open={panel === "startTime"}>
-          <TimeWheels
-            value={draft.startTime}
-            fallback={nextHour(localTime(now))}
-            onChange={(time) => setDraft((d) => when.setStartTime(d, time, ctx))}
-          />
-        </Reveal>
-
-        <WhenRow
-          label="结束"
-          day={draft.endDay}
-          time={draft.endTime}
-          today={today}
-          allDay={draft.allDay}
-          open={panel === "endDay" ? "day" : panel === "endTime" ? "time" : null}
-          filled={when.hasEnd(draft)}
-          spacer={when.hasStart(draft)}
-          onDay={() => toggle("endDay")}
-          onTime={() => openTime("endTime")}
-          onClear={() => clear("end")}
-        />
-        {problem && (
-          <p role="alert" className="m-0 px-[18px] pb-[12px] text-right text-[13px] leading-[1.3] text-[var(--nx-late)]">
-            {problem}
-          </p>
-        )}
-        <Reveal open={panel === "endDay"} last>
-          <DatePanel
-            value={draft.endDay}
-            fallback={draft.startDay ?? today}
-            today={today}
-            onChange={(day) => setDraft((d) => when.setEndDay(d, day))}
-          />
-        </Reveal>
-        <Reveal open={panel === "endTime"} last>
-          <TimeWheels
-            value={draft.endTime}
-            fallback={nextHour(localTime(now))}
-            onChange={(time) => setDraft((d) => when.setEndTime(d, time, ctx))}
-          />
-        </Reveal>
-      </Card>
-
-      <Card>
-        {!subtask && (
-          <>
-            <RepeatRow
-              value={value.repeat}
-              schedule={settled}
-              today={today}
-              autoOpen={props.initialPanel === "repeat"}
-              onChange={(repeat) => {
-                patch({ repeat });
-                setDraft(withRepeatDay(draft, repeat, today));
+      {event && (
+        <Card>
+          <Row label="全天">
+            <Switch
+              label="全天"
+              checked={time.allDay}
+              onChange={(on) => {
+                change((t) => when.setAllDay(t, on, ctx));
+                if (panel === "startTime" || panel === "endTime") setPanel(null);
               }}
             />
-            {tooLong ? (
-              <p role="alert" className="m-0 px-[18px] pb-[12px] text-right text-[13px] leading-[1.3] text-[var(--nx-late)]">
-                {tooLong}
-              </p>
-            ) : note && (
-              <p role="status" className="m-0 px-[18px] pb-[12px] text-right text-[13px] leading-[1.3] text-[var(--nx-ink-3)]">
-                {note}
-              </p>
-            )}
-          </>
-        )}
-        {!props.hideRemind && (
-          <>
-            <ValueRow
-              label="提醒"
-              value={when.remindText(remind, schedule)}
-              open={panel === "remind"}
-              onClick={() => toggle("remind")}
-            />
-            <Reveal open={panel === "remind"}>
-              <Choices
-                label="提醒"
-                options={[...new Set([...when.REMIND_CHOICES, remind])].map((v) => ({
-                  value: v,
-                  text: when.remindText(v, schedule),
-                }))}
-                isOn={(v) => v === remind}
-                onPick={(v) => patch({ reminders: v === null ? [] : [v] })}
-              />
-              {remind !== null && !when.canRemind(schedule) && (
-                <p className="m-0 px-[18px] pb-[12px] text-[13px] leading-[1.3] text-[var(--nx-ink-3)]">填了日期才会提醒</p>
-              )}
-            </Reveal>
-          </>
-        )}
-        <ValueRow label="地点" value={value.location.trim() || "添加"} open={panel === "location"} onClick={() => toggle("location")} />
-        <Reveal open={panel === "location"} last>
-          <div className="px-[14px] py-[12px]">
-            <LineField
-              label="地点"
-              placeholder="在哪里"
-              value={value.location}
-              maxLength={LOCATION_MAX}
-              autoFocus
-              onChange={(location) => patch({ location })}
-              onSubmit={() => setPanel(null)}
-            />
-          </div>
-        </Reveal>
+          </Row>
+          {timeRow("开始", "start", false)}
+          {timeRow("结束", "end", true)}
+        </Card>
+      )}
+
+      <Card>
+        {!event && timeRow("到期", "due", false)}
+        {details}
       </Card>
 
-      {!subtask && (
+      {!event && !subtask && (
         <Subtasks
-          items={value.children}
+          items={fields.children}
           onChange={(children) => patch({ children })}
           pending={newChild}
           onPending={setNewChild}
@@ -363,14 +349,14 @@ export function TodoForm(props: TodoSheetProps & { title: string }) {
       <Card>
         <TagRow
           tags={props.tags}
-          value={value.tag_id}
+          value={fields.tag_id}
           onChange={(tag_id) => patch({ tag_id })}
           creating={panel === "tag"}
           onToggleCreate={() => toggle("tag")}
           onCreateTag={props.onCreateTag}
         />
         <AttachmentRows
-          value={value}
+          value={fields}
           panel={panel}
           toggle={toggle}
           openImages={() => setPanel("image")}
@@ -393,15 +379,26 @@ export function TodoForm(props: TodoSheetProps & { title: string }) {
           className="box-border flex h-[52px] w-full flex-none items-center justify-center gap-[8px] rounded-[22px] border border-transparent bg-[#C64F3F] text-[16px] leading-none font-semibold text-white shadow-[0_6px_14px_rgb(24_39_75/0.12),inset_0_1px_0_rgb(255_255_255/0.3)]"
         >
           <TrashIcon size={20} />
-          {subtask ? "删除子任务" : "删除待办"}
+          {`删除${what}`}
         </button>
       )}
     </SheetContent>
   );
 }
 
+function RowNote({ alert, children }: { alert?: boolean; children: string }) {
+  return (
+    <p
+      role={alert ? "alert" : "status"}
+      className={`m-0 px-[18px] pb-[12px] text-right text-[13px] leading-[1.3] ${alert ? "text-[var(--nx-late)]" : "text-[var(--nx-ink-3)]"}`}
+    >
+      {children}
+    </p>
+  );
+}
+
 function WhenRow({
-  label, day, time, today, allDay, open, filled, spacer, onDay, onTime, onClear,
+  label, day, time, today, allDay, open, onDay, onTime, onClear,
 }: {
   label: string;
   day: string | null;
@@ -409,12 +406,10 @@ function WhenRow({
   today: string;
   allDay: boolean;
   open: "day" | "time" | null;
-  filled: boolean;
-  /** 另一行有「×」时，这一行留出同样的位置，胶囊右边对齐 */
-  spacer: boolean;
   onDay(): void;
   onTime(): void;
-  onClear(): void;
+  /** 不传就没有清空按钮 */
+  onClear?(): void;
 }) {
   return (
     <Row label={label}>
@@ -431,11 +426,13 @@ function WhenRow({
           {time ?? "时间"}
         </Pill>
       </Presence>
-      <span className={`w-[26px] flex-none ${spacer ? "" : "empty:hidden"}`}>
-        <Presence as="span" open={filled} preset="scale" className="flex">
-          <ClearButton label={`清空${label}`} onClick={onClear} />
-        </Presence>
-      </span>
+      {onClear && (
+        <span className="w-[26px] flex-none empty:hidden">
+          <Presence as="span" open={Boolean(day || time)} preset="scale" className="flex">
+            <ClearButton label={`清空${label}`} onClick={onClear} />
+          </Presence>
+        </span>
+      )}
     </Row>
   );
 }
@@ -597,11 +594,11 @@ function TagRow({
 function AttachmentRows({
   value, panel, toggle, openImages, patch, newLink, linkError, onNewLink, onAddLink,
 }: {
-  value: TodoFormValue;
+  value: Pick<TodoFormValue, "links" | "images">;
   panel: TodoPanel | null;
   toggle(panel: TodoPanel): void;
   openImages(): void;
-  patch(part: Partial<TodoFormValue>): void;
+  patch(part: Partial<Pick<TodoFormValue, "links" | "images">>): void;
   newLink: string;
   linkError: boolean;
   onNewLink(text: string): void;

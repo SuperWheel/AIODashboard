@@ -1,4 +1,5 @@
 import { dueAt } from "../model/schedule";
+import { NO_REPEAT } from "../model/repeat";
 import { DAY_COLORS } from "./days";
 import type { DaySheetProps } from "./DaySheet";
 import type { TodoSheetProps } from "./TodoSheet";
@@ -56,13 +57,24 @@ export type SampleBoard =
 /** 每块画板各自的状态。 */
 export const SAMPLE_BOARDS: Record<string, { name: string; sheet: SampleBoard }> = {
   GlassTodoNew: { name: "新建待办", sheet: { form: "todo", mode: "new" } },
-  GlassTodoNewDate: {
+  GlassSplitTodoNew: {
     name: "新建待办 · 填好了",
     sheet: {
       form: "todo",
       mode: "new",
-      initial: { ...meeting, tag_id: "tag_study", children: [{ id: null, title: "带上开题报告初稿" }] },
+      initial: {
+        ...report(NO_REPEAT), reminders: [15, 1440], tag_id: "tag_study",
+        children: [{ id: null, title: "核对参考文献格式" }],
+      },
     },
+  },
+  GlassSplitTodoNoDue: {
+    name: "新建待办 · 不填到期",
+    sheet: { form: "todo", mode: "new", initial: { title: "整理书架" } },
+  },
+  GlassSplitRemind: {
+    name: "提醒",
+    sheet: { form: "todo", mode: "new", initial: { ...report(NO_REPEAT), reminders: [15, 1440] }, initialPanel: "remind" },
   },
   GlassTodoEdit: {
     name: "编辑待办",
@@ -80,14 +92,38 @@ export const SAMPLE_BOARDS: Record<string, { name: string; sheet: SampleBoard }>
       },
     },
   },
-  GlassEventNew: { name: "新建日程", sheet: { form: "todo", mode: "event", presetDate: "2026-12-27" } },
+  GlassTodoEditChildren: {
+    name: "编辑待办 · 有子任务",
+    sheet: {
+      form: "todo",
+      mode: "edit",
+      initial: { ...report(NO_REPEAT), children: [{ id: "child_1", title: "核对参考文献格式" }] },
+    },
+  },
+  GlassSplitEventNew: {
+    name: "新建日程",
+    sheet: {
+      form: "todo",
+      mode: "new",
+      initial: {
+        ...meeting,
+        schedule: { start: { day: "2026-12-28", time: "15:00" }, end: { day: "2026-12-28", time: "16:00" }, all_day: false },
+        reminders: [15],
+        location: "行政楼 302",
+      },
+    },
+  },
+  GlassEventEdit: {
+    name: "编辑日程",
+    sheet: { form: "todo", mode: "edit", initial: { ...meeting, color: DAY_COLORS[4].value, location: "行政楼 302" } },
+  },
   GlassEventDate: {
     name: "新建日程 · 选日期",
-    sheet: { form: "todo", mode: "event", initial: meeting, initialPanel: "startDay" },
+    sheet: { form: "todo", mode: "new", initial: meeting, initialPanel: "startDay" },
   },
   GlassEventTime: {
     name: "新建日程 · 选时间",
-    sheet: { form: "todo", mode: "event", initial: meeting, initialPanel: "startTime" },
+    sheet: { form: "todo", mode: "new", initial: meeting, initialPanel: "startTime" },
   },
   GlassRepeat: {
     name: "重复 · 预设",

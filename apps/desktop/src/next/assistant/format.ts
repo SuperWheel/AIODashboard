@@ -41,7 +41,7 @@ export function formatSchedule({ start, end, all_day }: Schedule, now: Date): st
     return `${from} 至 ${formatDay(end.day, now)}${end.time ? ` ${end.time}` : ""}`;
   }
   if (all_day) return `${name} 全天`;
-  if (!start) return end?.time ? `${name} ${end.time} 前` : `${name}截止`;
+  if (!start) return end?.time ? `${name} ${end.time} 到期` : `${name}到期`;
   if (start.time) return `${name} ${start.time}${end?.time ? `–${end.time}` : ""}`;
   return name + oldPeriod(start);
 }
@@ -78,7 +78,7 @@ function isDay(text: string): boolean {
 export function readable(text: string, now: Date): string {
   return text
     .replace(/(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) 至 \1 (\d{2}:\d{2})/g, "$1 $2–$3")
-    .replace(/(\d{4}-\d{2}-\d{2})( (?=[上下晚前]|安排))?/g, (all, day: string) => (isDay(day) ? formatDay(day, now) : all));
+    .replace(/(\d{4}-\d{2}-\d{2})( (?=[上下晚]|安排|到期))?/g, (all, day: string) => (isDay(day) ? formatDay(day, now) : all));
 }
 
 function written(type: CardField["type"], value: unknown, text: string, now: Date): string {
@@ -89,6 +89,19 @@ function written(type: CardField["type"], value: unknown, text: string, now: Dat
 
 export const fieldText = (f: CardField, now: Date) => written(f.type, f.value, f.text, now);
 export const fieldBefore = (f: CardField, now: Date) => f.before_text && written(f.type, f.before, f.before_text, now);
+
+/** 只有到期时间的，那一行就叫「到期」 */
+const isDue = (value: unknown) => {
+  const { start, end } = (value ?? {}) as Partial<Schedule>;
+  return !start && Boolean(end?.day);
+};
+
+/** 单项卡里的一行。待办的时间叫「到期」，右边就不再写这两个字；换了类型的照旧叫「时间」。 */
+export function fieldLine(f: CardField, now: Date) {
+  const due = f.type === "schedule" && isDue(f.value) && (!f.before || isDue(f.before));
+  const plain = (text: string | null | undefined) => (due ? text?.replace(/ ?到期$/, "") : text);
+  return { label: due ? "到期" : f.label, text: plain(fieldText(f, now)), before: plain(fieldBefore(f, now)) };
+}
 
 /** 清单里标题右边的那几个字。新建的没有日期就不写。 */
 export function itemTime(item: CardItem, now: Date): string | null {
@@ -108,6 +121,10 @@ export function itemBefore(item: CardItem, now: Date): string | null {
 export const linkLabel = ({ url, label }: { url: string; label: string }, now: Date) =>
   url.startsWith("aiolist://calendar") ? readable(label, now) : label;
 
+/** 类型已经写在标题里（新建生日、新建日程），不用再占一行；换了类型的要写 */
+export const isNamedKind = (f: CardField, item: CardItem) =>
+  !f.before_text && (f.text === item.tag || (f.key === "kind" && f.text === item.object));
+
 const isPick = (f: CardField) => f.type === "choice" || f.type === "color";
 
 /** 标题、时间、标签之外的明细：提醒、地点、备注、链接、子任务…… */
@@ -119,7 +136,7 @@ export const itemPicks = (item: CardItem) =>
 
 /** 新带上的明细，清单里接着写在标题下面。标题和类型已经在上面了 */
 export const itemExtras = (item: CardItem) =>
-  item.fields.filter((f) => isDetail(f) && !f.before_text && f.text !== item.title && f.text !== item.tag);
+  item.fields.filter((f) => isDetail(f) && !f.before_text && f.text !== item.title && !isNamedKind(f, item));
 
 /** 写入之后那一行里的名字。几项设置是一条，写改了哪几项。 */
 export const itemName = (item: CardItem) =>
@@ -149,7 +166,7 @@ export function draftCounts(items: readonly CardItem[]): string {
   return byVerb(items).map(([verb, n]) => `${verb} ${n}`).join(" · ");
 }
 
-const UNITS = new Map([["待办", "条"], ["设置", "项"]]);
+const UNITS = new Map([["待办", "条"], ["日程", "条"], ["设置", "项"]]);
 
 /** 「已加入 2 条待办、1 个特殊日，已修改 1 条待办」 */
 export function committedTitle(items: readonly CardItem[]): string {

@@ -6,7 +6,7 @@ import {
   repeatSentence, setUnit, stepInterval, toggleWeekday,
 } from "./repeat";
 import { dueAt } from "../model/schedule";
-import { clearDue, clearEnd, clearStart, draftOf, EMPTY_SCHEDULE, setDueDay, setStartDay, type ScheduleDraft } from "./schedule";
+import { clearDue, draftOf, EMPTY_SCHEDULE, setDueDay, setStartDay, type ScheduleDraft } from "./schedule";
 import type { TodoFormValue } from "./types";
 import { EMPTY_TODO, toCreateParams, todoChanges } from "./value";
 
@@ -31,9 +31,7 @@ describe("重复和日期的联动", () => {
 
   it("日期都清掉才回到不重复", () => {
     expect(repeatAfter(clearDue({ ...empty, endDay: today }), workdays)).toBe(NO_REPEAT);
-    const both = span(today, today);
-    expect(repeatAfter(clearStart(both), workdays)).toBe(workdays);
-    expect(repeatAfter(clearEnd(clearStart(both)), workdays)).toBe(NO_REPEAT);
+    expect(repeatAfter(span(today, today), workdays)).toBe(workdays);
   });
 });
 

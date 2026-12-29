@@ -5,9 +5,9 @@ import {
   committedTitle,
   confirmLabel,
   draftCounts,
-  fieldBefore,
-  fieldText,
+  fieldLine,
   isColor,
+  isNamedKind,
   itemBefore,
   itemExtras,
   itemName,
@@ -66,6 +66,18 @@ function Endpoint({ label, value }: { label: "开始" | "结束"; value: string 
       <span className={SMALL}>{label}</span>
       <span className="as-num text-[16px] leading-[1.3] font-bold">{value}</span>
     </span>
+  );
+}
+
+function Range({ range, className }: { range: { start: string; end: string }; className: string }) {
+  return (
+    <div className={`flex items-center gap-[12px] ${className}`}>
+      <Endpoint label="开始" value={range.start} />
+      <span aria-hidden="true" className="flex-none text-[#646B78]">
+        <Icon name="arrow" size={16} weight={1.8} />
+      </span>
+      <Endpoint label="结束" value={range.end} />
+    </div>
   );
 }
 
@@ -168,15 +180,7 @@ function ItemRow({ item, now, first, checked, disabled, kept, onToggle }: {
         </div>
       </div>
       {tag && <TagLine field={tag} className={dim} />}
-      {range && (
-        <div className={`flex items-center gap-[12px] pt-[2px] pb-[12px] pl-[33px] ${dim}`}>
-          <Endpoint label="开始" value={range.start} />
-          <span aria-hidden="true" className="flex-none text-[#646B78]">
-            <Icon name="arrow" size={16} weight={1.8} />
-          </span>
-          <Endpoint label="结束" value={range.end} />
-        </div>
-      )}
+      {range && <Range range={range} className={`pt-[2px] pb-[12px] pl-[33px] ${dim}`} />}
       {before && (
         <div className={`${note} ${dim}`}>
           <span className="flex-none">原来</span>
@@ -262,45 +266,51 @@ function Swatch({ value }: { value: unknown }) {
 
 /** 逐行列出字段：新建时左名右值；有改动的，名字在上，下面「改前 → 改后」。 */
 function FieldsBody({ items, now }: { items: CardItem[]; now: Date }) {
-  // 类型已经写在标题里（新建生日），不再占一行
-  const fields = items.flatMap((item) => item.fields.filter((f) => f.text !== item.tag).map((field) => ({ field, id: `${item.item_id}.${field.key}` })));
+  const fields = items.flatMap((item) => item.fields.filter((f) => !isNamedKind(f, item)).map((field) => ({
+    field, id: `${item.item_id}.${field.key}`, range: field.type === "schedule" ? itemRange(item, now) : null,
+  })));
   // 改一条、完成一条时，字段里只有改动，要写明是哪一条
   const [only] = items;
   if (items.length === 1 && only.object !== "设置" && !only.fields.some((f) => f.text === only.title)) {
     fields.unshift({
       field: { key: "", label: only.object, type: "text", value: null, text: only.title, before: null, before_text: null },
       id: only.item_id,
+      range: null,
     });
   }
   return (
     <Panel>
-      {fields.map(({ field, id }, i) => {
+      {fields.map(({ field, id, range }, i) => {
         const line = i === 0 ? "" : `border-t ${LINE}`;
-        const label = <span className="flex-none text-[15px] leading-[1.3] text-[#4A5262]">{field.label}</span>;
+        const written = fieldLine(field, now);
+        const label = <span className="flex-none text-[15px] leading-[1.3] text-[#4A5262]">{written.label}</span>;
         return field.before_text ? (
           <div key={id} data-fold-item className={`flex flex-col gap-[7px] pt-[12px] pb-[13px] ${line}`}>
             {label}
             <span className="flex min-h-[23px] flex-wrap items-center gap-x-[10px] gap-y-[4px] text-[16px] leading-[1.3]">
               <span className="as-num flex min-w-0 items-center gap-[8px] text-[#646B78] [overflow-wrap:anywhere]">
                 <Swatch value={field.before} />
-                {fieldBefore(field, now)}
+                {written.before}
               </span>
               <span aria-label="改成" className="flex-none text-[#646B78]">
                 <Icon name="arrow" size={16} weight={1.8} />
               </span>
               <span className="as-num flex min-w-0 items-center gap-[8px] font-bold [overflow-wrap:anywhere]">
                 <Swatch value={field.value} />
-                {fieldText(field, now)}
+                {written.text}
               </span>
             </span>
           </div>
         ) : (
-          <div key={id} data-fold-item className={`flex items-center justify-between gap-[12px] py-[8px] ${i === 0 ? "min-h-[46px]" : "min-h-[47px]"} ${line}`}>
-            {label}
-            <span className="as-num flex min-w-0 items-center gap-[8px] text-right text-[16px] leading-[1.3] font-semibold [overflow-wrap:anywhere]">
-              <Swatch value={field.value} />
-              {fieldText(field, now)}
-            </span>
+          <div key={id} data-fold-item className={line}>
+            <div className={`flex items-center justify-between gap-[12px] py-[8px] ${i === 0 ? "min-h-[46px]" : "min-h-[47px]"}`}>
+              {label}
+              <span className="as-num flex min-w-0 items-center gap-[8px] text-right text-[16px] leading-[1.3] font-semibold [overflow-wrap:anywhere]">
+                <Swatch value={field.value} />
+                {range?.duration ?? written.text}
+              </span>
+            </div>
+            {range && <Range range={range} className="pt-[2px] pb-[13px]" />}
           </div>
         );
       })}

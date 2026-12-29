@@ -80,7 +80,7 @@ describe("K4.3 某天的清单", () => {
     openOnTap(row("周会"), onOpenEvent)?.();
     expect(onOpenEvent).toHaveBeenCalledWith(row("周会").id);
     expect(openOnTap(row("交报告"), onOpenEvent)).toBeUndefined();
-    // 没给入口的页面（首页）点了不打开
+    // 没给入口时点了不打开
     expect(openOnTap(row("周会"))).toBeUndefined();
   });
 

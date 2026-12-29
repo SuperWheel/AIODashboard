@@ -1,11 +1,14 @@
-import type { Schedule } from "../../api/types";
-import { DAY_COLORS } from "../../days/color";
+import type { Schedule, TodoKind } from "../../api/types";
+import { DAY_COLORS, DEFAULT_EVENT_COLOR } from "../../days/color";
 import { nextOccurrence } from "../../days/schedule";
 import { KIND_LABEL } from "../../days/text";
 import type { DayKind } from "../../days/types";
+import { dueAt, NO_SCHEDULE } from "../../model/schedule";
 import { WEEK_STARTS } from "../../settings/catalog";
 import { ACCENTS } from "../../settings/preferences";
 import type { Preferences } from "../../settings/types";
+import { leadText, REMIND_UNITS } from "../../sheet/remind";
+import { convertSchedule, presetSchedule } from "../../sheet/schedule";
 import { scheduleOf, type CardField, type CardItem, type Draft, type ResultCard } from "../client";
 import { formatDay, formatSchedule } from "../format";
 import { offsetDay, sampleTitle } from "./samples";
@@ -61,64 +64,102 @@ function hourOf(token: string): number {
   return (tens ? digit(tens) : 1) * 10 + (ones ? digit(ones) : 0);
 }
 
-const at = (day: string, time: string | null): Schedule => ({ start: { day, time }, end: null, all_day: false });
+const CLOCK = "(\\d{1,2}|[零一二两三四五六七八九十]+)点(半)?";
 
-/** 从一句话里拆出时间，剩下的是要做的事。 */
+/** 从一句话里拆出时间，剩下的是要做的事。说了「三点到四点」的是日程，其余是到期时间。 */
 function readTime(text: string, now: Date, defaultDay = isoDay(now)) {
   const date = text.match(/今天|明天|后天|周[一二三四五六日天]/)?.[0];
   // 时段只用来认「下午三点」是几点，光说「上午」的只记日期
   const period = text.match(/上午|下午|晚上/)?.[0];
-  const clock = text.match(/(\d{1,2}|[零一二两三四五六七八九十]+)点(半)?/);
+  const clock = text.match(new RegExp(`${CLOCK}(?:[到至]${CLOCK})?`));
   const title = [date, period, clock?.[0]].reduce((s: string, part) => s.replace(part ?? "", ""), text).trim();
   if (!date && !period && !clock) return { title, schedule: null };
   const day = date ? dayOf(date, now) : defaultDay;
-  if (!clock) return { title, schedule: at(day, null) };
-  let hour = hourOf(clock[1]);
-  if ((period === "下午" || period === "晚上") && hour < 12) hour += 12;
-  return { title, schedule: at(day, `${pad(hour)}:${clock[2] ? "30" : "00"}`) };
+  if (!clock) return { title, schedule: dueAt(day) };
+  const time = (hourText: string, half: string | undefined) => {
+    const hour = hourOf(hourText);
+    return `${pad((period === "下午" || period === "晚上") && hour < 12 ? hour + 12 : hour)}:${half ? "30" : "00"}`;
+  };
+  const from = time(clock[1], clock[2]);
+  const to = clock[3] ? time(clock[3], clock[4]) : null;
+  if (!to || to <= from) return { title, schedule: dueAt(day, from) };
+  const schedule: Schedule = { start: { day, time: from }, end: { day, time: to }, all_day: false };
+  return { title, schedule };
+}
+
+/** 「15 分钟和 1 天」→ [15, 1440] */
+function readLeads(text: string): number[] {
+  const found = [...text.matchAll(/(\d+|[一二两三四五六七八九十]+)\s*个?(分钟|小时|天|周)/g)]
+    .map(([, count, unit]) => hourOf(count) * REMIND_UNITS.find((u) => u.name === unit)!.minutes);
+  return [...new Set(found)].sort((a, b) => a - b);
 }
 
 function field(key: string, label: string, type: CardField["type"], value: unknown, text: string, before?: [unknown, string]): CardField {
   return { key, label, type, value, text, before: before?.[0] ?? null, before_text: before?.[1] ?? null };
 }
 
-function todoItem(id: string, title: string, schedule: Schedule | null, now: Date): CardItem {
-  const side = (s: { day: string | null; time: string | null } | null | undefined) => s?.day && s.day + (s.time ? `T${s.time}` : "");
+const KIND_NAME: Record<TodoKind, string> = { todo: "待办", event: "日程" };
+
+/** 卡片上逐个写：「准时、提前 15 分钟」 */
+const remindersText = (reminders: number[]) =>
+  reminders.map((m) => (m === 0 ? "准时" : `提前 ${leadText(m)}`)).join("、") || "不提醒";
+const remindField = (reminders: number[], before?: number[]) =>
+  field("reminders", "提醒", "choice", reminders, remindersText(reminders), before && [before, remindersText(before)]);
+const timeField = (schedule: Schedule, now: Date, before?: Schedule) =>
+  field("schedule", "时间", "schedule", schedule, formatSchedule(schedule, now), before && [before, formatSchedule(before, now)]);
+const colorField = (color: string) =>
+  field("color", "颜色", "color", color, color === DEFAULT_EVENT_COLOR ? "湖蓝" : color);
+
+/** 新建一条。起止都有的是日程，默认湖蓝；有日期的默认「准时」提醒。 */
+function newItem(id: string, title: string, schedule: Schedule | null, now: Date, reminders = schedule ? [0] : []): CardItem {
+  const side = (s: Schedule["start"] | undefined) => s?.day && s.day + (s.time ? `T${s.time}` : "");
+  const kind: TodoKind = schedule?.start ? "event" : "todo";
+  const remind = reminders.length > 0 ? String(reminders) : null;
   return {
-    item_id: id, action: "todo.create", object: "待办", verb: "新建", title, target_id: null,
+    item_id: id, action: "todo.create", object: KIND_NAME[kind], verb: "新建", title, target_id: null,
     fields: [
       field("title", "标题", "text", title, title),
-      ...(schedule ? [field("schedule", "时间", "schedule", schedule, formatSchedule(schedule, now))] : []),
+      ...(schedule ? [timeField(schedule, now)] : []),
+      ...(kind === "event" ? [colorField(DEFAULT_EVENT_COLOR)] : []),
+      ...(schedule ? [remindField(reminders)] : []),
     ],
-    url: link("new/todo", { title, start: side(schedule?.start), end: side(schedule?.end), all_day: schedule?.all_day ? "1" : null }),
+    url: kind === "event"
+      ? link("new/event", {
+          title, start: side(schedule!.start), end: side(schedule!.end), all_day: schedule!.all_day ? "1" : null,
+          color: DEFAULT_EVENT_COLOR, remind,
+        })
+      : link("new/todo", { title, due: side(schedule?.end), remind }),
   };
 }
 
-function moveItem(id: string, todo: FakeTodo, schedule: Schedule, now: Date): CardItem {
+function editItem(id: string, todo: FakeTodo, fields: CardField[]): CardItem {
   return {
-    item_id: id, action: "todo.update", object: "待办", verb: "修改", title: todo.title, target_id: todo.id,
-    fields: [field("schedule", "时间", "schedule", schedule, formatSchedule(schedule, now), [todo.schedule, formatSchedule(todo.schedule, now)])],
-    url: link(`todo/${encodeURIComponent(todo.id)}`),
+    item_id: id, action: "todo.update", object: KIND_NAME[todo.kind], verb: "修改", title: todo.title, target_id: todo.id,
+    fields, url: link(`todo/${encodeURIComponent(todo.id)}`),
   };
 }
 
-function hour(schedule: Schedule): Schedule {
-  const { start } = schedule;
-  if (!start?.day || !start.time) return schedule;
-  const end = new Date(`${start.day}T${start.time}`);
-  end.setHours(end.getHours() + 1);
-  return { ...schedule, end: { day: isoDay(end), time: `${pad(end.getHours())}:${pad(end.getMinutes())}` } };
+const moveItem = (id: string, todo: FakeTodo, schedule: Schedule, now: Date) =>
+  editItem(id, todo, [timeField(schedule, now, todo.schedule)]);
+
+/** 换类型：时间按面板的办法换算，没有到期时间的从今天下一个整点起一小时。 */
+function switchItem(id: string, todo: FakeTodo, kind: TodoKind, now: Date): CardItem {
+  const clock = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const schedule = convertSchedule(todo.schedule, kind) ?? presetSchedule(isoDay(now), clock);
+  return editItem(id, todo, [
+    field("kind", "类型", "choice", kind, KIND_NAME[kind], [todo.kind, KIND_NAME[todo.kind]]),
+    timeField(schedule, now, todo.schedule),
+    ...(kind === "event" ? [colorField(todo.color ?? DEFAULT_EVENT_COLOR)] : []),
+  ]);
 }
 
-/** 改期：原来有时长的还是一小时，原来是截止的还是截止。 */
+/** 从到期时间起一小时。 */
+const hour = (schedule: Schedule) => (schedule.end?.time ? convertSchedule(schedule, "event")! : schedule);
+
+/** 改期：日程还是一小时，没说几点的钟点不变；待办还是一个到期时间。 */
 function reschedule(before: Schedule, next: Schedule): Schedule {
-  if (before.start?.time && before.end?.time) {
-    return hour({ ...next, start: { ...next.start!, time: next.start!.time ?? before.start.time } });
-  }
-  if (!before.start && before.end && next.start?.time) {
-    return { start: null, end: { day: next.start.day, time: next.start.time }, all_day: false };
-  }
-  return next;
+  if (next.start || !before.start || !next.end?.day) return next;
+  return convertSchedule(dueAt(next.end.day, next.end.time ?? before.start.time), "event")!;
 }
 
 function specialDay(clause: string, { now, id }: FakeContext): CardItem | null {
@@ -177,31 +218,49 @@ const clausesOf = (text: string) =>
 function readItems(text: string, context: FakeContext, base: CardItem[]): CardItem[] {
   const { now, id, todos } = context;
   const items = [...base];
+  const alike = (title: string, name: string) => title.includes(name) || name.includes(title);
+  // 都对得上时，取最短、也就是最贴近的那条
+  const known = (name: string) => todos.filter((t) => alike(t.title, name)).sort((a, b) => a.title.length - b.title.length)[0];
   for (const clause of clausesOf(text)) {
+    const [, changed, kind] = clause.match(/^把?(.+?)(?:改成|换成)(日程|待办)$/) ?? [];
+    if (kind) {
+      const todo = known(changed);
+      const to = kind === "日程" ? "event" : "todo";
+      if (todo && todo.kind !== to) items.push(switchItem(id(), todo, to, now));
+      continue;
+    }
     const [, name, when] = clause.match(/^把?(.+?)(?:改到|挪到)(.+)$/) ?? [];
-    const alike = (title: string) => title.includes(name) || name.includes(title);
     if (name) {
-      const index = items.findIndex((item) => alike(item.title));
-      // 都对得上时，取最短、也就是最贴近的那条
-      const todo = todos.filter((t) => alike(t.title)).sort((a, b) => a.title.length - b.title.length)[0];
+      const index = items.findIndex((item) => alike(item.title, name));
+      const todo = known(name);
       const before = index >= 0 ? scheduleOf(items[index]) : todo?.schedule;
       const next = readTime(when, now, before?.start?.day ?? before?.end?.day ?? undefined).schedule;
       if (!next) continue;
+      const moved = reschedule(before ?? NO_SCHEDULE, next);
       if (index >= 0) {
         const old = items[index];
-        const moved = reschedule(before ?? next, next);
         items[index] = old.target_id
           ? moveItem(old.item_id, todos.find((t) => t.id === old.target_id)!, moved, now)
-          : todoItem(old.item_id, old.title, moved, now);
+          : newItem(old.item_id, old.title, moved, now);
       } else if (todo) {
-        items.push(moveItem(id(), todo, reschedule(todo.schedule, next), now));
+        items.push(moveItem(id(), todo, moved, now));
       }
       continue;
     }
-    if (/^提前.*提醒/.test(clause)) {
-      const last = items[items.length - 1];
+    const [, remindWho, leads] = clause.match(/^(.*?)提前(.+)提醒我?$/) ?? [];
+    const reminders = leads ? readLeads(leads) : [];
+    const last = items[items.length - 1];
+    if (remindWho && reminders.length > 0) {
+      const todo = known(remindWho);
+      if (todo) {
+        items.push(editItem(id(), todo, [remindField(reminders, todo.reminders)]));
+        continue;
+      }
+    } else if (leads) {
       if (last?.object === "特殊日") {
         last.fields = last.fields.map((f) => (f.key === "remind" ? { ...f, value: 1, text: "提前 1 天 9:00" } : f));
+      } else if (last && !last.target_id && reminders.length > 0) {
+        items[items.length - 1] = newItem(last.item_id, last.title, scheduleOf(last), now, reminders);
       }
       continue;
     }
@@ -212,7 +271,7 @@ function readItems(text: string, context: FakeContext, base: CardItem[]): CardIt
     }
     const { title, schedule } = readTime(clause, now);
     const named = title.replace(/^跟/, "和");
-    if (named) items.push(todoItem(id(), named, schedule && /开会|会议/.test(named) ? hour(schedule) : schedule, now));
+    if (named) items.push(newItem(id(), named, schedule && /开会|会议/.test(named) ? hour(schedule) : schedule, now));
   }
   return items;
 }
@@ -220,9 +279,9 @@ function readItems(text: string, context: FakeContext, base: CardItem[]): CardIt
 function meeting({ now, id }: FakeContext): CardItem[] {
   const day = dayOf("明天", now);
   return [
-    todoItem(id(), "改完开题报告", { start: null, end: { day, time: "15:00" }, all_day: false }, now),
-    todoItem(id(), "去体检", at(dayOf("周五", now), null), now),
-    todoItem(id(), "和导师开会", hour(at(day, "15:00")), now),
+    newItem(id(), "改完开题报告", dueAt(day, "15:00"), now),
+    newItem(id(), "去体检", dueAt(dayOf("周五", now)), now),
+    newItem(id(), "和导师开会", hour(dueAt(day, "15:00")), now),
   ];
 }
 

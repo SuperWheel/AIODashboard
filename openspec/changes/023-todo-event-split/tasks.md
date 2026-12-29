@@ -114,15 +114,15 @@
 
 测试组 K2、K3。
 
-- [ ] 写 K2、K3 组测试（先失败）
-- [ ] 顶栏「待办｜日程」切换；`sheet/ui.tsx` 的标题位
-- [ ] `sheet/TodoSheet.tsx`：待办布局（到期一行）、日程布局（开始、结束、全天、颜色行）
-- [ ] 新文件 `sheet/RemindDrawer.tsx`：预设、自定义、说明行、上限
-- [ ] `sheet/CreateSheet.tsx`、`TypeTabs`：五个页签，对照 `GlassSplitCalNew`；没有到期时间的待办面板对照 `GlassSplitTodoNoDue`。这两处的截图单独列出
-- [ ] `shell/useSheets.tsx`、`shell/sheetStore.ts`：打开日程面板、从某一天打开
-- [ ] `assistant/Cards.tsx`、`assistant/format.ts`、`assistant/fake/*`、`assistant/demo/boards.ts`
-- [ ] 390×844 对照 `GlassSplitTodoNew`、`GlassSplitEventNew`、`GlassSplitRemind`、`GlassSplitRemindCustom` 截图
-- [ ] `check.sh frontend` 通过
+- [x] 写 K2、K3 组测试（先失败）
+- [x] 顶栏「待办｜日程」切换；`sheet/ui.tsx` 的标题位
+- [x] `sheet/TodoSheet.tsx`：待办布局（到期一行）、日程布局（开始、结束、全天、颜色行）
+- [x] 新文件 `sheet/RemindDrawer.tsx`：预设、自定义、说明行、上限
+- [x] `sheet/CreateSheet.tsx`、`TypeTabs`：五个页签，对照 `GlassSplitCalNew`；没有到期时间的待办面板对照 `GlassSplitTodoNoDue`。这两处的截图单独列出
+- [x] `shell/useSheets.tsx`、`shell/sheetStore.ts`：打开日程面板、从某一天打开
+- [x] `assistant/Cards.tsx`、`assistant/format.ts`、`assistant/fake/*`、`assistant/demo/boards.ts`
+- [x] 390×844 对照 `GlassSplitTodoNew`、`GlassSplitEventNew`、`GlassSplitRemind`、`GlassSplitRemindCustom` 截图
+- [x] `check.sh frontend` 通过
 
 ## 切片 9：首页、日历、统计、待办页（前端 Opus，依赖 7；可与切片 8 并行）
 
@@ -167,6 +167,21 @@
 - 同步来的 `reminders` 必须已经是升序、不重复，否则整个字段跳过（spec ADDED-14 原文就是这样要求的）；本地写入才会帮着排序去重。
 - 补读到旧版本跳过的字段时会补写该字段的时间戳，不产生新的同步操作。
 - `fixed_day` 固定在当天 00:00；要固定到分钟用 `fixed_now(day, minute)`。
+
+### 切片 8（面板和提醒抽屉，Opus）
+
+- 门禁：`check.sh frontend` 通过，vitest 104 个文件 1163 项（切片 9 之后是 1118 项），`tsc && vite build` 通过。实现的会话跑了一次，主导会话复跑一次。
+- 测试先行：K2、K3 每条都有测试，先写、先跑出 7 个文件 33 项失败（`draft.test.ts`、`remindDrawer.test.tsx` 因实现不存在整个文件没载入，不在 33 项里）。实现后改过一处断言：去掉了对内部属性 `active` 的检查。
+- 截图 23 张（「面板-」开头 22 张 + 「首页-点开日程-编辑面板」）在共享笔记目录 `023-截图/`。主导会话逐张对照了 `GlassSplitTodoNoDue`、`GlassSplitCalNew`、`GlassSplitRemindCustom` 三张画板，布局、颜色、文字一致，只有示例数据不同。**`面板-不填到期时间的待办.png`、`面板-日历的加号.png` 两张对应用户还没看过的画板，要单独拿给用户看。**
+- 在 `?demo` 里点过：首页点日程开编辑面板、长按仍是详情、点待办没反应；日程切待办再切回时间还在；没有到期时间时提醒点不动；日历选一天点加号、五个页签来回切、保存；助手卡片「打开面板」。
+- 没看过的：真机、安卓模拟器、真实键盘弹起时的样子、真后端。
+- 新文件：`sheet/draft.ts`（草稿的状态函数）、`sheet/RemindDrawer.tsx`；`sheet/Drawer.tsx` 补了圆形加号 `AddButton`。
+- 过渡代码已删：`settle`、`REMIND_CHOICES`、`remindText`、`withRepeatDay`、`clearStart`、`clearEnd`。
+- 范围外只碰了 `home/HomePage.tsx`、`home/TodayCard.tsx`（接 `onOpenEvent`，D2）。
+- 和画板的出入：`GlassSplitEventNew` 的重复一行写「每周 · 周一」，现在只写「每周」（022 的重复行，没改）。
+- 代定的事记在 proposal 的 D10–D14。
+- 留着没改的同类情况：日历加号里，待办填了子任务后切到生日、纪念日或倒数日，只带走名称、备注和日期，子任务不带过去也没有提示。这是换页签原有的做法，不在本包范围，留给主会话定。
+- 要后端对上的（切片 6）：助手卡片靠字段名 `kind` 省掉重复的「类型」一行；「当天 09:00 起算」「填了到期时间才会提醒」这两句由后端给文字，前端原样显示。
 
 ### 切片 9（首页、日历、统计、待办页的日程行，Opus）
 

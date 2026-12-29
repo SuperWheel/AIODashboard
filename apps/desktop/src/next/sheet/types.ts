@@ -51,12 +51,12 @@ export interface TodoFormValue {
   images: SheetImage[];
 }
 
-export type TodoSheetMode = "new" | "edit" | "event";
+export type TodoSheetMode = "new" | "edit";
 
 export type DayKind = "birthday" | "anniversary" | "countdown";
 
 /** 日历「+」进来时上面那排类型。 */
-export type SheetKind = "event" | DayKind;
+export type SheetKind = TodoKind | DayKind;
 
 export interface DayRemind {
   /** 提前几天，0 是当天；从大到小、不重复 */

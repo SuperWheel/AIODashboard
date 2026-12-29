@@ -2,9 +2,10 @@ import {
   Children, createContext, startTransition, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
   type MouseEvent, type ReactNode, type RefObject, type SetStateAction,
 } from "react";
-import { BottomSheet, ChevronTurn, Collapse, SwitchKnob, useReducedMotion } from "../motion";
+import { BottomSheet, ChevronTurn, Collapse, GlideThumb, SwitchKnob, useReducedMotion } from "../motion";
 import "./sheet.css";
 import { ClearIcon, CloseIcon, NextIcon, SaveIcon } from "./icons";
+import type { TodoKind } from "../api/types";
 import type { SheetKind } from "./types";
 
 const MarkEdited = createContext(() => {});
@@ -21,6 +22,8 @@ export function useSheetValue<T>(initial: () => T) {
 }
 
 const BodyReady = createContext(true);
+// 标题会随类型变，弹层的名字跟着标题走
+const TitleId = createContext<string | undefined>(undefined);
 
 // 跟抽屉一起挂载，切换表单时不重新等待进场。
 function SheetEntrance({ defer, children }: { defer: boolean; children: ReactNode }) {
@@ -45,6 +48,7 @@ export function Sheet({ open = true, title, onClose, children, deferBody = true 
   children: ReactNode;
 }) {
   const id = useId();
+  const titleId = useId();
   const [touched, setTouched] = useState(false);
   const markEdited = useCallback(() => setTouched(true), []);
   if (!open && touched) setTouched(false);
@@ -64,6 +68,7 @@ export function Sheet({ open = true, title, onClose, children, deferBody = true 
     <BottomSheet
       id={id}
       label={title}
+      aria-labelledby={titleId}
       open={open}
       onClose={onClose}
       dismissible={!touched}
@@ -74,7 +79,9 @@ export function Sheet({ open = true, title, onClose, children, deferBody = true 
       onChangeCapture={(e) => e.currentTarget.contains(e.target as Node) && markEdited()}
     >
       <MarkEdited.Provider value={markEdited}>
-        <SheetEntrance defer={deferBody}>{children}</SheetEntrance>
+        <TitleId.Provider value={titleId}>
+          <SheetEntrance defer={deferBody}>{children}</SheetEntrance>
+        </TitleId.Provider>
       </MarkEdited.Provider>
     </BottomSheet>
   );
@@ -86,8 +93,10 @@ export function sheetItems(children: ReactNode, ready: boolean) {
   return ready ? items : items.slice(0, 2);
 }
 
-export function SheetContent({ title, canSave, saving, onSave, onClose, children }: {
+export function SheetContent({ title, switcher, canSave, saving, onSave, onClose, children }: {
   title: string;
+  /** 放在标题的位置，标题只留给读屏 */
+  switcher?: ReactNode;
   canSave: boolean;
   saving?: boolean;
   onSave(): void;
@@ -95,6 +104,7 @@ export function SheetContent({ title, canSave, saving, onSave, onClose, children
   children: ReactNode;
 }) {
   const ready = useContext(BodyReady);
+  const titleId = useContext(TitleId);
   const round = "flex size-[44px] flex-none items-center justify-center rounded-full bg-white";
   return (
     <>
@@ -105,7 +115,8 @@ export function SheetContent({ title, canSave, saving, onSave, onClose, children
         <button type="button" data-press="icon" aria-label="关闭" onClick={onClose} className={round}>
           <CloseIcon size={20} />
         </button>
-        <h2 className="m-0 flex-1 text-center text-[18px] leading-[1.2] font-bold">{title}</h2>
+        <h2 id={titleId} className={switcher ? "sr-only" : "m-0 flex-1 text-center text-[18px] leading-[1.2] font-bold"}>{title}</h2>
+        {switcher && <div className="flex flex-1 justify-center">{switcher}</div>}
         <button
           type="button"
           data-press="icon"
@@ -127,36 +138,97 @@ export function SheetContent({ title, canSave, saving, onSave, onClose, children
   );
 }
 
-const TABS: { kind: SheetKind; label: string }[] = [
+const KINDS: { kind: TodoKind; label: string }[] = [
+  { kind: "todo", label: "待办" },
   { kind: "event", label: "日程" },
+];
+
+/** 顶栏的「待办｜日程」。blocked 是不能改成日程的原因，点了交给 onBlocked。 */
+export function KindSwitch({ value, blocked, onChange, onBlocked }: {
+  value: TodoKind;
+  blocked: string | null;
+  onChange(kind: TodoKind): void;
+  onBlocked(reason: string): void;
+}) {
+  const name = useId();
+  return (
+    <GlideThumb
+      activeKey={value}
+      role="radiogroup"
+      aria-label="待办还是日程"
+      thumbClassName="bg-none! bg-white! shadow-[0_1px_3px_rgb(24_39_75/0.14),inset_0_1px_0_#fff]!"
+      className="box-border grid h-[44px] grid-cols-[70px_70px] rounded-[22px] bg-[rgb(20_24_33/0.07)] p-[4px]"
+    >
+      {KINDS.map(({ kind, label }) => {
+        const on = kind === value;
+        const reason = kind === "event" && !on ? blocked : null;
+        const tone = on ? "font-bold text-[var(--nx-ink)]" : `font-medium ${reason ? "text-[#A9AFBA]" : "text-[var(--nx-ink-2)]"}`;
+        return (
+          <label
+            key={kind}
+            data-thumb-key={kind}
+            className={`relative flex h-[36px] items-center justify-center rounded-[18px] text-[16px] leading-none after:absolute after:inset-x-0 after:-inset-y-[4px] has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-[var(--aci)] ${reason ? "" : "cursor-pointer"} ${tone}`}
+          >
+            <input
+              type="radio"
+              name={name}
+              checked={on}
+              aria-disabled={reason ? true : undefined}
+              onChange={() => (reason ? onBlocked(reason) : onChange(kind))}
+              className="sr-only"
+            />
+            {label}
+            {reason && <span className="sr-only">，{reason}</span>}
+          </label>
+        );
+      })}
+    </GlideThumb>
+  );
+}
+
+const TABS: { kind: SheetKind; label: string }[] = [
+  ...KINDS,
   { kind: "birthday", label: "生日" },
   { kind: "anniversary", label: "纪念日" },
   { kind: "countdown", label: "倒数日" },
 ];
 
-export function TypeTabs({ value, onChange }: { value: SheetKind; onChange(kind: SheetKind): void }) {
+/** blocked、onBlocked 同 KindSwitch。 */
+export function TypeTabs({ value, blocked = null, onChange, onBlocked }: {
+  value: SheetKind;
+  blocked?: string | null;
+  onChange(kind: SheetKind): void;
+  onBlocked?(reason: string): void;
+}) {
   return (
-    <div role="tablist" aria-label="类型" className="flex flex-none gap-[8px]">
+    <div role="tablist" aria-label="类型" className="flex flex-none gap-[6px]">
       {TABS.map(({ kind, label }) => {
         const active = kind === value;
+        const reason = kind === "event" && !active ? blocked : null;
         return (
           <button
             key={kind}
             type="button"
             role="tab"
             aria-selected={active}
+            aria-disabled={reason ? true : undefined}
             onClick={(event) => {
               if (active) return;
+              if (reason) {
+                onBlocked?.(reason);
+                return;
+              }
               event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
               onChange(kind);
             }}
-            className={`h-[42px] flex-1 rounded-[21px] text-[15px] ${
+            className={`h-[42px] min-w-0 flex-1 rounded-[21px] text-[15px] whitespace-nowrap ${
               active
                 ? "bg-[color-mix(in_srgb,var(--ac)_62%,#4A5A66)] font-bold text-white shadow-[0_6px_14px_rgb(24_39_75/0.14)]"
-                : "bg-white font-medium text-[var(--nx-ink-2)]"
+                : `bg-white font-medium ${reason ? "text-[#A9AFBA]" : "text-[var(--nx-ink-2)]"}`
             }`}
           >
             {label}
+            {reason && <span className="sr-only">，{reason}</span>}
           </button>
         );
       })}
@@ -187,30 +259,36 @@ export function Row({ label, tall, children }: { label: string; tall?: boolean; 
 
 /** 整行可点、右边写取值和箭头的行；展开时箭头朝下。popup 是弹出小抽屉的行，箭头不转。 */
 export function ValueRow({
-  label, value, open, tall, popup, onClick,
+  label, value, open, tall, popup, filled, disabled, onClick,
 }: {
   label: string;
   value: string;
   open: boolean;
   tall?: boolean;
   popup?: boolean;
+  /** 已经设过的值写成墨色，「添加」「不重复」这样没设的是灰字 */
+  filled?: boolean;
+  /** 现在不能点，整行变灰 */
+  disabled?: boolean;
   onClick(event: MouseEvent<HTMLButtonElement>): void;
 }) {
   const turned = open && !popup;
+  const tone = turned ? "font-semibold text-[var(--aci)]" : disabled ? "" : filled ? "text-[var(--nx-ink)]" : "text-[var(--nx-ink-2)]";
   return (
     <button
       type="button"
       data-press="row"
       aria-haspopup={popup ? "dialog" : undefined}
       aria-expanded={open}
+      disabled={disabled}
       onClick={onClick}
-      className={`box-border flex w-full flex-none items-center gap-[8px] pr-[14px] pl-[18px] text-left -outline-offset-2! ${tall ? "min-h-[56px]" : "min-h-[52px]"}`}
+      className={`box-border flex w-full flex-none items-center gap-[8px] pr-[14px] pl-[18px] text-left -outline-offset-2! disabled:cursor-default disabled:text-[#A9AFBA] ${tall ? "min-h-[56px]" : "min-h-[52px]"}`}
     >
       <span className="flex-1 text-[16px] leading-[1.3] font-semibold whitespace-nowrap">{label}</span>
-      <span className={`nx-num min-w-0 truncate text-[15px] leading-[1.3] ${turned ? "font-semibold text-[var(--aci)]" : "text-[var(--nx-ink-2)]"}`}>
+      <span className={`nx-num min-w-0 truncate text-[15px] leading-[1.3] ${tone}`}>
         {value}
       </span>
-      <ChevronTurn open={turned} style={{ rotate: turned ? "90deg" : undefined }} className="-mr-[2px] text-[var(--nx-ink-3)]">
+      <ChevronTurn open={turned} style={{ rotate: turned ? "90deg" : undefined }} className={`-mr-[2px] ${disabled ? "text-[#C9CED6]" : "text-[var(--nx-ink-3)]"}`}>
         <NextIcon size={18} />
       </ChevronTurn>
     </button>

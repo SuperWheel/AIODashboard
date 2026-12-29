@@ -16,7 +16,7 @@ import { createTodo, saveTodo, toTodoForm } from "../todo/form";
 import { showNotice } from "./Notice";
 import { createSheetStore } from "./sheetStore";
 
-const partly = (failed: number) => showNotice(`已保存，但有 ${failed} 项子任务或附件没存上`);
+const partly = (failed: number, what: string) => showNotice(`已保存，但有 ${failed} 项${what}没存上`);
 
 export function dayDeleteQuestion(count: number): string {
   return count === 1 ? "删除这个特殊日？" : `删除 ${count} 个特殊日？`;
@@ -47,12 +47,13 @@ export function useSheets(
     loadTags().catch((e) => console.error("[next] 读取标签失败", e));
   }, [loadTags]);
 
-  /** 打开「新建待办」并预填，仍要用户自己点保存 */
+  /** 打开新建面板并预填，仍要用户自己点保存。initial.kind 是 event 时打开的是「新建日程」 */
   const fillTodo = useCallback((initial?: Partial<TodoFormValue>) => {
     loadTagsQuietly();
     show({ kind: "newTodo", initial });
   }, [loadTagsQuietly, show]);
   const newTodo = useCallback(() => fillTodo(), [fillTodo]);
+  /** 日历的加号：五个页签，先停在日程，从选中的那天开始 */
   const newEvent = useCallback((date: string) => {
     loadTagsQuietly();
     show({ kind: "create", date });
@@ -103,7 +104,8 @@ export function useSheets(
     } catch (e) {
       if (stale()) return;
       console.error("[next] 打开编辑面板失败", e);
-      showNotice("没能打开这条待办");
+      // 没读到内容，不知道是待办还是日程
+      showNotice("没能打开，请再试一次");
     }
   }, [store, loadTags, dropPreviews, show]);
 
@@ -133,11 +135,11 @@ function SheetLayer({ store, latest }: {
     const content = sheet?.content;
     const close = () => store.close(which);
     /** 写入失败时面板留着，填的内容不丢 */
-    const write = async (run: () => Promise<number | void>, sorry: string) => {
+    const write = async (run: () => Promise<number | void>, sorry: string, parts = "附件") => {
       store.setSaving(which, true);
       try {
         const failed = await run();
-        if (failed) partly(failed);
+        if (failed) partly(failed, parts);
         close();
         latest.current.onSaved();
       } catch (e) {
@@ -148,7 +150,8 @@ function SheetLayer({ store, latest }: {
       }
     };
 
-    const save = (run: () => Promise<number | void>) => void write(run, "没能保存，请再试一次");
+    const save = (run: () => Promise<number | void>, value?: TodoFormValue) =>
+      void write(run, "没能保存，请再试一次", value?.kind === "todo" ? "子任务或附件" : undefined);
     const askDelete = async (title: string, run: () => Promise<unknown>) => {
       if (await store.confirm(title)) {
         void write(async () => void (await run()), "没能删除，请再试一次");
@@ -156,7 +159,7 @@ function SheetLayer({ store, latest }: {
     };
     const shared = { session: which, saving, now: currentTime(), onClose: close };
     const todoProps = { ...shared, tags, onCreateTag };
-    const saveNew = (value: TodoFormValue) => save(() => createTodo(latest.current.todo, value));
+    const saveNew = (value: TodoFormValue) => save(() => createTodo(latest.current.todo, value), value);
     const saveNewDay = (value: DayFormValue) => save(() => latest.current.days.create(toDayInput(value)));
     const edit = content?.kind === "editTodo" ? content : null;
     const day = content?.kind === "editDay" ? content.day : null;
@@ -170,7 +173,7 @@ function SheetLayer({ store, latest }: {
           mode={edit ? "edit" : "new"}
           initial={edit?.before ?? (content?.kind === "newTodo" ? content.initial : undefined)}
           subtask={edit?.subtask}
-          onSave={edit ? (value) => save(() => saveTodo(latest.current.todo, edit.id, edit.before, value, edit.occurrence)) : saveNew}
+          onSave={edit ? (value) => save(() => saveTodo(latest.current.todo, edit.id, edit.before, value, edit.occurrence), value) : saveNew}
           onDelete={edit ? () => void askDelete(edit.question, () => latest.current.todo.setDeleted(edit.id, true)) : undefined}
         />
         <CreateSheet

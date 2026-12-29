@@ -18,6 +18,8 @@ export interface ScheduleDraft {
 
 export interface ScheduleContext {
   today: string;
+  /** HH:MM；关掉全天又没有钟点时，从它的下一个整点开始 */
+  nowTime: string;
   /** 子任务可以只有时间没有日期（日期跟随父任务），所以不自动补「今天」 */
   child?: boolean;
 }
@@ -108,7 +110,10 @@ function complete(d: ScheduleDraft): ScheduleDraft {
 }
 
 export function setAllDay(d: ScheduleDraft, on: boolean, ctx: ScheduleContext): ScheduleDraft {
-  if (!on) return complete({ ...d, allDay: false });
+  if (!on) {
+    const startTime = d.startTime ?? (d.endTime ? null : nextHour(ctx.nowTime));
+    return complete({ ...d, startTime, allDay: false });
+  }
   return { ...d, allDay: true, startDay: d.startDay ?? d.endDay ?? ctx.today };
 }
 
@@ -142,17 +147,6 @@ export function setStartTime(d: ScheduleDraft, time: string, ctx: ScheduleContex
   return complete(next);
 }
 
-/** 清空开始。只剩结束时不能是全天，所以全天一并关掉。 */
-export function clearStart(d: ScheduleDraft): ScheduleDraft {
-  return {
-    ...d,
-    startDay: null,
-    startTime: null,
-    endTime: d.allDay ? null : d.endTime,
-    allDay: false,
-  };
-}
-
 export function setEndDay(d: ScheduleDraft, day: string): ScheduleDraft {
   return complete({ ...d, endDay: day });
 }
@@ -163,20 +157,6 @@ export function setEndTime(d: ScheduleDraft, time: string, ctx: ScheduleContext)
     endTime: time,
     endDay: d.endDay ?? d.startDay ?? (ctx.child ? null : ctx.today),
   });
-}
-
-export function clearEnd(d: ScheduleDraft): ScheduleDraft {
-  return { ...d, endDay: null, endTime: null };
-}
-
-/**
- * 面板还是「开始」「结束」两行时用：按填了几头定类型，两头都有日期的是日程。
- * 其余是待办，到期取结束，没有结束取开始。canBeEvent：子任务和有子任务的只能是待办。
- */
-export function settle(d: ScheduleDraft, canBeEvent: boolean): ScheduleDraft {
-  if (canBeEvent && d.startDay && d.endDay) return { ...d, kind: "event" };
-  const [endDay, endTime] = hasEnd(d) ? [d.endDay, d.endTime] : [d.startDay, d.startTime];
-  return { kind: "todo", startDay: null, startTime: null, endDay, endTime: d.allDay ? null : endTime, allDay: false };
 }
 
 function span(startDay: string, startTime: string, endDay: string, endTime: string): number {
@@ -216,16 +196,4 @@ export function dayPillText(day: string, today: string): string {
   if (day === today) return `今天 ${formatShortDay(day)}`;
   if (day.slice(0, 4) !== today.slice(0, 4)) return day.replaceAll("-", "/");
   return `${formatShortDay(day)} 周${"一二三四五六日"[weekdayIndex(day)]}`;
-}
-
-/** 面板里的单选提醒用；多选的写法见 remind.ts。 */
-export const REMIND_CHOICES: (number | null)[] = [null, 0, 5, 15, 60, 1440];
-
-/** 有起止时间的写「开始时」，只有一头的写「到点时」。 */
-export function remindText(minutes: number | null, schedule: Schedule): string {
-  if (minutes === null) return "不提醒";
-  if (minutes === 0) return schedule.start && schedule.end ? "开始时" : "到点时";
-  if (minutes % 1440 === 0) return `提前 ${minutes / 1440} 天`;
-  if (minutes % 60 === 0) return `提前 ${minutes / 60} 小时`;
-  return `提前 ${minutes} 分钟`;
 }

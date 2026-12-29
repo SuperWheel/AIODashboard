@@ -4,16 +4,16 @@ import { addMinutes, clampedDay, diffDays, monthCells, nextHour, shiftMonth } fr
 import { dayDistance, dayRemindText, defaultDayValue, nextOccurrence, toggleRemindDay } from "./days";
 import { dueAt } from "../model/schedule";
 import {
-  canRemind, clearDue, clearEnd, clearStart, convertSchedule, dayPillText, draftOf, EMPTY_SCHEDULE, presetSchedule,
-  remindText, scheduleProblem, setAllDay, setDueDay, setDueTime, setEndDay, setEndTime, setStartDay, setStartTime,
-  settle, switchKind, toSchedule, type ScheduleDraft,
+  canRemind, clearDue, convertSchedule, dayPillText, draftOf, EMPTY_SCHEDULE, presetSchedule,
+  scheduleProblem, setAllDay, setDueDay, setDueTime, setEndDay, setEndTime, setStartDay, setStartTime,
+  switchKind, toSchedule, type ScheduleDraft,
 } from "./schedule";
 import type { Schedule, TodoFormValue } from "./types";
 import { EMPTY_TODO, normalizeUrl, toCreateParams, todoChanges } from "./value";
 
 const today = "2026-12-26";
-const ctx = { today };
-const child = { today, child: true };
+const ctx = { today, nowTime: "14:20" };
+const child = { ...ctx, child: true };
 const empty = draftOf(EMPTY_SCHEDULE);
 const meeting: Schedule = {
   start: { day: "2026-12-27", time: "15:00" },
@@ -78,10 +78,12 @@ describe("填开始和结束", () => {
     expect(setAllDay(empty, true, ctx).startDay).toBe(today);
     expect(setAllDay(at({ endDay: "2026-12-30" }), true, ctx).startDay).toBe("2026-12-30");
   });
-  it("清空开始后不再是全天", () => {
-    const d = clearStart(setAllDay(draftOf(meeting), true, ctx));
-    expect(toSchedule(d)).toEqual({ start: null, end: { day: "2026-12-27", time: null }, all_day: false });
-    expect(toSchedule(clearEnd(clearStart(draftOf(meeting))))).toEqual(EMPTY_SCHEDULE);
+  it("本来就没有钟点的全天日程，关掉全天时从下一个整点起补上", () => {
+    const off = (from: string, to: string) => toSchedule(setAllDay(
+      draftOf({ start: { day: from, time: null }, end: { day: to, time: null }, all_day: true }), false, ctx,
+    ));
+    expect(off("2026-12-27", "2026-12-27")).toEqual(meeting);
+    expect(off("2026-12-27", "2026-12-28")).toEqual({ ...meeting, end: { day: "2026-12-28", time: "15:00" } });
   });
   it("两头都只有日期时按全天存", () => {
     const s = toSchedule(at({ startDay: today, endDay: "2026-12-28" }));
@@ -132,12 +134,6 @@ describe("待办和日程互换", () => {
     const same = draftOf(meeting);
     expect(switchKind(same, "event", today, "14:20")).toBe(same);
   });
-  it("还是开始、结束两行时，两头都有日期的存成日程，其余存成待办", () => {
-    expect(toSchedule(settle(at({ startDay: today, startTime: "20:00" }), true))).toEqual(dueAt(today, "20:00"));
-    expect(settle({ ...draftOf(meeting), kind: "todo" }, true).kind).toBe("event");
-    expect(toSchedule(settle(draftOf(meeting), false))).toEqual(dueAt("2026-12-27", "16:00"));
-    expect(toSchedule(settle(at({ startDay: today, allDay: true }), true))).toEqual(dueAt(today));
-  });
 });
 
 describe("校验", () => {
@@ -165,15 +161,8 @@ describe("显示的字样", () => {
     expect(dayPillText("2026-12-27", today)).toBe("12月27日 周日");
     expect(dayPillText("2027-01-03", today)).toBe("2027/01/03");
   });
-  it("提醒", () => {
-    const start = dueAt(today, "20:00");
-    expect(remindText(0, meeting)).toBe("开始时");
-    expect(remindText(0, start)).toBe("到点时");
-    expect([null, 5, 60, 90, 1440].map((n) => remindText(n, start))).toEqual([
-      "不提醒", "提前 5 分钟", "提前 1 小时", "提前 90 分钟", "提前 1 天",
-    ]);
-    expect(canRemind(start)).toBe(true);
-    // 只有日期的从当天 09:00 往前算
+  it("有日期就能提醒，没有钟点的从当天 09:00 往前算", () => {
+    expect(canRemind(dueAt(today, "20:00"))).toBe(true);
     expect(canRemind(dueAt(today))).toBe(true);
     expect(canRemind(meeting)).toBe(true);
     expect(canRemind(EMPTY_SCHEDULE)).toBe(false);

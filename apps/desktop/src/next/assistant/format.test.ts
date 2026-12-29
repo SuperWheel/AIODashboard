@@ -13,6 +13,7 @@ import {
   itemBefore,
   itemRange,
   pickedItems,
+  readable,
   sessionTime,
 } from "./format";
 
@@ -41,11 +42,11 @@ describe("本地日期和时间", () => {
     expect(formatDay("2027-01-08", midnight)).toBe("1月8日");
   });
 
-  it("区分截止、指定时刻、起止和全天", () => {
+  it("区分到期、指定时刻、起止和全天", () => {
     const day = "2026-12-30";
     const text = (start: Schedule["start"], end: Schedule["end"], all_day = false) => formatSchedule({ start, end, all_day }, now);
-    expect(text(null, { day, time: "15:00" })).toBe("明天 15:00 前");
-    expect(text(null, { day, time: null })).toBe("明天截止");
+    expect(text(null, { day, time: "15:00" })).toBe("明天 15:00 到期");
+    expect(text(null, { day, time: null })).toBe("明天到期");
     expect(text({ day, time: "15:00" }, null)).toBe("明天 15:00");
     expect(text({ day, time: "15:00" }, { day, time: "16:00" })).toBe("明天 15:00–16:00");
     // 旧卡片里还存着时段
@@ -53,6 +54,11 @@ describe("本地日期和时间", () => {
     expect(text(old, null)).toBe("明天晚上");
     expect(text({ day, time: null }, null, true)).toBe("明天 全天");
     expect(text(null, null)).toBe("没有日期");
+  });
+
+  it("查询结果里后端写的年月日换成平常的说法", () => {
+    expect(readable("2026-12-30 15:00 到期", now)).toBe("明天 15:00 到期");
+    expect(readable("2026-12-30 到期", now)).toBe("明天到期");
   });
 
   it("时长跨午夜和跨年，省略为零的单位", () => {
@@ -77,6 +83,7 @@ describe("卡片摘要", () => {
     expect(draftCounts(items)).toBe("新建 2 · 修改 1");
     expect(committedTitle(items)).toBe("已加入 1 条待办、1 个特殊日，已修改 1 条待办");
     expect(committedTitle([setting])).toBe("已修改 1 项设置");
+    expect(committedTitle([todo, item("e", "日程", "新建")])).toBe("已加入 1 条待办、1 条日程");
     expect(draftCounts([])).toBe("");
   });
 

@@ -1,14 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { TodoSource } from "../api/source";
 import TaskDetailDialog from "../home/TaskDetailDialog";
-import { currentTime } from "../model/clock";
-import { localTime } from "../model/day";
 import { todoRef } from "../model/repeat";
 import { applyDone, toTaskItem } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import { showNotice } from "../shell/Notice";
 import type { TodoFormValue } from "../sheet";
-import { presetSchedule } from "../sheet/schedule";
 import type { PageKey } from "../shell/pages";
 import type { useSheets } from "../shell/useSheets";
 import { pageOf, parseLink, type LinkTarget } from "./parse";
@@ -74,10 +71,9 @@ export function useLinks(source: TodoSource, shell: Shell) {
         break;
       case "new_todo":
       case "new_event": {
-        const { title, repeat, tag, reminders, location, notes, links } = target;
+        const { title, schedule, repeat, tag, reminders, location, notes, links } = target;
         const isEvent = target.to === "new_event";
-        // 日程一定有时间，地址里没写就先填今天下一个整点起一小时
-        const schedule = target.schedule ?? (isEvent ? presetSchedule(today, localTime(currentTime())) : null);
+        // 日程的地址里没写时间时，面板会填今天下一个整点起一小时
         const initial: Partial<TodoFormValue> = {
           kind: isEvent ? "event" : "todo",
           title,
@@ -110,7 +106,7 @@ export function useLinks(source: TodoSource, shell: Shell) {
         });
     }
     return true;
-  }, [source, today, navigate, openAllDays, openDay, fillTodo, newDay, readTask]);
+  }, [source, navigate, openAllDays, openDay, fillTodo, newDay, readTask]);
 
   const loadDetail = useCallback((key: string) => source.show(todoRef(key).id), [source]);
   const loadImage = useCallback((sha256: string) => source.readImage(sha256), [source]);
