@@ -66,7 +66,7 @@ export function createSampleExport(
   let calendar = running ? work : null;
   let status: ExportStatus = {
     state: scenario === "mobile_only" ? "mobile_only" : running ? "on" : "off",
-    paused: null, calendar, linked: running ? 12 : 0, waiting: 0, failed: 0,
+    paused: null, calendar, system_rings: true, linked: running ? 12 : 0, waiting: 0, failed: 0,
     missing: [], deletes: [], conflicts: [], notes: [],
   };
   const patch = (part: Partial<ExportStatus>) => (status = { ...status, ...part });

@@ -401,13 +401,16 @@ fn birthday() -> Content {
 fn t51_t52_t53_special_days() {
     let mut c = birthday();
     assert_eq!(write(&c).entry.title, "小明的生日");
+    c.title = "Mom's Birthday".into();
+    assert_eq!(write(&c).entry.title, "Mom's Birthday");
+    c.title = "小明".into();
     assert_eq!(write(&c).minutes, vec![-540, 3780]);
     assert_eq!(
         write(&c).entry.rrule.unwrap(),
         "FREQ=YEARLY;INTERVAL=1;BYMONTH=2;BYMONTHDAY=-1"
     );
     roundtrip(&c);
-    for name in ["小明的生日", "生日会", "李小明"] {
+    for name in ["小明的生日", "生日会", "李小明", "Mom's Birthday"] {
         c.title = name.into();
         roundtrip(&c);
     }

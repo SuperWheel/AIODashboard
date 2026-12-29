@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 pub struct CalendarAccess {
     pub access: Access,
     pub write: Access,
+    /// 手机上有日历应用登记了接收系统日历的提醒。为假时不能指望系统弹。
+    #[serde(default)]
+    pub rings: bool,
 }
 
 #[derive(Deserialize, Debug)]

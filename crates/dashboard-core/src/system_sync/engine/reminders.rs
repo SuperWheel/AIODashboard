@@ -340,7 +340,7 @@ pub fn verified_reminders(
         return Ok(keys);
     }
     let access = phone.permissions()?;
-    if access.access != Access::Granted || access.write != Access::Granted {
+    if access.access != Access::Granted || access.write != Access::Granted || !access.rings {
         return Ok(keys);
     }
     let calendars = phone.calendars()?;

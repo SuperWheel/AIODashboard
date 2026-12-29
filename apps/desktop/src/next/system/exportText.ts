@@ -55,6 +55,12 @@ export function itemTime({ day, time, repeat }: ExportItem, today: string): stri
 }
 export const itemTitle = ({ title }: Pick<ExportItem, "title">) => title.trim() || "没有标题";
 
+/** 接上以后提醒由谁弹 */
+export const ringText = (status: Pick<ExportStatus, "system_rings"> | null) =>
+  status?.system_rings
+    ? "接上以后，提醒由系统日历弹。两台手机登同一个账号时，两台都会提醒。"
+    : "这台手机的日历应用不一定会弹提醒，所以还是由 AIOlist 弹。日历应用也弹时，会提醒两次。";
+
 /** 只在本机的日历不会同步到云端 */
 export const isLocal = ({ account_type }: SystemCalendar) => account_type.toUpperCase() === "LOCAL";
 export const accountText = (calendar: SystemCalendar) =>

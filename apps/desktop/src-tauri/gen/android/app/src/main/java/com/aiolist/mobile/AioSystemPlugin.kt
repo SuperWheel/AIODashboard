@@ -4,6 +4,7 @@ import android.Manifest.permission
 import android.app.Activity
 import android.app.NotificationManager
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
@@ -113,6 +114,7 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
             observe()
             return JSObject().put("access", access(permission.READ_CALENDAR))
                 .put("write", if (granted(permission.WRITE_CALENDAR)) "granted" else "denied")
+                .put("rings", calendarRings())
         }
         val post = if (Build.VERSION.SDK_INT >= 33) access(permission.POST_NOTIFICATIONS) else null
         val enabled = checkNotNull(host.getSystemService(NotificationManager::class.java))
@@ -120,6 +122,17 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
         return JSObject().put("notifications", notificationAccess(post, enabled, reminders.channelEnabled()))
             .put("exact", reminders.exact())
     }
+
+    /** 系统日历只发广播，要有日历应用接收才会弹。没登记的（例如自己定时的）看不出来，按不会弹算。 */
+    private fun calendarRings(): Boolean = runCatching {
+        val manager = host.packageManager
+        val provider = manager.resolveContentProvider(CalendarContract.AUTHORITY, 0)?.packageName
+        val alert = Intent(CalendarContract.ACTION_EVENT_REMINDER, CalendarContract.CONTENT_URI)
+        manager.queryBroadcastReceivers(alert, 0).any {
+            val app = it.activityInfo.applicationInfo
+            canRing(app.packageName, provider, app.flags and ApplicationInfo.FLAG_STOPPED != 0)
+        }
+    }.getOrDefault(false)
 
     private fun failure(name: String) =
         if (name == permission.POST_NOTIFICATIONS) REMINDER_ERROR else CALENDAR_ERROR

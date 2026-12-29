@@ -334,6 +334,8 @@ pub trait SystemCalendarWriter: SystemBridge {
 - 权限：`WRITE_CALENDAR` 到第 2 片加进清单，打开「写进系统日历」时才申请。
 - Kotlin 命令名和上面的方法一一对应：`calendarEntries`、`calendarMarked`、`calendarInsert`、`calendarUpdate`、`calendarDelete`、`calendarDeleteOnce`、`calendarSetReminders`、`calendarOccurrence`、`calendarSetAlarm`。条目内容的参数名是 `entry`；`calendarMarked` 返回 `{entries}`；`calendarEntries` 传完整的 `calendar`，好核对账号和日历名；核对不上的一律返回 `{rows: 0}`，不管原本返回什么。参数里 `guard` 是 `{event_id, calendar_id, account_type, account_name, calendar_name, proof: {marker} 或 {seen: {title, begin, end}}}`，新建时是 `calendar` 加 `marker`。改和删返回 `{rows}`，新建和建例外返回 `{event_id}`，闹钟返回 `{alarm}`。
 - `calendarRequest` 多收一个可选的 `write`，为真时连写权限一起申请；`calendarAccess`、`calendarRequest` 都多返回 `write`：`granted` 或 `denied`。
+- `calendarAccess`、`calendarRequest` 还返回 `rings`：手机上有没有日历应用（日历存储自己不算、停止状态的不算）登记接收 `EVENT_REMINDER`。为假时提醒照样写进系统日历，但 AIOlist 自己的定时器不撤。模拟器走查发现的：那里的 Google 日历从没打开过，也没登记这个广播，交给它就没人弹。没登记但会自己定时的日历应用查不出来，这时会提醒两次。
+- 只开了显示时没有写权限。用户确认删除一条系统日程后才申请写权限，拿不到就不删并说明。
 - 错误代码除了 `calendar_permission`、`calendar_unavailable`，再加 `calendar_guests`（有参与人）和 `calendar_readonly`（只读日历）。
 
 ### 写入侧的界面命令（第 2–4 片）

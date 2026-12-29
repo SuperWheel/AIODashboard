@@ -19,6 +19,13 @@ class SystemAccessTest {
         assertEquals("denied", notificationAccess("denied", false, true))
     }
 
+    @Test fun onlyRunningCalendarAppsCanRing() {
+        val provider = "com.android.providers.calendar"
+        assertTrue(canRing("com.android.calendar", provider, false))
+        assertFalse(canRing("com.android.calendar", provider, true))
+        assertFalse(canRing(provider, provider, false))
+    }
+
     @Test fun calendarIdsArePositiveLongs() {
         assertEquals(123L, calendarId("123"))
         assertEquals(Long.MAX_VALUE, calendarId(Long.MAX_VALUE.toString()))

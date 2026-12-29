@@ -42,6 +42,8 @@ pub struct ExportStatus {
     pub state: &'static str,
     pub paused: Option<&'static str>,
     pub calendar: Option<SystemCalendar>,
+    /// 写好的提醒是不是交给系统日历弹，为假时仍由 AIOlist 弹
+    pub system_rings: bool,
     pub linked: usize,
     pub waiting: usize,
     pub failed: usize,
@@ -205,6 +207,7 @@ fn status<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<ExportStatus>
         },
         paused: s.pause.filter(|p| *p != "permission"),
         calendar: Some(cal),
+        system_rings: e.phone.permissions().is_ok_and(|p| p.rings),
         ..Default::default()
     };
     let jobs = db::jobs(e.db)?;
@@ -380,6 +383,12 @@ fn verify<T: TimeZone>(e: &Engine<T>, seen: &Seen) -> CoreResult<SystemCalendar>
     Ok(cal)
 }
 
+/// 只开了显示时没有写权限。用户确认删除后才申请，平时不提前要。
+fn write_granted(phone: &dyn SystemCalendarWriter) -> CoreResult<bool> {
+    Ok(phone.permissions()?.write == Access::Granted
+        || phone.request_access(true)?.write == Access::Granted)
+}
+
 fn act<T: TimeZone>(
     e: &Engine<T>,
     s: &mut State,
@@ -397,11 +406,8 @@ fn act<T: TimeZone>(
         }
         _ => return Err(invalid()),
     };
-    if delete {
-        let access = e.phone.permissions()?;
-        if access.access != Access::Granted || access.write != Access::Granted {
-            return Ok(json!({"deleted":false,"reason":"calendar_permission"}));
-        }
+    if delete && e.phone.permissions()?.access != Access::Granted {
+        return Ok(json!({"deleted":false,"reason":"calendar_permission"}));
     }
     let cal = verify(e, &seen)?;
     if !delete {
@@ -411,7 +417,7 @@ fn act<T: TimeZone>(
         Some("calendar_guests")
     } else if !cal.writable {
         Some("calendar_readonly")
-    } else if e.phone.permissions()?.write != Access::Granted {
+    } else if !write_granted(e.phone)? {
         Some("calendar_permission")
     } else {
         None
@@ -650,11 +656,8 @@ impl Session {
             resolve: |_| None,
         };
         let cal = verify(&engine, &seen)?;
-        if delete
-            && (!cal.writable
-                || seen.event.has_guests
-                || phone.permissions()?.write != Access::Granted)
-        {
+        // 写权限等用户点了确认再申请
+        if delete && (!cal.writable || seen.event.has_guests) {
             return Err(stale());
         }
         if seen.event.rrule.is_some() || seen.event.rdate.is_some() {

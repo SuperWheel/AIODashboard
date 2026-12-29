@@ -34,6 +34,8 @@ export interface ExportStatus {
   paused: ExportPause | null;
   /** 没开启为 null */
   calendar: SystemCalendar | null;
+  /** 写好的提醒交给系统日历弹；为假时仍由 AIOlist 弹 */
+  system_rings: boolean;
   linked: number;
   waiting: number;
   failed: number;

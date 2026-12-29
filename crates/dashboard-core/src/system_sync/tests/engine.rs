@@ -82,6 +82,11 @@ struct Cloud {
     events: BTreeMap<String, SystemEntry>,
     next: usize,
     permitted: bool,
+    /// 只给了读权限；申请写权限时按 grants 答复
+    view_only: bool,
+    grants: bool,
+    asked: usize,
+    rings: bool,
     offline: bool,
     blank: bool,
     absent: bool,
@@ -123,6 +128,10 @@ impl Phone {
             events: BTreeMap::new(),
             next: 0,
             permitted: true,
+            view_only: false,
+            grants: false,
+            asked: 0,
+            rings: true,
             offline: false,
             absent: false,
             blank: false,
@@ -144,7 +153,7 @@ impl Phone {
         s.calls += 1;
         if write {
             s.writes += 1;
-            assert!(s.permitted && !s.absent && !s.blank && s.cal.writable);
+            assert!(s.permitted && !s.view_only && !s.absent && !s.blank && s.cal.writable);
         }
         if s.offline {
             return Err(CoreError::Unavailable("隐私".into()));
@@ -204,11 +213,19 @@ impl SystemCalendarWriter for Phone {
             };
             CalendarAccess {
                 access,
-                write: access,
+                write: if s.view_only { Access::Denied } else { access },
+                rings: s.rings,
             }
         })
     }
-    fn request_access(&self, _: bool) -> CoreResult<CalendarAccess> {
+    fn request_access(&self, write: bool) -> CoreResult<CalendarAccess> {
+        {
+            let mut s = self.state();
+            s.asked += 1;
+            if write && s.grants {
+                s.view_only = false;
+            }
+        }
         self.permissions()
     }
     fn entries(&self, c: &SystemCalendar, ids: &[String]) -> CoreResult<EntryBatch> {
@@ -1517,7 +1534,7 @@ fn real_local_items_service_roundtrip_and_private_audit() {
         p.event("3").finish().unwrap() - p.event("3").begin,
         3 * 86400000
     );
-    assert_eq!(p.event("4").title, "birthday的生日");
+    assert_eq!(p.event("4").title, "birthday");
     let before = sync_repo::list(c).unwrap().len();
     crate::fixtures::observe_snapshots(c);
     p.state().row("1").title = "手机修改".into();
@@ -1644,9 +1661,11 @@ fn t55_real_verified_reminders_fall_back_and_recover() {
     assert_eq!(count(), 2);
     run(&e);
     assert_eq!(count(), 0);
-    for fault in 0..5 {
+    for fault in 0..6 {
         {
             let mut s = p.state();
+            // 5：没有日历应用会弹，提醒写进去了也得由 AIOlist 弹
+            s.rings = fault != 5;
             s.cal.visible = fault != 0;
             s.offline = fault == 1;
             s.blank = fault == 2;
@@ -1656,6 +1675,7 @@ fn t55_real_verified_reminders_fall_back_and_recover() {
         assert_eq!(count(), 2);
     }
     p.state().absent = false;
+    p.state().rings = true;
     let reminders = std::mem::take(&mut p.state().row("1").reminders);
     assert_eq!(count(), 2);
     p.state().row("1").reminders = reminders;
@@ -1832,6 +1852,40 @@ fn session_tokens_sync_and_restore_lists() {
     s.perform(&e, Restore(vec![Key::todo("1")])).unwrap();
     assert!(!a.items.item("1").deleted);
     assert!(s.perform(&e, Restore(vec![Key::todo("1")])).is_err());
+}
+#[test]
+fn confirmed_delete_asks_for_write_access_only_when_needed() {
+    use Request::*;
+    let a = Local::new(1);
+    let p = Phone::new();
+    let e = a.engine(&p);
+    let s = Session::default();
+    let id = p.state().put(&a.items.item("1").content);
+    p.state().view_only = true;
+    let token = || {
+        s.perform(&e, Detail(id.clone(), calendar().id, p.event(&id).begin))
+            .unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let t = token();
+    assert_eq!(p.state().asked, 0);
+    p.state().row(&id).has_guests = true;
+    assert!(s.perform(&e, Delete(t, "series".into())).is_err());
+    let out = s.perform(&e, Delete(token(), "series".into())).unwrap();
+    assert_eq!(out["reason"], "calendar_guests");
+    assert_eq!(p.state().asked, 0);
+    p.state().row(&id).has_guests = false;
+    let out = s.perform(&e, Delete(token(), "series".into())).unwrap();
+    assert_eq!(out["reason"], "calendar_permission");
+    assert_eq!(p.state().asked, 1);
+    assert_eq!(p.state().deletes, 0);
+    p.state().grants = true;
+    let out = s.perform(&e, Delete(token(), "series".into())).unwrap();
+    assert_eq!(out["deleted"], true);
+    assert_eq!(p.state().asked, 2);
+    assert_eq!(p.state().deletes, 1);
 }
 #[test]
 fn session_proofs_guests_duplicates_and_keep() {

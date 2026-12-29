@@ -1,20 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExportItemInfo, ExportStatus } from "./exportTypes";
 import {
-  cloudText, countText, defaultScope, deleteBlocked, hasCode, noteText, pauseText, pendingMark, pendingText,
+  cloudText, countText, defaultScope, deleteBlocked, hasCode, noteText, pauseText, pendingMark, pendingText, ringText,
   skippedText, writeText,
 } from "./exportText";
 import { alarmRow, enableReminder, NO_ALARM, readAlarm, remindWarning, type AlarmInfo } from "./alarm";
 import { createExporting } from "./exporting";
 import { createOriginals, LOOKUP_MS } from "./originals";
 import { createSampleSystemSource } from "./sample";
-import { afterSave, partlyText } from "../shell/saved";
+import { afterSave, MAY_LATE, partlyText } from "../shell/saved";
 import { EMPTY_TODO } from "../sheet/value";
 import { NOT_ON } from "./permission";
 
 const item = (id: string) => ({ kind: "todo" as const, id, title: id, day: null, time: null, repeat: false });
 const status = (patch: Partial<ExportStatus> = {}): ExportStatus => ({
-  state: "on", paused: null, calendar: null, linked: 0, waiting: 0, failed: 0,
+  state: "on", paused: null, calendar: null, system_rings: true, linked: 0, waiting: 0, failed: 0,
   missing: [], deletes: [], conflicts: [], notes: [], ...patch,
 });
 const info = (patch: Partial<ExportItemInfo> = {}): ExportItemInfo => ({
@@ -172,9 +172,9 @@ describe("删除由系统日程转来的待办", () => {
 
 describe("存好之后的提示", () => {
   const value = { ...EMPTY_TODO, title: "交表", reminders: [0] };
+  const off = { supported: true, access: "blocked", exact: true };
   const run = async (state: ExportStatus["state"], partly = "", reminders = [0]) => {
     const notice = vi.fn();
-    const off = { supported: true, access: "blocked", exact: true };
     const source = {
       reminderStatus: async () => off, requestReminder: async () => off, exportStatus: async () => status({ state }),
     };
@@ -185,6 +185,33 @@ describe("存好之后的提示", () => {
     expect(await run("off")).toEqual([NOT_ON]);
     expect(await run("on")).toEqual([]);
     expect(await run("off", "", [])).toEqual([]);
+  });
+  it("写进系统日历但那边不会弹时，照样说不会提醒", async () => {
+    const notice = vi.fn();
+    const source = {
+      reminderStatus: async () => off, requestReminder: async () => off,
+      exportStatus: async () => status({ system_rings: false }),
+    };
+    await afterSave(source as never, value, "", notice);
+    expect(notice).toHaveBeenCalledExactlyOnceWith(NOT_ON);
+    expect(ringText({ system_rings: false })).toContain("由 AIOlist 弹");
+    expect(ringText({ system_rings: true })).toContain("由系统日历弹");
+  });
+  it("能弹但没有准时权限：说一次可能晚，按钮去系统设置；由系统弹的不说", async () => {
+    const notice = vi.fn();
+    const openSettings = vi.fn(async () => {});
+    const on = { ...off, access: "granted" as const, exact: false };
+    const source = (rings: boolean) => ({
+      reminderStatus: async () => on, requestReminder: async () => on, openSettings,
+      exportStatus: async () => status({ system_rings: rings }),
+    }) as never;
+    await afterSave(source(true), value, "", notice);
+    expect(notice).not.toHaveBeenCalled();
+    await afterSave(source(false), value, "", notice);
+    await afterSave(source(false), value, "", notice);
+    expect(notice).toHaveBeenCalledExactlyOnceWith(MAY_LATE, expect.objectContaining({ label: "准时提醒" }));
+    notice.mock.calls[0][1].run();
+    expect(openSettings).toHaveBeenCalledExactlyOnceWith("exact_alarm");
   });
   it("附件没存上和不会提醒合成一句", async () => {
     const texts = await run("off", partlyText(1, "附件"));

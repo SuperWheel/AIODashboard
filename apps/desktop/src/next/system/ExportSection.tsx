@@ -4,7 +4,7 @@ import { Section } from "../settings/model/choices";
 import type { RowKey } from "../settings/catalog";
 import { LinkRow, Row, RowValue, Switch } from "../settings/rows";
 import type { Exporting, ExportView } from "./exporting";
-import { accountText, countText, EXPORT, pauseText } from "./exportText";
+import { accountText, countText, EXPORT, pauseText, ringText } from "./exportText";
 import { Remark } from "./Remark";
 import type { SettingsKind } from "./types";
 
@@ -69,7 +69,7 @@ export function ExportSection({ exporting, view, flash, onOpenSettings }: {
           <span className="mr-[6px] flex-none"><RowValue>{linked} 条</RowValue></span>
         </Row>
         {todo("system_export_notes", "有问题的", notes.length, "notes")}
-        <Remark>接上以后，提醒由系统日历弹。两台手机登同一个账号时，两台都会提醒。</Remark>
+        <Remark>{ringText(status)}</Remark>
       </Collapse>
       <Collapse open={!on && !refused}>
         <Remark>写进手机的默认日历，之后两边互相同步。打开后先给你看清单，确认了才写。</Remark>

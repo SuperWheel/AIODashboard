@@ -84,7 +84,8 @@ fn midnight(d: NaiveDate) -> i64 {
     d.and_time(NaiveTime::MIN).and_utc().timestamp_millis()
 }
 fn title(c: &Content) -> String {
-    if c.time.birthday() && !c.title.contains("生日") {
+    let named = c.title.contains("生日") || c.title.to_lowercase().contains("birthday");
+    if c.time.birthday() && !named {
         format!("{}的生日", c.title)
     } else {
         c.title.clone()
