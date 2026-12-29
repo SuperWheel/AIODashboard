@@ -21,6 +21,7 @@ dashboard-protocol = { workspace = true }
 dashboard-assistant = { path = "../../crates/dashboard-assistant" }
 
 [dev-dependencies]
+serde = { workspace = true }
 zip = { version = "8.6", default-features = false, features = ["deflate"] }
 tempfile = "3"
 serde_json = { workspace = true }

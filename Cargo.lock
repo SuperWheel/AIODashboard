@@ -645,6 +645,7 @@ dependencies = [
  "dashboard-protocol",
  "dashboard-storage",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "uuid",

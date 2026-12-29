@@ -1888,6 +1888,69 @@ fn e4_assistant_help_has_no_writes() {
 }
 
 #[test]
+fn t14_action_reminders_and_capabilities() {
+    use dashboard_core::actions::exceptions::{exceptions, Layer};
+    use serde_json::json;
+
+    let env = Env::new();
+    let run = |name, args: Value| {
+        command_json(&env, "action", &["run", name, "--args", &args.to_string()])
+    };
+    let todo = run(
+        "todo.create",
+        json!({"title":"答辩","schedule":{"start":{"day":"2099-01-02","time":"10:00"}},"remind_minutes":15}),
+    );
+    let id = todo["id"].as_str().unwrap();
+    let check = |minutes: Value, at: Value| {
+        let shown = todo_json(&env, &["show", id]);
+        assert_eq!(shown.get("remind_minutes"), Some(&minutes));
+        assert_eq!(shown.get("remind_at"), Some(&at));
+    };
+    check(json!(15), json!("2099-01-02T09:45"));
+    run("todo.update", json!({"target":id,"remind_minutes":30}));
+    check(json!(30), json!("2099-01-02T09:30"));
+    run("todo.update", json!({"target":id,"remind_minutes":null}));
+    check(Value::Null, Value::Null);
+
+    let birthday = run(
+        "special_day.create",
+        json!({"kind":"birthday","day":"2000-01-02","name":"生日"}),
+    );
+    let reminders = |day: &Value| {
+        command_json(&env, "special-day", &["show", day["id"].as_str().unwrap()])["reminders"]
+            .clone()
+    };
+    assert_eq!(
+        reminders(&birthday),
+        json!([{"days_before":1,"time":"09:00"},{"days_before":0,"time":"09:00"}])
+    );
+    let silent = run(
+        "special_day.create",
+        json!({"kind":"birthday","day":"2001-03-04","name":"静默生日","reminders":[]}),
+    );
+    assert_eq!(reminders(&silent), json!([]));
+    let changed = json!([{"days_before":2,"time":"08:30"}]);
+    run(
+        "special_day.update",
+        json!({"target":birthday["id"],"reminders":changed}),
+    );
+    assert_eq!(reminders(&birthday), changed);
+
+    let capabilities = run("capabilities.list", json!({}));
+    let rows = capabilities["rows"].as_array().unwrap();
+    assert!(!rows.is_empty());
+    for exception in exceptions().iter().filter(|e| e.layer == Layer::Assistant) {
+        assert!(
+            rows.iter().any(|row| ["title", "text"]
+                .iter()
+                .any(|k| { row[k].as_str().is_some_and(|s| s.contains(exception.title)) })),
+            "能力清单缺少例外标题「{}」",
+            exception.title
+        );
+    }
+}
+
+#[test]
 fn g14_action_cli() {
     let e = Env::new();
     let run = |args: &[&str], code| {

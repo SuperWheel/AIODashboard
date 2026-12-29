@@ -9,6 +9,8 @@
 
 mod action_cmd;
 mod assistant_cmd;
+#[cfg(test)]
+mod coverage;
 mod output;
 mod settings_cmd;
 mod special_day_cmd;

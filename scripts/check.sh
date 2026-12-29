@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # AIODashboard 按影响范围分层门禁；full 与 CI 同构。
 #
-# 用法：bash scripts/check.sh [frontend|rust|full]
+# 用法：bash scripts/check.sh [frontend|rust|coverage|full]
 # 日常迭代跑最小相关范围；跨层、发布和 CI 才跑 full，避免重复验证未变更层。
 
 set -euo pipefail
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 step() { printf '\n==> %s\n' "$1"; }
 
 usage() {
-  echo "用法：bash scripts/check.sh [frontend|rust|full]" >&2
+  echo "用法：bash scripts/check.sh [frontend|rust|coverage|full]" >&2
   exit 2
 }
 
@@ -29,6 +29,7 @@ check_rust() {
   cargo clippy --workspace --all-targets -- -D warnings
 
   step "[rust 3/4] cargo test (workspace)"
+  # workspace 已包含 dashboard-cli 的 coverage 门禁。
   local test_snapshot_dir
   test_snapshot_dir="$(mktemp -d)"
   DASHBOARD_WIDGET_SNAPSHOT_PATH="$test_snapshot_dir/widget.json" cargo test --workspace
@@ -59,6 +60,13 @@ case "$scope" in
     ;;
   rust)
     check_rust
+    ;;
+  coverage)
+    step "[coverage] 界面、命令行与助手的功能覆盖"
+    if ! DASHBOARD_WIDGET_SNAPSHOT_PATH="$(mktemp -d)/snap.json" cargo test -p dashboard-cli coverage; then
+      echo "请看 openspec/changes/021-cli-coverage-gate/design.md，核对对应表和例外理由。" >&2
+      exit 1
+    fi
     ;;
   full)
     check_rust
