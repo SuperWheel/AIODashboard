@@ -145,20 +145,20 @@
 
 ## J. 助手和自检门禁（`crates/dashboard-core/src/assistant_*_tests.rs`、`dashboard-assistant` 的测试、`apps/cli/src/coverage.rs`）
 
-- [ ] J1 `todo.create` 带 `kind: event`：确认卡片标题「新建日程」，字段有时间、颜色（中文色名）、提醒、地点；确认后写入，可撤销
-- [ ] J2 `todo.create` 待办：卡片上时间一行叫「到期」；没说提醒时卡片显示「准时」，确认后存的就是卡片上的（U21）
-- [ ] J3 `todo.update` 换类型：卡片写明「待办 → 日程」和换算后的时间；有子任务时提议阶段就拒绝并给出原因
-- [ ] J4 `todo.update` 改提醒：两个写「准时、提前 15 分钟」，三个以上逐个列出
-- [ ] J5 `todo.complete` 指向日程：不出卡片，回给模型的结果说明日程不用勾
-- [ ] J6 撤销：新建日程撤销后删除；换类型撤销后类型、时间、勾都回到原样；改提醒撤销后回到原来的数组
-- [ ] J6b 撤销的冲突判断认新字段：换类型之后另一台设备改了时间 → 类型和时间都不恢复并说明原因；改提醒之后别处又改了提醒 → 不恢复
-- [ ] J6c 升级前留下的撤销记录（键名是 `remind_minutes`）还能撤销，恢复成一个元素的 `reminders`
-- [ ] J7 升级前生成、还没确认的旧卡片（带 `remind_minutes`、`period`）：确认时按兼容规则写入，不报错
-- [ ] J8 查询动作（`day.agenda`、`todo.list`、`todo.search`、`todo.show`、`stats.summary`、`stats.completed`）的结果里有 `kind`、`event_state`、`reminders`；`todo.list` 的 `kind` 参数
-- [ ] J9 `open.new {type: event}` 给出 `aiolist://new/event?…`；`type: todo` 带 `due` 和多个 `remind`
-- [ ] J10 提示词：有「待办和日程怎么选」「日程不用勾」「只说了开始时间」三段；动作说明里不再出现 `period`、`remind_minutes`（快照测试）
-- [ ] J11 假模型走一遍：「明天三点到四点开会」→ 日程；「周五前交报告」→ 待办，到期周五（用现有的假模型测试方式，只验动作到写入这一段）
-- [ ] J12 自检门禁三种「故意弄坏」各自被拦下：动作清单少登记 `kind`；`CreateTodoInput` 加了字段命令行没接；`PACKED` 里留着已经不存在的 `schedule.start.period`
+- [x] J1 `todo.create` 带 `kind: event`：确认卡片标题「新建日程」，字段有时间、颜色（中文色名）、提醒、地点；确认后写入，可撤销
+- [x] J2 `todo.create` 待办：卡片上时间一行叫「到期」；没说提醒时卡片显示「准时」，确认后存的就是卡片上的（U21）
+- [x] J3 `todo.update` 换类型：卡片写明「待办 → 日程」和换算后的时间；有子任务时提议阶段就拒绝并给出原因
+- [x] J4 `todo.update` 改提醒：两个写「准时、提前 15 分钟」，三个以上逐个列出
+- [x] J5 `todo.complete` 指向日程：不出卡片，回给模型的结果说明日程不用勾
+- [x] J6 撤销：新建日程撤销后删除；换类型撤销后类型、时间、勾都回到原样；改提醒撤销后回到原来的数组
+- [x] J6b 撤销的冲突判断认新字段：换类型之后另一台设备改了时间 → 类型和时间都不恢复并说明原因；改提醒之后别处又改了提醒 → 不恢复
+- [x] J6c 升级前留下的撤销记录（键名是 `remind_minutes`）还能撤销，恢复成一个元素的 `reminders`
+- [x] J7 升级前生成、还没确认的旧卡片（带 `remind_minutes`、`period`）：确认时按兼容规则写入，不报错
+- [x] J8 查询动作（`day.agenda`、`todo.list`、`todo.search`、`todo.show`、`stats.summary`、`stats.completed`）的结果里有 `kind`、`event_state`、`reminders`；`todo.list` 的 `kind` 参数
+- [x] J9 `open.new {type: event}` 给出 `aiolist://new/event?…`；`type: todo` 带 `due` 和多个 `remind`
+- [x] J10 提示词：有「待办和日程怎么选」「日程不用勾」「只说了开始时间」三段；动作说明里不再出现 `period`、`remind_minutes`（快照测试）
+- [x] J11 假模型走一遍：「明天三点到四点开会」→ 日程；「周五前交报告」→ 待办，到期周五（用现有的假模型测试方式，只验动作到写入这一段）
+- [x] J12 自检门禁三种「故意弄坏」各自被拦下：动作清单少登记 `kind`；`CreateTodoInput` 加了字段命令行没接；`PACKED` 里留着已经不存在的 `schedule.start.period`
 
 ## K. 前端（vitest，`apps/desktop/src/next/`）
 

@@ -353,6 +353,12 @@ fn guard_clocks(
     patch: &Value,
 ) -> CoreResult<BTreeMap<String, dashboard_domain::Hlc>> {
     let mut keys = vec!["schedule", "repeat", "parent_id", "completion", "deleted"];
+    if patch.get("kind").is_some() {
+        keys.push("kind");
+        if patch.get("color").is_some() {
+            keys.push("color");
+        }
+    }
     if let Some(fields) = patch.as_object() {
         keys.extend(
             fields
@@ -377,6 +383,10 @@ fn save_change(
         if let Some(fields) = patch.as_object() {
             for key in fields.keys() {
                 before[key] = match key.as_str() {
+                    "kind" => json!(row.kind),
+                    "color" if patch.get("kind").is_some() && patch["kind"] != json!(row.kind) => {
+                        json!(row.color)
+                    }
                     "schedule" => json!(row.schedule),
                     "repeat" => row.repeat_spec().sync_value(),
                     "completion" => completion(row.completed_at.zip(row.completed_day.as_deref()))
@@ -480,7 +490,8 @@ pub(super) fn edit(
     if !unchanged {
         patch["repeat"] = spec.sync_value();
     }
-    if series.is_none() && new.is_none() {
+    // 助手换类型即使不重复也要记录原始起点，与类型及本次写入的颜色一起恢复。
+    if series.is_none() && new.is_none() && !(converting && actor.draft_id.is_some()) {
         return Ok((save_fields(tx, row, patch, actor, action)?, undo));
     }
     // 日程与换类型都保留原完成记录，不把旧打勾搬到别的日期。
@@ -578,10 +589,15 @@ pub(crate) fn restore_edit(
     };
     for item in changes {
         if guard_clocks(tx, &item.id, &item.before)? != item.clocks {
-            return Ok(Some("时间、重复规则或关联的完成记录已被修改".into()));
+            return Ok(Some(
+                "类型、时间、颜色、重复规则或关联的完成记录已被修改".into(),
+            ));
         }
     }
     let row = visible(tx, &root.id)?;
+    if root.before["kind"] == "event" && !children_of(tx, &row)?.is_empty() {
+        return Ok(Some("已有子任务，不能恢复为日程".into()));
+    }
     if root.before.get("repeat").is_some() {
         if children_of(tx, &row)?.len() != children.len() {
             return Ok(Some("子任务已变化".into()));

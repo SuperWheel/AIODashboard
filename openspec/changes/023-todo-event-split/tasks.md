@@ -87,15 +87,15 @@
 
 测试组 J。
 
-- [ ] 写 J 组测试（先失败）
-- [ ] `actions/mod.rs`：`todo.create`、`todo.update` 的参数说明；`todo.list` 的 `kind`；`open.new` 的 `type: event`
-- [ ] `actions/write.rs`、`write/details.rs`、`labels.rs`：卡片标题和字段、提议时的校验、默认提醒写进卡片、旧卡片的兼容
-- [ ] 撤销：新建日程、换类型（`kind` 和 `schedule` 整组检查、整组恢复）、改提醒；监视的字段换成 `reminders` 并加上 `kind`、`color`；旧撤销记录的 `remind_minutes` 仍能用
-- [ ] `actions/read.rs`、`read/extended.rs`：查询结果的新字段
-- [ ] `actions/navigation.rs`：`aiolist://new/event`、`new/todo` 的 `due` 和多个 `remind`
-- [ ] `dashboard-assistant/src/prompt.rs`：三段新说明，去掉 `period`、`remind_minutes`
-- [ ] `coverage.rs`：三种「故意弄坏」的自测
-- [ ] `check.sh rust`、`check.sh coverage` 通过
+- [x] 写 J 组测试（先失败）
+- [x] `actions/mod.rs`：`todo.create`、`todo.update` 的参数说明；`todo.list` 的 `kind`；`open.new` 的 `type: event`
+- [x] `actions/write.rs`、`write/details.rs`、`labels.rs`：卡片标题和字段、提议时的校验、默认提醒写进卡片、旧卡片的兼容
+- [x] 撤销：新建日程、换类型（`kind` 和 `schedule` 整组检查、整组恢复）、改提醒；监视的字段换成 `reminders` 并加上 `kind`、`color`；旧撤销记录的 `remind_minutes` 仍能用
+- [x] `actions/read.rs`、`read/extended.rs`：查询结果的新字段
+- [x] `actions/navigation.rs`：`aiolist://new/event`、`new/todo` 的 `due` 和多个 `remind`
+- [x] `dashboard-assistant/src/prompt.rs`：三段新说明，去掉 `period`、`remind_minutes`
+- [x] `coverage.rs`：三种「故意弄坏」的自测
+- [x] `check.sh rust`、`check.sh coverage` 通过
 
 ## 切片 7：前端数据层（前端 Opus，依赖契约和小抽屉并入；可与切片 2–6 并行）
 
@@ -167,6 +167,17 @@
 - 同步来的 `reminders` 必须已经是升序、不重复，否则整个字段跳过（spec ADDED-14 原文就是这样要求的）；本地写入才会帮着排序去重。
 - 补读到旧版本跳过的字段时会补写该字段的时间戳，不产生新的同步操作。
 - `fixed_day` 固定在当天 00:00；要固定到分钟用 `fixed_now(day, minute)`。
+
+### 切片 6（助手，Codex）
+
+- 门禁（主导会话在沙盒外复跑）：fmt、clippy、build 通过；`cargo test --workspace --no-fail-fast` **737 过、0 不过**、7 忽略；`check.sh coverage` 通过。**覆盖门禁到这里全绿**，切片 1–5 里留着没勾的「check.sh rust 通过」都是因为那两项覆盖检查，现在已经没有不过的测试。助手模拟服务的 24 项这次实际跑过。
+- 测试先行：J 组 18 项新测试，实现前 17 项失败，J5（给日程打勾被拒绝）切片 3 已经做了。J12 里新加的「真实卡片缺字段」「`PACKED` 过期」两个自测分支是和实现一起写的，没有单独跑过红灯。
+- 测试对应（`crates/dashboard-core/src/assistant_split_tests.rs` 15 项，其余在 `dashboard-assistant` 的 `assistant_detail_tests.rs` 和 `apps/cli/src/coverage.rs`）：J1 `j1_create_event_and_undo`；J2 `j2_due_defaults_and_validation`、`j2_child_and_inactive_reminders`；J3 `j3_convert_and_reject_children`、`j3_reverse_conversion_and_stale_fields`；J4、J6 `j4_reminders_and_j6_restore_array`、`j6_restore_kind_schedule_and_completion`；J5 `j5_no_event_completion`；J6b `j6b_guard_changes_and_color_undo`、`j6b_stale_complete_and_reopen`；J6c `j6c_legacy_clock_and_undo`；J7 `j7_confirm_legacy_draft`；J8 `j8_queries_and_brief`；J9 `j9_panel_urls`、`j9_panel_reminder_types_are_separate`；J10 `j10_prompt_and_action_contract`；J11 `j11_fake_engine_event_and_due`；J12 `j12_split_assistant_bindings` 加两项覆盖检查。
+- 和前端对过：Codex 用 Node 把三种卡片（新建日程、待办换成日程、改提醒）的实际 JSON 交给前端现有的 `format.ts`、`client.ts`、`parse.ts`，标题、时间、改前改后、颜色、提醒、地址解析的结果都对。没有启动界面看。
+- 新文件：`actions/write/timing.rs`（时间换算、类型切换、字段冲突检查、旧卡片迁移）。
+- 动了一处切片 3 的代码：`todo_service/repeat_write.rs` 的整组撤销原来不存类型和换类型时写入的颜色，普通（不重复）的事项也不走这条路；补齐了记录和冲突检查，免得只恢复一半。
+- Codex 代定：换类型的卡片 `object` 用原来的对象（「待办」），方向由 `kind` 一行的改前改后表示；没有到期时间时主动设非空的提醒直接拒绝，已有提醒的待办清掉时间时提醒数组保留、卡片写「填了到期时间才会提醒」；旧草稿没展示过提醒的，确认时不凭空加默认提醒；`todo.list` 给 `kind=event` 时默认列出全部没结束的日程；统计卡片在日程数不是 0 时才单列「已结束日程」。
+- 已知的小限制：前端的地址解析只保留非空的提醒数组，地址里表达不了「不提醒」；确认写入时 `[]` 能正确保存。
 
 ### 切片 5（命令行，Codex）
 

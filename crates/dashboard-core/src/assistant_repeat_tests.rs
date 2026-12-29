@@ -409,7 +409,7 @@ fn f3_custom_cards_confirm_undo_and_stale() {
         ),
     );
     let item = &d.payload.items()[0];
-    assert_eq!(item.fields[1].value, json!(Schedule::on(TODAY)));
+    assert_eq!(item.fields[1].value, json!(Schedule::due_on(TODAY)));
     assert_eq!(item.fields[2].text, "工作日");
     let a = commit(&c, &d);
     let id = created(&c).pop().unwrap().id;

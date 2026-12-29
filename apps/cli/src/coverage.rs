@@ -34,6 +34,8 @@ struct Inputs {
     tree: clap::Command,
     cli: Params,
     actions: Params,
+    packed: Names,
+    todo_card: Names,
     categories: Map<String, &'static str>,
     labels: Map<String, &'static str>,
     model_in_prompt: bool,
@@ -77,6 +79,7 @@ fn inputs() -> Inputs {
             ("DayFormValue", members(&form, "DayFormValue")),
             ("preferences", keys(&preferences::current(&db).unwrap())),
         ]),
+        packed: PACKED.iter().map(|(key, _)| key.to_string()).collect(),
         exceptions: exceptions().to_vec(),
         model_in_prompt: prompt.contains("\"当前模型\"")
             && prompt.contains("spec.model")
@@ -95,6 +98,25 @@ fn inputs() -> Inputs {
         data.actions.insert(a.name.clone(), args);
         data.categories.insert(a.name.clone(), a.category);
         data.labels.insert(a.name.clone(), a.label);
+    }
+    // 除参数声明外，取真实的待确认卡片，防止只登记参数而漏掉展示。
+    let brief = dashboard_core::assistant_service::todo_brief(&db).unwrap();
+    let proposal = dashboard_core::assistant_service::propose(
+        &db,
+        &actions::new_refs(&brief),
+        serde_json::json!({"actions":[{"action":"todo.create","args":{"title":"覆盖检查","kind":"event","color":"青玉","schedule":{"start":{"day":"2099-01-01","time":"09:00"}},"reminders":[0,15]}}]}),
+    );
+    if let Ok(actions::Proposed {
+        proposal: actions::Proposal::Card(card),
+        ..
+    }) = proposal
+    {
+        data.todo_card = card
+            .payload()
+            .items()
+            .iter()
+            .flat_map(|item| item.fields.iter().map(|f| f.key.clone()))
+            .collect();
     }
     data
 }
@@ -143,7 +165,7 @@ const ROUTES: &[Binding] = &[
     ("todo_reorder_attachment", "todo move-attachment:sort_order", "", "", &[]),
     ("todo_detach", "todo detach", "", "", &[]),
     ("todo_show", "todo show", "todo.show:target", "", &[]),
-    ("todo_day_agenda", "todo list:day overdue tag kind", "day.agenda:day|todo.list:scope tag", "", &[]),
+    ("todo_day_agenda", "todo list:day overdue tag kind", "day.agenda:day|todo.list:scope tag kind kind=todo kind=event", "", &[]),
     ("todo_calendar todo_range", "todo list:from to", "day.agenda:day to", "", &[]),
     ("todo_undated", "todo list:undated", "todo.list:scope", "", &[]),
     ("todo_month_summary todo_range_summary", "todo summary:from to", "day.agenda:day to", "", &[]),
@@ -256,6 +278,18 @@ fn problems(d: &Inputs) -> Vec<String> {
     let mut out = vec![];
     macro_rules! issue {
         ($($arg:tt)*) => { out.push(format!($($arg)*)) };
+    }
+    for field in &d.packed {
+        if !d.fields["CreateTodoInput"].contains(field)
+            && !d.fields["CreateSpecialDayInput"].contains(field)
+        {
+            issue!("【PACKED 过期】{field} 已不存在，请更新 {TABLE}。");
+        }
+    }
+    for field in ["kind", "color", "reminders", "schedule"] {
+        if !d.todo_card.contains(field) {
+            issue!("【缺确认卡片字段】todo.create 缺少 {field}，请核对 crates/dashboard-core/src/actions/write.rs。");
+        }
     }
     let mut readonly = d.readonly.clone();
     for &(entity, inputs, module, prefix) in ENTITIES {
@@ -477,6 +511,9 @@ fn broken_coverage() {
     }
     let todo = "apps/cli/src/todo_cmd.rs";
     let core = "crates/dashboard-core/src/todo_service.rs";
+    check!(d, d.packed.insert("schedule.start.period".into()) => ("PACKED 过期","schedule.start.period",TABLE));
+    check!(d, d.todo_card.remove("reminders") => ("缺确认卡片字段","reminders","actions/write.rs"));
+    check!(d, d.actions.get_mut("todo.list").unwrap().remove("kind=event") => ("缺助手","kind=event",ACTIONS));
     check!(d, d.fields.get_mut("CreateTodoInput").unwrap().insert("schedule.start.zone".into())
         => ("缺命令行", "todo_create.schedule.start.zone", todo), ("缺助手", "todo_create.schedule.start.zone", ACTIONS));
     check!(d, d.fields.get_mut("CreateTodoInput").unwrap().insert("repeat=biweekly".into())
@@ -545,4 +582,22 @@ fn i13_split_cli_bindings() {
         }
     }
     assert!(d.cli["todo list"].contains("kind"));
+}
+
+#[test]
+fn j12_split_assistant_bindings() {
+    let data = inputs();
+    for action in ["todo.create", "todo.update", "todo.list"] {
+        for key in ["kind", "kind=todo", "kind=event"] {
+            assert!(data.actions[action].contains(key), "{action} 缺少 {key}");
+        }
+    }
+    assert!(data.actions["open.new"].contains("type=event"));
+    for (field, _) in PACKED {
+        assert!(
+            data.fields["CreateTodoInput"].contains(*field)
+                || data.fields["CreateSpecialDayInput"].contains(*field),
+            "PACKED 过期 {field}"
+        );
+    }
 }

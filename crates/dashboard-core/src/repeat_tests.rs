@@ -1054,10 +1054,7 @@ fn action_list_shows_current_once() {
     assert_eq!(out["rows"][0]["title"], "跑步");
     let day = show(&c, ID).unwrap().view.todo.schedule;
     assert_eq!(day, Schedule::due_on("2027-01-04"));
-    assert_eq!(
-        out["rows"][0]["text"],
-        crate::schedule::schedule_text(&day, false)
-    );
+    assert_eq!(out["rows"][0]["text"], "待办 · 2027-01-04 到期 · 未完成");
 }
 
 #[test]

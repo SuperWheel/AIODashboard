@@ -2,12 +2,18 @@ use super::*;
 use dashboard_storage::attachment_repo;
 
 pub(super) const DETAILS: [(&str, &str); 3] = [
-    ("remind_minutes", "提醒"),
+    ("reminders", "提醒"),
     ("notes", "备注"),
     ("location", "地点"),
 ];
 
 pub(in crate::actions) fn normalize_todo(a: &mut Value) -> CoreResult<()> {
+    entities::normalize_color(a, &entities::DAY_COLORS)?;
+    if let Some(value) = a.get("reminders") {
+        a["reminders"] = json!(kind::normalize_reminders(
+            decode::<Option<Vec<i64>>>(value)?.unwrap_or_default()
+        )?);
+    }
     if let Some(location) = a["location"].as_str() {
         if location.contains(['\n', '\r']) || location.trim().chars().count() > 200 {
             return Err(invalid("地点限单行 200 字符"));
@@ -38,6 +44,9 @@ pub(super) fn parent(c: &Connection, a: &Value, s: &Schedule) -> CoreResult<Opti
         return Err(invalid("parent 与 children 只能填一个"));
     }
     let p = current(c, id)?.ok_or_else(|| stale("父任务已删除"))?;
+    if p.todo.kind == TodoKind::Event {
+        return Err(invalid("日程不能作为父任务"));
+    }
     if p.todo.parent_id.is_some() {
         return Err(invalid("只能指定顶层待办作父任务"));
     }
@@ -51,7 +60,9 @@ pub(super) fn create_input(a: &Value) -> CoreResult<CreateTodoInput> {
     Ok(CreateTodoInput {
         parent_id: a["parent"].as_str().map(String::from),
         location: a["location"].as_str().unwrap_or_default().into(),
-        reminders: a.get("remind_minutes").map(|m| m.as_i64().map(|n| vec![n])),
+        kind: a.get("kind").map(decode).transpose()?,
+        color: a.get("color").map(decode).transpose()?,
+        reminders: a.get("reminders").map(decode).transpose()?,
         notes: a["notes"].as_str().unwrap_or_default().into(),
         links: a.get("links").map(decode).transpose()?.unwrap_or_default(),
         children: a
@@ -67,28 +78,41 @@ pub(super) fn create_input(a: &Value) -> CoreResult<CreateTodoInput> {
 }
 
 pub(in crate::actions) fn reminder(v: &Value, s: &Schedule) -> String {
-    let Some(n) = v.as_i64() else {
-        return "不提醒".into();
-    };
-    let mut text = match n {
-        0 if s.start.is_some() && s.end.is_some() => "开始时".into(),
-        0 => "到点时".into(),
-        n if n % 1440 == 0 => format!("提前 {} 天", n / 1440),
-        n if n % 60 == 0 => format!("提前 {} 小时", n / 60),
-        _ => format!("提前 {n} 分钟"),
-    };
-    let clock = if let Some(p) = &s.start {
-        p.time.as_ref()
-    } else {
-        s.end.as_ref().and_then(|p| p.time.as_ref())
-    };
-    if clock.is_none() {
-        text.push_str("（填了具体时间才会提醒）");
+    let mut text = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_i64)
+        .map(|n| match n {
+            0 => "准时".to_owned(),
+            n if n % 1440 == 0 => format!("提前 {} 天", n / 1440),
+            n if n % 60 == 0 => format!("提前 {} 小时", n / 60),
+            n => format!("提前 {n} 分钟"),
+        })
+        .collect::<Vec<_>>()
+        .join("、");
+    if text.is_empty() {
+        text = "不提醒".into();
+    }
+    if schedule::dates(s).is_none() {
+        text.push_str("（填了到期时间才会提醒）");
+    } else if text != "不提醒" && s.end.as_ref().is_none_or(|p| p.time.is_none()) {
+        text.push_str("（当天 09:00 起算）");
     }
     text
 }
+fn check_reminders(a: &Value, s: &Schedule) -> CoreResult<()> {
+    if schedule::dates(s).is_none()
+        && a["reminders"]
+            .as_array()
+            .is_some_and(|values| !values.is_empty())
+    {
+        return Err(invalid("请先填待办的到期时间，再设置提醒"));
+    }
+    Ok(())
+}
 fn detail(k: &str, label: &str, v: &Value, s: &Schedule) -> CardField {
-    if k == "remind_minutes" {
+    if k == "reminders" {
         return field(k, label, "choice", v.clone(), &reminder(v, s));
     }
     let text = v
@@ -106,7 +130,15 @@ fn joined(v: &Value) -> String {
         .collect::<Vec<_>>()
         .join("、")
 }
-pub(super) fn create_fields(row: &mut CardItem, a: &Value, s: &Schedule, p: Option<&TodoView>) {
+pub(super) fn create_fields(
+    row: &mut CardItem,
+    a: &Value,
+    s: &Schedule,
+    p: Option<&TodoView>,
+) -> CoreResult<()> {
+    let effective = p.map(|p| schedule::child_effective(s, &p.todo.schedule, &p.effective).0);
+    let s = effective.as_ref().unwrap_or(s);
+    check_reminders(a, s)?;
     if let Some(p) = p {
         row.args["parent"] = a["parent"].clone();
         row.before["parent"] = parent_state(p);
@@ -131,9 +163,12 @@ pub(super) fn create_fields(row: &mut CardItem, a: &Value, s: &Schedule, p: Opti
                 .push(field(k, label, "text", v.clone(), &joined(v)));
         }
     }
+    Ok(())
 }
 pub(super) fn has_details(a: &Value) -> bool {
-    DETAILS.iter().any(|(key, _)| a.get(*key).is_some()) || a.get("add_links").is_some()
+    DETAILS.iter().any(|(key, _)| a.get(*key).is_some())
+        || a.get("add_links").is_some()
+        || a.get("color").is_some()
 }
 fn links(c: &Connection, id: &str) -> CoreResult<Value> {
     Ok(json!(attachment_repo::list(c, id)?
@@ -141,52 +176,39 @@ fn links(c: &Connection, id: &str) -> CoreResult<Value> {
         .filter_map(|a| a.meta.url)
         .collect::<Vec<_>>()))
 }
-// 旧助手动作只收一个提前量，持久化和字段时钟使用完整数组。
-pub(super) fn storage_key(k: &str) -> &str {
-    if k == "remind_minutes" {
-        "reminders"
-    } else {
-        k
-    }
-}
-
-pub(super) fn stored(k: &str, v: &Value) -> Value {
-    if k == "remind_minutes" && !v.is_array() {
-        json!(v.as_i64().into_iter().collect::<Vec<_>>())
-    } else if v.is_null() {
-        json!("")
-    } else {
-        v.clone()
-    }
-}
 pub(super) fn update_fields(
     c: &Connection,
     row: &mut CardItem,
     a: &Value,
     v: &TodoView,
+    s: &Schedule,
 ) -> CoreResult<()> {
     let old = json!(v.todo);
-    let s = row.args.get("schedule").map(parse_time).transpose()?;
+    let effective = if s == &v.todo.schedule {
+        v.effective.clone()
+    } else if let Some(id) = v.todo.parent_id.as_deref() {
+        let p = current(c, id)?.ok_or_else(|| stale("父任务已删除"))?;
+        schedule::child_effective(s, &p.todo.schedule, &p.effective).0
+    } else {
+        s.clone()
+    };
+    check_reminders(a, &effective)?;
     for (k, label) in DETAILS {
-        let Some(value) = a.get(k) else { continue };
-        let previous = &old[storage_key(k)];
-        if stored(k, value) == *previous {
+        let previous = &old[k];
+        let value = match a.get(k) {
+            Some(value) if value.is_null() => json!(""),
+            Some(value) => value.clone(),
+            None => previous.clone(),
+        };
+        let before = detail(k, label, previous, &v.effective);
+        let next = detail(k, label, &value, &effective);
+        if value != *previous {
+            row.before[k] = previous.clone();
+            row.args[k] = a[k].clone();
+        } else if k != "reminders" || before.text == next.text {
             continue;
         }
-        let before = detail(
-            k,
-            label,
-            if k == "remind_minutes" {
-                &previous[0]
-            } else {
-                previous
-            },
-            &v.effective,
-        );
-        let next = detail(k, label, value, s.as_ref().unwrap_or(&v.effective));
         row.fields.push(changed(next, before.value, &before.text));
-        row.before[k] = previous.clone();
-        row.args[k] = value.clone();
     }
     if let Some(add) = a.get("add_links") {
         let old = links(c, &v.todo.id)?;
@@ -214,10 +236,12 @@ pub(super) fn apply_fields(
     let old = json!(v.todo);
     for (k, label) in DETAILS {
         if let Some(value) = row.args.get(k) {
-            if old[storage_key(k)] != stored(k, &row.before[k]) {
+            if old[k] != row.before[k] {
                 return Err(stale(&format!("{label}已变化")));
             }
-            patch[storage_key(k)] = stored(k, value);
+            if k != "reminders" {
+                patch[k] = json!(value.as_str().unwrap_or_default());
+            }
         }
     }
     if row.args.get("add_links").is_some() && links(tx, &v.todo.id)? != row.before["links"] {
@@ -320,7 +344,7 @@ pub(super) fn reopen(c: &Connection, v: &TodoView, args: Value) -> CoreResult<Ca
         args,
         navigation::detail("todo", id),
     );
-    row.before = before;
+    row.before = json!({"guard":timing::guard(c,v)?,"completion_before":before});
     if let Some(d) = row.args["day"].as_str() {
         row.fields.push(field("day", "日期", "day", json!(d), d));
     }
@@ -340,13 +364,14 @@ pub(super) fn apply_reopen(
         .as_str()
         .ok_or_else(|| invalid("请提供待办代号"))?;
     let day = row.args["day"].as_str();
-    if current(tx, id)?.is_none()
-        || todos::reopen_before(tx, id, day).map_err(stale_validation)? != row.before
-    {
+    let v = current(tx, id)?.ok_or_else(|| stale("待办已删除"))?;
+    timing::recheck(tx, row, &v)?;
+    let before = row.before.get("completion_before").unwrap_or(&row.before);
+    if &todos::reopen_before(tx, id, day).map_err(stale_validation)? != before {
         return Err(stale("完成状态已变化"));
     }
     let t = todos::set_done_tx(tx, id, false, day, author)?;
     let mut undo = record(row, id.into());
-    undo.todo_changes = todos::reopen_undo(tx, &row.before)?;
+    undo.todo_changes = todos::reopen_undo(tx, before)?;
     Ok((json!(t), undo))
 }
