@@ -358,15 +358,21 @@ export function ClearButton({ label, onClick }: { label: string; onClick(): void
   );
 }
 
-export function Switch({ label, checked, onChange }: { label: string; checked: boolean; onChange(on: boolean): void }) {
+export function Switch({ label, checked, disabled, onChange }: {
+  label: string;
+  checked: boolean;
+  disabled?: boolean;
+  onChange(on: boolean): void;
+}) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="mr-[2px] flex flex-none rounded-[15px]"
+      className="relative mr-[2px] flex flex-none rounded-[15px] after:absolute after:-inset-[8px] disabled:cursor-default disabled:opacity-45"
     >
       <SwitchKnob on={checked} style={checked ? { backgroundColor: "color-mix(in srgb, var(--ac) 62%, #4A5A66)" } : undefined} />
     </button>

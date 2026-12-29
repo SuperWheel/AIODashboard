@@ -9,8 +9,11 @@ import { openOnTap } from "../home/eventTap";
 import { minuteOf, msToNextMinute } from "../model/day";
 import { dueAt } from "../model/schedule";
 import type { TaskItem } from "../model/types";
+import { upcomingEvents } from "../system/events";
+import { staleText } from "../system/feed";
+import { sampleEvents } from "../system/sample";
 import DayCell from "./DayCell";
-import { DayList, type RowActions } from "./DayList";
+import { DayList, UpcomingList, type RowActions } from "./DayList";
 import DayPopover from "./DayPopover";
 import { createCalendarSource } from "./source";
 import type { CalendarDay } from "./types";
@@ -44,7 +47,7 @@ const mixed: CreateTodoParams[] = [
 ];
 
 const actions: RowActions = {
-  onToggleDone: noop, onOpenDetail: noop, onOpenSpecial: noop, onOpenEvent: noop, swipeOpenId: null,
+  onToggleDone: noop, onOpenDetail: noop, onOpenSpecial: noop, onOpenEvent: noop, onOpenSystem: noop, now: new Date("2026-12-29T10:00:00"), swipeOpenId: null,
   swipe: { onOpenChange: noop, onRequestDelete: noop },
 };
 const specials = daysOn([{
@@ -105,7 +108,8 @@ describe("K4.3 整月展开时点开的小卡片", () => {
   });
   const popover = (tasks: TaskItem[]) => renderToStaticMarkup(
     <DayPopover day={today} today={today} state={{ plan: { day: today, tasks }, failed: false }} specials={[]}
-      anchor={{} as HTMLElement} onClose={noop} onToggleDone={noop} onOpenDetail={noop} onOpenSpecial={noop} onOpenEvent={noop} />,
+      anchor={{} as HTMLElement} onClose={noop} onToggleDone={noop} onOpenDetail={noop} onOpenSpecial={noop} onOpenEvent={noop}
+      onOpenSystem={noop} now={new Date("2026-12-29T10:00:00")} />,
   );
 
   it("日程用图标，没有勾选框，写出状态", () => {
@@ -173,5 +177,46 @@ describe("K4.7 到下一个整分重读", () => {
     expect(minute(10, 0, 20)).toBe(minute(10, 0, 59, 999));
     expect(minute(10, 1, 0)).toBe(minute(10, 0, 20) + 1);
     expect(minute(11, 0, 0)).toBe(minute(10, 0, 0) + 60);
+  });
+});
+
+describe("系统日程在日历页", () => {
+  const now = new Date("2026-12-29T10:00:00");
+  const events = sampleEvents(today).filter((e) => e.start_day <= today && today <= e.end_day);
+  const titles = events.map((e) => e.title);
+  const day = (stale = "") => renderToStaticMarkup(
+    <DayList day={today} direction={0} today={today} state={{ plan: { day: today, tasks: [] }, failed: false }}
+      specials={specials} events={events} stale={stale} actions={actions} onAdd={noop} onRetry={noop} />,
+  );
+
+  it("排在特殊日后面，没有勾选框；没读出来时说明是上次的", () => {
+    expect(events.length).toBeGreaterThan(0);
+    const order = ["在一起 3 周年", titles[0]];
+    expect(titlesIn(day(), order)).toEqual(order);
+    expect(day()).not.toContain('role="checkbox"');
+    expect(day()).not.toContain("上次的内容");
+    const stale = staleText({ failed: true, byDay: new Map([[today, events]]) });
+    expect(day(stale)).toContain("系统日程没有读出来，显示的是上次的内容");
+    expect(staleText({ failed: false, byDay: new Map() })).toBe("");
+  });
+
+  it("整月展开的小卡片也有；只有系统日程的那天不算空", () => {
+    const html = renderToStaticMarkup(
+      <DayPopover day={today} today={today} state={{ plan: { day: today, tasks: [] }, failed: false }} specials={[]}
+        events={events} now={now} anchor={{} as HTMLElement} onClose={noop} onToggleDone={noop} onOpenDetail={noop}
+        onOpenSpecial={noop} onOpenEvent={noop} onOpenSystem={noop} />,
+    );
+    for (const title of titles) expect(html).toContain(title);
+    expect(html).not.toContain('role="checkbox"');
+  });
+
+  it("「接下来」里跨天的只出现一次，结束的不列，写出日期", () => {
+    const [long] = events;
+    const ended = { ...long, key: "x", title: "早就结束", begin: +now - 9e6, end: +now - 6e6 };
+    const byDay = new Map([[today, [{ ...long, end: +now + 9e8 }, ended]], ["2026-12-30", [{ ...long, end: +now + 9e8 }]]]);
+    const list = upcomingEvents(byDay, today, "2026-12-31", now);
+    expect(list.map(({ day, event }) => [day, event.key])).toEqual([[today, long.key]]);
+    const html = renderToStaticMarkup(<UpcomingList tasks={[]} specials={[]} events={list} today={today} actions={actions} />);
+    expect(html).toContain(long.title);
   });
 });

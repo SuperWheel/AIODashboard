@@ -8,6 +8,7 @@ import { sameRepeat } from "../model/repeat";
 import { firstDay } from "../model/schedule";
 import { FlipList, Presence } from "../motion";
 import { showNotice } from "../shell/Notice";
+import type { AlarmInfo } from "../system/alarm";
 import { ColorDots, ColorPalette } from "./ColorPicker";
 import { nextHour } from "./dates";
 import { DAY_COLORS } from "./days";
@@ -15,6 +16,7 @@ import { eventBlocked, formValue, pickReminders, pickRule, setTime, startDraft, 
 import { PlusIcon, TrashIcon } from "./icons";
 import { NewTagFields, useNewTag } from "./NewTag";
 import { DatePanel, TimeWheels } from "./pickers";
+import { remindMoments } from "./remind";
 import { RemindRow } from "./RemindDrawer";
 import * as repeats from "./repeat";
 import { RepeatRow } from "./RepeatDrawer";
@@ -46,6 +48,10 @@ export interface TodoSheetProps {
   /** 传了就在标题下面显示五个页签，顶栏写标题；不传时顶栏是「待办｜日程」 */
   onSwitchType?(kind: DayKind, carry: SheetCarry): void;
   hideRemind?: boolean;
+  /** 手机支不支持闹钟提醒、现在由谁提醒。不传就没有「闹钟提醒」 */
+  alarm?: AlarmInfo;
+  /** 点「现在不会提醒」后面的「开启」 */
+  onEnableRemind?(): void;
   /** 编辑的是子任务：没有自己的子任务，允许只填时间（日期跟随父任务），也不能改成日程 */
   subtask?: boolean;
   /** 正在保存时保存按钮不可用 */
@@ -221,7 +227,10 @@ export function TodoForm(props: TodoSheetProps) {
           schedule={schedule}
           disabled={!when.canRemind(schedule)}
           autoOpen={props.initialPanel === "remind"}
-          onChange={(reminders) => setDraft((d) => pickReminders(d, reminders))}
+          alarm={props.alarm && { on: fields.remind_alarm, saved: initial?.remind_alarm ?? false, info: props.alarm }}
+          coming={remindMoments(oldSchedule ?? schedule, initial?.reminders ?? []).some((at) => at > `${today}T${nowTime}`)}
+          onEnable={props.onEnableRemind}
+          onChange={(reminders, alarm) => setDraft((d) => pickReminders(d, reminders, alarm))}
         />
       )}
       <ValueRow

@@ -153,6 +153,7 @@ export function createDemoSource(
       color: params.color === undefined ? null : checkColor(kind, params.color),
       // 没说要不要提醒时，有日期的带一个「准时」
       reminders: checkReminders(params.reminders ?? (firstDay(schedule) ? [0] : [])),
+      remind_alarm: params.remindAlarm ?? false,
       tag_id: tagId ?? null,
       parent_id: parentId ?? null,
       status: options.doneOn ? "done" : "open",
@@ -393,6 +394,7 @@ export function createDemoSource(
       }
       if (location !== undefined) todo.location = location;
       if (tagId !== undefined) todo.tag_id = tagId;
+      if (patch.remindAlarm !== undefined) todo.remind_alarm = patch.remindAlarm;
       return rowOf(todo);
     },
     async setDone(id, done) {

@@ -6,6 +6,7 @@ import { useBack } from "../shell/back";
 import { showNotice } from "../shell/Notice";
 import { PIN_BLEED, PIN_ROW_OUT, PinCorner, PinTitle } from "../shell/PinTitle";
 import { describeSystem, systemItems } from "../system/describe";
+import { exportItems } from "../system/exportText";
 import SystemPage from "../system/SystemPage";
 import type { SystemSource } from "../system/types";
 import { useSystem } from "../system/useSystem";
@@ -169,9 +170,12 @@ export default function SettingsPage({
         classic,
         exports,
         model: modelText,
-        system: systemItems(system.view, preferences.reminder_show_title),
+        system: [
+          ...systemItems(system.view, preferences.reminder_show_title),
+          ...exportItems(system.exportView.status),
+        ],
       }),
-    [preferences, sync.value, server, config, version, classic, exports, modelText, system.view],
+    [preferences, sync.value, server, config, version, classic, exports, modelText, system.view, system.exportView.status],
   );
   const searching = query.trim() !== "";
   const hits = useMemo(() => searchSettings(items, query), [items, query]);

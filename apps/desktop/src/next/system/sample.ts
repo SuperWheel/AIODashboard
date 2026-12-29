@@ -1,5 +1,6 @@
 import { currentTime } from "../model/clock";
 import { addDays, localDay } from "../model/day";
+import { createSampleExport, exportFromAddress, type ExportScenario } from "./sampleExport";
 import type {
   Access, CalendarList, ConnectorDetail, ConnectorInfo, ConnectorSettings, ConnectorState,
   ReminderStatus, SystemCalendar, SystemEvent, SystemSource,
@@ -54,7 +55,11 @@ export function sampleEvents(today: string): SystemEvent[] {
 }
 
 /** 在浏览器里看界面用的示例，只留在内存里，不会真的请求权限。 */
-export function createSampleSystemSource(scenario: Scenario = fromAddress()): SystemSource {
+export function createSampleSystemSource(
+  scenario: Scenario = fromAddress(), exporting: ExportScenario = exportFromAddress(),
+): SystemSource {
+  const gone = new Set<string>();
+  const allEvents = () => sampleEvents(localDay(currentTime())).filter((e) => !gone.has(e.event_id));
   const on = ["on", "needs_permission", "error", "reselect"].includes(scenario);
   let access: Access = ["off", "denied"].includes(scenario) ? "unasked"
     : scenario === "blocked" ? "blocked"
@@ -86,6 +91,7 @@ export function createSampleSystemSource(scenario: Scenario = fromAddress()): Sy
     return { access, calendars, suggested: calendars.filter((c) => c.writable).map((c) => c.id) };
   };
   return {
+    ...createSampleExport(scenario === "mobile_only" ? "mobile_only" : exporting, CALENDARS, allEvents, (id) => void gone.add(id)),
     connectors: async () => [calendarInfo(), {
       id: "system_todo", name: "系统待办", summary: "连接手机上的待办清单", state: "unsupported",
       note: "还不支持",
@@ -103,7 +109,7 @@ export function createSampleSystemSource(scenario: Scenario = fromAddress()): Sy
     calendars: async () => list(),
     events: async (from, to) => {
       if (state() !== "on") return { state: state(), events: [] };
-      const events = sampleEvents(localDay(currentTime())).filter(
+      const events = allEvents().filter(
         (e) => settings.calendars.includes(e.calendar_id) && e.start_day <= to && e.end_day >= from,
       );
       return { state: "on", events };

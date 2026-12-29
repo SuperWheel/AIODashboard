@@ -14,6 +14,7 @@ export const EMPTY_TODO: TodoFormValue = {
   repeat: NO_REPEAT,
   color: null,
   reminders: [],
+  remind_alarm: false,
   location: "",
   tag_id: null,
   children: [],
@@ -71,6 +72,7 @@ export interface TodoCreateParams extends RepeatParams {
   schedule?: Schedule;
   location?: string;
   reminders?: number[];
+  remindAlarm?: boolean;
   tagId?: string;
   links?: string[];
   children?: { title: string }[];
@@ -88,6 +90,7 @@ export function toCreateParams(value: TodoFormValue): TodoCreateParams {
     ...(value.location && { location: value.location }),
     // 有日期又没给提醒时，后端会补一个「准时」，所以不提醒也要写明
     ...((reminders.length > 0 || canRemind(schedule)) && { reminders }),
+    ...(value.remind_alarm && { remindAlarm: true }),
     ...(value.tag_id && { tagId: value.tag_id }),
     ...(value.links.length > 0 && { links: value.links.map((l) => l.url) }),
     ...(value.children.length > 0 && { children: value.children.map(({ title }) => ({ title })) }),
@@ -103,6 +106,7 @@ export interface TodoPatch extends RepeatParams {
   schedule?: Schedule;
   location?: string;
   reminders?: number[];
+  remindAlarm?: boolean;
   tagId?: string | null;
 }
 
@@ -129,6 +133,7 @@ export function todoChanges(before: TodoFormValue, after: TodoFormValue): TodoCh
   if (!sameRepeat(after.repeat, before.repeat)) Object.assign(patch, repeatParams(after.repeat));
   if (after.location !== before.location) patch.location = after.location;
   if (String(after.reminders) !== String(before.reminders)) patch.reminders = after.reminders;
+  if (after.remind_alarm !== before.remind_alarm) patch.remindAlarm = after.remind_alarm;
   if (after.tag_id !== before.tag_id) patch.tagId = after.tag_id;
   return {
     patch,

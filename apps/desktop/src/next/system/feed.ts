@@ -17,6 +17,12 @@ export interface EventFeedView {
   failed: boolean;
 }
 
+/** 没读成时清单里的一句话 */
+export function staleText({ failed, byDay }: Pick<EventFeedView, "failed" | "byDay">): string {
+  if (!failed) return "";
+  return byDay.size > 0 ? "系统日程没有读出来，显示的是上次的内容" : "系统日程没有读出来";
+}
+
 const EMPTY: ReadonlyMap<string, SystemEvent[]> = new Map();
 const NOTHING: EventFeedView = { state: null, byDay: EMPTY, failed: false };
 /** 出错时照样去读一次，读得到就恢复 */

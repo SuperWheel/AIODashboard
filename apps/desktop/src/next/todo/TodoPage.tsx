@@ -17,6 +17,7 @@ import { useBack } from "../shell/back";
 import DeleteBar from "../shell/DeleteBar";
 import { PIN_BLEED, PinTitle, ROUND_SCALE, ROW_LIFT } from "../shell/PinTitle";
 import { NewTagFields, useNewTag } from "../sheet";
+import { useOriginalCheck } from "../system/originals";
 import ConfirmDialog from "./ConfirmDialog";
 import PickRow from "./PickRow";
 import TagFilterBar from "./TagFilterBar";
@@ -151,6 +152,7 @@ export default function TodoPage({
   }, []);
   // 选中之后可能被别处删掉，只算还在的
   const pickedTasks = picked ? (tasks ?? []).filter((t) => picked.has(t.id)) : [];
+  const original = useOriginalCheck(confirming && pickedTasks.length > 0 ? pickedTasks.map((t) => t.id) : null);
   const stopConfirm = useCallback(() => setConfirming(false), []);
   const stopPicking = () => {
     setPicked(null);
@@ -299,14 +301,16 @@ export default function TodoPage({
       />
       {layer}
       <ConfirmDialog
-        open={confirming && pickedTasks.length > 0}
+        open={confirming && pickedTasks.length > 0 && !!original}
         title={pickedTasks.length ? deleteQuestion(pickedTasks) : ""}
         onConfirm={() => {
-          list.remove(pickedTasks.map((t) => t.id));
+          list.remove(pickedTasks.map((t) => t.id), () => void original?.after());
           stopPicking();
         }}
         onCancel={stopConfirm}
-      />
+      >
+        {original?.detail}
+      </ConfirmDialog>
     </>
   );
 }

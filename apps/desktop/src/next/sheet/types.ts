@@ -43,6 +43,8 @@ export interface TodoFormValue {
   color: string | null;
   /** 提前的分钟数，0 是准时，升序；空的是不提醒 */
   reminders: number[];
+  /** 闹钟提醒：最靠近到期或开始的那个提醒会响铃 */
+  remind_alarm: boolean;
   /** "" 表示没有 */
   location: string;
   tag_id: string | null;

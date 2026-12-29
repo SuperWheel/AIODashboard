@@ -49,7 +49,7 @@ function Phone() {
           </section>
         ))}
       </main>
-      <SystemEventDialog event={opened} now={now} source={source} onClose={() => setOpened(null)} />
+      <SystemEventDialog onChanged={() => {}} event={opened} now={now} source={source} onClose={() => setOpened(null)} />
       <ReminderAsk />
       <Notice />
     </MotionRoot>

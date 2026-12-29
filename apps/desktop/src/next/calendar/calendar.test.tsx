@@ -170,7 +170,7 @@ it("特殊日的色块前面是主题色的类型图标，普通条目没有", (
 
 it("特殊日独占一行且不能左滑，接下来有特殊日时保留区块", () => {
   const actions = {
-    onToggleDone: noop, onOpenDetail: noop, onOpenSpecial: noop, onOpenEvent: noop, swipeOpenId: null,
+    onToggleDone: noop, onOpenDetail: noop, onOpenSpecial: noop, onOpenEvent: noop, onOpenSystem: noop, now: new Date("2026-12-26T12:00:00"), swipeOpenId: null,
     swipe: { onOpenChange: noop, onRequestDelete: noop },
   };
   const props = { today, specials, actions };

@@ -31,6 +31,8 @@ export type RowKey =
   | "system_show"
   | "system_calendars"
   | "system_assistant"
+  | "system_export"
+  | `system_export_${string}`
   | "reminder_access"
   | "reminder_exact"
   | "reminder_show_title"

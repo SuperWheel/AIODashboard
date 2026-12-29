@@ -1,3 +1,5 @@
+import type { ExportSource } from "./exportTypes";
+
 /** 系统连接和提醒的命令输出，字段名与 020 design.md 的「接口约定」一致。 */
 export type ConnectorState =
   | "off" | "on" | "needs_permission" | "mobile_only" | "error" | "unsupported";
@@ -96,7 +98,7 @@ export interface MissedReminders {
 
 export type SettingsKind = "app" | "notification" | "exact_alarm";
 
-export interface SystemSource {
+export interface SystemSource extends ExportSource {
   connectors(): Promise<ConnectorInfo[]>;
   connector(id: string): Promise<ConnectorDetail>;
   setConnector(id: string, patch: ConnectorPatch): Promise<ConnectorDetail>;

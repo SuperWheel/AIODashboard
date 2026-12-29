@@ -4,9 +4,13 @@ import { AskDialog } from "../settings/Dialog";
 import type { RowKey } from "../settings/catalog";
 import { Section } from "../settings/model/choices";
 import { LinkRow, Row, RowButton, RowValue, Switch } from "../settings/rows";
-import SubPage, { NOTE, TEXT_BUTTON } from "../settings/SubPage";
+import SubPage from "../settings/SubPage";
 import { CalendarPicker } from "./CalendarPicker";
 import type { SystemController, SystemView } from "./controller";
+import type { Exporting, ExportView } from "./exporting";
+import { ExportSection } from "./ExportSection";
+import { ExportSheets } from "./ExportSheets";
+import { Remark } from "./Remark";
 import { connectorDetail, needsCare, notificationText, STATE_TEXT } from "./describe";
 import type { ConnectorDetail, ReminderStatus } from "./types";
 
@@ -16,10 +20,12 @@ type PartProps<T> = {
   flash: RowKey | null;
 } & T;
 
-/** 「系统连接」子页：有哪些连接、系统日历的开关、提醒的权限。 */
+/** 「系统连接」子页：有哪些连接、系统日历的开关、写进系统日历、提醒的权限。 */
 export default function SystemPage({
-  controller, view, flash, onFlashed, showTitle, onShowTitle, onBack,
+  controller, view, exporting, exportView, flash, onFlashed, showTitle, onShowTitle, onBack,
 }: PartProps<{
+  exporting: Exporting;
+  exportView: ExportView;
   onFlashed: () => void;
   /** 锁屏的提醒通知上显示标题 */
   showTitle: boolean;
@@ -29,6 +35,21 @@ export default function SystemPage({
   const scroller = useRef<HTMLDivElement>(null);
   const { connectors, calendar, reminder, failed, step } = view;
   const part = { controller, view, flash };
+
+  // 关上页面时没做完的那一步不留到下次打开
+  useEffect(() => exporting.enterPage(), [exporting]);
+
+  // 后台还在写：排队的条数跟着变，写不动时也不一直问
+  const writing = exportView.status?.state === "on" && exportView.status.waiting > 0;
+  useEffect(() => {
+    if (!writing) return;
+    let left = 15;
+    const timer = setInterval(() => {
+      if (--left === 0) clearInterval(timer);
+      void exporting.load();
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [exporting, writing]);
 
   // 从搜索结果跳过来。子页还在往里推，不能用 scrollIntoView，它会连外壳一起横着滚
   const loaded = !!connectors && !!reminder;
@@ -58,7 +79,7 @@ export default function SystemPage({
             onConfirm={() => void controller.acceptPurpose()}
             onClose={controller.cancel}
           >
-            要在日历里显示系统日程，AIOlist 需要读取系统日历。只读取，不会修改。接下来手机会问你要不要允许。
+            要在日历里显示系统日程，AIOlist 需要读取系统日历。这个开关只读取，不会改动里面的日程。接下来手机会问你要不要允许。
           </AskDialog>
           <AskDialog
             open={step?.kind === "assistant"}
@@ -77,6 +98,7 @@ export default function SystemPage({
             onOpenSettings={() => void controller.openSettings("app")}
             onClose={controller.cancel}
           />
+          <ExportSheets exporting={exporting} view={exportView} />
         </>
       }
     >
@@ -107,28 +129,14 @@ export default function SystemPage({
         </Section>
       )}
       {calendar && calendar.state !== "mobile_only" && <CalendarSection {...part} calendar={calendar} />}
+      <ExportSection
+        exporting={exporting} view={exportView} flash={flash}
+        onOpenSettings={(kind) => void controller.openSettings(kind)}
+      />
       {reminder && (
         <ReminderSection {...part} reminder={reminder} showTitle={showTitle} onShowTitle={onShowTitle} />
       )}
     </SubPage>
-  );
-}
-
-/** 一句说明，下面可以跟一个文字按钮。 */
-function Remark({ children, action, onAction }: {
-  children: ReactNode;
-  action?: string;
-  onAction?: () => void;
-}) {
-  return (
-    <div className="flex flex-col px-[10px] pt-[2px] pb-[6px]">
-      <p aria-live="polite" className={NOTE}>{children}</p>
-      {action && (
-        <button type="button" onClick={onAction} className={`${TEXT_BUTTON} -ml-[10px]`}>
-          {action}
-        </button>
-      )}
-    </div>
   );
 }
 
@@ -177,7 +185,7 @@ function CalendarSection({ controller, view, flash, calendar }: PartProps<{ cale
           onChange={(next) => void controller.setShow(next)}
         />
       </Row>
-      <Remark>AIOlist 只读取，不会修改系统日历里的内容。</Remark>
+      <Remark>这个开关只读取，不会改动系统日历里的日程。</Remark>
       <Collapse open={remark !== null}>{remark}</Collapse>
       <Collapse open={on}>
         <LinkRow

@@ -45,6 +45,9 @@ export const tauriSources: AppSources = {
     onSyncStatus: sync.onStatus,
   },
   model: tauriModelSource,
-  system: tauriSystemSource,
+  // 只列会改 AIOlist 里条目的
+  system: afterWrites(tauriSystemSource, [
+    "convertEvent", "deleteEvent", "confirmDeletes", "restoreDeleted", "decideMissing", "revertConflict",
+  ], sync.noteWrite),
   sync,
 };

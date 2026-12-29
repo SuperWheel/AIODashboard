@@ -29,6 +29,8 @@ export interface Todo {
   color: string | null;
   /** 提前的分钟数，0 = 准时；升序、不重复、最多 5 个，空的 = 不提醒 */
   reminders: number[];
+  /** 闹钟提醒：最靠近到期或开始的那个会响铃。后端总会给，测试可以不写 */
+  remind_alarm?: boolean;
   tag_id: string | null;
   parent_id: string | null;
   /** 日程恒为 open，看 TodoView.event_state */
@@ -178,6 +180,8 @@ export interface CreateTodoParams {
   location?: string;
   /** 不给时，有日期的带一个「准时」；空的 = 不提醒 */
   reminders?: number[];
+  /** 默认 false，没有提醒时也是 false */
+  remindAlarm?: boolean;
   tagId?: string | null;
   parentId?: string;
   children?: { title: string }[];
@@ -199,5 +203,6 @@ export interface TodoPatch {
   repeatWeekdays?: number[];
   location?: string;
   reminders?: number[];
+  remindAlarm?: boolean;
   tagId?: string | null;
 }

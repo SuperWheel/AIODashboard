@@ -20,6 +20,9 @@ import { dayDeleteQuestion, useSheets } from "./shell/useSheets";
 import { StatsPage } from "./stats";
 import { watchForeground } from "./sync/autoSync";
 import ReminderAsk from "./system/ReminderAsk";
+import { exportingOf } from "./system/exporting";
+import { useExportWatch } from "./system/exportWatch";
+import { createOriginals, OriginalsContext } from "./system/originals";
 import { useReminderWatch } from "./system/reminders";
 import TodoPage from "./todo/TodoPage";
 
@@ -90,7 +93,8 @@ export default function NextApp({
   const weekStart = sources.settings.readPreferences().week_start;
   const days = useDays(sources.days, today, refreshKey);
   const specials = useMemo(() => days.all.map((view) => view.day), [days.all]);
-  const sheets = useSheets(sources, onDataChanged);
+  const originals = useMemo(() => createOriginals(sources.system), [sources.system]);
+  const sheets = useSheets(sources, originals, onDataChanged);
 
   // 贺卡只记「哪个、哪一次」，内容每次从最新的列表里取；on 缺省是离今天最近的一次
   const [card, setCard] = useState<{ id: string; on?: string } | null>(null);
@@ -117,6 +121,8 @@ export default function NextApp({
     onSaved: onDataChanged,
   });
   useReminderWatch(sources.system, days.status === "ready", links.open);
+  const { open: openLink } = links;
+  useExportWatch(sources.system, onDataChanged, useCallback(() => void openLink("aiolist://settings/system"), [openLink]));
   const { focus, clearFocus } = links;
   // 用户自己换页就忘掉上次跳转停在哪里，否则再回来又会跳过去
   const goTo = useCallback((next: PageKey) => {
@@ -171,6 +177,8 @@ export default function NextApp({
           <CalendarPage
             source={sources.todo}
             specials={specials}
+            system={sources.system}
+            onSystemChanged={exportingOf(sources.system).dataChanged}
             weekStart={weekStart}
             refreshKey={refreshKey}
             focus={focus?.to === "calendar" ? focus : null}
@@ -205,49 +213,51 @@ export default function NextApp({
   }
 
   return (
-    <MotionRoot data-next-shell className="nx relative mx-auto h-dvh w-full max-w-[480px] overflow-hidden">
-      <PageStack
-        className="nx z-30"
-        open={allDays}
-        onBack={() => daysBack.current?.()}
-        base={
-          <>
-            <PageSwitch page={page} order={order} keepAlive={["home"]} render={renderPage} />
-            <BottomNav page={page} onNavigate={goTo} />
-          </>
-        }
-      >
-        <DaysPage
-          model={days}
-          backRef={daysBack}
-          onBack={() => setAllDays(false)}
-          onNewDay={sheets.newDay}
-          onEditDay={editDay}
-          onConfirmDelete={(ids) => sheets.confirm(dayDeleteQuestion(ids.length))}
+    <OriginalsContext.Provider value={originals}>
+      <MotionRoot data-next-shell className="nx relative mx-auto h-dvh w-full max-w-[480px] overflow-hidden">
+        <PageStack
+          className="nx z-30"
+          open={allDays}
+          onBack={() => daysBack.current?.()}
+          base={
+            <>
+              <PageSwitch page={page} order={order} keepAlive={["home"]} render={renderPage} />
+              <BottomNav page={page} onNavigate={goTo} />
+            </>
+          }
+        >
+          <DaysPage
+            model={days}
+            backRef={daysBack}
+            onBack={() => setAllDays(false)}
+            onNewDay={sheets.newDay}
+            onEditDay={editDay}
+            onConfirmDelete={(ids) => sheets.confirm(dayDeleteQuestion(ids.length))}
+          />
+        </PageStack>
+        <DayCardDialog
+          view={cardView ?? null}
+          onClose={closeCard}
+          onEdit={() => {
+            closeCard();
+            if (cardView) editDay(cardView.day.id);
+          }}
         />
-      </PageStack>
-      <DayCardDialog
-        view={cardView ?? null}
-        onClose={closeCard}
-        onEdit={() => {
-          closeCard();
-          if (cardView) editDay(cardView.day.id);
-        }}
-      />
-      {links.layer}
-      {sheets.layer}
-      <ReminderAsk />
-      {assistant && (
-        <AssistantLayer
-          assistant={assistant}
-          open={sheets.open}
-          openLink={links.open}
-          onDataChanged={onAssistantChanged}
-          holdToTalk={() => sources.settings.readPreferences().hold_to_talk}
-          orb={!allDays && !settingOpen && !(page === "todo" && picking)}
-        />
-      )}
-      <Notice />
-    </MotionRoot>
+        {links.layer}
+        {sheets.layer}
+        <ReminderAsk />
+        {assistant && (
+          <AssistantLayer
+            assistant={assistant}
+            open={sheets.open}
+            openLink={links.open}
+            onDataChanged={onAssistantChanged}
+            holdToTalk={() => sources.settings.readPreferences().hold_to_talk}
+            orb={!allDays && !settingOpen && !(page === "todo" && picking)}
+          />
+        )}
+        <Notice />
+      </MotionRoot>
+    </OriginalsContext.Provider>
   );
 }

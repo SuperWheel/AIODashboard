@@ -30,6 +30,22 @@ export function eventsByDay(
   return days;
 }
 
+/** 「接下来」里每条只出现一次，跨天的排在它在这段里的第一天。结束了的不列。 */
+export function upcomingEvents(
+  byDay: ReadonlyMap<string, SystemEvent[]>, from: string, to: string, now: Date,
+): { day: string; event: SystemEvent }[] {
+  const seen = new Set<string>();
+  const list: { day: string; event: SystemEvent }[] = [];
+  for (let day = from; day <= to; day = addDays(day, 1)) {
+    for (const event of byDay.get(day) ?? []) {
+      if (seen.has(event.key) || eventState(event, now) === "ended") continue;
+      seen.add(event.key);
+      list.push({ day, event });
+    }
+  }
+  return list;
+}
+
 /** 读到之后时间还在走，所以按现在重新判断。全天的看日期，过完那天才算结束。 */
 export function eventState(event: SystemEvent, now: Date): SystemEvent["state"] {
   if (event.all_day) {

@@ -6,6 +6,7 @@ import { deleteQuestion } from "../model/deletion";
 import { todoRef } from "../model/repeat";
 import { findTask } from "../model/tasks";
 import type { TaskItem } from "../model/types";
+import { useOriginalCheck } from "../system/originals";
 import ConfirmDialog from "./ConfirmDialog";
 import { useSwipeDelete } from "./useSwipeDelete";
 
@@ -36,8 +37,9 @@ export function useTaskLayer({
   const loadDetail = useCallback((key: string) => source.show(todoRef(key).id), [source]);
   const loadImage = useCallback((sha256: string) => source.readImage(sha256), [source]);
 
-  const swipe = useSwipeDelete(useCallback((id: string) => remove([id]), [remove]), onEditTodo);
+  const swipe = useSwipeDelete(useCallback((id: string, after?: () => void) => remove([id], after), [remove]), onEditTodo);
   const target = tasks && swipe.targetId ? findTask(tasks, swipe.targetId) : null;
+  const original = useOriginalCheck(target ? [target.id] : null);
 
   const layer = (
     <>
@@ -54,11 +56,13 @@ export function useTaskLayer({
         onClose={closeDetail}
       />
       <ConfirmDialog
-        open={!!target}
+        open={!!target && !!original}
         title={target ? deleteQuestion([target]) : ""}
-        onConfirm={swipe.confirm}
+        onConfirm={() => swipe.confirm(() => void original?.after())}
         onCancel={swipe.cancel}
-      />
+      >
+        {original?.detail}
+      </ConfirmDialog>
     </>
   );
 

@@ -8,6 +8,7 @@ import { ClearIcon, CloseIcon, MinusIcon, MoreIcon, NextIcon, SaveIcon } from ".
  * 选项先留在抽屉里：点「确定」才写回；点「取消」、点背景、下拉、Esc、返回键都丢弃。
  */
 
+const ROUND = "flex size-[44px] flex-none items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgb(24_39_75/0.05)]";
 const Shell = createContext({ titleId: "", title: "", onClose() {} });
 
 /**
@@ -51,14 +52,13 @@ export function DrawerContent({ note, warn, onConfirm, children }: {
   children: ReactNode;
 }) {
   const { titleId, title, onClose } = useContext(Shell);
-  const round = "flex size-[44px] flex-none items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgb(24_39_75/0.05)]";
   return (
     <>
       <div aria-hidden="true" className="flex h-[8px] flex-none touch-pan-x justify-center">
         <span className="h-[5px] w-[36px] rounded-[3px] bg-[rgb(20_24_33/0.18)]" />
       </div>
       <header className="flex flex-none touch-pan-x items-center gap-[10px]">
-        <button type="button" data-press="icon" aria-label="取消" onClick={onClose} className={round}>
+        <button type="button" data-press="icon" aria-label="取消" onClick={onClose} className={ROUND}>
           <CloseIcon size={20} />
         </button>
         <h2 id={titleId} className="m-0 flex-1 text-center text-[17px] leading-[1.2] font-bold">{title}</h2>
@@ -70,7 +70,7 @@ export function DrawerContent({ note, warn, onConfirm, children }: {
             onConfirm();
             onClose();
           }}
-          className={`${round} text-[var(--aci)]`}
+          className={`${ROUND} text-[var(--aci)]`}
         >
           <SaveIcon size={20} />
         </button>
@@ -83,6 +83,29 @@ export function DrawerContent({ note, warn, onConfirm, children }: {
           </p>
         )}
       </div>
+    </>
+  );
+}
+
+/** 只看或另有按钮的抽屉：右上没有勾，按钮放在 footer 里，内容再长也一直看得到。 */
+export function DrawerPanel({ footer, children }: { footer?: ReactNode; children: ReactNode }) {
+  const { titleId, title, onClose } = useContext(Shell);
+  return (
+    <>
+      <div aria-hidden="true" className="flex h-[8px] flex-none touch-pan-x justify-center">
+        <span className="h-[5px] w-[36px] rounded-[3px] bg-[rgb(20_24_33/0.18)]" />
+      </div>
+      <header className="flex flex-none touch-pan-x items-center gap-[10px]">
+        <button type="button" data-press="icon" aria-label="关闭" onClick={onClose} className={ROUND}>
+          <CloseIcon size={20} />
+        </button>
+        <h2 id={titleId} className="m-0 flex-1 text-center text-[17px] leading-[1.2] font-bold">{title}</h2>
+        <span aria-hidden="true" className="w-[44px] flex-none" />
+      </header>
+      <div className="nx-scroll -mx-[14px] flex min-h-0 flex-col gap-[10px] overflow-y-auto overscroll-contain px-[14px]">
+        {children}
+      </div>
+      {footer && <div className="flex-none pt-[2px]">{footer}</div>}
     </>
   );
 }

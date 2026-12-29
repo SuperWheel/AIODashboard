@@ -6,6 +6,8 @@ import { buildCatalog } from "../settings/catalog";
 import { searchSettings } from "../settings/match";
 import { DEFAULTS, parsePreferences } from "../settings/preferences";
 import { createSystemController, type SystemController } from "./controller";
+import { exportingOf } from "./exporting";
+import { exportItems } from "./exportText";
 import { connectorDetail, systemItems } from "./describe";
 import { createSampleSystemSource, sampleEvents, type Scenario } from "./sample";
 import { tauriSystemSource } from "./source";
@@ -25,12 +27,15 @@ const noop = () => {};
 const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
 async function page(scenario: Scenario, act: (c: SystemController) => unknown = noop, showTitle = false) {
-  const controller = createSystemController(createSampleSystemSource(scenario), noop);
-  await controller.load();
+  const source = createSampleSystemSource(scenario, "off");
+  const controller = createSystemController(source, noop);
+  const exporting = exportingOf(source);
+  await Promise.all([controller.load(), exporting.load()]);
   await act(controller);
   const html = renderToStaticMarkup(
     <MotionRoot>
-      <SystemPage controller={controller} view={controller.getSnapshot()} flash={null} onFlashed={noop}
+      <SystemPage controller={controller} view={controller.getSnapshot()}
+        exporting={exporting} exportView={exporting.getSnapshot()} flash={null} onFlashed={noop}
         showTitle={showTitle} onShowTitle={noop} onBack={noop} />
     </MotionRoot>,
   );
@@ -38,7 +43,7 @@ async function page(scenario: Scenario, act: (c: SystemController) => unknown = 
     /aria-checked="(true|false)"/.exec(html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0] ?? "")?.[1];
   const disabled = (label: string) =>
     (html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0] ?? "").includes('disabled=""');
-  return { html, text: textOf(html), toggle, disabled, view: controller.getSnapshot() };
+  return { html, text: textOf(html), toggle, disabled, view: controller.getSnapshot(), exportView: exporting.getSnapshot() };
 }
 const SHOW = "在日历里显示系统日程";
 const ASSISTANT = "让助手看系统日程";
@@ -56,7 +61,7 @@ describe("系统连接页的几种状态", () => {
   it("没开启时助手的开关不能用，写清只读取", async () => {
     const { text, toggle, disabled } = await page("off");
     expect([toggle(SHOW), toggle(ASSISTANT), disabled(ASSISTANT)]).toEqual(["false", "false", true]);
-    expect(text).toContain("AIOlist 只读取，不会修改系统日历里的内容。");
+    expect(text).toContain("这个开关只读取，不会改动系统日历里的日程。");
     expect(text).not.toContain("更换日历");
   });
 
@@ -111,10 +116,11 @@ describe("系统连接页的几种状态", () => {
     expect(empty.text).not.toContain("完成");
   });
 
-  it("没有任何写入系统日历的入口，也不出现内部用词", async () => {
+  it("不出现内部用词；电脑上没有写进系统日历", async () => {
     for (const scenario of ["off", "on", "needs_permission", "mobile_only", "error"] as const) {
       const { text } = await page(scenario);
-      expect(text).not.toMatch(/连接器|MCP|bridge|写进系统日历|即将/i);
+      expect(text).not.toMatch(/连接器|MCP|bridge|即将/i);
+      expect(text.includes("写进系统日历")).toBe(scenario !== "mobile_only");
     }
   });
 });
@@ -148,17 +154,19 @@ describe("提醒", () => {
 
 describe("搜索", () => {
   const search = async (scenario: Scenario, query: string) => {
-    const { view } = await page(scenario);
+    const { view, exportView } = await page(scenario);
     const items = buildCatalog({
       preferences: DEFAULTS, accentName: "", syncValue: "", server: "", tokenSet: false, version: "",
-      classic: false, system: systemItems(view, false),
+      classic: false, system: [...systemItems(view, false), ...exportItems(exportView.status)],
     });
     return searchSettings(items, query).map(({ item }) => [item.name, item.value, item.row]);
   };
   it("子页里的几行都能搜到，电脑上没有的不列", async () => {
     expect(await search("on", "系统日历")).toEqual([
-      ["系统日历", "已开启", "connector_system_calendar"], ["系统连接", "系统日历已开启", "system"],
+      ["系统日历", "已开启", "connector_system_calendar"], ["写进系统日历", "已关闭", "system_export"], ["系统连接", "系统日历已开启", "system"],
     ]);
+    expect(await search("on", "写进")).toEqual([["写进系统日历", "已关闭", "system_export"]]);
+    expect(await search("mobile_only", "写进")).toEqual([]);
     expect(await search("on", "锁屏")).toEqual([["锁屏显示标题", "已关闭", "reminder_show_title"]]);
     expect(await search("on", "助手看")).toEqual([["让助手看系统日程", "已关闭", "system_assistant"]]);
     expect(await search("mobile_only", "锁屏")).toEqual([]);
@@ -195,9 +203,9 @@ describe("系统日程的行和详情", () => {
     expect(textOf(row({ ...first, title: "  " }))).toContain("没有标题");
   });
 
-  it("详情写标题、时间、地点、所属日历，只有「在系统日历里打开」", () => {
+  it("详情写标题、时间、地点、所属日历；还没读到能不能改时只有「在系统日历里打开」", () => {
     const render = (event: typeof first | null) => renderToStaticMarkup(
-      <SystemEventDialog event={event} now={now} source={createSampleSystemSource("on")} onClose={noop} />,
+      <SystemEventDialog event={event} now={now} source={createSampleSystemSource("on")} onClose={noop} onChanged={noop} />,
     );
     expect(render(null)).toBe("");
     const text = textOf(render(second));
@@ -225,6 +233,24 @@ it("命令名和参数与接口约定一致", async () => {
   await s.refreshReminders();
   await s.takeMissed();
   await s.takeOpened();
+  const item = { kind: "todo" as const, id: "tdo_1", title: "只留在这边", day: null, time: null, repeat: false };
+  await s.exportStatus();
+  await s.requestExport();
+  await s.previewExport();
+  await s.previewExport("11");
+  await s.confirmExport("t1", [item]);
+  await s.disableExport("clear");
+  await s.syncExport();
+  await s.decideMissing([item], "rewrite");
+  await s.rewriteExport();
+  await s.restoreDeleted([item]);
+  await s.revertConflict("k1");
+  await s.exportItem("todo", "tdo_1");
+  await s.eventDetail({ event_id: "9007199254740993", calendar_id: "11", begin: 1 });
+  await s.convertEvent("d1", "series");
+  await s.deleteEvent("d1", "once");
+  await s.confirmDeletes([item]);
+  const items = [{ kind: "todo", id: "tdo_1" }];
   expect(call.mock.calls).toEqual([
     ["connector_list"],
     ["connector_show", { id: "system_calendar" }],
@@ -239,5 +265,21 @@ it("命令名和参数与接口约定一致", async () => {
     ["reminder_refresh"],
     ["reminder_take_missed"],
     ["reminder_take_opened"],
+    ["system_export_status"],
+    ["system_export_request"],
+    ["system_export_preview", { calendarId: null }],
+    ["system_export_preview", { calendarId: "11" }],
+    ["system_export_confirm", { token: "t1", include: items }],
+    ["system_export_disable", { mode: "clear" }],
+    ["system_export_sync"],
+    ["system_export_decide", { items, choice: "rewrite" }],
+    ["system_export_rewrite"],
+    ["system_export_restore", { items }],
+    ["system_export_revert", { id: "k1" }],
+    ["system_export_item", { kind: "todo", id: "tdo_1" }],
+    ["system_calendar_detail", { eventId: "9007199254740993", calendarId: "11", begin: 1 }],
+    ["system_calendar_convert", { token: "d1", scope: "series" }],
+    ["system_calendar_delete", { token: "d1", scope: "once" }],
+    ["system_calendar_confirm_delete", { items }],
   ]);
 });

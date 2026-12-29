@@ -6,6 +6,11 @@ import type { DayView, SpecialDay } from "../days/types";
 import { useClock } from "../home/useClock";
 import { addDays, localDay, minuteOf, monthOf, type WeekStart } from "../model/day";
 import { EnterStagger, type CalendarView } from "../motion";
+import { upcomingEvents } from "../system/events";
+import { staleText } from "../system/feed";
+import SystemEventDialog from "../system/SystemEventDialog";
+import type { SystemEvent, SystemSource } from "../system/types";
+import { useSystemEvents } from "../system/useSystemEvents";
 import { useTaskLayer } from "../todo/useTaskLayer";
 import { calendarPages, monthTitle, type Cursor } from "./dates";
 import { DayList, UpcomingList } from "./DayList";
@@ -25,6 +30,10 @@ export interface CalendarPageProps {
   source: TodoSource;
   /** 全部特殊日，按显示顺序（useDays 的 all） */
   specials: SpecialDay[];
+  /** 系统日历。没开启时只查一次开关 */
+  system: SystemSource;
+  /** 系统日程转成了待办，或者删掉了 */
+  onSystemChanged: () => void;
   weekStart: WeekStart;
   /** 变了就重新读取，助手或新建面板写入之后用 */
   refreshKey?: number;
@@ -67,7 +76,7 @@ function useMetrics() {
 }
 
 export default function CalendarPage({
-  source, specials, weekStart, refreshKey = 0, focus,
+  source, specials, system, onSystemChanged, weekStart, refreshKey = 0, focus,
   onNewEvent, onEditTodo, onOpenSpecial, onMore,
 }: CalendarPageProps) {
   const now = useClock();
@@ -134,6 +143,11 @@ export default function CalendarPage({
   const nextSpecials = weekly
     ? Array.from({ length: UPCOMING_DAYS }, (_, i) => specialsOn(addDays(nextFrom, i))).flat()
     : [];
+  const events = useSystemEvents(system, from, weekly && nextTo > to ? nextTo : to);
+  const stale = staleText(events);
+  const nextEvents = weekly ? upcomingEvents(events.byDay, nextFrom, nextTo, now) : [];
+  const [openedEvent, setOpenedEvent] = useState<SystemEvent | null>(null);
+  const closeEvent = useCallback(() => setOpenedEvent(null), []);
   const { openDetail, swipe, swipeOpenId, closeSwipe, layer } = useTaskLayer({
     source, today, list: data, onEditTodo,
   });
@@ -158,7 +172,8 @@ export default function CalendarPage({
   const closeOpened = useCallback(() => setOpened(null), []);
 
   const actions = {
-    onToggleDone: data.toggleDone, onOpenDetail: openDetail, onOpenSpecial, onOpenEvent: onEditTodo, swipe, swipeOpenId,
+    onToggleDone: data.toggleDone, onOpenDetail: openDetail, onOpenSpecial, onOpenEvent: onEditTodo, onOpenSystem: setOpenedEvent, now,
+    swipe, swipeOpenId,
   };
   const round = "nx-glass flex size-[46px] flex-none items-center justify-center rounded-full p-0";
 
@@ -208,6 +223,8 @@ export default function CalendarPage({
                 today={today}
                 state={data.main}
                 specials={specialsOn(cursor.selected)}
+                events={events.byDay.get(cursor.selected)}
+                stale={stale}
                 actions={actions}
                 onAdd={onNewEvent}
                 onRetry={data.reload}
@@ -215,6 +232,7 @@ export default function CalendarPage({
               <UpcomingList
                 tasks={data.upcoming}
                 specials={nextSpecials}
+                events={nextEvents}
                 today={today}
                 actions={actions}
               />
@@ -228,14 +246,21 @@ export default function CalendarPage({
         today={today}
         state={data.popup}
         specials={opened ? specialsOn(opened.day) : []}
+        events={opened ? events.byDay.get(opened.day) : undefined}
+        stale={stale}
+        now={now}
         box={opened ? popoverBox(opened, { width, top: cardTop, bottom }) : undefined}
         onClose={closeOpened}
         onToggleDone={data.toggleDone}
         onOpenDetail={openDetail}
         onOpenSpecial={onOpenSpecial}
         onOpenEvent={onEditTodo}
+        onOpenSystem={setOpenedEvent}
       />
       {layer}
+      <SystemEventDialog
+        event={openedEvent} now={now} source={system} onClose={closeEvent} onChanged={onSystemChanged}
+      />
       <MoreMenu
         anchor={menu}
         onClose={() => setMenu(null)}

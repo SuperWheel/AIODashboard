@@ -50,12 +50,14 @@ export function startDraft({ mode, initial, presetDate, subtask, today, nowTime 
 
 /** 换时间。填上日期时提醒自动选「准时」，日期清掉时提醒和重复一起清空。 */
 export function setTime(draft: TodoDraft, time: ScheduleDraft): TodoDraft {
-  const { reminders, repeat } = draft.fields;
+  const { reminders, remind_alarm, repeat } = draft.fields;
   const [before, after] = [dated(draft.time), dated(time)];
   let next = reminders;
   if (before && !after) next = [];
   if (!before && after && !draft.touched && reminders.length === 0) next = [0];
-  return { ...draft, time, fields: { ...draft.fields, reminders: next, repeat: repeatAfter(time, repeat) } };
+  return { ...draft, time, fields: {
+    ...draft.fields, reminders: next, remind_alarm: remind_alarm && !(before && !after), repeat: repeatAfter(time, repeat),
+  } };
 }
 
 /** 选重复。没有日期时补成今天。 */
@@ -63,8 +65,8 @@ export function pickRule(draft: TodoDraft, repeat: RepeatRule, today: string): T
   return setTime({ ...draft, fields: { ...draft.fields, repeat } }, pickRepeat(draft.time, repeat, today));
 }
 
-export function pickReminders(draft: TodoDraft, reminders: number[]): TodoDraft {
-  return { ...draft, touched: true, fields: { ...draft.fields, reminders } };
+export function pickReminders(draft: TodoDraft, reminders: number[], remind_alarm = false): TodoDraft {
+  return { ...draft, touched: true, fields: { ...draft.fields, reminders, remind_alarm } };
 }
 
 /** 切换「待办｜日程」。切过去没动时间就切回来的，原来填的时间还在。 */
@@ -83,7 +85,7 @@ export function switchType(draft: TodoDraft, kind: TodoKind, today: string, nowT
   return { ...draft, time, fields: { ...draft.fields, ...next }, other: { time: draft.time, reminders, repeat, arrived: time } };
 }
 
-/** 交给保存的内容：待办没有颜色，日程没有子任务。 */
+/** 交给保存的内容：待办没有颜色，日程没有子任务，不提醒的也不响铃。 */
 export function formValue({ fields, time }: TodoDraft): TodoFormValue {
   const event = time.kind === "event";
   return {
@@ -91,6 +93,7 @@ export function formValue({ fields, time }: TodoDraft): TodoFormValue {
     kind: time.kind,
     schedule: toSchedule(time),
     color: event ? fields.color : null,
+    remind_alarm: fields.remind_alarm && fields.reminders.length > 0,
     children: event ? [] : fields.children,
   };
 }

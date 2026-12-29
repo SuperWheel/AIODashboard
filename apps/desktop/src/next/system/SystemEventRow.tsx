@@ -1,21 +1,23 @@
+import { CalendarIcon } from "../home/icons";
 import { localDay } from "../model/day";
-import { CalendarIcon } from "./CalendarIcon";
-import { eventColor, eventState, eventTitle, rowTime, stateText } from "./events";
+import { detailTime, eventColor, eventState, eventTitle, rowTime, stateText } from "./events";
 import type { SystemEvent } from "./types";
 
 /**
  * 当天清单里的一行系统日程。版式和特殊日那一行一致：图标在勾选框那一格，不能打勾也不能左滑。
  * 右边写所属日历，和 AIOlist 自己的日程区分开。
  */
-export default function SystemEventRow({ event, now, onOpen }: {
+export default function SystemEventRow({ event, now, dated, onOpen }: {
   event: SystemEvent;
   now: Date;
+  /** 清单里不止一天时写出日期 */
+  dated?: boolean;
   onOpen: (event: SystemEvent) => void;
 }) {
   const ended = eventState(event, now) === "ended";
   // 地点可能有好几行，这里只放第一行
   const place = event.location?.trim().split("\n")[0].trim();
-  const sub = [rowTime(event, localDay(now)), stateText(event, now), place].filter(Boolean).join(" · ");
+  const sub = [(dated ? detailTime : rowTime)(event, localDay(now)), stateText(event, now), place].filter(Boolean).join(" · ");
   return (
     <button
       type="button"
