@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLongPress } from "../home/useLongPress";
 import { Presence } from "../motion";
 import { BlockedCard, ItemsCard, JumpCard, ResultView } from "./Cards";
@@ -17,11 +17,17 @@ import { groupResults } from "./groupResults";
 import { isReplying, type AssistantMessage, type Message } from "./state";
 import { useTextSelection } from "./useTextSelection";
 
-/** 从下往上依次浮现。序号只在出现时取一次，之后来新消息不会让旧消息重播。 */
-function Rise({ order, className, children }: { order: number; className: string; children: ReactNode }) {
+/**
+ * 从下往上依次浮现。序号只在出现时取一次，之后来新消息不会让旧消息重播。
+ * keep：先留着这一层，等全部浮现完再撤。别的还在动时撤，重画赶不上，整张卡片会消失一两帧。
+ */
+function Rise({ order, keep, className, children }: { order: number; keep?: boolean; className: string; children: ReactNode }) {
   const [index] = useState(order);
   return (
-    <div className={index <= 8 ? `as-rise ${className}` : className} style={{ "--i": index } as React.CSSProperties}>
+    <div
+      className={index <= 8 ? `as-rise ${keep ? "as-keep " : ""}${className}` : className}
+      style={{ "--i": index } as React.CSSProperties}
+    >
       {children}
     </div>
   );
@@ -196,6 +202,7 @@ export function messageText(message: Message, now: Date): string {
 function Reply({
   message,
   last,
+  still,
   replying,
   undoable,
   now,
@@ -204,6 +211,8 @@ function Reply({
 }: {
   message: AssistantMessage;
   last: boolean;
+  /** 打开会话时就在的，已有的卡片跟着整条消息浮现 */
+  still: boolean;
   /** 助手正在回复。等确认的卡片可能马上被替换，这时不能操作 */
   replying: boolean;
   undoable: boolean;
@@ -212,6 +221,8 @@ function Reply({
   holding: Holding;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
+  // 只有打开时就在的卡片不单独浮现，后来出的照常
+  const [settled] = useState(() => new Set(still ? [...groupResults(message.results).map((g) => g.kind), message.draft?.draft.draft_id] : []));
   const words = useRef<HTMLDivElement>(null);
   const { id, status, draft, results, error } = message;
   const groups = useMemo(() => groupResults(results), [results]);
@@ -273,12 +284,12 @@ function Reply({
         ? <ProcessView process={process!}>{answer}</ProcessView>
         : answer?.(null)}
       {groups.map((group) => (
-        <Presence key={group.kind} data-part open appear preset="rise" className="flex-none">
+        <Presence key={group.kind} data-part open appear={!settled.has(group.kind)} preset="rise" className="flex-none">
           <ResultView results={group.results} now={now} titled={!text || groups.length > 1} onFollow={controller.follow} />
         </Presence>
       ))}
       {draft && (
-        <Presence key={draft.draft.draft_id} data-part open appear preset="rise" className="flex-none">
+        <Presence key={draft.draft.draft_id} data-part open appear={!settled.has(draft.draft.draft_id)} preset="rise" className="flex-none">
           {draft.draft.kind === "link" ? (
             <JumpCard draft={draft.draft} now={now} onFollow={controller.follow} />
           ) : draft.draft.kind === "blocked" ? (
@@ -322,6 +333,14 @@ export function Conversation({
   const count = useRef(0);
   const last = messages[messages.length - 1];
   const replying = isReplying(messages);
+  // 打开会话时已有的消息
+  const [opened] = useState(() => new Set(messages.map((m) => m.id)));
+  const [entering, setEntering] = useState(true);
+  useEffect(() => {
+    // 最后一条 680 毫秒浮现完，再留一点空当
+    const timer = setTimeout(() => setEntering(false), 1000);
+    return () => clearTimeout(timer);
+  }, []);
 
   const latestItems = messages.reduce(
     (found, m, i) => (m.role === "assistant" && m.draft?.draft.kind === "items" ? i : found),
@@ -345,7 +364,10 @@ export function Conversation({
     const top = log.scrollTop;
     const rows = Array.from(list.querySelectorAll<HTMLElement>(":scope > .as-rise"));
     const skip = rows.filter(row => row.offsetHeight > height || row.offsetTop + row.offsetHeight <= top);
-    for (const row of skip) row.style.animation = "none";
+    for (const row of skip) {
+      row.style.animation = "none";
+      row.style.willChange = "auto";
+    }
   }, []);
 
   // 步骤展开收起有动画，高度在两次消息之间也会变。回复结束后不跟，免得点开旧过程时画面跑掉
@@ -411,6 +433,7 @@ export function Conversation({
               <Rise
                 key={m.id}
                 order={messages.length - 1 - i}
+                keep={entering && opened.has(m.id)}
                 className={m.role === "user" ? "max-w-[80%] self-end" : "flex flex-col gap-[12px]"}
               >
                 {m.role === "user" ? (
@@ -419,6 +442,7 @@ export function Conversation({
                   <Reply
                     message={m}
                     last={m.id === last.id}
+                    still={opened.has(m.id)}
                     replying={replying}
                     undoable={i >= latestItems}
                     now={now}

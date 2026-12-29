@@ -486,6 +486,11 @@
   animation: as-rise 320ms cubic-bezier(0.22, 0.7, 0.22, 1) backwards;
   animation-delay: calc(var(--i, 0) * 45ms);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .as-keep {
+    will-change: transform, opacity;
+  }
+}
 @keyframes as-fade {
   from { opacity: 0; }
 }
