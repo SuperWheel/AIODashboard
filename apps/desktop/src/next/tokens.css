@@ -6,6 +6,15 @@ html:has([data-next-shell]) {
   overscroll-behavior: none;
 }
 
+/* 键盘动画中，外壳下方短暂露出的区域也用同一底色。 */
+.nx,
+html[data-aio-keyboard]:has([data-next-shell]) body {
+  --nx-bg: #f5f6f8;
+}
+html[data-aio-keyboard]:has([data-next-shell]) body {
+  background: var(--nx-bg);
+}
+
 .nx {
   --ac: #059669;
   --aci: #04704e;
@@ -19,7 +28,6 @@ html:has([data-next-shell]) {
   --nx-box: #b9bfca;
   --nx-late: #b23a22;
   --nx-late-box: #d2553b;
-  --nx-bg: #f5f6f8;
   --nx-bg-top: #dcf0ea;
   --nx-line: rgb(20 24 33 / 0.07);
   --nx-heat-0: rgb(255 255 255 / 0.72);
@@ -46,7 +54,7 @@ html:has([data-next-shell]) {
   cursor: pointer;
 }
 
-/* 安卓弹出键盘时页面会变矮，底栏和小球先让开。标记由安卓外壳写入 */
+/* 安卓弹出键盘时外壳变矮，底栏和小球先让开。标记由安卓外壳写入 */
 [data-aio-keyboard] .nx [data-hide-on-keyboard] {
   display: none;
 }

@@ -32,7 +32,9 @@ function moveBar(el: HTMLElement, open: boolean, reduced: boolean, fresh: boolea
     ], { duration: EXIT_MS, easing: EASE.in });
   }
 
-  const y = fresh ? floatDistance(el.getBoundingClientRect().top, window.innerHeight) : matrix?.m42 ?? 0;
+  const y = fresh
+    ? floatDistance(el.getBoundingClientRect().top, el.closest("[data-next-shell]")?.getBoundingClientRect().bottom ?? window.innerHeight)
+    : matrix?.m42 ?? 0;
   const { frames, duration } = floatEntry(y, fresh ? undefined : matrix?.a ?? 1);
   const keys: Keyframe[] = frames.map(f => ({
     offset: f.offset, transform: `translateY(${f.y}px) scale(${f.scale})`,

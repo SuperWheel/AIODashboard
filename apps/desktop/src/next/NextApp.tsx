@@ -1,6 +1,6 @@
 import "@fontsource-variable/manrope";
 import "./tokens.css";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AppSources } from "./api/sources";
 import { CalendarPage } from "./calendar";
 import { DayCardDialog, daysOn, DaysPage, DaysStrip, useDays, type DayView } from "./days";
@@ -13,6 +13,7 @@ import { MotionRoot, PageStack, PageSwitch } from "./motion";
 import { SettingsPage, applyAccent } from "./settings";
 import { goBack, useBack } from "./shell/back";
 import BottomNav from "./shell/BottomNav";
+import { watchKeyboard } from "./shell/keyboard";
 import Notice from "./shell/Notice";
 import { PAGES, type PageKey } from "./shell/pages";
 import type { AssistantSlot, AssistantSlotProps } from "./shell/slots";
@@ -50,6 +51,7 @@ export default function NextApp({
   const [modelOpen, setModelOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const onDataChanged = useCallback(() => setRefreshKey((k) => k + 1), []);
+  useLayoutEffect(watchKeyboard, []);
 
   // 助手也能改设置：启动时、它写入或撤销之后都从后端取一次。没有后端时用本机存的
   const pullPreferences = useCallback(async () => {
@@ -188,7 +190,11 @@ export default function NextApp({
   }
 
   return (
-    <MotionRoot data-next-shell className="nx relative mx-auto h-dvh w-full max-w-[480px] overflow-hidden">
+    <MotionRoot
+      data-next-shell
+      className="nx relative mx-auto w-full max-w-[480px] overflow-hidden"
+      style={{ height: "calc(100dvh - var(--aio-keyboard, 0px))" }}
+    >
       <PageStack
         className="nx z-30"
         open={allDays}
