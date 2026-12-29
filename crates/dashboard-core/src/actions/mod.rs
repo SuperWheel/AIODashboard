@@ -1,4 +1,5 @@
 //! 工具、命令行与确认流程共用动作清单。
+pub mod exceptions;
 mod labels;
 mod navigation;
 mod read;
@@ -151,18 +152,25 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     );
     schedule["type"] = json!(["object", "null"]);
     let tag = json!({"type":["string","null"],"minLength":1,"maxLength":20,"description":"标签名称，不能用编号"});
+    let nullable = json!({"type":["string","null"],"minLength":1});
+    let tag_name = json!({"type":"string","minLength":1,"maxLength":20});
+    let remind = json!({"type":["integer","null"],"minimum":0,"maximum":10080,"description":"提前分钟，0 到点，null 不提醒"});
+    let strings = json!({"type":"array","items":text,"minItems":1});
+    let reminders = json!({"type":["array","null"],"maxItems":5,"items":object(json!({"days_before":{"type":"integer","minimum":0,"maximum":30},"time":{"type":"string","pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"}}), &["days_before","time"])});
+    let boolean = json!({"type":"boolean"});
+    let color = json!({"type":"string","description":"颜色中文名或 #RRGGBB"});
     let create = Write(write::todo, write::apply_todo, write::undo_todo);
     add(
         "todo.create",
-        "新建待办 {title, schedule?, repeat?:none|daily|weekly|monthly|yearly, tag?:标签名}，重复时给出第一次的日期",
-        json!({"title":text,"schedule":schedule,"repeat":todo_repeat,"tag":tag}),
+        "新建待办 {title, schedule?, repeat?:none|daily|weekly|monthly|yearly, tag?:标签名, remind_minutes?, notes?, location?, links?:[网址], children?:[子任务标题], parent?:父任务代号}，parent 和 children 互斥，重复时给出第一次的日期",
+        json!({"title":text,"schedule":schedule,"repeat":todo_repeat,"tag":tag,"remind_minutes":remind,"notes":text,"location":text,"links":strings,"children":strings,"parent":text}),
         &["title"],
         create,
     );
     add(
         "todo.update",
-        "修改待办 {target, title?, schedule?, repeat?:none|daily|weekly|monthly|yearly, tag?:标签名}，省略不改，null 清除对应的时间或标签，none 停止重复，改时间影响以后每一次",
-        json!({"target":text,"title":text,"schedule":schedule,"repeat":todo_repeat,"tag":tag}),
+        "修改待办 {target, title?, schedule?, repeat?:none|daily|weekly|monthly|yearly, tag?:标签名, remind_minutes?, notes?, location?, add_links?:[网址]}，省略不改，null 清除时间、标签、提醒、备注或地点，none 停止重复，改时间影响以后每一次",
+        json!({"target":text,"title":text,"schedule":schedule,"repeat":todo_repeat,"tag":tag,"remind_minutes":remind,"notes":nullable,"location":nullable,"add_links":strings}),
         &["target"],
         create,
     );
@@ -174,21 +182,51 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
         create,
     );
     add(
+        "todo.reopen",
+        "取消完成 {target, day?}，从 stats.completed 取代号，重复待办必填该次计划日 day",
+        json!({"target":text,"day":day}),
+        &["target"],
+        create,
+    );
+    let special = Write(write::special, write::apply_special, write::undo_special);
+    add(
         "special_day.create",
-        "新建特殊日 {kind:birthday|anniversary|countdown, name, day, repeat?:yearly|none}",
-        json!({"kind":kind,"name":text,"day":day,"repeat":repeat}),
+        "新建特殊日 {kind:birthday|anniversary|countdown, name, day, repeat?:yearly|none, reminders?:[{days_before,time:HH:MM}], color?, notes?}，省略提醒用默认，[] 或 null 不提醒",
+        json!({"kind":kind,"name":text,"day":day,"repeat":repeat,"reminders":reminders,"color":color,"notes":text}),
         &["kind", "name", "day"],
-        Write(write::special, write::apply_special, write::undo_special),
+        special,
+    );
+    add("special_day.update","修改特殊日 {target,name?,day?,repeat?:yearly|none,reminders?:[{days_before,time:HH:MM}],color?,notes?,home?:布尔}，null 清除备注或提醒，[] 不提醒",json!({"target":text,"name":text,"day":day,"repeat":repeat,"reminders":reminders,"color":color,"notes":nullable,"home":boolean}),&["target"],special);
+    let tags = Write(write::tag, write::apply_tag_action, write::undo_tag);
+    add(
+        "tag.create",
+        "新建标签 {name,color?}，不能重名",
+        json!({"name":tag_name,"color":color}),
+        &["name"],
+        tags,
+    );
+    add(
+        "tag.update",
+        "修改标签 {tag:现在的名称,name?,color?}",
+        json!({"tag":tag_name,"name":tag_name,"color":color}),
+        &["tag"],
+        tags,
     );
     let mut prefs = json!({});
-    for key in ["theme", "accent", "week_start", "late_reminder"] {
+    for key in [
+        "theme",
+        "accent",
+        "week_start",
+        "late_reminder",
+        "hold_to_talk",
+    ] {
         prefs[key] = json!({"enum":preferences::options(key)});
     }
     add(
         "settings.update",
         concat!(
             "修改设置，至少一项 {theme?:light|dark|system, accent?:green|blue|amber|graphite, ",
-            "week_start?:0周一或6周日, late_reminder?:布尔}"
+            "week_start?:0周一或6周日, late_reminder?:布尔, hold_to_talk?:布尔（长按小球说话）}"
         ),
         prefs,
         &[],
@@ -211,26 +249,26 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     );
     add(
         "open.new",
-        concat!("打开新建面板不保存 {type:todo,title?,schedule?,repeat?:none|daily|weekly|monthly|yearly} 或 ",
-                "{type:special_day,kind?:birthday|anniversary|countdown,name?,day?,repeat?:yearly|none}"),
+        concat!("打开新建面板不保存 {type:todo,title?,schedule?,repeat?:none|daily|weekly|monthly|yearly,tag?,remind_minutes?,notes?,location?,links?,children?} 或 ",
+                "{type:special_day,kind?:birthday|anniversary|countdown,name?,day?,repeat?:yearly|none,reminders?,color?,notes?}，参数同新建"),
         json!({
             "type":{"enum":["todo","special_day"]},"title":text,"schedule":schedule,
-            "kind":kind,"name":text,"day":day,"repeat":todo_repeat
+            "kind":kind,"name":text,"day":day,"repeat":todo_repeat,"tag":tag_name,"remind_minutes":remind,"notes":text,"location":text,"links":strings,"children":strings,"reminders":reminders,"color":color
         }),
         &["type"],
         Link(navigation::new_panel),
     );
     add(
         "stats.summary",
-        "统计摘要 {scope?:week|month|year}，默认本周。可查哪天或哪个月完成最多、标签分布和连续天数。",
-        json!({"scope":scope}),
+        "统计摘要 {scope?:week|month|year,anchor?:日期,rolling?:布尔}，滚动窗口与 anchor 互斥，默认本周。可查哪天或哪个月完成最多、标签分布和连续天数。",
+        json!({"scope":scope,"anchor":day,"rolling":boolean}),
         &[],
         Read(read::stats),
     );
     add(
         "todo.list",
-        "列未完成的顶层待办 {scope?:untagged|all, offset?:从0起的整数}，默认只列没有标签的，最多30条，total 为总数，more 为剩余条数",
-        json!({"scope":{"type":"string","enum":["untagged","all"],"default":"untagged"},"offset":{"type":"integer","minimum":0,"default":0}}),
+        "列未完成的顶层待办 {scope?:untagged|all|overdue|undated, tag?:标签名, offset?:从0起的整数}，给 tag 默认 all，否则默认只列没有标签的，最多30条，total 为总数，more 为剩余条数",
+        json!({"scope":{"type":"string","enum":["untagged","all","overdue","undated"]},"tag":tag_name,"offset":{"type":"integer","minimum":0,"default":0}}),
         &[],
         Read(read::list),
     );
@@ -243,17 +281,66 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     );
     add(
         "day.agenda",
-        "某天的待办和特殊日 {day:YYYY-MM-DD}",
-        json!({"day":day}),
+        "待办和特殊日 {day:YYYY-MM-DD,to?:结束日}，含首尾最多 31 天",
+        json!({"day":day,"to":day}),
         &["day"],
         Read(read::agenda),
     );
     add(
         "special_day.upcoming",
-        "最近的特殊日 {}",
-        json!({}),
+        "最近的特殊日 {past?:布尔}，true 查已过去的",
+        json!({"past":boolean}),
         &[],
         Read(read::upcoming),
+    );
+    add(
+        "todo.show",
+        "待办详情 {target:代号}，含子任务代号和链接",
+        json!({"target":text}),
+        &["target"],
+        Read(read::todo_show),
+    );
+    add(
+        "special_day.show",
+        "特殊日详情 {target:代号}",
+        json!({"target":text}),
+        &["target"],
+        Read(read::special_show),
+    );
+    add(
+        "stats.completed",
+        "已完成待办和代号 {day,to?,tag?:标签名}，含首尾最多 31 天，重复待办另列计划日",
+        json!({"day":day,"to":day,"tag":tag_name}),
+        &["day"],
+        Read(read::completed),
+    );
+    add(
+        "tag.list",
+        "查看所有标签 {}",
+        json!({}),
+        &[],
+        Read(read::tags),
+    );
+    add(
+        "settings.get",
+        "查看当前设置 {}",
+        json!({}),
+        &[],
+        Read(read::settings),
+    );
+    add(
+        "sync.status",
+        "查看同步状态 {}",
+        json!({}),
+        &[],
+        Read(read::sync),
+    );
+    add(
+        "capabilities.list",
+        "查看能做的事和做不了的原因 {}",
+        json!({}),
+        &[],
+        Read(read::capabilities),
     );
     add(
         "model_key.manage",
@@ -306,35 +393,77 @@ fn find(name: &str) -> CoreResult<&'static Action> {
 
 impl Action {
     fn check(&self, args: &Value) -> CoreResult<()> {
-        let map = args.as_object().ok_or_else(|| invalid("args 必须是对象"))?;
-        let props = &self.parameters["properties"];
-        if let Some(keys) = self.parameters["required"].as_array() {
+        check_value(&self.name, args, &self.parameters)
+    }
+}
+fn check_value(k: &str, v: &Value, rule: &Value) -> CoreResult<()> {
+    if let Some(values) = rule["enum"].as_array() {
+        if !values.contains(v) {
+            return Err(invalid(format!("{k} 请从 {} 中选择", rule["enum"])));
+        }
+    }
+    let kind = &rule["type"];
+    let accepts = |s: &str| kind == s || kind.as_array().is_some_and(|a| a.iter().any(|x| x == s));
+    if kind.is_null() || v.is_null() && accepts("null") {
+        return Ok(());
+    }
+    if accepts("object") {
+        let map = v
+            .as_object()
+            .ok_or_else(|| invalid(format!("{k} 请传键值对象")))?;
+        if let Some(keys) = rule["required"].as_array() {
             for key in keys.iter().filter_map(Value::as_str) {
                 if !map.contains_key(key) {
-                    return Err(invalid(format!("{} 缺少参数 {key}", self.name)));
+                    return Err(invalid(format!("{k} 缺少参数 {key}，请补全")));
                 }
             }
         }
-        for (k, v) in map {
-            let rule = props
-                .get(k)
-                .ok_or_else(|| invalid(format!("{} 不接受参数 {k}", self.name)))?;
-            if let Some(values) = rule["enum"].as_array() {
-                if !values.contains(v) {
-                    return Err(invalid(format!("{k} 请从 {} 中选择", rule["enum"])));
-                }
-            }
-            if rule["type"] == "string" && v.as_str().is_none_or(|s| s.trim().is_empty()) {
-                return Err(invalid(format!("{k} 请传非空文字")));
+        for (key, value) in map {
+            let prop = rule["properties"]
+                .get(key)
+                .ok_or_else(|| invalid(format!("{k} 不接受参数 {key}，请移除")))?;
+            check_value(key, value, prop)?;
+        }
+    } else if accepts("integer") {
+        let min = rule["minimum"].as_i64().unwrap_or_default();
+        let max = rule["maximum"].as_i64().unwrap_or(i64::MAX);
+        if v.as_i64().is_none_or(|n| !(min..=max).contains(&n)) {
+            return Err(invalid(format!("{k} 请填 {min}–{max} 的整数")));
+        }
+    } else if accepts("boolean") && !v.is_boolean() {
+        return Err(invalid(format!("{k} 请传 true 或 false")));
+    } else if accepts("array") {
+        let values = v
+            .as_array()
+            .ok_or_else(|| invalid(format!("{k} 请传数组")))?;
+        if values.is_empty() && rule["minItems"] == 1 {
+            return Err(invalid(format!("{k} 请至少填一项")));
+        }
+        for x in values {
+            check_value(k, x, &rule["items"])?;
+        }
+    } else if accepts("string") {
+        let s = v
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| invalid(format!("{k} 请传非空文字")))?;
+        if let Some(max) = rule["maxLength"].as_u64() {
+            if s.trim().chars().count() as u64 > max {
+                return Err(invalid(format!("{k} 请缩短到 {max} 字以内")));
             }
         }
-        Ok(())
+        if rule["format"] == "date" {
+            crate::schedule::validate_day(s)?;
+        }
     }
+    Ok(())
 }
 
 const PROPOSE: &str = concat!(
     "提出 1–30 个写入动作，或单个跳转或敏感动作。不能混合。say 可写卡片上方一句话。",
     "仅用户明确要求打开时 direct=true。target 只用 t1、s1 等代号。日期 YYYY-MM-DD。",
+    "parent 也用代号。待办提醒 remind_minutes 是提前分钟，0 到点，null 不提醒。链接用 http 或 https。特殊日提醒 [] 或 null 为不提醒。",
+    "颜色用 #RRGGBB，特殊日也可填暖金、玫红、藤紫、湖蓝、青玉、石墨，标签可填湖蓝、琥珀、藤紫、玫红、橄榄、青绿。",
     "tag 填一个标签名称（1–20 字），优先用已有标签，一张卡片最多 6 个新标签。归类时每条 todo.update 只填 target 和 tag。",
     r#"schedule 示例 {"start":{"day":"2026-12-31","time":"09:00"},"end":{"day":"2026-12-31","time":"10:00"}}"#,
     "，日期和时间都没提才省略 schedule。「某天前」只填 schedule.end.day，几点前只填 end，只说几点只填 start，start.time 可换 period:morning|afternoon|evening，全天加 all_day:true 且不填时刻。"
@@ -483,15 +612,41 @@ fn prepare_write(
     mut args: Value,
     new_tags: &mut write::NewTags,
 ) -> CoreResult<CardItem> {
-    if let Some(target) = args["target"].as_str() {
-        let id = if let Some(r) = refs {
-            r.resolve(c, target)?.to_owned()
-        } else {
-            todo_service::get_todo(c, target)?.id
-        };
-        args["target"] = json!(id);
-    }
+    resolve_targets(c, refs, &a.name, &mut args)?;
     f(c, &a.name, args, new_tags)
+}
+
+fn resolve_targets(
+    c: &Connection,
+    refs: Option<&Refs>,
+    action: &str,
+    args: &mut Value,
+) -> CoreResult<()> {
+    for key in ["target", "parent"] {
+        let Some(target) = args[key].as_str() else {
+            continue;
+        };
+        let input = match refs {
+            Some(r) => r.resolve(c, target)?,
+            None => target,
+        };
+        let result = if action.starts_with("special_day.") {
+            crate::special_day_service::show(c, input).map(|v| v.special_day.id)
+        } else {
+            todo_service::get_todo(c, input).map(|t| t.id)
+        };
+        let id = match result {
+            Ok(id) if refs.is_none() || id == input => id,
+            Err(e) if refs.is_none() => return Err(e),
+            _ => {
+                return Err(invalid(
+                    "代号已失效或对象类型不符，请重新查询对应待办或特殊日",
+                ))
+            }
+        };
+        args[key] = json!(id);
+    }
+    Ok(())
 }
 pub(crate) fn apply(
     c: &Connection,
@@ -529,6 +684,8 @@ pub fn query(
         return Err(invalid("query 只能查询，其他动作请使用 propose"));
     };
     with_snapshot(c, |tx| {
+        let mut args = args;
+        resolve_targets(tx, Some(refs), action, &mut args)?;
         let results = f(tx, &refs.today, &args)?;
         let enabled = refs.enabled_now(tx)?;
         results.finish(action, refs, enabled)

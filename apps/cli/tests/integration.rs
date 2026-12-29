@@ -1898,7 +1898,7 @@ fn g14_action_cli() {
             .as_array()
             .unwrap()
             .len(),
-        15
+        26
     );
     let t = run(
         &[
@@ -2043,7 +2043,7 @@ fn t15_action_tags_cli() {
         v["data"].clone()
     };
     let list = run(&["action", "list", "--json"]);
-    assert_eq!(list.as_array().unwrap().len(), 15);
+    assert_eq!(list.as_array().unwrap().len(), 26);
     let action =
         |name, args: Value| run(&["action", "run", name, "--args", &args.to_string(), "--json"]);
     let t = action(

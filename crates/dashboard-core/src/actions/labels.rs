@@ -15,6 +15,17 @@ pub fn action_label(name: &str) -> Option<&'static str> {
         "model_key.manage" => "管理模型密钥",
         "sync_account.manage" => "管理同步账号",
         "data.clear" => "清空数据",
+        "todo.show" => "查看待办详情",
+        "todo.reopen" => "取消完成",
+        "special_day.show" => "查看特殊日详情",
+        "special_day.update" => "修改特殊日",
+        "tag.create" => "新建标签",
+        "tag.update" => "修改标签",
+        "tag.list" => "查看标签",
+        "stats.completed" => "查看完成明细",
+        "settings.get" => "查看设置",
+        "sync.status" => "查看同步状态",
+        "capabilities.list" => "查看助手能力",
         _ => return None,
     })
 }

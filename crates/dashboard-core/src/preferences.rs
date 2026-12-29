@@ -36,7 +36,7 @@ pub(crate) fn validate(patch: &Value, assistant: bool) -> CoreResult<()> {
     }
     for (k, v) in map {
         let choices = options(k);
-        if (assistant && !KEYS[..4].contains(&k.as_str())) || choices.is_null() {
+        if (assistant && k == "assistant_host") || choices.is_null() {
             return Err(CoreError::Validation(format!("不支持设置 {k}")));
         }
         if !choices.as_array().is_some_and(|a| a.contains(v)) {

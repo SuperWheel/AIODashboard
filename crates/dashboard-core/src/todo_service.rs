@@ -9,7 +9,9 @@ use dashboard_storage::{
     attachment_repo, occurrence_repo, tag_repo, task_repo::TaskQuery, todo_repo,
     todo_repo::TodoRow, with_snapshot, with_tx,
 };
-pub(crate) use repeat_write::{check_due, complete_once, restore_edit, undo_occurrence};
+pub(crate) use repeat_write::{
+    check_due, complete_once, reopen_before, reopen_undo, restore_edit, undo_occurrence,
+};
 use repeat_write::{present, Series};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
@@ -414,7 +416,7 @@ fn check_calendar_range(from: &str, to: &str) -> CoreResult<()> {
     Ok(())
 }
 
-fn calendar_rows(
+pub(crate) fn calendar_rows(
     conn: &Connection,
     from: &str,
     to: &str,
@@ -894,43 +896,53 @@ pub fn set_done(
     actor: Actor,
 ) -> CoreResult<TodoSetDone> {
     write(conn, |tx| {
-        let t = visible(tx, id)?;
-        if let Some(series) = Series::of(tx, &t)? {
-            return repeat_write::set_done(tx, &t, series, done, occurrence, actor.into());
-        }
-        if occurrence.is_some() {
-            return Err(CoreError::Validation("不重复的待办不能指定哪一次".into()));
-        }
-        let plain = |row| {
-            Ok(TodoSetDone {
-                todo: present(tx, row)?,
-                occurrence_day: None,
-                next_day: None,
-            })
-        };
-        if (t.status == TodoStatus::Done) == done {
-            return plain(t);
-        }
-        let children = children_of(tx, &t)?;
-        let next = if done {
-            let today = local_today();
-            let patch = completion(Some((Utc::now(), &today)));
-            for c in children.iter().filter(|c| c.status == TodoStatus::Open) {
-                change(tx, &c.id, patch.clone(), actor.clone(), "todo.done")?;
-            }
-            change(tx, &t.id, patch, actor.clone(), "todo.done")?
-        } else {
-            for c in children
-                .iter()
-                .filter(|c| c.status == TodoStatus::Done && c.completed_at == t.completed_at)
-            {
-                reopen(tx, &c.id, actor.clone())?;
-            }
-            reopen(tx, &t.id, actor.clone())?
-        };
-        reopen_done_parent(tx, &next, actor)?;
-        plain(next)
+        set_done_tx(tx, id, done, occurrence, actor.into())
     })
+}
+
+pub(crate) fn set_done_tx(
+    tx: &Connection,
+    id: &str,
+    done: bool,
+    occurrence: Option<&str>,
+    actor: Author<'_>,
+) -> CoreResult<TodoSetDone> {
+    let t = visible(tx, id)?;
+    if let Some(series) = Series::of(tx, &t)? {
+        return repeat_write::set_done(tx, &t, series, done, occurrence, actor);
+    }
+    if occurrence.is_some() {
+        return Err(CoreError::Validation("不重复的待办不能指定哪一次".into()));
+    }
+    let plain = |row| {
+        Ok(TodoSetDone {
+            todo: present(tx, row)?,
+            occurrence_day: None,
+            next_day: None,
+        })
+    };
+    if (t.status == TodoStatus::Done) == done {
+        return plain(t);
+    }
+    let children = children_of(tx, &t)?;
+    let next = if done {
+        let today = local_today();
+        let patch = completion(Some((Utc::now(), &today)));
+        for c in children.iter().filter(|c| c.status == TodoStatus::Open) {
+            change(tx, &c.id, patch.clone(), actor.clone(), "todo.done")?;
+        }
+        change(tx, &t.id, patch, actor.clone(), "todo.done")?
+    } else {
+        for c in children
+            .iter()
+            .filter(|c| c.status == TodoStatus::Done && c.completed_at == t.completed_at)
+        {
+            reopen(tx, &c.id, actor.clone())?;
+        }
+        reopen(tx, &t.id, actor.clone())?
+    };
+    reopen_done_parent(tx, &next, actor)?;
+    plain(next)
 }
 
 pub fn move_todo(conn: &Connection, id: &str, day: Option<&str>, actor: Actor) -> CoreResult<Todo> {
@@ -1017,7 +1029,7 @@ pub fn set_deleted_many(
     })
 }
 
-fn add_attachment<'a>(
+pub(crate) fn add_attachment<'a>(
     tx: &Connection,
     meta: AttachmentMeta,
     actor: impl Into<Author<'a>>,
@@ -1029,7 +1041,7 @@ fn add_attachment<'a>(
         .ok_or(CoreError::NotFound(id))
 }
 
-fn link_meta(id: &str, url: &str, title: Option<&str>) -> AttachmentMeta {
+pub(crate) fn link_meta(id: &str, url: &str, title: Option<&str>) -> AttachmentMeta {
     AttachmentMeta {
         todo_id: id.into(),
         kind: AttachmentKind::Link,
@@ -1140,23 +1152,28 @@ pub fn reorder_attachment(
 }
 
 pub fn detach(conn: &Connection, id: &str, actor: Actor) -> CoreResult<TodoAttachment> {
-    write(conn, |tx| {
-        let a = attachment(tx, id)?;
-        if a.deleted_at.is_some() {
-            return Ok(a);
-        }
-        get_todo(tx, &a.meta.todo_id)?;
-        local_change(
-            tx,
-            ATTACHMENT,
-            &a.id,
-            json!({"deleted":true}),
-            actor,
-            "todo.detach",
-        )?
-        .attachment
-        .ok_or(CoreError::NotFound(a.id))
-    })
+    write(conn, |tx| detach_tx(tx, id, actor.into()))
+}
+pub(crate) fn detach_tx(
+    tx: &Connection,
+    id: &str,
+    actor: Author<'_>,
+) -> CoreResult<TodoAttachment> {
+    let a = attachment(tx, id)?;
+    if a.deleted_at.is_some() {
+        return Ok(a);
+    }
+    get_todo(tx, &a.meta.todo_id)?;
+    local_change(
+        tx,
+        ATTACHMENT,
+        &a.id,
+        json!({"deleted":true}),
+        actor,
+        "todo.detach",
+    )?
+    .attachment
+    .ok_or(CoreError::NotFound(a.id))
 }
 
 pub fn import_once_tasks(

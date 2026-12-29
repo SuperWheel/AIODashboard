@@ -1278,3 +1278,6 @@ mod attachment_tests;
 
 #[path = "revision_tests.rs"]
 mod revision_tests;
+
+#[path = "assistant_detail_tests.rs"]
+mod detail;
