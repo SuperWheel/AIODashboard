@@ -1,6 +1,6 @@
 # Tasks 023: 待办和日程重新区分
 
-> 状态：主会话已对齐（2026-12-29），实施中。U4 用户已确认；切片 8 里日历「+」入口和没有到期时间的待办面板等主会话补画板。
+> 状态：主会话已对齐（2026-12-29），实施中。U4 用户已确认；日历「+」入口和没有到期时间的待办面板两张画板已补，用户还没看过。
 > 切片提交时同步勾选。先写测试再实现；测试用例清单在 [test-cases.md](test-cases.md)，按组对应到切片。
 > 切片的依赖、负责人、哪些能并行见 [design.md](design.md) 的「切片」一节。
 > 门禁：Rust 套 `lockf -k /tmp/aiolist-rust-gate.lock`，前端套 `lockf -k /tmp/aiolist-frontend-gate.lock`；跑测试前把 `DASHBOARD_WIDGET_SNAPSHOT_PATH` 设到临时目录。
@@ -13,7 +13,8 @@
 - [x] 用户回答 U4：按推荐做（原话「可以」，2026-12-29，主会话转达）
 - [ ] U1–U3、U5、U6 待用户复核
 - [x] 主会话的小抽屉组件（`3881135`）并入本分支（合并提交 `b93de48`）
-- [ ] 主会话补「日历『+』五个页签」和「没有到期时间的待办面板」两处画板（U32；不补则按 spec 做，截图交用户过目）
+- [x] 主会话补了两张画板：`GlassSplitCalNew`（日历的加号）、`GlassSplitTodoNoDue`（不填到期时间的待办）
+- [ ] 用户看过这两张画板（切片 8 交回时这两处截图单独列出）
 
 ## 切片 1：存储和规则（后端 Codex）
 
@@ -116,7 +117,7 @@
 - [ ] 顶栏「待办｜日程」切换；`sheet/ui.tsx` 的标题位
 - [ ] `sheet/TodoSheet.tsx`：待办布局（到期一行）、日程布局（开始、结束、全天、颜色行）
 - [ ] 新文件 `sheet/RemindDrawer.tsx`：预设、自定义、说明行、上限
-- [ ] `sheet/CreateSheet.tsx`、`TypeTabs`：五个页签
+- [ ] `sheet/CreateSheet.tsx`、`TypeTabs`：五个页签，对照 `GlassSplitCalNew`；没有到期时间的待办面板对照 `GlassSplitTodoNoDue`。这两处的截图单独列出
 - [ ] `shell/useSheets.tsx`、`shell/sheetStore.ts`：打开日程面板、从某一天打开
 - [ ] `assistant/Cards.tsx`、`assistant/format.ts`、`assistant/fake/*`、`assistant/demo/boards.ts`
 - [ ] 390×844 对照 `GlassSplitTodoNew`、`GlassSplitEventNew`、`GlassSplitRemind`、`GlassSplitRemindCustom` 截图

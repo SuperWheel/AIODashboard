@@ -221,6 +221,8 @@ UPDATE todos SET reminders = json_array(remind_minutes)
 | `GlassSplitRemind`、`GlassSplitRemindCustom` | `sheet/TodoSheet.tsx` 的提醒行、`sheet/schedule.ts`（`REMIND_CHOICES`、`remindText`、`canRemind`） | `sheet/RemindDrawer.tsx`，用主会话提供的小抽屉和多选胶囊；`sheet/remind.ts`（纯函数：值的写法、时刻说明、自定义换算、上限） |
 | `GlassSplitHome` | `home/TaskCard.tsx`（行首可以换成图标）、`home/TaskChips.tsx` 和 `model/types.ts`（状态、地点两种胶囊）、`model/tasks.ts`（`taskChips`、`summarize`、`applyDone`）、`home/Hero.tsx`、`home/TodayCard.tsx`、`model/groups.ts`、`model/heatmap.ts`（连续天数改用后端的）、`home/TaskDetailDialog.tsx` | — |
 | `GlassSplitCalendar` | `calendar/DayList.tsx`、`calendar/source.ts`（`entryKind` 改看 `kind`）、`calendar/DayCell.tsx`（读屏文字）、`calendar/DayPopover.tsx`、`calendar/calendar.css`（色块用日程的颜色）、`calendar/useCalendar.ts`（日程不能勾、定时重读）、`model/schedule.ts`（待办只写钟点） | — |
+| `GlassSplitTodoNoDue`（12-29 补） | `sheet/TodoSheet.tsx`（到期行两枚空胶囊、提醒行变灰不可点）、`sheet/ui.tsx` 的 `ValueRow`（不可点的样子） | — |
+| `GlassSplitCalNew`（12-29 补） | `sheet/CreateSheet.tsx`、`sheet/ui.tsx` 的 `TypeTabs`（五个等宽页签，高 42、圆角 21、间距 6） | — |
 | 六张都涉及 | `api/types.ts`、`api/source.ts`、`api/demo.ts`、`api/demoCalendar.ts`、`todo/form.ts`、`links/parse.ts`、`links/useLinks.tsx`、`assistant/Cards.tsx`、`assistant/format.ts`、`assistant/fake/*`、`assistant/demo/boards.ts`、`stats/source.ts`、`stats/describe.ts`、`stats/reports.tsx`、`todo/TodoPage.tsx`（不列日程）、`todo/PickRow.tsx` | — |
 
 前端要一起清掉的重复：「上午、下午、晚上」的文字现在有四份（`sheet/schedule.ts`、`model/schedule.ts`、`assistant/format.ts`、`assistant/fake/understand.ts`），`links/parse.ts` 另有一份键名；`sheet/types.ts` 里重复声明的 `Schedule`。
