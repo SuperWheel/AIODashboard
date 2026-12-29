@@ -787,7 +787,7 @@ fn d2_only_in_range_open_and_redacted() {
     for (i, title) in ["边界", "继承", "末尾"].iter().enumerate() {
         assert_eq!(
             data[i],
-            json!({"code":format!("t{}",i+1),"title":title,"repeat":"none","effective":Schedule::on(&day(if i==2{14}else{-7}))})
+            json!({"code":format!("t{}",i+1),"title":title,"repeat":"none","repeat_interval":1,"repeat_weekdays":[],"effective":Schedule::on(&day(if i==2{14}else{-7}))})
         );
     }
     for secret in ["tdo_", "隐藏", "example.org", "att_"] {

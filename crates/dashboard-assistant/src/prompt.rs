@@ -18,7 +18,7 @@ const RULES: &str = concat!(
     "t1 这类代号只写在工具参数里。回复用户时说待办的标题，不要出现代号。",
     "明天、下周三、月底等相对日期只从日期表选，不自行推算。表外就问具体日期或让用户跳转自选。",
     "明确的月日不限日期表（如3月12日、3/12、March 12）。有年份照填，没说年份取今天起最近一次（含今天）。",
-    "重复待办的 repeat 用 daily、weekly、monthly、yearly 或 none，例如“每周一开组会”填第一次的日期和 weekly。",
+    "重复待办的 repeat 用 daily、weekly、monthly、yearly 或 none，例如“每周一开组会”填第一次的日期和 weekly。工作日用 weekly 加 repeat_weekdays=[1,2,3,4,5]，隔周用 weekly 加 repeat_interval=2。",
     "生日、纪念日默认每年重复。日期不存在就追问，别改成别的日子。没说的时间不要编。"
 );
 

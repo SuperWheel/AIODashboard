@@ -395,3 +395,117 @@ fn i4_daily_midnight_and_plain_card_cannot_write_series() {
         assert!(occurrence_repo::get(&c, &id, day).unwrap().is_none());
     }
 }
+
+#[test]
+fn f3_custom_cards_confirm_undo_and_stale() {
+    let _today = fixed_day(TODAY);
+    let c = db();
+    let d = propose(
+        &c,
+        None,
+        one(
+            "todo.create",
+            json!({"title":"早会","schedule":Schedule::on("2026-12-27"),"repeat":"weekly","repeat_weekdays":[5,4,3,2,1]}),
+        ),
+    );
+    let item = &d.payload.items()[0];
+    assert_eq!(item.fields[1].value, json!(Schedule::on(TODAY)));
+    assert_eq!(item.fields[2].text, "工作日");
+    let a = commit(&c, &d);
+    let id = created(&c).pop().unwrap().id;
+    assert_eq!(raw(&c, &id).repeat_weekdays, [1, 2, 3, 4, 5]);
+    assert!(undo(&c, &a).unwrap().kept.is_empty());
+    assert!(raw(&c, &id).deleted_at.is_some());
+    let id = weekly(&c);
+    let d = update(
+        &c,
+        json!({"target":"t1","repeat_interval":2,"repeat_weekdays":[7,3]}),
+    );
+    let item = &d.payload.items()[0];
+    assert_eq!(item.fields[0].value, json!(Schedule::on("2026-12-30")));
+    assert_eq!(item.fields[1].text, "每 2 周 · 周三、周日");
+    commit(&c, &d);
+    let t = raw(&c, &id);
+    assert_eq!(t.schedule, Schedule::on("2026-12-30"));
+    assert_eq!(t.repeat_weekdays, [3, 7]);
+    assert_eq!(t.repeat_interval, 2);
+    let brief = todo_brief(&c).unwrap();
+    let out = actions::query(&c, &mut refs(&c), "todo.list", json!({})).unwrap();
+    let list: Value = serde_json::from_str(&out.for_model).unwrap();
+    for v in [json!(brief.items[0]), list["rows"][0].clone()] {
+        assert_eq!(v["repeat"], "weekly");
+        assert_eq!(v["repeat_interval"], 2);
+        assert_eq!(v["repeat_weekdays"], json!([3, 7]));
+    }
+    let change = update(&c, json!({"target":"t1","repeat":"weekly"}));
+    let a = commit(&c, &change);
+    assert_eq!(raw(&c, &id).repeat_interval, 1);
+    assert!(undo(&c, &a).unwrap().kept.is_empty());
+    assert_eq!(raw(&c, &id).repeat_weekdays, [3, 7]);
+    assert_eq!(raw(&c, &id).repeat_interval, 2);
+    for action in ["todo.update", "todo.complete"] {
+        let draft = if action == "todo.update" {
+            update(&c, json!({"target":"t1","repeat_interval":4}))
+        } else {
+            complete(&c)
+        };
+        let input = EditTodo {
+            repeat_interval: Some(raw(&c, &id).repeat_interval + 1),
+            ..Default::default()
+        };
+        todo::edit(&c, &id, &input, None, Actor::User).unwrap();
+        stale(&c, &draft);
+    }
+}
+
+#[test]
+fn f4_custom_link_and_invalid_action_args() {
+    let c = db();
+    let open = |args| actions::run(&c, "open.new", args, Actor::User);
+    let url = open(
+        json!({"type":"todo","repeat":"weekly","repeat_interval":2,"repeat_weekdays":[7,3,7]}),
+    )
+    .unwrap();
+    assert_eq!(
+        url["url"],
+        "aiolist://new/todo?repeat=weekly&repeat_interval=2&repeat_weekdays=3,7"
+    );
+    assert_eq!(
+        open(json!({"type":"todo","repeat":"weekly","repeat_interval":1,"repeat_weekdays":[]}))
+            .unwrap()["url"],
+        "aiolist://new/todo?repeat=weekly"
+    );
+    for bad in [
+        json!({"repeat_interval":100}),
+        json!({"repeat_interval":0}),
+        json!({"repeat_interval":1.5}),
+        json!({"repeat_weekdays":[8]}),
+        json!({"repeat_weekdays":"1,2"}),
+        json!({"repeat_weekdays":null}),
+    ] {
+        let mut args = bad;
+        args["repeat"] = json!("weekly");
+        args["type"] = json!("todo");
+        assert!(open(args.clone()).is_err());
+        args.as_object_mut().unwrap().remove("type");
+        args["title"] = json!("无效");
+        args["schedule"] = json!(Schedule::on(TODAY));
+        assert!(!valid(&c, one("todo.create", args)));
+    }
+    assert!(open(json!({"type":"special_day","repeat_interval":1})).is_err());
+}
+
+#[test]
+fn f3_keep_completion_if_rule_changed_after_confirmation() {
+    let _today = fixed_day(TODAY);
+    let c = db();
+    let id = weekly(&c);
+    let a = commit(&c, &complete(&c));
+    let input = EditTodo {
+        repeat_weekdays: Some(vec![1, 3]),
+        ..Default::default()
+    };
+    todo::edit(&c, &id, &input, None, Actor::User).unwrap();
+    assert_eq!(undo(&c, &a).unwrap().kept.len(), 1);
+    assert!(occurrence_repo::get(&c, &id, TODAY).unwrap().is_some());
+}

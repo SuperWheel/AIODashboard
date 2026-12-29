@@ -6,26 +6,106 @@ use crate::{
     CoreError, CoreResult,
 };
 use chrono::{Datelike, Days, Months, NaiveDate};
-use dashboard_domain::{Schedule, TodoOccurrence, TodoRepeat, TodoStatus};
+use dashboard_domain::{RepeatSpec, Schedule, TodoOccurrence, TodoRepeat, TodoStatus};
 use dashboard_storage::todo_repo::TodoRow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+pub fn text(spec: &RepeatSpec) -> String {
+    let workdays = spec.weekdays == [1, 2, 3, 4, 5];
+    let (simple, unit) = match spec.repeat {
+        TodoRepeat::None => return "不重复".into(),
+        TodoRepeat::Daily => ("每天", "天"),
+        TodoRepeat::Weekly if workdays && spec.interval == 1 => return "工作日".into(),
+        TodoRepeat::Weekly => ("每周", "周"),
+        TodoRepeat::Monthly => ("每月", "个月"),
+        TodoRepeat::Yearly => ("每年", "年"),
+    };
+    let mut label = if spec.interval == 1 {
+        simple.to_owned()
+    } else {
+        format!("每 {} {unit}", spec.interval)
+    };
+    if !spec.weekdays.is_empty() {
+        label.push_str(" · ");
+        if workdays {
+            label.push_str("周一至周五");
+        } else {
+            let names = ["", "周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+            label.push_str(
+                &spec
+                    .weekdays
+                    .iter()
+                    .filter_map(|d| names.get(*d as usize).copied())
+                    .collect::<Vec<_>>()
+                    .join("、"),
+            );
+        }
+    }
+    label
+}
+
+pub(crate) fn validate_spec(spec: &RepeatSpec) -> CoreResult<()> {
+    if !(1..=99).contains(&spec.interval) || spec.repeat == TodoRepeat::None && spec.interval != 1 {
+        return Err(CoreError::Validation(
+            "重复间隔应为 1–99 的整数，不重复时只能为 1".into(),
+        ));
+    }
+    if !spec.weekdays.is_empty()
+        && (spec.repeat != TodoRepeat::Weekly || spec.weekdays.iter().any(|d| !(1..=7).contains(d)))
+    {
+        return Err(CoreError::Validation(
+            "只有每周重复可选周几，请填写 1–7 的整数".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// 整体后移，保留钟点和时长。单个周几以后跟随起点。
+pub(crate) fn normalize(
+    mut spec: RepeatSpec,
+    mut s: Schedule,
+    child: bool,
+) -> CoreResult<(RepeatSpec, Schedule)> {
+    validate_spec(&spec)?;
+    schedule::validate(&s, child)?;
+    if !spec.weekdays.is_empty() {
+        spec.weekdays.sort_unstable();
+        spec.weekdays.dedup();
+        if let Some((first, _)) = schedule::dates(&s) {
+            let weekday = parse_day(first)?.weekday().number_from_monday() as u8;
+            if let Some(delta) = spec.weekdays.iter().map(|d| (d + 7 - weekday) % 7).min() {
+                s = schedule::shifted(&s, i64::from(delta))?;
+            }
+        }
+        if spec.weekdays.len() == 1 {
+            spec.weekdays.clear();
+        }
+    }
+    Rule::new(spec.clone(), &s, child)?;
+    Ok((spec, s))
+}
 
 #[derive(Clone, Copy)]
 pub struct Rule {
     pub(crate) start: NaiveDate,
     length: Days,
     repeat: TodoRepeat,
+    interval: u32,
+    // 周一为第 0 位。空掩码表示跟随起点。
+    weekdays: u8,
+}
+
+fn mask(days: &[u8]) -> u8 {
+    days.iter().fold(0, |bits, d| bits | (1 << (d - 1)))
 }
 
 impl Rule {
-    pub fn new(repeat: TodoRepeat, s: &Schedule, child: bool) -> CoreResult<Option<Self>> {
-        let (limit, label) = match repeat {
-            TodoRepeat::None => return Ok(None),
-            TodoRepeat::Daily => (1, "每天"),
-            TodoRepeat::Weekly => (7, "每周"),
-            TodoRepeat::Monthly => (28, "每月"),
-            TodoRepeat::Yearly => (365, "每年"),
-        };
+    pub fn new(spec: impl Into<RepeatSpec>, s: &Schedule, child: bool) -> CoreResult<Option<Self>> {
+        let spec = spec.into();
+        validate_spec(&spec)?;
+        if spec.repeat == TodoRepeat::None {
+            return Ok(None);
+        }
         if child {
             return Err(CoreError::Validation("子任务不能设置重复".into()));
         }
@@ -34,22 +114,67 @@ impl Rule {
         schedule::validate(s, false)?;
         let start = parse_day(a)?;
         let span = (parse_day(b)? - start).num_days();
-        if !(0..limit).contains(&span) {
+        let rule = Self {
+            start,
+            repeat: spec.repeat,
+            interval: spec.interval.into(),
+            weekdays: mask(&spec.weekdays),
+            length: Days::new(span as u64),
+        };
+        let limit = rule.shortest_gap();
+        if !(0..i64::from(limit)).contains(&span) {
             return Err(CoreError::Validation(format!(
-                "{label}重复的安排不能超过 {limit} 天"
+                "{}重复的安排不能超过 {limit} 天",
+                text(&spec)
             )));
         }
-        Ok(Some(Self {
-            start,
-            repeat,
-            length: Days::new(span as u64),
-        }))
+        Ok(Some(rule))
     }
 
     pub(crate) fn of(t: &TodoRow) -> Option<Self> {
-        Self::new(t.repeat, &t.schedule, t.parent_id.is_some())
+        Self::new(t.repeat_spec(), &t.schedule, t.parent_id.is_some())
             .ok()
             .flatten()
+    }
+
+    // 起点和规则可能来自不同设备。起点所在的周几也算一次。
+    fn selected(self) -> u8 {
+        self.weekdays | (1 << self.start.weekday().num_days_from_monday())
+    }
+
+    pub(crate) fn spec(self) -> RepeatSpec {
+        let mut days = vec![];
+        if self.weekdays != 0 {
+            days.extend((1..=7).filter(|d| self.selected() & (1 << (d - 1)) != 0));
+        }
+        RepeatSpec {
+            repeat: self.repeat,
+            interval: self.interval as u8,
+            weekdays: days,
+        }
+    }
+
+    fn shortest_gap(self) -> u32 {
+        let n = self.interval;
+        match self.repeat {
+            TodoRepeat::None => 0,
+            TodoRepeat::Daily => n,
+            TodoRepeat::Monthly => 28 * n,
+            TodoRepeat::Yearly => 365 * n,
+            TodoRepeat::Weekly => {
+                let bits = self.selected();
+                let first = bits.trailing_zeros();
+                let mut last = first;
+                let mut gap = 7 * n;
+                for d in first + 1..7 {
+                    if bits & (1 << d) != 0 {
+                        gap = gap.min(d - last);
+                        last = d;
+                    }
+                }
+                gap.min(7 * n + first - last)
+            }
+        }
     }
 
     /// 面板保存时仍以打开时的那次为准，避免跨零点误改起点。
@@ -57,9 +182,9 @@ impl Rule {
         self,
         displayed: NaiveDate,
         submitted: &Schedule,
-        repeat: TodoRepeat,
+        spec: impl Into<RepeatSpec>,
     ) -> CoreResult<Schedule> {
-        if repeat == self.repeat
+        if spec.into() == self.spec()
             && schedule::dates(submitted).is_some_and(|(first, _)| first == displayed.to_string())
         {
             at(submitted, displayed, self.start)
@@ -68,16 +193,41 @@ impl Rule {
         }
     }
 
+    // 周一为 0，跳过起点所在周早于起点的项。
+    fn week(self) -> (u8, u32, u32) {
+        let bits = self.selected();
+        let first = self.start.weekday().num_days_from_monday();
+        (bits, first, (bits & ((1 << first) - 1)).count_ones())
+    }
+
     pub fn nth(self, n: u32) -> Option<NaiveDate> {
+        let step = self.interval;
         let d = match self.repeat {
             TodoRepeat::None => return None,
-            TodoRepeat::Daily => self.start.checked_add_days(Days::new(n.into())),
-            TodoRepeat::Weekly => self.start.checked_add_days(Days::new(u64::from(n) * 7)),
-            TodoRepeat::Monthly => self.start.checked_add_months(Months::new(n)),
-            TodoRepeat::Yearly if n <= 9999 => {
-                special_day::anniversary(self.start, self.start.year() + n as i32)
+            TodoRepeat::Daily => self
+                .start
+                .checked_add_days(Days::new(u64::from(n) * u64::from(step))),
+            TodoRepeat::Weekly => {
+                let (bits, first, skip) = self.week();
+                let k = bits.count_ones();
+                let rank = n.checked_add(skip)?;
+                let weeks = u64::from(rank / k) * u64::from(step);
+                let day = (0..7u32)
+                    .filter(|i| bits & (1 << i) != 0)
+                    .nth((rank % k) as usize)?;
+                self.start
+                    .checked_add_days(Days::new(weeks * 7 + u64::from(day) - u64::from(first)))
             }
-            TodoRepeat::Yearly => None,
+            TodoRepeat::Monthly => self
+                .start
+                .checked_add_months(Months::new(n.checked_mul(step)?)),
+            TodoRepeat::Yearly => {
+                let years = n.checked_mul(step)?;
+                if years > 9999 {
+                    return None;
+                }
+                special_day::anniversary(self.start, self.start.year() + years as i32)
+            }
         }?;
         (d.checked_add_days(self.length)?.year() <= 9999).then_some(d)
     }
@@ -88,12 +238,23 @@ impl Rule {
             return 0;
         }
         let years = (d.year() - self.start.year()) as u32;
+        let elapsed = (d - self.start).num_days() as u32;
+        let step = self.interval;
         let n = match self.repeat {
             TodoRepeat::None => 0,
-            TodoRepeat::Daily => (d - self.start).num_days() as u32,
-            TodoRepeat::Weekly => (d - self.start).num_days() as u32 / 7,
-            TodoRepeat::Monthly => years * 12 + d.month() - self.start.month(),
-            TodoRepeat::Yearly => years,
+            TodoRepeat::Daily => elapsed / step,
+            TodoRepeat::Weekly => {
+                let (bits, first, skip) = self.week();
+                let week = (elapsed + first) / 7;
+                let through = if week.is_multiple_of(step) {
+                    (bits & ((1 << d.weekday().number_from_monday()) - 1)).count_ones()
+                } else {
+                    0
+                };
+                week.div_ceil(step) * bits.count_ones() + through - skip - 1
+            }
+            TodoRepeat::Monthly => (years * 12 + d.month() - self.start.month()) / step,
+            TodoRepeat::Yearly => years / step,
         };
         if self.nth(n).is_some_and(|v| v <= d) {
             n
@@ -234,8 +395,8 @@ impl Family {
             };
             let make = |row: &TodoRow| instance(row, active, day, state, record(row));
             let mut root = make(&self.root)?;
-            if rule.is_some() {
-                root.todo.repeat = self.root.repeat;
+            if let Some(r) = rule {
+                root.todo.set_repeat(r.spec());
             }
             for child in &self.children {
                 if (done.is_some() || active.is_none()) && record(child).is_none() {
@@ -282,7 +443,7 @@ pub(crate) fn instance(
 
 fn plain(row: &TodoRow) -> TodoNode {
     let mut t = row.0.clone();
-    t.repeat = TodoRepeat::None;
+    t.set_repeat(TodoRepeat::None.into());
     t.into()
 }
 

@@ -73,6 +73,58 @@ pub enum TodoRepeat {
     Yearly,
 }
 
+fn default_interval() -> u8 {
+    1
+}
+
+/// 同步时三个分量共用一个字段时钟。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepeatSpec {
+    pub repeat: TodoRepeat,
+    pub interval: u8,
+    pub weekdays: Vec<u8>,
+}
+
+impl From<TodoRepeat> for RepeatSpec {
+    fn from(repeat: TodoRepeat) -> Self {
+        Self {
+            repeat,
+            interval: 1,
+            weekdays: vec![],
+        }
+    }
+}
+
+impl RepeatSpec {
+    pub fn sync_value(&self) -> serde_json::Value {
+        if self.interval == 1 && self.weekdays.is_empty() {
+            serde_json::json!(self.repeat)
+        } else {
+            serde_json::json!(self)
+        }
+    }
+
+    /// 迁移和在线合并都拒绝不规范的对象，避免错误推进字段时钟。
+    pub fn from_sync(value: &serde_json::Value) -> Option<Self> {
+        if value.is_string() {
+            return serde_json::from_value::<TodoRepeat>(value.clone())
+                .ok()
+                .map(Self::from);
+        }
+        if !value.is_object() || !value["repeat"].is_string() {
+            return None;
+        }
+        let spec: Self = serde_json::from_value(value.clone()).ok()?;
+        (spec.repeat != TodoRepeat::None
+            && (1..=99).contains(&spec.interval)
+            && (spec.repeat == TodoRepeat::Weekly || spec.weekdays.is_empty())
+            && spec.weekdays.iter().all(|d| (1..=7).contains(d))
+            && spec.weekdays.windows(2).all(|pair| pair[0] < pair[1]))
+        .then_some(spec)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TodoOccurrence {
     pub completed_at: DateTime<Utc>,
@@ -88,6 +140,10 @@ pub struct Todo {
     pub schedule: Schedule,
     #[serde(default)]
     pub repeat: TodoRepeat,
+    #[serde(default = "default_interval")]
+    pub repeat_interval: u8,
+    #[serde(default)]
+    pub repeat_weekdays: Vec<u8>,
     pub location: String,
     pub remind_minutes: Option<i64>,
     pub tag_id: Option<String>,
@@ -99,6 +155,22 @@ pub struct Todo {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
+}
+
+impl Todo {
+    pub fn repeat_spec(&self) -> RepeatSpec {
+        RepeatSpec {
+            repeat: self.repeat,
+            interval: self.repeat_interval,
+            weekdays: self.repeat_weekdays.clone(),
+        }
+    }
+
+    pub fn set_repeat(&mut self, spec: RepeatSpec) {
+        self.repeat = spec.repeat;
+        self.repeat_interval = spec.interval;
+        self.repeat_weekdays = spec.weekdays;
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

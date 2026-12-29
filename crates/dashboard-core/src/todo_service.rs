@@ -2,8 +2,8 @@
 mod repeat_write;
 use chrono::{DateTime, Utc};
 use dashboard_domain::{
-    id_prefix, new_id, Actor, AttachmentKind, AttachmentMeta, Recurrence, Schedule, Todo,
-    TodoAttachment, TodoOccurrence, TodoRepeat, TodoStatus,
+    id_prefix, new_id, Actor, AttachmentKind, AttachmentMeta, Recurrence, RepeatSpec, Schedule,
+    Todo, TodoAttachment, TodoOccurrence, TodoRepeat, TodoStatus,
 };
 use dashboard_storage::{
     attachment_repo, occurrence_repo, tag_repo, task_repo::TaskQuery, todo_repo,
@@ -36,7 +36,7 @@ pub struct CreateChildInput {
     pub title: String,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateTodoInput {
     pub title: String,
@@ -46,6 +46,10 @@ pub struct CreateTodoInput {
     pub schedule: Schedule,
     #[serde(default)]
     pub repeat: TodoRepeat,
+    #[serde(default = "default_interval", alias = "repeatInterval")]
+    pub repeat_interval: u8,
+    #[serde(default, alias = "repeatWeekdays")]
+    pub repeat_weekdays: Vec<u8>,
     #[serde(default)]
     pub location: String,
     #[serde(alias = "remindMinutes")]
@@ -60,6 +64,29 @@ pub struct CreateTodoInput {
     pub children: Vec<CreateChildInput>,
 }
 
+fn default_interval() -> u8 {
+    1
+}
+
+impl Default for CreateTodoInput {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            notes: String::new(),
+            schedule: Schedule::default(),
+            repeat: TodoRepeat::None,
+            repeat_interval: default_interval(),
+            repeat_weekdays: vec![],
+            location: String::new(),
+            remind_minutes: None,
+            tag_id: None,
+            links: vec![],
+            parent_id: None,
+            children: vec![],
+        }
+    }
+}
+
 // 缺键走 default，显式 null 才清除。
 fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
@@ -67,8 +94,10 @@ fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::deserialize(d).map(Some)
 }
 
-fn edit_repeat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<TodoRepeat>, D::Error> {
-    TodoRepeat::deserialize(d).map(Some)
+fn edit_repeat<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Default, Deserialize, PartialEq)]
@@ -76,6 +105,10 @@ fn edit_repeat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<TodoRepe
 pub struct EditTodo {
     #[serde(deserialize_with = "edit_repeat")]
     pub repeat: Option<TodoRepeat>,
+    #[serde(alias = "repeatInterval", deserialize_with = "edit_repeat")]
+    pub repeat_interval: Option<u8>,
+    #[serde(alias = "repeatWeekdays", deserialize_with = "edit_repeat")]
+    pub repeat_weekdays: Option<Vec<u8>>,
     pub title: Option<String>,
     #[serde(deserialize_with = "nullable")]
     pub notes: Option<Option<String>>,
@@ -89,6 +122,30 @@ pub struct EditTodo {
     pub remind_minutes: Option<Option<i64>>,
     #[serde(alias = "tagId", deserialize_with = "nullable")]
     pub tag_id: Option<Option<String>>,
+}
+
+impl EditTodo {
+    pub(crate) fn edits_repeat(&self) -> bool {
+        self.repeat.is_some() || self.repeat_interval.is_some() || self.repeat_weekdays.is_some()
+    }
+
+    pub(crate) fn repeat_spec(&self, current: &RepeatSpec) -> CoreResult<RepeatSpec> {
+        let mut rule = if let Some(kind) = self.repeat {
+            RepeatSpec::from(kind)
+        } else {
+            if current.repeat == TodoRepeat::None && self.edits_repeat() {
+                return Err(CoreError::Validation("请先设置重复规则".into()));
+            }
+            current.clone()
+        };
+        if let Some(interval) = self.repeat_interval {
+            rule.interval = interval;
+        }
+        if let Some(days) = &self.repeat_weekdays {
+            rule.weekdays.clone_from(days);
+        }
+        Ok(rule)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -651,11 +708,19 @@ pub(crate) fn insert(
     if let Some(id) = &input.tag_id {
         tag_service::require_active(tx, id)?;
     }
-    Rule::new(input.repeat, &input.schedule, parent.is_some())?;
+    let (rule, schedule) = repeat::normalize(
+        RepeatSpec {
+            repeat: input.repeat,
+            interval: input.repeat_interval,
+            weekdays: input.repeat_weekdays.clone(),
+        },
+        input.schedule.clone(),
+        parent.is_some(),
+    )?;
     let mut patch = json!({
         "title": input.title.trim(),
         "notes": input.notes,
-        "schedule": input.schedule,
+        "schedule": schedule,
         "location": input.location,
         "remind_minutes": input.remind_minutes,
         "tag_id": input.tag_id,
@@ -664,11 +729,11 @@ pub(crate) fn insert(
         "deleted": false
     });
     if input.repeat != TodoRepeat::None {
-        patch["repeat"] = json!(input.repeat);
+        patch["repeat"] = rule.sync_value();
     }
     if let Some(p) = parent {
         if let Some(series) = Series::of(tx, &p)? {
-            patch["schedule"] = json!(series.anchor(tx, &input.schedule)?);
+            patch["schedule"] = json!(series.anchor(tx, &schedule)?);
         }
         patch["parent_id"] = json!(p.id);
     }

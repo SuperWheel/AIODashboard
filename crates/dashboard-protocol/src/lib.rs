@@ -39,12 +39,14 @@
 
 //! - "15"：助手附件（变更包 018），数据库 V17。assistant show --json 的消息增加 attachments 数组，
 //!   仅含 attachment_id、kind、name、mime、size_bytes、width、height，不含内容。
+//! - "17"：更多重复规则（变更包 022），数据库 V18。仅新增 repeat_interval、repeat_weekdays，
+//!   五种 repeat 取值不变，隔周和工作日需结合新字段读取。
 
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "15";
+pub const SCHEMA_VERSION: &str = "17";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

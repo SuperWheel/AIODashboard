@@ -100,7 +100,7 @@ pub fn with_snapshot<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
-const MAX_VERSION: i64 = 17;
+const MAX_VERSION: i64 = 18;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -263,8 +263,25 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             Ok(())
         })?;
     }
+    if version < 18 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 18 {
+                tx.execute_batch(SCHEMA_V18)?;
+                todo_repo::backfill_repeat(tx)?;
+                tx.pragma_update(None, "user_version", 18)?;
+            }
+            Ok(())
+        })?;
+    }
     Ok(())
 }
+
+const SCHEMA_V18: &str = r#"
+ALTER TABLE todos ADD COLUMN repeat_interval INTEGER NOT NULL DEFAULT 1
+  CHECK(repeat_interval BETWEEN 1 AND 99);
+ALTER TABLE todos ADD COLUMN repeat_weekdays INTEGER NOT NULL DEFAULT 0
+  CHECK(repeat_weekdays BETWEEN 0 AND 127);
+"#;
 
 const SCHEMA_V17: &str = r#"
 CREATE TABLE assistant_attachments (

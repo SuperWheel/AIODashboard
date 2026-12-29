@@ -138,6 +138,9 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let kind = json!({"type":"string","enum":["birthday","anniversary","countdown"]});
     let repeat = json!({"type":"string","enum":["yearly","none"]});
     let todo_repeat = json!({"type":"string","enum":["none","daily","weekly","monthly","yearly"]});
+    let interval =
+        json!({"type":"integer","minimum":1,"maximum":99,"description":"重复间隔，默认 1"});
+    let weekdays = json!({"type":"array","items":{"type":"integer","minimum":1,"maximum":7},"description":"仅 weekly，周一为 1、周日为 7，工作日填 [1,2,3,4,5]，空数组跟随第一天"});
     let time = json!({"type":["string","null"],"pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"});
     let date = json!({"type":["string","null"],"format":"date"});
     let period = json!({"enum":["morning","afternoon","evening",null]});
@@ -154,15 +157,15 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let create = Write(write::todo, write::apply_todo, write::undo_todo);
     add(
         "todo.create",
-        "新建待办 {title, schedule?, repeat?:none|daily|weekly|monthly|yearly, tag?:标签名}，重复时给出第一次的日期",
-        json!({"title":text,"schedule":schedule,"repeat":todo_repeat,"tag":tag}),
+        "新建待办 {title, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名}，重复时给出第一次的日期，工作日用 weekly 加 [1,2,3,4,5]",
+        json!({"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag}),
         &["title"],
         create,
     );
     add(
         "todo.update",
-        "修改待办 {target, title?, schedule?, repeat?:none|daily|weekly|monthly|yearly, tag?:标签名}，省略不改，null 清除对应的时间或标签，none 停止重复，改时间影响以后每一次",
-        json!({"target":text,"title":text,"schedule":schedule,"repeat":todo_repeat,"tag":tag}),
+        "修改待办 {target, title?, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名}，省略不改，null 清除对应的时间或标签，none 停止重复，改时间影响以后每一次。给 repeat 替换整个规则，单给间隔或周几只改该项。工作日用 weekly 加 [1,2,3,4,5]",
+        json!({"target":text,"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag}),
         &["target"],
         create,
     );
@@ -211,11 +214,11 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     );
     add(
         "open.new",
-        concat!("打开新建面板不保存 {type:todo,title?,schedule?,repeat?:none|daily|weekly|monthly|yearly} 或 ",
+        concat!("打开新建面板不保存 {type:todo,title?,schedule?,repeat?:none|daily|weekly|monthly|yearly,repeat_interval?:1–99,repeat_weekdays?:周一至周日用 1–7 的数组}，工作日用 weekly 加 [1,2,3,4,5]。或 ",
                 "{type:special_day,kind?:birthday|anniversary|countdown,name?,day?,repeat?:yearly|none}"),
         json!({
             "type":{"enum":["todo","special_day"]},"title":text,"schedule":schedule,
-            "kind":kind,"name":text,"day":day,"repeat":todo_repeat
+            "kind":kind,"name":text,"day":day,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays
         }),
         &["type"],
         Link(navigation::new_panel),

@@ -46,6 +46,8 @@ pub struct BriefItem {
     pub tag: Option<String>,
     pub effective: Schedule,
     pub repeat: dashboard_domain::TodoRepeat,
+    pub repeat_interval: u8,
+    pub repeat_weekdays: Vec<u8>,
     #[serde(skip)]
     pub(crate) id: String,
 }
@@ -88,6 +90,8 @@ pub(crate) fn brief_items(
                 .and_then(|id| tags.iter().find(|t| t.id == id).map(|t| t.name.clone())),
             effective: v.effective,
             repeat: v.todo.repeat,
+            repeat_interval: v.todo.repeat_interval,
+            repeat_weekdays: v.todo.repeat_weekdays,
             id: v.todo.id,
         })
         .collect()

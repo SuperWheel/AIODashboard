@@ -132,7 +132,7 @@ pub(super) fn new_todo(
     title: Option<&str>,
     s: &Schedule,
     tag: Option<&str>,
-    repeat: Option<&str>,
+    spec: &dashboard_domain::RepeatSpec,
 ) -> String {
     let point = |day: &Option<String>, time: &Option<String>| {
         day.as_ref().map(|d| match time {
@@ -147,7 +147,9 @@ pub(super) fn new_todo(
         dashboard_domain::DayPeriod::Afternoon => "afternoon",
         dashboard_domain::DayPeriod::Evening => "evening",
     });
-    url(
+    let repeat = serde_json::json!(spec.repeat);
+    let interval = (spec.interval != 1).then(|| spec.interval.to_string());
+    let mut address = url(
         "new/todo",
         &[
             ("title", title),
@@ -156,9 +158,22 @@ pub(super) fn new_todo(
             ("period", period),
             ("all_day", s.all_day.then_some("1")),
             ("tag", tag),
-            ("repeat", repeat.filter(|r| *r != "none")),
+            ("repeat", repeat.as_str().filter(|r| *r != "none")),
+            ("repeat_interval", interval.as_deref()),
         ],
-    )
+    );
+    if !spec.weekdays.is_empty() {
+        address.push_str("&repeat_weekdays=");
+        address.push_str(
+            &spec
+                .weekdays
+                .iter()
+                .map(u8::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+    }
+    address
 }
 pub(super) fn new_special(a: &Value) -> String {
     url(
@@ -173,16 +188,35 @@ pub(super) fn new_special(a: &Value) -> String {
 }
 pub(super) fn new_panel(_: &Connection, _: Option<&Refs>, a: &Value) -> CoreResult<DraftPayload> {
     if a["type"] == "todo" {
-        only(a, &["type", "title", "schedule", "repeat"])?;
+        only(
+            a,
+            &[
+                "type",
+                "title",
+                "schedule",
+                "repeat",
+                "repeat_interval",
+                "repeat_weekdays",
+            ],
+        )?;
         let title = a["title"].as_str().map(todo_title).transpose()?;
         let s = if a["schedule"].is_null() {
             Schedule::default()
         } else {
             decode_schedule(&a["schedule"])?
         };
-        schedule::validate(&s, false)?;
+        let mut spec = super::write::new_rule(a)?;
+        let (spec, s) = if s == Schedule::default() {
+            // 空面板尚无起点，保留单选的周几，待保存时再定位。
+            crate::repeat::validate_spec(&spec)?;
+            spec.weekdays.sort_unstable();
+            spec.weekdays.dedup();
+            (spec, s)
+        } else {
+            crate::repeat::normalize(spec, s, false)?
+        };
         Ok(link(
-            new_todo(title.as_deref(), &s, None, a["repeat"].as_str()),
+            new_todo(title.as_deref(), &s, None, &spec),
             title.as_deref().unwrap_or("新建待办"),
             (s != Schedule::default()).then(|| schedule::schedule_text(&s, false)),
         ))
