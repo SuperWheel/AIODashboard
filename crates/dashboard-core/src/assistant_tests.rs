@@ -1043,14 +1043,14 @@ fn b7_check_effective_time_and_preserve_unrelated_fields() {
 #[test]
 fn g1_catalog_and_tools() {
     let list = actions::catalog();
-    assert_eq!(list.len(), 26);
+    assert_eq!(list.len(), 32);
     let tools = actions::tool_specs();
     assert_eq!(
         tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
         ["query", "propose"]
     );
     let alt = actions::action_tool_specs();
-    assert_eq!(alt.len(), 27);
+    assert_eq!(alt.len(), 33);
     assert!(alt.iter().any(|t| t.name == "say"));
     let mut seen = std::collections::HashSet::new();
     for a in list {
@@ -1700,4 +1700,63 @@ fn v19_fields_survive_v17_edit_replay_confirm_and_undo() {
             assert!(op.patch.get("kind").is_some());
         }
     }
+}
+
+#[test]
+fn t44_alarm_card_create_update_undo_and_reminder_title() {
+    let c = db();
+    let d = propose(
+        &c,
+        None,
+        one(
+            "todo.create",
+            json!({"title":"提醒","schedule":{"end":{"day":day(0),"time":"15:00"}},"reminders":[0,30],"remind_alarm":true}),
+        ),
+    );
+    let text = &d.payload.items()[0]
+        .fields
+        .iter()
+        .find(|v| v.key == "remind_alarm")
+        .unwrap()
+        .text;
+    assert!(
+        !text.contains("14:30 闹钟提醒")
+            && text.contains("15:00 闹钟提醒")
+            && text.contains("连接系统日历后才按闹钟方式提醒，现在只弹通知")
+            && !text.contains("响铃")
+    );
+    commit(&c, &d);
+    assert!(created(&c)[0].remind_alarm);
+    let d = propose(
+        &c,
+        None,
+        one("todo.update", json!({"target":"t1","remind_alarm":false})),
+    );
+    let id = commit(&c, &d);
+    assert!(!created(&c)[0].remind_alarm);
+    assert!(undo(&c, &id).unwrap().kept.is_empty());
+    assert!(created(&c)[0].remind_alarm);
+    preferences::set(&c, json!({"reminder_show_title":false}), Actor::User).unwrap();
+    let prior = preferences::get(&c).unwrap()["reminder_show_title"]
+        .as_bool()
+        .unwrap();
+    let d = propose(
+        &c,
+        None,
+        one("settings.update", json!({"reminder_show_title":!prior})),
+    );
+    let id = commit(&c, &d);
+    assert_ne!(
+        preferences::get(&c).unwrap()["reminder_show_title"]
+            .as_bool()
+            .unwrap(),
+        prior
+    );
+    undo(&c, &id).unwrap();
+    assert_eq!(
+        preferences::get(&c).unwrap()["reminder_show_title"]
+            .as_bool()
+            .unwrap(),
+        prior
+    );
 }

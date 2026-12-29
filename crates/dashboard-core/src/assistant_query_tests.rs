@@ -137,7 +137,8 @@ fn t10_queries() {
                     e.title
                 );
             }
-            assert!(out.contains("只保存提醒设置"));
+            assert!(!out.contains("只保存提醒设置") && !out.contains("到点弹出通知"));
+            assert!(out.contains("查看接下来的提醒"));
         }
         if name == "settings.get" {
             assert!(out.contains("主题色") && !out.contains("assistant_host"));
@@ -166,14 +167,20 @@ fn t12_every_write_parameter_has_a_sample_and_field() {
         query(&c, &mut r, "stats.completed", json!({"day":TODAY}))["rows"][0]["code"].clone();
     let sp = query(&c, &mut r, "special_day.upcoming", json!({}))["rows"][0]["code"].clone();
     let samples = json!({
- "todo.create":[{"title":"会","kind":"event","schedule":{"start":{"day":TODAY,"time":"15:00"}},"color":"青玉"},{"title":"甲","schedule":Schedule::on(TODAY),"repeat":"daily","tag":"新","notes":"备","location":"楼","reminders":[1],"children":["步骤"],"links":["https://example.org"]},{"title":"子","parent":"t1"},{"title":"例会","schedule":Schedule::on(TODAY),"repeat":"weekly","repeat_interval":2,"repeat_weekdays":[3,7]}],
- "todo.update":[{"target":"t1","kind":"event","color":"青玉"},{"target":"t1","title":"改","schedule":Schedule::on(&day(1)),"repeat":"weekly","tag":"新","notes":"备","location":"楼","reminders":[1],"add_links":["https://example.org"]},{"target":"t1","repeat":"weekly","repeat_interval":2,"repeat_weekdays":[3,7]}],
+ "todo.create":[{"title":"会","kind":"event","schedule":{"start":{"day":TODAY,"time":"15:00"}},"color":"青玉"},{"title":"甲","schedule":Schedule::on(TODAY),"repeat":"daily","tag":"新","notes":"备","location":"楼","reminders":[1],"remind_alarm":true,"children":["步骤"],"links":["https://example.org"]},{"title":"子","parent":"t1"},{"title":"例会","schedule":Schedule::on(TODAY),"repeat":"weekly","repeat_interval":2,"repeat_weekdays":[3,7]}],
+ "todo.update":[{"target":"t1","kind":"event","color":"青玉"},{"target":"t1","title":"改","schedule":Schedule::on(&day(1)),"repeat":"weekly","tag":"新","notes":"备","location":"楼","reminders":[1],"remind_alarm":true,"add_links":["https://example.org"]},{"target":"t1","repeat":"weekly","repeat_interval":2,"repeat_weekdays":[3,7]}],
  "todo.complete":[{"target":"t1"}],"todo.reopen":[{"target":done,"day":TODAY}],
  "special_day.create":[{"kind":"birthday","name":"生","day":TODAY,"repeat":"yearly","reminders":[],"color":"暖金","notes":"备"}],
  "special_day.update":[{"target":sp,"name":"改","day":TODAY,"repeat":"none","reminders":null,"color":"藤紫","notes":"备","home":false}],
- "settings.update":[{"theme":"dark","accent":"blue","week_start":6,"late_reminder":false,"hold_to_talk":false}],
+ "settings.update":[{"theme":"dark","accent":"blue","week_start":6,"late_reminder":false,"hold_to_talk":false,"reminder_show_title":true}],
  "tag.create":[{"name":"标签","color":"琥珀"}],"tag.update":[{"tag":"旧","name":"改","color":"藤紫"}]});
     for a in actions::catalog().iter().filter(|a| a.category == "write") {
+        // 手机动作需使用内存里的日程凭据，样例和卡片字段由 t8_t9_t10_calendar_cards 检查。
+        if a.name.starts_with("system_calendar.") {
+            assert_eq!(a.parameters["required"], json!(["targets"]));
+            assert_eq!(a.parameters["properties"].as_object().unwrap().len(), 1);
+            continue;
+        }
         let examples = samples[&a.name]
             .as_array()
             .unwrap_or_else(|| panic!("请补 {} 样例", a.name));

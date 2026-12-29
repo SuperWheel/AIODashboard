@@ -11,7 +11,7 @@ fn now() -> DateTime<Utc> {
 fn east() -> FixedOffset {
     FixedOffset::east_opt(8 * 3600).unwrap()
 }
-fn sample() -> Content {
+pub(super) fn sample() -> Content {
     Content {
         title: "小明".into(),
         time: Time::Todo {
@@ -36,10 +36,10 @@ fn series(origin: &str, repeat: TodoRepeat, n: u8, days: &[u8]) -> Series {
         },
     }
 }
-fn write(c: &Content) -> WritePlan {
+pub(super) fn write(c: &Content) -> WritePlan {
     to_write(c, "Asia/Shanghai", &east()).unwrap()
 }
-fn saved(p: WritePlan) -> SystemEntry {
+pub(super) fn saved(p: WritePlan) -> SystemEntry {
     let w = p.entry;
     SystemEntry {
         event_id: "7".into(),
@@ -642,7 +642,7 @@ fn t31_bulk_pause() {
     assert_eq!(result["3"], Presence::Live);
 }
 
-fn calendar() -> SystemCalendar {
+pub(super) fn calendar() -> SystemCalendar {
     SystemCalendar {
         id: "5".into(),
         account_type: "local".into(),
@@ -1023,3 +1023,42 @@ fn random_writable_inputs_stay_writable() {
 
 mod engine;
 mod execution;
+
+#[test]
+fn t51_t52_t53_five_years_for_both_special_kinds() {
+    for kind in [SpecialDayKind::Birthday, SpecialDayKind::Anniversary] {
+        for yearly in [false, true] {
+            let mut c = birthday();
+            let first = date("2024-02-29");
+            c.time = Time::Special { kind, day: first };
+            if !yearly {
+                c.repeat = None;
+            }
+            let w = write(&c);
+            let actual: Vec<_> = first
+                .iter_days()
+                .take_while(|d| *d < date("2029-02-28"))
+                .filter(|day| {
+                    w.entry
+                        .rrule
+                        .as_ref()
+                        .map_or(*day == first, |rr| expands(rr, first, *day))
+                })
+                .collect();
+            let mut expected = vec![first];
+            if yearly {
+                expected.extend(["2025-02-28", "2026-02-28", "2027-02-28", "2028-02-29"].map(date));
+            }
+            assert_eq!(actual, expected);
+            assert_eq!(
+                w.entry.title,
+                if kind == SpecialDayKind::Birthday {
+                    "小明的生日"
+                } else {
+                    "小明"
+                }
+            );
+            roundtrip(&c);
+        }
+    }
+}

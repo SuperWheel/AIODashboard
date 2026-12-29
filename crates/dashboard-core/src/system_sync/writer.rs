@@ -3,9 +3,9 @@ use crate::{
     connectors::{Access, SystemBridge},
     CoreResult,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CalendarAccess {
     pub access: Access,
     pub write: Access,
@@ -19,6 +19,9 @@ pub struct EntryBatch {
 }
 
 pub trait SystemCalendarWriter: SystemBridge {
+    fn alarm_supported(&self) -> CoreResult<bool> {
+        Ok(false)
+    }
     fn permissions(&self) -> CoreResult<CalendarAccess>;
     fn request_access(&self, write: bool) -> CoreResult<CalendarAccess>;
     fn entries(&self, calendar: &SystemCalendar, ids: &[String]) -> CoreResult<EntryBatch>;

@@ -8,13 +8,14 @@ pub struct Preview {
     pub duplicates: Vec<(Key, Vec<String>)>,
     pub claims: Vec<Key>,
     pub remove: usize,
+    pub paused: Vec<String>,
     removals: Vec<Key>,
     detach: Vec<Record>,
     links: Vec<Record>,
     approved: Vec<(Key, String)>,
     selected: Option<String>,
     proof: String,
-    items: Vec<(Key, Item)>,
+    pub(super) items: Vec<(Key, Item)>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -116,15 +117,17 @@ impl<T: TimeZone> Engine<'_, T> {
             }
             groups.entry(l.calendar_id.clone()).or_default().push(l);
         }
+        let mut paused = vec![];
+        let mut suspended = BTreeSet::new();
         for (id, group) in groups {
-            let c = calendars
-                .iter()
-                .find(|v| v.id == id)
-                .ok_or_else(unavailable)?;
-            let key = calendar_key(c)?;
-            if group.iter().any(|l| l.calendar_key != key) {
-                return Err(unavailable());
-            }
+            let Some(c) = calendars.iter().find(|v| {
+                v.id == id
+                    && calendar_key(v).is_ok_and(|key| group.iter().all(|l| l.calendar_key == key))
+            }) else {
+                paused.push(id);
+                suspended.extend(group.iter().map(|l| l.key.clone()));
+                continue;
+            };
             let ids: Vec<_> = group.iter().filter_map(|l| l.event_id.clone()).collect();
             let existing: BTreeMap<_, _> = self
                 .read(c, &ids, fixed.is_none() || ids.is_empty())?
@@ -162,6 +165,7 @@ impl<T: TimeZone> Engine<'_, T> {
             selected: selected.map(str::to_owned),
             write: vec![],
             claims: vec![],
+            paused,
             remove: removals.len(),
             removals,
             detach,
@@ -175,7 +179,7 @@ impl<T: TimeZone> Engine<'_, T> {
 
         let excluded = self.excluded()?;
         for (k, i) in &p.items {
-            if i.deleted {
+            if i.deleted || suspended.contains(k) {
                 continue;
             }
             let candidate = Candidate {
@@ -222,7 +226,7 @@ impl<T: TimeZone> Engine<'_, T> {
                         .skipped
                         .contains(&(0, Skip::Duplicate))
                 })
-                .map(|e| e.event_id.clone())
+                .map(|e| e.title.clone())
                 .collect();
             if !matches.is_empty() || excluded.contains(k) {
                 p.duplicates.push((k.clone(), matches));
@@ -239,6 +243,7 @@ impl<T: TimeZone> Engine<'_, T> {
             fingerprints,
             &p.write,
             &p.claims,
+            &p.paused,
             &p.removals,
             p.links
                 .iter()

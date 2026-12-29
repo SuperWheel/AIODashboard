@@ -249,6 +249,28 @@ fn plan(c: &Connection, now: NaiveDateTime, verified: &BTreeSet<Key>) -> CoreRes
     })
 }
 
+pub fn upcoming(
+    c: &Connection,
+    phone: Option<&dyn SystemCalendarWriter>,
+    limit: Option<usize>,
+) -> CoreResult<Vec<Item>> {
+    let limit = limit.unwrap_or(20);
+    if !(1..=LIMIT).contains(&limit) {
+        return Err(crate::CoreError::Validation("limit 应为 1 到 100".into()));
+    }
+    let now = chrono::Local::now().naive_local();
+    let plan = match phone {
+        Some(p) => current_plan_with_calendar(c, now, p)?,
+        None => current_plan(c, now)?,
+    };
+    Ok(plan
+        .items
+        .into_iter()
+        .filter(|i| !i.key.starts_with("renew:"))
+        .take(limit)
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

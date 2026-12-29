@@ -16,6 +16,10 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
+mod owners;
+pub(crate) use owners::coordinated;
+mod session;
+pub use session::*;
 mod execute;
 mod original;
 mod reconcile;
@@ -130,7 +134,14 @@ fn hash(v: &impl Serialize) -> CoreResult<String> {
     Ok(format!("{:x}", Sha256::digest(encode(v)?.as_bytes())))
 }
 fn calendar_key(c: &SystemCalendar) -> CoreResult<String> {
-    hash(&(&c.account_type, &c.account_name, &c.name))
+    calendar_identity(&c.account_type, &c.account_name, &c.name)
+}
+pub(crate) fn calendar_identity(
+    account_type: &str,
+    account_name: &str,
+    name: &str,
+) -> CoreResult<String> {
+    hash(&(account_type, account_name, name))
 }
 fn belongs(l: &Record, target: &SystemCalendar) -> CoreResult<bool> {
     Ok(l.origin == "system"
@@ -408,4 +419,18 @@ impl<T: TimeZone> Engine<'_, T> {
     fn plan(&self, c: &Content) -> CoreResult<WritePlan> {
         to_write(c, self.zone, &self.tz).map_err(|_| invalid())
     }
+}
+
+pub(crate) fn export_selected(c: &Connection, k: &Key) -> CoreResult<()> {
+    crate::todo_service::write(c, |tx| {
+        if !enabled(tx)? {
+            return Err(invalid());
+        }
+        let mut excluded: BTreeSet<Key> =
+            decode(&settings_repo::get(tx, EXCLUDED)?.unwrap_or_else(|| "[]".into()))?;
+        if excluded.remove(k) {
+            settings_repo::set(tx, EXCLUDED, &encode(&excluded)?)?;
+        }
+        register(tx, k, Utc::now())
+    })
 }

@@ -34,6 +34,7 @@ fn raw() -> RawInstance {
 }
 
 struct Phone {
+    marker: Option<String>,
     access: Access,
     calendars: Vec<SystemCalendar>,
     events: Vec<RawInstance>,
@@ -44,6 +45,7 @@ struct Phone {
 impl Phone {
     fn new() -> Self {
         Self {
+            marker: None,
             access: Access::Granted,
             calendars: vec![SystemCalendar {
                 id: ID.into(),
@@ -78,6 +80,13 @@ impl Phone {
 }
 
 impl SystemBridge for Phone {
+    fn markers(&self, _: &str) -> CoreResult<Vec<(String, String)>> {
+        Ok(self
+            .marker
+            .iter()
+            .map(|m| ("123".to_owned(), m.clone()))
+            .collect())
+    }
     fn calendar_access(&self) -> CoreResult<Access> {
         Ok(self.access)
     }
@@ -113,7 +122,10 @@ fn t1_t2_registry_drives_list_and_desktop_has_no_bridge() {
     let all = serde_json::to_value(list(&c, None, &entries).unwrap()).unwrap();
     assert_eq!(all[0]["state"], "mobile_only");
     assert_eq!(all[0]["note"], "只在手机上可用");
-    assert_eq!(all[0]["permissions"], json!(["READ_CALENDAR"]));
+    assert_eq!(
+        all[0]["permissions"],
+        json!(["READ_CALENDAR", "WRITE_CALENDAR"])
+    );
     assert_eq!(all[1]["state"], "unsupported");
     assert_eq!(all[1]["note"], "还不支持");
     assert_eq!(all[2]["id"], "fake");
@@ -347,7 +359,7 @@ fn t9_assistant_projection_is_limited_and_explicit() {
     assert_eq!(
         serde_json::to_value(single.events).unwrap(),
         json!([{
-            "title":SECRET, "location":"一楼","calendar_name":"private-calendar",
+            "title":SECRET, "location":"一楼",
             "all_day":true,"start_day":DAY,"end_day":DAY,"start_time":null,"end_time":null
         }])
     );
@@ -364,4 +376,24 @@ fn t9_assistant_projection_is_limited_and_explicit() {
         agenda_for_assistant(&c, Some(&p), DAY, Some("2026-05-02")),
         Err(CoreError::Validation(_))
     ));
+}
+
+#[test]
+fn range_excludes_only_existing_marked_items() {
+    let c = db();
+    let mut p = Phone::new();
+    p.select(&c);
+    let t = crate::todo_service::create(
+        &c,
+        &crate::todo_service::CreateTodoInput {
+            title: "本机".into(),
+            ..Default::default()
+        },
+        Actor::User,
+    )
+    .unwrap();
+    p.marker = Some(format!("aiolist://system/scl_1?item={}", t.id));
+    assert!(p.read(&c).events.is_empty());
+    crate::todo_service::set_deleted(&c, &t.id, true, Actor::User).unwrap();
+    assert_eq!(p.read(&c).events.len(), 1);
 }

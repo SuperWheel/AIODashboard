@@ -292,7 +292,7 @@ impl SystemEntry {
 }
 
 impl EntryWrite {
-    pub(super) fn finish(&self) -> Option<i64> {
+    pub(crate) fn finish(&self) -> Option<i64> {
         finish(self.begin, self.end, self.duration.as_deref())
     }
 }
@@ -305,6 +305,7 @@ fn decode_time<T: TimeZone>(
     e: &SystemEntry,
     base: Time,
     resolve: impl FnOnce(&str) -> Option<T>,
+    use_iana: bool,
 ) -> CoreResult<Time> {
     let a = DateTime::from_timestamp_millis(e.begin).ok_or_else(invalid)?;
     let b = DateTime::from_timestamp_millis(e.finish().ok_or_else(invalid)?).ok_or_else(invalid)?;
@@ -323,9 +324,25 @@ fn decode_time<T: TimeZone>(
             _ => Time::AllDay { start, end },
         });
     }
-    let tz = resolve(&e.timezone).ok_or_else(invalid)?;
-    let start = a.with_timezone(&tz).naive_local();
-    let end = b.with_timezone(&tz).naive_local();
+    let (start, end) = if let Some(tz) = resolve(&e.timezone) {
+        (
+            a.with_timezone(&tz).naive_local(),
+            b.with_timezone(&tz).naive_local(),
+        )
+    } else if use_iana {
+        // 账号中的日程可能来自另一个时区，起止点也可能跨越夏令时。
+        let zone = jiff::tz::TimeZone::get(&e.timezone).map_err(|_| invalid())?;
+        let local = |dt: DateTime<Utc>| {
+            let ts =
+                jiff::Timestamp::from_millisecond(dt.timestamp_millis()).map_err(|_| invalid())?;
+            dt.naive_utc()
+                .checked_add_signed(Duration::seconds(zone.to_offset(ts).seconds().into()))
+                .ok_or_else(invalid)
+        };
+        (local(a)?, local(b)?)
+    } else {
+        return Err(invalid());
+    };
     match base {
         Time::Todo { .. } => Ok(Time::Todo {
             day: Some(start.date()),
@@ -343,7 +360,17 @@ pub fn from_entry<T: TimeZone>(
     managed_ids: &[String],
     resolve: impl FnOnce(&str) -> Option<T>,
 ) -> CoreResult<ReadBack> {
-    let time = decode_time(e, base.time, resolve)?;
+    read_entry(e, base, managed_ids, resolve, false)
+}
+
+pub(super) fn read_entry<T: TimeZone>(
+    e: &SystemEntry,
+    base: &Content,
+    managed_ids: &[String],
+    resolve: impl FnOnce(&str) -> Option<T>,
+    use_iana: bool,
+) -> CoreResult<ReadBack> {
+    let time = decode_time(e, base.time, resolve, use_iana)?;
     let mut notes = vec![];
     let repeat = match parse_rrule(e, time.start().ok_or_else(invalid)?, base.repeat.as_ref()) {
         Ok(v)

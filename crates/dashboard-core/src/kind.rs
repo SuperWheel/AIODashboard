@@ -269,7 +269,7 @@ pub fn create_reminders(
     }
 }
 
-fn reminder_base(kind: TodoKind, s: &Schedule) -> Option<chrono::NaiveDateTime> {
+pub(crate) fn reminder_base(kind: TodoKind, s: &Schedule) -> Option<chrono::NaiveDateTime> {
     let (day, time) = match kind {
         TodoKind::Todo => {
             let end = s.end.as_ref()?;

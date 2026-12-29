@@ -39,10 +39,17 @@ pub(super) fn guard(c: &Connection, v: &TodoView) -> CoreResult<Value> {
     let clocks = sync_repo::field_clocks(
         c,
         &t.id,
-        &["kind", "schedule", "color", "reminders", "remind_minutes"],
+        &[
+            "kind",
+            "schedule",
+            "color",
+            "reminders",
+            "remind_minutes",
+            "remind_alarm",
+        ],
     )?;
     Ok(
-        json!({"kind":t.kind,"schedule":t.schedule,"effective":v.effective,"color":t.color,"reminders":t.reminders,"clocks":clocks}),
+        json!({"kind":t.kind,"schedule":t.schedule,"effective":v.effective,"color":t.color,"reminders":t.reminders,"remind_alarm":t.remind_alarm,"clocks":clocks}),
     )
 }
 pub(super) fn recheck(c: &Connection, row: &CardItem, v: &TodoView) -> CoreResult<()> {

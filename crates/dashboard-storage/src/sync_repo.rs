@@ -99,3 +99,76 @@ pub fn field_clocks(c: &Connection, id: &str, fields: &[&str]) -> Result<BTreeMa
     })?;
     rows.collect()
 }
+
+// 从日志尾部找到第一条业务变更就停止。只含日历登记的操作不算业务变更。
+const LAST_BUSINESS_OP: &str = "SELECT coalesce((
+    SELECT rowid FROM sync_ops
+    WHERE entity_type IN ('todo','special_day')
+      AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(patch) THEN patch ELSE '{}' END)
+                 WHERE key NOT GLOB 'calendar_owner:*')
+    ORDER BY rowid DESC LIMIT 1
+), 0)";
+
+pub fn last_business_op(c: &Connection) -> Result<i64> {
+    c.query_row(LAST_BUSINESS_OP, [], |r| r.get(0))
+}
+
+/// 保留全部历史。旧客户端跳过的字段仍在 sync_ops，升级后直接从这里读。
+pub fn calendar_registrations(
+    c: &Connection,
+    kind: &str,
+    id: &str,
+    field: &str,
+) -> Result<Vec<SyncOp>> {
+    let mut stmt=c.prepare("SELECT op_id,device_id,hlc,entity_type,entity_id,patch,server_seq,created_at FROM sync_ops
+    WHERE entity_type=?1 AND entity_id=?2 AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(patch) THEN patch ELSE '{}' END) WHERE key=?3)
+    ORDER BY server_seq IS NULL,server_seq,rowid")?;
+    let rows = stmt.query_map(params![kind, id, field], read_op)?;
+    rows.collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn last_business_op_skips_metadata_and_stops_at_latest_row() -> Result<()> {
+        let c = Connection::open_in_memory()?;
+        crate::migrate(&c)?;
+        assert_eq!(last_business_op(&c)?, 0);
+        let add = |kind: &str, patch: &str| -> Result<i64> {
+            c.execute(
+                "INSERT INTO sync_ops (op_id,device_id,hlc,entity_type,entity_id,patch,origin,created_at)
+                 VALUES (hex(randomblob(16)),'dev','1',?1,'id',?2,'local','2026-01-01T00:00:00Z')",
+                [kind, patch],
+            )?;
+            Ok(c.last_insert_rowid())
+        };
+        let owner = r#"{"calendar_owner:book":{}}"#;
+        add("todo", owner)?;
+        assert_eq!(last_business_op(&c)?, 0);
+        let todo = add("todo", r#"{"title":"a"}"#)?;
+        add("special_day", owner)?;
+        assert_eq!(last_business_op(&c)?, todo);
+        let mixed = add(
+            "special_day",
+            r#"{"calendar_owner:book":{},"day":"2027-01-02"}"#,
+        )?;
+        add("todo", "{}")?;
+        add("todo", "invalid")?;
+        add("todo", owner)?;
+        add("tag", r#"{"name":"b"}"#)?;
+        assert_eq!(last_business_op(&c)?, mixed);
+
+        // 结果相同的聚合查询也能通过上面的断言。核对 SQLite 从尾部查找，无聚合和排序。
+        let mut stmt = c.prepare(&format!("EXPLAIN {LAST_BUSINESS_OP}"))?;
+        let ops = stmt
+            .query_map([], |r| r.get::<_, String>(1))?
+            .collect::<Result<Vec<_>>>()?;
+        assert!(ops.iter().any(|op| op == "Last"));
+        assert!(!ops
+            .iter()
+            .any(|op| matches!(op.as_str(), "AggStep" | "Sort" | "SorterOpen")));
+        Ok(())
+    }
+}

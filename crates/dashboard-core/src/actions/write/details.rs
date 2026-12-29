@@ -62,6 +62,7 @@ pub(super) fn create_input(a: &Value) -> CoreResult<CreateTodoInput> {
         location: a["location"].as_str().unwrap_or_default().into(),
         kind: a.get("kind").map(decode).transpose()?,
         color: a.get("color").map(decode).transpose()?,
+        remind_alarm: a["remind_alarm"].as_bool().unwrap_or(false),
         reminders: a.get("reminders").map(decode).transpose()?,
         notes: a["notes"].as_str().unwrap_or_default().into(),
         links: a.get("links").map(decode).transpose()?.unwrap_or_default(),
@@ -166,7 +167,8 @@ pub(super) fn create_fields(
     Ok(())
 }
 pub(super) fn has_details(a: &Value) -> bool {
-    DETAILS.iter().any(|(key, _)| a.get(*key).is_some())
+    a.get("remind_alarm").is_some()
+        || DETAILS.iter().any(|(key, _)| a.get(*key).is_some())
         || a.get("add_links").is_some()
         || a.get("color").is_some()
 }

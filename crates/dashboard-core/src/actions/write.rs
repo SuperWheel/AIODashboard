@@ -37,7 +37,7 @@ fn stale_validation(e: CoreError) -> CoreError {
         e => e,
     }
 }
-fn item(
+pub(super) fn item(
     action: &str,
     object: &str,
     verb: &str,
@@ -59,7 +59,7 @@ fn item(
         url: Some(url),
     }
 }
-fn field(key: &str, label: &str, kind: &str, value: Value, text: &str) -> CardField {
+pub(super) fn field(key: &str, label: &str, kind: &str, value: Value, text: &str) -> CardField {
     CardField {
         key: key.into(),
         label: label.into(),
@@ -244,6 +244,61 @@ fn tag_field(
     )))
 }
 
+fn alarm_field(
+    c: &Connection,
+    row: &mut CardItem,
+    args: &Value,
+    s: &Schedule,
+    old: Option<&dashboard_domain::Todo>,
+) -> CoreResult<()> {
+    let before = old.is_some_and(|t| t.remind_alarm);
+    let requested = args
+        .get("remind_alarm")
+        .and_then(Value::as_bool)
+        .unwrap_or(before);
+    let minutes = args
+        .get("reminders")
+        .map(decode::<Option<Vec<i64>>>)
+        .transpose()?
+        .map(Option::unwrap_or_default)
+        .unwrap_or_else(|| old.map(|t| t.reminders.clone()).unwrap_or_default());
+    let kind = args
+        .get("kind")
+        .map(decode)
+        .transpose()?
+        .or_else(|| old.map(|t| t.kind))
+        .unwrap_or_default();
+    let base = crate::kind::reminder_base(kind, s);
+    let active = requested && base.is_some() && !minutes.is_empty();
+    if before == active
+        && !(active && (row.args.get("reminders").is_some() || row.args.get("schedule").is_some()))
+    {
+        return Ok(());
+    }
+    let mut text = if active {
+        minutes
+            .iter()
+            .min()
+            .and_then(|n| base?.checked_sub_signed(chrono::Duration::minutes(*n)))
+            .map(|t| format!("{} 闹钟提醒", t.format("%H:%M")))
+            .ok_or_else(|| invalid("闹钟时间无效"))?
+    } else {
+        "关闭闹钟提醒".into()
+    };
+    if active && !crate::system_sync::enabled(c)? {
+        text.push_str("（连接系统日历后才按闹钟方式提醒，现在只弹通知）");
+    }
+    row.args["remind_alarm"] = json!(active);
+    row.fields.push(field(
+        "remind_alarm",
+        "闹钟提醒",
+        "choice",
+        json!(active),
+        &text,
+    ));
+    Ok(())
+}
+
 pub(super) fn todo(
     c: &Connection,
     name: &str,
@@ -288,6 +343,7 @@ pub(super) fn todo(
             row.args["color"] = color.clone();
         }
         details::create_fields(&mut row, &args, &s, parent.as_ref())?;
+        alarm_field(c, &mut row, &args, &s, None)?;
         return Ok(row);
     }
     let id = args["target"]
@@ -370,6 +426,7 @@ pub(super) fn todo(
         repeat_args(&mut row.args, &next);
     }
     details::update_fields(c, &mut row, &args, &v, &s)?;
+    alarm_field(c, &mut row, &args, &s, Some(t))?;
     if row.args.get("schedule").is_some()
         || row.args.get("repeat").is_some()
         || (v.occurrence.is_some() && details::has_details(&row.args))
@@ -444,6 +501,7 @@ fn todo_clocks(
         "notes",
         "location",
         "reminders",
+        "remind_alarm",
         "kind",
         "color",
         "title",
@@ -569,6 +627,7 @@ pub(super) fn apply_todo(
             let input = todos::EditTodo {
                 kind: args.get("kind").map(decode).transpose()?,
                 color: args.get("color").map(decode).transpose()?,
+                remind_alarm: args.get("remind_alarm").map(decode).transpose()?,
                 reminders: args.get("reminders").map(decode).transpose()?,
                 schedule: schedule.map(Some),
                 ..input
@@ -698,6 +757,9 @@ pub(super) fn undo_todo(
         }
     }
     for (key, label) in details::DETAILS {
+        if key == "reminders" && r.todo_changes.iter().any(|u| u.before.get(key).is_some()) {
+            continue;
+        }
         if let Some(old) = row.before.get(key) {
             let legacy = key == "reminders"
                 && !clocks.contains_key("reminders")
@@ -737,6 +799,7 @@ pub(super) fn preference_field(key: &str, v: &Value) -> CardField {
             },
         ),
         "week_start" => ("每周第一天", if v == 6 { "周日" } else { "周一" }),
+        "reminder_show_title" => ("锁屏显示提醒标题", if v == true { "开启" } else { "关闭" }),
         "hold_to_talk" => ("长按小球说话", if v == true { "开启" } else { "关闭" }),
         _ => ("顺延提醒", if v == true { "开启" } else { "关闭" }),
     };

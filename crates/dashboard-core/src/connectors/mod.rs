@@ -1,4 +1,4 @@
-mod calendar;
+pub(crate) mod calendar;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +31,11 @@ pub struct RawInstance {
 }
 
 pub trait SystemBridge: Send + Sync {
+    /// 只返回日程编号及应用标记，日历页不需要写权限。
+    fn markers(&self, _calendar: &str) -> CoreResult<Vec<(String, String)>> {
+        Ok(vec![])
+    }
+
     fn calendar_access(&self) -> CoreResult<Access>;
     fn calendars(&self) -> CoreResult<Vec<SystemCalendar>>;
     fn instances(
@@ -72,8 +77,9 @@ pub fn registry() -> Vec<Registration> {
             name: "系统日历",
             summary: "在 AIOlist 里查看手机日历的日程",
             platforms: &["android"],
-            permissions: &["READ_CALENDAR"],
-            tools: vec![Tool {
+            permissions: &["READ_CALENDAR", "WRITE_CALENDAR"],
+            tools: {
+                let mut tools=vec![Tool {
                 name: "system_calendar.agenda",
                 title: "查看系统日程",
                 description:
@@ -83,7 +89,16 @@ pub fn registry() -> Vec<Registration> {
                     "properties":{"day":{"type":"string","format":"date"},"to":{"type":"string","format":"date"}}
                 }),
                 annotations: json!({"readOnlyHint":true,"destructiveHint":false}),
-            }],
+            }];
+                for (name, title) in [
+                    ("system_calendar.export", "写进系统日历"),
+                    ("system_calendar.to_todo", "转成待办"),
+                    ("system_calendar.delete", "删除系统日程"),
+                ] {
+                    tools.push(Tool{name,title,description:"只生成确认卡片，由用户在手机上确认。",input_schema:json!({"type":"object","properties":{"targets":{"type":"array","items":{"type":"string"},"minItems":1}},"required":["targets"],"additionalProperties":false}),annotations:json!({"readOnlyHint":false,"destructiveHint":name=="system_calendar.delete","requiresConfirmation":true})});
+                }
+                tools
+            },
             status: |c, bridge| Ok(status(bridge, enabled(c, SHOW)?)),
             note: None,
         },
@@ -276,9 +291,9 @@ pub fn show(
 ) -> CoreResult<ConnectorDetail> {
     let entry = registry()
         .into_iter()
-        .find(|r| r.id == id)
+        .find(|r| r.id == id || r.name == id)
         .ok_or_else(|| CoreError::NotFound("连接器".into()))?;
-    let (state, settings) = if id == CALENDAR {
+    let (state, settings) = if entry.id == CALENDAR {
         let selection = selection(c, bridge, false)?;
         (selection.state, selection.settings)
     } else {
@@ -365,4 +380,26 @@ pub fn set(
         Ok(())
     })?;
     show(c, bridge, id)
+}
+
+/// 只向命令行公开本机编号及状态，不泄露日历、账号或基准内容。
+pub fn links(c: &Connection) -> CoreResult<Value> {
+    Ok(Value::Array(
+        dashboard_storage::system_link_repo::all(c)?
+            .into_iter()
+            .map(|l| json!({"id":l.id,"entity_id":l.key.id,"event_id":l.event_id,"state":l.state}))
+            .collect(),
+    ))
+}
+pub(crate) fn assistant_enabled(c: &Connection) -> CoreResult<bool> {
+    enabled(c, ASSISTANT)
+}
+
+pub(crate) fn assistant_calendar_allowed(
+    c: &Connection,
+    bridge: &dyn SystemBridge,
+    id: &str,
+) -> CoreResult<bool> {
+    let s = selection(c, Some(bridge), true)?;
+    Ok(s.state == ConnectorState::On && s.verified.iter().any(|cal| cal.id == id))
 }

@@ -49,6 +49,7 @@ CREATE TABLE system_sync_conflicts (
 "#;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Key {
     pub kind: String,
     pub id: String,
@@ -224,12 +225,18 @@ pub fn ensure_queued(c: &Connection, k: &Key) -> Result<()> {
     Ok(())
 }
 
+pub fn jobs(c: &Connection) -> Result<Vec<Job>> {
+    query_jobs(c, None, true)
+}
 pub fn due(c: &Connection, now: DateTime<Utc>, foreground: bool) -> Result<Vec<Job>> {
+    query_jobs(c, Some(now), foreground)
+}
+fn query_jobs(c: &Connection, now: Option<DateTime<Utc>>, foreground: bool) -> Result<Vec<Job>> {
     let mut s = c.prepare(
         "SELECT entity_type,entity_id,generation,attempts,next_try_at,last_error
-         FROM system_sync_queue WHERE next_try_at<=? OR (next_try_at IS NULL AND (attempts=0 OR ?)) ORDER BY rowid",
+         FROM system_sync_queue WHERE ?1 IS NULL OR next_try_at<=?1 OR (next_try_at IS NULL AND (attempts=0 OR ?2)) ORDER BY rowid",
     )?;
-    let rows = s.query_map(params![write_time(now), foreground], |r| {
+    let rows = s.query_map(params![now.map(write_time), foreground], |r| {
         Ok(Job {
             key: Key {
                 kind: r.get(0)?,

@@ -27,7 +27,42 @@ pub fn seen_guard(c: &SystemCalendar, e: &SystemEntry) -> CoreResult<Guard> {
     ))
 }
 
+impl Base {
+    // 基准记录转换时的保护条件，重新读取还要检查后来加入的参与人和权限变化。
+    pub(super) fn protected_original(
+        &self,
+        current: Option<(&SystemCalendar, &SystemEntry)>,
+    ) -> Option<&'static str> {
+        if self.actual.has_guests || current.is_some_and(|(_, e)| e.has_guests) {
+            Some("calendar_guests")
+        } else if self.readonly || current.is_some_and(|(c, _)| !c.writable) {
+            Some("calendar_readonly")
+        } else {
+            None
+        }
+    }
+}
+
 impl<T: TimeZone> Engine<'_, T> {
+    pub(super) fn original_removed_locally(
+        &self,
+        l: &Record,
+        b: &Base,
+        c: &SystemCalendar,
+        current: Option<&SystemEntry>,
+    ) -> CoreResult<()> {
+        let Some(entry) = current else {
+            return self.unlink(l);
+        };
+        if !matches_link(l, b, entry) {
+            return self.state(l, "needs_check", Some("identity"));
+        }
+        if entry.deleted || entry.cancelled || b.protected_original(Some((c, entry))).is_some() {
+            return self.unlink(l);
+        }
+        self.state(l, "delete_pending", None)
+    }
+
     fn original_calendar(&self, g: &Guard, write: bool) -> CoreResult<SystemCalendar> {
         self.calendars(write)?
             .into_iter()
@@ -39,7 +74,7 @@ impl<T: TimeZone> Engine<'_, T> {
             })
             .ok_or_else(identity)
     }
-    fn verify_instance(&self, e: &SystemEntry, at: i64) -> CoreResult<()> {
+    pub(super) fn verify_instance(&self, e: &SystemEntry, at: i64) -> CoreResult<()> {
         if e.rrule.is_none() && e.rdate.is_none() {
             return Err(invalid());
         }
@@ -104,7 +139,7 @@ impl<T: TimeZone> Engine<'_, T> {
                 alarm: false,
             },
         };
-        let read = from_entry(&e, &template, &[], self.resolve)?;
+        let read = entry::read_entry(&e, &template, &[], self.resolve, true)?;
         if read.notes.contains(&Note::UnsupportedRule) {
             return Err(CoreError::Validation("unsupported_rule".into()));
         }
@@ -166,6 +201,9 @@ impl<T: TimeZone> Engine<'_, T> {
                 })?;
             }
             return Ok(DeleteResult::Unlinked(reason));
+        }
+        if !c.writable {
+            return Err(CoreError::PermissionDenied("calendar_readonly".into()));
         }
         if !allowed(confirmed, &g, (&c, &e)) {
             return Err(identity());

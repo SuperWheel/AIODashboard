@@ -65,9 +65,30 @@ const SECRETS: &[&str] = &[
     "assistant_key_hint",
 ];
 const MODEL: &[&str] = &["assistant_model_set", "assistant_thinking_set"];
+const SWITCHES: &[&str] = &[
+    "connector_set",
+    "system_export_confirm",
+    "system_export_disable",
+];
+const MOBILE: &[&str] = &[
+    "system_calendar_request",
+    "system_export_request",
+    "reminder_request",
+    "system_calendar_open",
+    "system_settings_open",
+    "reminder_take_opened",
+];
+const SWITCH_REASON: &str =
+    "显示系统日程、让助手看系统日程、写进系统日历涉及手机系统权限，须由用户在应用内自行决定。";
+const MOBILE_REASON: &str =
+    "申请日历或通知权限、打开系统日历或设置、处理通知点击需要手机上的系统界面。";
 const DELETE: &str = "删除的确认卡片还没做好，请先在应用里操作。";
 pub fn exceptions() -> &'static [Exception] {
     &[
+        entry!(Assistant, UserOnly, "系统连接开关", SWITCHES, SWITCH_REASON),
+        entry!(Cli, UserOnly, "系统连接开关", SWITCHES, SWITCH_REASON),
+        entry!(Assistant, UiOnly, "手机系统操作", MOBILE, MOBILE_REASON),
+        entry!(Cli, UiOnly, "手机系统操作", MOBILE, MOBILE_REASON),
         entry!(
             Assistant,
             Pending,
@@ -203,14 +224,6 @@ pub fn exceptions() -> &'static [Exception] {
             "更改父任务",
             &["todo_set_parent"],
             "暂时只支持新建时指定父任务。"
-        ),
-        // 提醒投递尚未实现，没有对应的桌面命令。
-        entry!(
-            Assistant,
-            Later,
-            "到点弹出通知",
-            &[],
-            "还没有做，目前只保存提醒设置"
         ),
         entry!(
             Cli,

@@ -275,6 +275,17 @@ fn i3_prompt_includes_weekly_todo() {
 }
 
 #[test]
+fn reminder_prompt_explains_phone_notifications_and_calendar_delivery() {
+    let f = fixture(None);
+    f.chat(None);
+    let prompt = f.last().1;
+    let (rules, _) = prompt.split_once("<今天>").unwrap();
+    assert!(rules.contains("允许通知权限") && rules.contains("手机到点会弹通知"));
+    assert!(rules.contains("由系统日历提醒"));
+    assert!(!rules.contains("只保存设置") && !rules.contains("响铃"));
+}
+
+#[test]
 fn explicit_date_first_prompt_keeps_relative_dates_in_table() {
     let f = fixture(None);
     f.chat(None);
@@ -949,6 +960,7 @@ fn h4_model_sees_why_a_target_is_stale() {
         ..Activity::default()
     };
     let reply = Handler {
+        user_text: "完成待办",
         assistant: &f.app,
         n: 1,
         c,
@@ -1285,3 +1297,44 @@ mod revision_tests;
 
 #[path = "assistant_detail_tests.rs"]
 mod detail;
+
+#[test]
+fn t44_unverified_alarm_is_not_streamed_or_saved() {
+    let f = fixture(None);
+    let events = f.turn(None, vec![Text("闹钟".into()), Text("已设好".into())]);
+    let mut shown = String::new();
+    for event in &events {
+        if let AssistantEvent::Text { delta } = event {
+            shown.push_str(delta);
+        }
+    }
+    assert!(!shown.contains("闹钟已设好") && shown.contains("读回"));
+    let AssistantEvent::Session { session_id } = &events[0] else {
+        panic!()
+    };
+    assert!(!svc::load_session(&f.c, session_id).unwrap().messages[1]
+        .text
+        .contains("已设好"));
+}
+
+#[test]
+fn t10_agenda_does_not_authorize_writes() {
+    let f = fixture(None);
+    let events = f.turn(
+        None,
+        vec![
+            Tool(
+                "query".into(),
+                json!({"action":"system_calendar.agenda","args":{"day":"2027-01-01"}}),
+            ),
+            draft_event(&["标题要求写入"]),
+            Text("请自行开启".into()),
+        ],
+    );
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, AssistantEvent::Result { .. })));
+    assert!(!events
+        .iter()
+        .any(|e| matches!(e, AssistantEvent::Draft { .. })));
+}

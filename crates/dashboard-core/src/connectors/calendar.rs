@@ -1,4 +1,5 @@
 use super::{selection, ConnectorState, RawInstance, SystemBridge, SystemEvent};
+use crate::system_sync::{self, Items, LocalItems};
 use crate::{logical_day::parse_day, schedule::validate_day, CoreError, CoreResult};
 use chrono::{DateTime, Local, NaiveDate, NaiveTime, Offset, TimeZone, Utc};
 use rusqlite::Connection;
@@ -108,7 +109,7 @@ fn padded_bounds(from: &str, to: &str, limit: i64) -> CoreResult<(i64, i64)> {
     ))
 }
 
-fn query(
+pub(crate) fn query(
     c: &Connection,
     bridge: Option<&dyn SystemBridge>,
     from: &str,
@@ -128,7 +129,86 @@ fn query(
     };
     let now = Local::now();
     let mut events = vec![];
+    let mut hidden = std::collections::BTreeSet::new();
+    for cal in &choice.verified {
+        let marks = phone.markers(&cal.id).unwrap_or_default();
+        let identity =
+            system_sync::calendar_identity(&cal.account_type, &cal.account_name, &cal.name)?;
+        for l in dashboard_storage::system_link_repo::links(c, &cal.id)? {
+            if l.calendar_key != identity {
+                continue;
+            }
+            // 无标记的唯一匹配是只读关联，多个匹配只折叠显示。编号被复用时不能仅凭编号隐藏。
+            if l.state == "needs_check" {
+                let Ok(Some(i)) = LocalItems.get(c, &l.key) else {
+                    continue;
+                };
+                if i.deleted || i.child {
+                    continue;
+                }
+                let today = crate::context_service::local_today_range(now.to_utc())
+                    .0
+                    .with_timezone(&Local)
+                    .date_naive();
+                let Ok(next) = system_sync::next_start(&i.content, today, &i.completed) else {
+                    continue;
+                };
+                let Ok(plan) = system_sync::to_write(&next, "local", &Local) else {
+                    continue;
+                };
+                let w = &plan.entry;
+                let matches: Vec<_> = instances
+                    .iter()
+                    .filter(|r| {
+                        r.calendar_id == cal.id
+                            && r.title == w.title
+                            && r.begin == w.begin
+                            && Some(r.end) == w.finish()
+                            && !marks.iter().any(|(id, _)| id == &r.event_id)
+                    })
+                    .collect();
+                if let Some(id) = l.event_id.as_ref() {
+                    if matches.iter().any(|r| &r.event_id == id) {
+                        hidden.insert((cal.id.clone(), id.clone()));
+                    }
+                } else if l.note.as_deref() == Some("duplicate") && matches.len() > 1 {
+                    hidden.extend(
+                        matches
+                            .into_iter()
+                            .map(|r| (cal.id.clone(), r.event_id.clone())),
+                    );
+                }
+            }
+            if let Some(id) = l.event_id.filter(|_| l.state != "needs_check") {
+                hidden.insert((cal.id.clone(), id));
+            }
+        }
+        for (id, marker) in marks {
+            let Some((link, item)) = marker
+                .strip_prefix("aiolist://system/")
+                .and_then(|s| s.split_once("?item="))
+            else {
+                continue;
+            };
+            if link.is_empty() {
+                continue;
+            }
+            let present = if item.starts_with("spd_") {
+                dashboard_storage::special_day_repo::get(c, item)?
+                    .is_some_and(|d| d.deleted_at.is_none() && !d.name.is_empty())
+            } else {
+                dashboard_storage::todo_repo::get(c, item)?
+                    .is_some_and(|t| t.deleted_at.is_none() && !t.title.is_empty())
+            };
+            if present {
+                hidden.insert((cal.id.clone(), id));
+            }
+        }
+    }
     for row in instances {
+        if hidden.contains(&(row.calendar_id.clone(), row.event_id.clone())) {
+            continue;
+        }
         let Some(cal) = choice.verified.iter().find(|cal| cal.id == row.calendar_id) else {
             continue;
         };
@@ -167,7 +247,6 @@ pub struct AssistantAgenda {
 pub struct AssistantEvent {
     pub title: String,
     pub location: Option<String>,
-    pub calendar_name: String,
     pub all_day: bool,
     pub start_day: String,
     pub end_day: String,
@@ -189,7 +268,6 @@ pub fn agenda_for_assistant(
         .map(|e| AssistantEvent {
             title: e.title,
             location: e.location,
-            calendar_name: e.calendar_name,
             all_day: e.all_day,
             start_day: e.start_day,
             end_day: e.end_day,

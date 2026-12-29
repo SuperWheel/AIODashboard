@@ -138,8 +138,15 @@ impl<T: TimeZone> Engine<'_, T> {
         }
         let mut pending = vec![];
         for (calendar, group) in groups {
-            let c = self.calendar(&group[0], true)?;
+            let Some(c) = self.calendars(true)?.into_iter().find(|c| c.id == calendar) else {
+                report.paused.push(calendar);
+                continue;
+            };
             let key = calendar_key(&c)?;
+            if group.iter().any(|l| l.calendar_key != key) {
+                report.paused.push(calendar);
+                continue;
+            }
             let ids: Vec<_> = group.iter().filter_map(|l| l.event_id.clone()).collect();
             let raw = self.phone.entries(&c, &ids)?;
             let mut read = CalendarRead {
@@ -172,11 +179,7 @@ impl<T: TimeZone> Engine<'_, T> {
                 read.by_id.insert(e.event_id.clone(), observed);
                 entries.insert(e.event_id.clone(), e);
             }
-            if !read.calendar
-                || !read.query_ok
-                || read.live_count == 0
-                || group.iter().any(|l| l.calendar_key != key)
-            {
+            if !read.calendar || !read.query_ok || read.live_count == 0 {
                 report.paused.push(calendar);
                 continue;
             }
@@ -208,10 +211,10 @@ impl<T: TimeZone> Engine<'_, T> {
                 };
                 let live = row.is_some_and(|e| !e.deleted && !e.cancelled);
                 if i.deleted || i.child || i.content.time.start().is_none() {
-                    if !live {
+                    if l.origin == "system" {
+                        self.original_removed_locally(&l, &b, &c, row)?;
+                    } else if !live {
                         self.unlink(&l)?;
-                    } else if l.origin == "system" {
-                        self.state(&l, "delete_pending", None)?;
                     } else {
                         db::ensure_queued(self.db, &l.key)?;
                     }

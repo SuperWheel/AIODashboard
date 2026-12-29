@@ -1,5 +1,11 @@
 pub fn action_label(name: &str) -> Option<&'static str> {
     Some(match name {
+        "connector.list" => "查看系统连接",
+        "system_calendar.agenda" => "查询系统日程",
+        "system_calendar.export" => "写进系统日历",
+        "system_calendar.to_todo" => "转成待办",
+        "system_calendar.delete" => "删除系统日程",
+        "reminder.upcoming" => "查看接下来的提醒",
         "todo.create" => "新建待办、新建日程",
         "todo.update" => "修改待办和日程、把待办改成日程、设多个提醒",
         "todo.complete" => "完成待办",

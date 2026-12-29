@@ -218,6 +218,13 @@ impl<T: TimeZone> Engine<'_, T> {
         };
         let mut existing = db::by_item(self.db, k)?;
         if let Some(l) = &existing {
+            if l.origin == "system"
+                && !self.calendars(true)?.iter().any(|c| {
+                    c.id == l.calendar_id && calendar_key(c).as_ref().ok() == Some(&l.calendar_key)
+                })
+            {
+                return Ok(Some(Creation::Wait));
+            }
             if !belongs(l, target)? {
                 return Ok(Some(Creation::Review));
             }
@@ -232,8 +239,10 @@ impl<T: TimeZone> Engine<'_, T> {
             if let Some(l) = existing {
                 if l.origin == "system" {
                     let c = self.calendar(&l, true)?;
-                    self.read(&c, &[], false)?;
-                    self.state(&l, "delete_pending", None)?;
+                    let b = base(&l)?;
+                    let id = l.event_id.as_ref().ok_or_else(invalid)?;
+                    let current = self.read(&c, std::slice::from_ref(id), false)?.pop();
+                    self.original_removed_locally(&l, &b, &c, current.as_ref())?;
                 } else if !write_due(i.change, self.now) {
                     return Ok(Some(Creation::Wait));
                 } else {
@@ -443,7 +452,7 @@ impl<T: TimeZone> Engine<'_, T> {
         l.recent = Some(encode(&recent)?);
         self.persist(&mut l, &b)?;
         if claimed && !b.readonly {
-            let current = from_entry(&b.actual, &b.logical, &b.managed, self.resolve)?;
+            let current = entry::read_entry(&b.actual, &b.logical, &b.managed, self.resolve, true)?;
             if current.content != b.logical && current.notes.is_empty() {
                 b.source = current.content.clone();
                 b.logical = current.content;
@@ -525,8 +534,8 @@ impl<T: TimeZone> Engine<'_, T> {
             return Ok(Some(Creation::Review));
         }
         let readonly = b.readonly || !c.writable || e.has_guests;
-        let mut remote = from_entry(&e, &b.logical, &b.managed, self.resolve)?;
-        let old = from_entry(&b.actual, &b.logical, &b.managed, self.resolve)?;
+        let mut remote = entry::read_entry(&e, &b.logical, &b.managed, self.resolve, true)?;
+        let old = entry::read_entry(&b.actual, &b.logical, &b.managed, self.resolve, true)?;
         let mut ours = i.content.clone();
         if i.content.time == b.source.time && i.content.repeat == b.source.repeat {
             ours.time = b.logical.time;

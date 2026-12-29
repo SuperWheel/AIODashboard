@@ -336,6 +336,34 @@ fn attachment_field(
     Ok(())
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Owner {
+    pub device: String,
+    pub link: String,
+    pub takeover: bool,
+}
+pub(crate) fn owner(op: &SyncOp, field: &str) -> CoreResult<Owner> {
+    let o: Owner = decode(&op.patch[field])?;
+    if !(op.entity_type == TODO && op.entity_id.starts_with("tdo_")
+        || op.entity_type == SPECIAL_DAY && op.entity_id.starts_with("spd_"))
+        || !field
+            .strip_prefix("calendar_owner:")
+            .is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+        || o.device != op.device_id
+        || !o.link.starts_with("scl_")
+        || o.link.len() > 128
+        || o.link.len() <= 4
+        || !o
+            .link
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    {
+        return Err(invalid_field("calendar_owner"));
+    }
+    Ok(o)
+}
+
 /// 未知实体允许先收到改期或删除。时间边界取操作时间的最小/最大值，
 /// 不依赖回放机器的时区和到达顺序。
 pub fn merge(state: &MergeState, op: &SyncOp) -> CoreResult<MergeState> {
@@ -357,6 +385,22 @@ fn merge_fields(
         .filter(|p| !p.is_empty())
         .ok_or_else(|| invalid_field("patch"))?;
     let mut next = state.clone();
+    // 登记先到不能创建空白待办，也不改变已有条目的业务时间或触发写回。
+    if fields.keys().all(|k| k.starts_with("calendar_owner:")) {
+        for field in fields.keys() {
+            match owner(op, field) {
+                Err(e) => match skipped.as_deref_mut() {
+                    Some(n) => *n += 1,
+                    None => return Err(e),
+                },
+                Ok(_) if next.clocks.get(field).is_none_or(|old| old < &op.hlc) => {
+                    next.clocks.insert(field.clone(), op.hlc.clone());
+                }
+                Ok(_) => {}
+            }
+        }
+        return Ok(next);
+    }
     if let Some(t) = &mut next.todo {
         t.remind_alarm |= next.pending_alarm;
     }
@@ -476,25 +520,29 @@ fn merge_fields(
         } else {
             &mut next
         };
-        let result = match (
-            &mut target.todo,
-            &mut target.attachment,
-            &mut target.tag,
-            &mut target.special_day,
-        ) {
-            (Some(_), _, _, _)
-                if matches!(field.as_str(), "planned_day" | "time" | "remind_minutes") =>
-            {
-                legacy_field(&mut target.legacy, field, value)
+        let result = if field.starts_with("calendar_owner:") {
+            owner(op, field).map(|_| ())
+        } else {
+            match (
+                &mut target.todo,
+                &mut target.attachment,
+                &mut target.tag,
+                &mut target.special_day,
+            ) {
+                (Some(_), _, _, _)
+                    if matches!(field.as_str(), "planned_day" | "time" | "remind_minutes") =>
+                {
+                    legacy_field(&mut target.legacy, field, value)
+                }
+                (Some(t), _, _, _) => match field.strip_prefix("occurrence:") {
+                    Some(day) => occurrence_field(&mut target.occurrences, day, value),
+                    None => todo_field(t, field, value, ts),
+                },
+                (_, Some(a), _, _) => attachment_field(a, field, value, ts),
+                (_, _, _, Some(d)) => special_day_field(d, field, value, ts),
+                (_, _, Some(t), _) => tag_field(t, field, value, ts),
+                _ => return Err(invalid_field("entity_type")),
             }
-            (Some(t), _, _, _) => match field.strip_prefix("occurrence:") {
-                Some(day) => occurrence_field(&mut target.occurrences, day, value),
-                None => todo_field(t, field, value, ts),
-            },
-            (_, Some(a), _, _) => attachment_field(a, field, value, ts),
-            (_, _, _, Some(d)) => special_day_field(d, field, value, ts),
-            (_, _, Some(t), _) => tag_field(t, field, value, ts),
-            _ => return Err(invalid_field("entity_type")),
         };
         match result {
             Err(e) => match skipped.as_deref_mut() {
@@ -588,13 +636,17 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
     }
     let remote = skipped.is_some();
     let next = merge_fields(&current, op, skipped)?;
-    if let Some(t) = &next.todo {
+    let registration = op
+        .patch
+        .as_object()
+        .is_some_and(|p| p.keys().all(|f| f.starts_with("calendar_owner:")));
+    if let Some(t) = next.todo.as_ref().filter(|_| !registration) {
         todo_repo::save(tx, t)?;
         if next.legacy != current.legacy {
             todo_repo::save_legacy(tx, t, &next.legacy)?;
         }
     }
-    if let Some(d) = &next.special_day {
+    if let Some(d) = next.special_day.as_ref().filter(|_| !registration) {
         special_day_repo::save(tx, d)?;
     }
     if let Some(tag) = &next.tag {
