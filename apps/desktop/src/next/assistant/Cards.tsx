@@ -9,6 +9,7 @@ import {
   fieldText,
   isColor,
   itemBefore,
+  itemExtras,
   itemName,
   itemPicks,
   itemRange,
@@ -128,6 +129,7 @@ function ItemRow({ item, now, first, checked, disabled, kept, onToggle }: {
   const time = range?.duration ?? itemTime(item, now);
   const before = itemBefore(item, now);
   const tag = item.fields.find((f) => f.type === "tag");
+  const extras = itemExtras(item);
   const dim = `transition-opacity ${checked ? "" : "opacity-45"}`;
   const note = "-mt-[6px] flex gap-[6px] pb-[11px] pl-[33px] text-[13px] leading-[1.3] text-[#646B78]";
 
@@ -181,14 +183,25 @@ function ItemRow({ item, now, first, checked, disabled, kept, onToggle }: {
           <span className="as-num min-w-0 [overflow-wrap:anywhere]">{before}</span>
         </div>
       )}
+      {extras.length > 0 && (
+        <div className={`${note} flex-wrap gap-x-[14px] ${dim}`}>
+          {extras.map((f) => (
+            <span key={f.key} className="flex max-w-full min-w-0 items-center gap-[6px]">
+              <span className="flex-none">{f.label}</span>
+              <Swatch value={f.value} />
+              <span className={`min-w-0 text-[#141821] ${whole ? "[overflow-wrap:anywhere]" : "truncate"}`}>{f.text}</span>
+            </span>
+          ))}
+        </div>
+      )}
       {itemPicks(item).map((f) => (
         <div key={f.key} className={`${note} items-center ${dim}`}>
           <span className="flex-none">{f.label}</span>
           <Swatch value={f.before} />
-          <span>{f.before_text}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">{f.before_text}</span>
           <span aria-label="改成" className="flex-none"><Icon name="arrow" size={13} weight={1.8} /></span>
           <Swatch value={f.value} />
-          <span className="font-semibold text-[#141821]">{f.text}</span>
+          <span className="min-w-0 font-semibold text-[#141821] [overflow-wrap:anywhere]">{f.text}</span>
         </div>
       ))}
       {kept && <p className={`m-0 ${note}`}>没有撤销：{kept}</p>}

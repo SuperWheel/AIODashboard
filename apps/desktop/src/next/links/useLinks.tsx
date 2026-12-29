@@ -5,6 +5,7 @@ import { todoRef } from "../model/repeat";
 import { applyDone, toTaskItem } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import { showNotice } from "../shell/Notice";
+import type { TodoFormValue } from "../sheet";
 import type { PageKey } from "../shell/pages";
 import type { useSheets } from "../shell/useSheets";
 import { pageOf, parseLink, type LinkTarget } from "./parse";
@@ -69,8 +70,17 @@ export function useLinks(source: TodoSource, shell: Shell) {
         if (!openDay(target.id)) showNotice("没找到这个特殊日，可能已经删了");
         break;
       case "new_todo": {
-        const { title, schedule, repeat, tag } = target;
-        const initial = { title, ...(schedule && { schedule }), ...(repeat && { repeat }) };
+        const { title, schedule, repeat, tag, remind, location, notes, links, children } = target;
+        const initial: Partial<TodoFormValue> = {
+          title,
+          ...(schedule && { schedule }),
+          ...(repeat && { repeat }),
+          ...(remind !== undefined && { remind_minutes: remind }),
+          ...(location && { location }),
+          ...(notes && { notes }),
+          ...(links && { links: links.map((url) => ({ id: null, url, title: null })) }),
+          ...(children && { children: children.map((child) => ({ id: null, title: child })) }),
+        };
         if (!tag) {
           fillTodo(initial);
           break;
@@ -85,6 +95,9 @@ export function useLinks(source: TodoSource, shell: Shell) {
           title: target.name,
           ...(target.day && { date: target.day }),
           ...(target.repeat && { repeat: target.repeat }),
+          ...(target.remind !== undefined && { remind: target.remind }),
+          ...(target.color && { color: target.color }),
+          ...(target.notes && { notes: target.notes }),
         });
     }
     return true;

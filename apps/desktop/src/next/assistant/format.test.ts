@@ -98,7 +98,7 @@ describe("卡片摘要", () => {
 
   it("改了几处就把原来的都列出来，新建没有", () => {
     const field = { key: "k", label: "l", type: "text", value: 1, text: "后", before: 0 } as const;
-    expect(itemBefore(item("e", "待办", "修改", [{ ...field, before_text: "周五上午" }, { ...field, before_text: null }, { ...field, before_text: "体检" }]), now))
+    expect(itemBefore(item("e", "待办", "修改", [{ ...field, key: "schedule", type: "schedule", before_text: "周五上午" }, { ...field, before_text: null }, { ...field, key: "title", before_text: "体检" }, { ...field, key: "notes", before_text: "旧备注" }]), now))
       .toBe("周五上午 · 体检");
     expect(itemBefore(todo, now)).toBeNull();
   });

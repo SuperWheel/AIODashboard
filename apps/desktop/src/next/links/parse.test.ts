@@ -52,6 +52,28 @@ describe("parseLink", () => {
     expect(parseLink("aiolist://new/special-day?kind=x&day=y")).toEqual({ to: "new_day", kind: "birthday", name: "", day: null, repeat: null });
   });
 
+  it("新建待办带上提醒、地点、备注、链接和子任务，写错的忽略", () => {
+    expect(parseLink("aiolist://new/todo?title=a&remind=0&location=%E8%A5%BF%E7%AB%99&notes=%E5%B8%A6%E4%BC%9E&link=https%3A%2F%2Fa.cn%2Fx%3Fy%3D1&link=http://b.cn&child=%E8%AE%A2%E7%A5%A8&child=%20"))
+      .toEqual({
+        to: "new_todo", title: "a", schedule: null, remind: 0, location: "西站", notes: "带伞",
+        links: ["https://a.cn/x?y=1", "http://b.cn"], children: ["订票"],
+      });
+    expect(parseLink("aiolist://new/todo?remind=-5&link=javascript:alert(1)&location=")).toEqual({ to: "new_todo", title: "", schedule: null });
+    expect(parseLink("aiolist://new/todo?remind=1.5")).not.toHaveProperty("remind");
+  });
+
+  it("新建特殊日带上提醒、颜色和备注，没写提醒的用面板默认值", () => {
+    const base = "aiolist://new/special-day?kind=birthday";
+    expect(parseLink(`${base}&remind=0@08:30&remind=3@08:30&remind=3@08:30&color=%234c97d8&notes=x`))
+      .toMatchObject({ remind: { days_before: [3, 0], time: "08:30" }, color: "#4C97D8", notes: "x" });
+    expect(parseLink(`${base}&remind=none`)).toMatchObject({ remind: null });
+    for (const bad of ["", "&remind=31@09:00", "&remind=1@25:00", "&color=red"]) {
+      const target = parseLink(base + bad);
+      expect(target).not.toHaveProperty("remind");
+      expect(target).not.toHaveProperty("color");
+    }
+  });
+
   it("只有弹出来的那几种不换页", () => {
     const page = (url: string) => pageOf(parseLink(url)!);
     expect(page("aiolist://todo/1")).toBe("todo");
