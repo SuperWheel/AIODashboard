@@ -1,13 +1,22 @@
+import {
+  createAttachmentBox,
+  isPreparing,
+  readyOf,
+  refusalOf,
+  type AttachmentReaders,
+} from "./attachments";
 import type {
   AssistantClient,
+  Attachment,
   Draft,
   SendRequest,
   SpeechError,
   SpeechRecognizer,
   SpeechSession,
 } from "./client";
-import { errorText, isStopped, sendError } from "./errors";
+import { errorText, isStopped, MODEL_PAGE, sendError } from "./errors";
 import { classifyOrbSwipe, classifySwipe } from "./gesture";
+import { prepareImage } from "./prepareImage";
 import {
   applyProcess,
   createThinkingBuffer,
@@ -18,12 +27,16 @@ import {
   type ProcessEvent,
   type ProcessState,
 } from "./process";
+import { readTextFile } from "./readTextFile";
 import {
   INITIAL_STATE,
+  isReplying,
   type AssistantMessage,
   type AssistantState,
+  type ConsentAsk,
   type DraftState,
   type Message,
+  type PendingAttachment,
   type VoiceOrigin,
 } from "./state";
 
@@ -36,6 +49,8 @@ export interface ControllerOptions {
   onBrowse?(url: string): Promise<void> | null;
   /** 确认或撤销改动了内容（也可能是设置），外壳据此重读 */
   onDataChanged?(): void;
+  /** 怎么读选中的图片和文件。测试时替换，画布和解码只有浏览器里有 */
+  readers?: AttachmentReaders;
 }
 
 export type AssistantController = ReturnType<typeof createAssistantController>;
@@ -51,6 +66,16 @@ const UNDONE = "撤销了，要加的话再确认一次。";
 const hasContent = (m: AssistantMessage) =>
   m.draft !== undefined || m.results.length > 0 || m.opened !== undefined || processHasContent(m.process);
 
+/** 刚从输入框发出去的内容 */
+interface Sent {
+  /** 发送前在哪段会话里，还没有就是 null */
+  session_id: string | null;
+  message_id: string;
+  text: string;
+  source: "typed" | "voice";
+  attachments: PendingAttachment[];
+}
+
 const settled = (process: ProcessState | undefined, status: "completed" | "stopped" | "failed") =>
   process && settleProcess(process, status, performance.now());
 
@@ -61,6 +86,7 @@ export function createAssistantController({
   onOpen,
   onBrowse,
   onDataChanged,
+  readers = { image: prepareImage, text: readTextFile },
 }: ControllerOptions) {
   let state: AssistantState = INITIAL_STATE;
   const listeners = new Set<() => void>();
@@ -84,6 +110,11 @@ export function createAssistantController({
     state = { ...state, ...patch };
     listeners.forEach((notify) => notify());
   }
+  /** 后端没有附件功能时是 null，加号直接新建待办 */
+  const box = client.attachments
+    ? createAttachmentBox({ api: client.attachments, readers, get: () => state, set, uid })
+    : null;
+
   function patchMessage(id: string, patch: (m: AssistantMessage) => AssistantMessage) {
     set({
       messages: state.messages.map((m) => (m.id === id && m.role === "assistant" ? patch(m) : m)),
@@ -139,7 +170,7 @@ export function createAssistantController({
     }
     // 正在读的以前会话不要了，免得读完又把对话打开
     loading++;
-    set({ surface: "closed", notice: null, focus: false });
+    set({ surface: "closed", notice: null, focus: false, menu: false });
     return true;
   }
 
@@ -159,7 +190,40 @@ export function createAssistantController({
     });
   }
 
-  async function run(text: string, source: "typed" | "voice") {
+  /** 先问过用户再把附件发给这个服务 */
+  function askConsent(then: ConsentAsk["then"]) {
+    const { capability, recipient } = state;
+    set({
+      // 没同意过这件事以后端说的为准
+      capability: capability && { ...capability, consented: false },
+      asking: { service: capability?.service ?? recipient?.service ?? "模型服务", then, busy: false },
+    });
+  }
+
+  /** 发出去的被后端挡了回来，后端已经撤回这一轮：对话恢复原样（包括显示了一半的过程和回答），文字和附件放回输入框 */
+  function takeBack(reply_id: string, sent: Sent, refusal: { code: string; message: string }) {
+    set({
+      messages: state.messages.filter((m) => m.id !== reply_id && m.id !== sent.message_id),
+      composer: [sent.text, state.composer].filter(Boolean).join("\n"),
+      attachments: [...sent.attachments, ...state.attachments],
+    });
+    if (refusal.code === "model_cannot_see_images") {
+      // 发出去之后才知道，可能要等几秒；这时收起了对话，再打开也要看得到原因。
+      // 会话要是为这一条新建的，后端已经删掉了
+      set({ session_id: sent.session_id, notice: { text: refusal.message, fix: { label: "换模型", url: MODEL_PAGE } } });
+    } else if (state.surface !== "chat") {
+      return;
+    } else if (refusal.code === "attachments_need_consent") {
+      askConsent({ type: "send", source: sent.source });
+    } else {
+      set({ notice: refusal.message });
+      // 界面以为能发，说明知道的已经旧了
+      void box?.refresh();
+    }
+  }
+
+  /** sent 是第一次发才有的：被后端挡回来时，用它把输入框还原 */
+  async function run(text: string, source: "typed" | "voice", attachments: Attachment[] = [], sent?: Sent) {
     const id = uid();
     const abort = new AbortController();
     reply = abort;
@@ -175,11 +239,12 @@ export function createAssistantController({
     });
     await writing;
     if (abort.signal.aborted) return;
-    const request = {
+    const request: SendRequest = {
       session_id: state.session_id,
       text,
       source,
       revises: revising(),
+      ...(attachments.length > 0 && { attachments: attachments.map((a) => a.attachment_id) }),
     };
     let destination: { url: string; label: string } | null = null;
     try {
@@ -226,6 +291,13 @@ export function createAssistantController({
       if (abort.signal.aborted) return;
       reply = null;
       thoughts.flush();
+      const refused = refusalOf(e);
+      // 只有文字也可能因为前面聊过的图被拒，其余几种只和这一轮的附件有关
+      const refusal = attachments.length > 0 || refused?.code === "model_cannot_see_images" ? refused : null;
+      if (refusal && sent) {
+        takeBack(id, sent, refusal);
+        return;
+      }
       if (isStopped(e)) {
         set({
           messages: state.messages.filter((m) => m.id !== id || m.text !== "" || (m.role === "assistant" && hasContent(m))),
@@ -233,6 +305,7 @@ export function createAssistantController({
         patchMessage(id, (m) => ({ ...m, status: "done", process: settled(m.process, "stopped") }));
       } else {
         patchMessage(id, (m) => ({ ...m, status: "error", error: sendError(e), process: settled(m.process, "failed") }));
+        if (refusal?.code === "attachments_need_consent") askConsent({ type: "retry", id });
       }
     }
   }
@@ -248,16 +321,52 @@ export function createAssistantController({
 
   function send(text: string, source: "typed" | "voice", composer = state.composer) {
     const trimmed = text.trim();
-    if (!trimmed || state.voice) return;
+    // 输入框里还留着没发的字时，附件是跟着那些字的
+    const picked = composer === "" ? state.attachments : [];
+    const attachments = readyOf(picked);
+    const preparing = isPreparing(picked);
+    if ((!trimmed && attachments.length === 0 && !preparing) || state.voice) return;
+    if (preparing) {
+      // 说的话、点的建议都先放进输入框，不能丢
+      set({ surface: "chat", composer: text, notice: "附件还在处理，稍等一下" });
+      return;
+    }
+    if (attachments.length > 0 && state.capability?.consented === false) {
+      set({ surface: "chat", composer: text, notice: null });
+      askConsent({ type: "send", source });
+      return;
+    }
     loading++;
     stopReply();
+    const message_id = uid();
     set({
       surface: "chat",
       notice: null,
       composer,
-      messages: [...state.messages, { id: uid(), role: "user", text: trimmed }],
+      attachments: composer === "" ? [] : state.attachments,
+      messages: [
+        ...state.messages,
+        { id: message_id, role: "user", text: trimmed, ...(attachments.length > 0 && { attachments }) },
+      ],
     });
-    void run(trimmed, source);
+    void run(trimmed, source, attachments, {
+      session_id: state.session_id,
+      message_id,
+      text: trimmed,
+      source,
+      attachments: picked.filter((a) => a.status === "ready"),
+    });
+  }
+
+  /** 重发失败的那条，不重复显示用户的消息。只有最后一条可以重试，否则回复会接错位置 */
+  function retry(id: string) {
+    const index = state.messages.length - 1;
+    if (state.messages[index]?.id !== id || state.voice) return;
+    const asked = state.messages[index - 1];
+    if (asked?.role !== "user") return;
+    stopReply();
+    set({ messages: state.messages.filter((m) => m.id !== id) });
+    void run(asked.text, "typed", asked.attachments);
   }
 
   function dropVoice() {
@@ -348,12 +457,13 @@ export function createAssistantController({
       set({ surface: "chat" });
       // 每次都重新读：可能刚在设置里换了服务
       client.recipient?.().then((recipient) => set({ recipient }), () => {});
+      void box?.refresh();
     },
     /** 收起。对话和正在进行的回复都保留 */
     close() {
       loading++;
       dropVoice();
-      set({ surface: "closed", notice: null, focus: false });
+      set({ surface: "closed", notice: null, focus: false, menu: false });
     },
     /** 返回上一层；已经收起时返回 false，外壳可以接着处理系统返回键 */
     back(): boolean {
@@ -373,15 +483,43 @@ export function createAssistantController({
     suggest: (text: string) => send(text, "typed"),
     notify: (notice: string) => set({ notice }),
     dismissNotice: () => set({ notice: null }),
-    /** 重发失败的那条，不重复显示用户的消息。只有最后一条可以重试，否则回复会接错位置 */
-    retry(id: string) {
-      const index = state.messages.length - 1;
-      if (state.messages[index]?.id !== id || state.voice) return;
-      const asked = state.messages[index - 1];
-      if (asked?.role !== "user") return;
-      stopReply();
-      set({ messages: state.messages.filter((m) => m.id !== id) });
-      void run(asked.text, "typed");
+    retry,
+
+    /** 后端能不能收附件。不能时加号没有菜单 */
+    attachable: box !== null,
+    /** 打开加号菜单。生成中那个位置是停止，菜单不开 */
+    openMenu() {
+      if (!box || state.voice || isReplying(state.messages)) return;
+      set({ menu: true, notice: null });
+      void box.refresh();
+      void box.listPhotos();
+    },
+    closeMenu: () => set({ menu: false }),
+    addFiles: (kind: "image" | "text", files: File[]) => box?.add(kind, files),
+    /** 点「最近的照片」里的一张，选上或去掉 */
+    togglePhoto: (photo_id: string) => box?.togglePhoto(photo_id),
+    removeAttachment: (key: string) => box?.remove(key),
+    /** 图片内容，显示缩略图用 */
+    readAttachment: (id: string): Promise<Uint8Array> => box?.read(id) ?? Promise.reject(new Error("no attachments")),
+    /** 不同意就不发，附件留在输入框里 */
+    declineConsent: () => set({ asking: null }),
+    async acceptConsent() {
+      const { asking } = state;
+      if (!box || !asking || asking.busy) return;
+      const busy = { ...asking, busy: true };
+      set({ asking: busy });
+      try {
+        await box.consent();
+      } catch (e) {
+        if (state.asking === busy) set({ asking: null, notice: errorText(e, "没记下来，再试一次") });
+        return;
+      }
+      if (state.capability) set({ capability: { ...state.capability, consented: true } });
+      // 等待时又改主意关掉了
+      if (state.asking !== busy) return;
+      set({ asking: null });
+      if (asking.then.type === "retry") retry(asking.then.id);
+      else send(state.composer, asking.then.source, "");
     },
     /** 返回 true 表示已经接手，链接自己不用再跳转 */
     browse(url: string): boolean {
@@ -490,7 +628,10 @@ export function createAssistantController({
           surface: "chat",
           session_id,
           messages: stored.messages.map((m): Message => {
-            if (m.role === "user") return { id: uid(), role: "user", text: m.text };
+            if (m.role === "user") {
+              const { text, attachments } = m;
+              return { id: uid(), role: "user", text, ...(attachments?.length && { attachments }) };
+            }
             const { draft, commit } = m;
             return {
               id: uid(),

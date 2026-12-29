@@ -1,4 +1,5 @@
 import type { AssistantClient, AssistantError, AssistantEvent, CardItem, StoredMessage } from "../client";
+import { createFakeAttachments, setupFromQuery, type FakeAttachmentSetup } from "./attachments";
 import { sampleSessions, type Conversation } from "./samples";
 import { memoryStore, type FakeStore } from "./store";
 import { understand } from "./understand";
@@ -32,7 +33,13 @@ export function createFakeClient(options: {
   now?: () => Date;
   delay?: (ms: number) => Promise<void>;
   store?: FakeStore;
-} = {}): AssistantClient & { written(): CardItem[] } {
+  /** 附件功能的状态，null 是没有这个功能。不传时看网址里的开关 */
+  attachments?: FakeAttachmentSetup | null;
+} = {}): AssistantClient & {
+  written(): CardItem[];
+  /** 演示时切换附件的状态 */
+  setAttachments(patch: Partial<FakeAttachmentSetup>): void;
+} {
   const now = options.now ?? (() => new Date());
   const store = options.store ?? memoryStore();
   let serial = 0;
@@ -55,6 +62,11 @@ export function createFakeClient(options: {
     });
   }
 
+  const setup = options.attachments === undefined
+    ? setupFromQuery(globalThis.location?.search ?? "")
+    : options.attachments;
+  const files = setup && createFakeAttachments(setup, { id, wait });
+
   function getSession(session_id: string) {
     const session = sessions.get(session_id);
     if (!session) throw failure("invalid", "找不到这段会话。");
@@ -62,21 +74,26 @@ export function createFakeClient(options: {
   }
 
   return {
+    ...(files && { attachments: files.api }),
+    setAttachments: (patch) => files?.set(patch),
     written: () => structuredClone([...commits.values()].flatMap((c) => c.items)),
 
     async *send(req, signal): AsyncGenerator<AssistantEvent> {
       if (signal.aborted) return;
+      const attachments = (await files?.take(req.attachments ?? [])) ?? [];
+      if (signal.aborted) return;
       const session_id = req.session_id ?? id();
+      const titled = req.text || (attachments.some((a) => a.kind === "image") ? "图片" : "文件");
       if (req.session_id === null) {
         sessions.set(session_id, {
-          session_id, title: Array.from(req.text).slice(0, 14).join(""),
+          session_id, title: Array.from(titled).slice(0, 14).join(""),
           updated_at: now().toISOString(), tags: [], messages: [],
         });
       }
       const session = getSession(session_id);
       const retry = failures.get(session_id) === req.text;
       if (!retry) {
-        session.messages.push({ message_id: id(), role: "user", text: req.text, results: [] });
+        session.messages.push({ message_id: id(), role: "user", text: req.text, results: [], attachments });
         session.updated_at = now().toISOString();
       }
       yield { type: "session", session_id };
@@ -87,10 +104,33 @@ export function createFakeClient(options: {
         failures.set(session_id, req.text);
         throw failure("unreachable", "连不上模型服务，检查一下网络。");
       }
+      const pictured = session.messages.some((m) => m.attachments?.some((a) => a.kind === "image"));
+      const refusal = pictured ? await files?.refusal(attachments.length === 0) : null;
+      if (signal.aborted) return;
+      if (refusal) {
+        // 和真实后端一样：过程和文字可能已经出来了一半，撤回之后才报错
+        const step = { step_id: id(), kind: "thinking", status: "running", elapsed_ms: 0 } as const;
+        yield { type: "step", step };
+        yield { type: "thinking", step_id: step.step_id, delta: "先看看图。" };
+        await wait(700, signal);
+        if (signal.aborted) return;
+        yield { type: "text", delta: "图里" };
+        await wait(300, signal);
+        if (signal.aborted) return;
+        // 重试的是已经存下的消息，不撤回
+        if (!retry) {
+          session.messages.pop();
+          files?.release(attachments.map((a) => a.attachment_id));
+          if (req.session_id === null) sessions.delete(session_id);
+        }
+        yield { type: "process", steps: [{ ...step, status: "failed", elapsed_ms: 1000, text: "先看看图。" }] };
+        throw refusal;
+      }
       failures.delete(session_id);
 
       const revised = req.revises && session.messages.find((m) => m.draft?.draft_id === req.revises?.draft_id)?.draft;
-      const reply = understand(req.text, {
+      // 示例后端不会看图：没写字时当作图里写着这句话
+      const reply = understand(req.text || "明天上午九点上高数课", {
         now: now(),
         id,
         todos: await store.todos(),
@@ -173,7 +213,11 @@ export function createFakeClient(options: {
 
     async loadSession(session_id) {
       const { messages } = getSession(session_id);
-      return { session_id, messages: structuredClone(messages) };
+      return {
+        session_id,
+        messages: structuredClone(messages).map((m) =>
+          m.attachments && files ? { ...m, attachments: files.restore(m.attachments) } : m),
+      };
     },
   };
 }

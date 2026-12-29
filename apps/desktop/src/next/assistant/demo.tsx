@@ -4,9 +4,11 @@ import "../../styles.css";
 import { Assistant } from "./Assistant";
 import type { CardItem, SpeechErrorCode } from "./client";
 import { createAssistantController, type AssistantController } from "./controller";
+import { ATTACH_BOARDS, openAttachBoard, type AttachBoard } from "./demo/attachments";
 import { BOARDS, BOARD_NOW, openBoard, type Board } from "./demo/boards";
 import backdrop from "./demo/home-backdrop.html?raw";
 import { MotionRoot } from "../motion";
+import { setupFromQuery, type FakeAttachmentSetup } from "./fake/attachments";
 import { createFakeClient } from "./fake/fakeClient";
 import { demoStore } from "./fake/store";
 import { createFakeSpeech } from "./fake/fakeSpeech";
@@ -15,7 +17,7 @@ import { createFakeSpeech } from "./fake/fakeSpeech";
  * 助手界面的独立演示页：/assistant-demo.html
  * 默认是可操作的完整流程；?board=GlassAgentConfirm 停在某块画板的状态，?bare 只留手机画面。
  */
-function Phone({ controller, now, onAdd }: { controller: AssistantController; now?: Date; onAdd?(): void }) {
+function Phone({ controller, now, onNewTodo }: { controller: AssistantController; now?: Date; onNewTodo?(): void }) {
   return (
     // 抽屉和菜单挂在 MotionRoot 上，和正式外壳一样
     <MotionRoot className="relative h-full w-full overflow-hidden bg-[#F5F6F8]" data-phone>
@@ -24,7 +26,7 @@ function Phone({ controller, now, onAdd }: { controller: AssistantController; no
         style={{ fontFamily: '"PingFang SC", "Noto Sans SC", system-ui, sans-serif', color: "#141821" }}
         dangerouslySetInnerHTML={{ __html: backdrop }}
       />
-      <Assistant controller={controller} now={now} onAdd={onAdd} />
+      <Assistant controller={controller} now={now} onNewTodo={onNewTodo} />
     </MotionRoot>
   );
 }
@@ -36,8 +38,9 @@ function Live({ framed }: { framed: boolean }) {
   const [failure, setFailure] = useState<SpeechErrorCode | null>(null);
   const [log, setLog] = useState<string[]>([]);
   const [written, setWritten] = useState<CardItem[]>([]);
-  const { controller } = useMemo(() => {
-    const client = createFakeClient({ store: demoStore() });
+  const [setup, setSetup] = useState(() => setupFromQuery(location.search));
+  const { controller, client: backend } = useMemo(() => {
+    const client = createFakeClient({ store: demoStore(), attachments: setup });
     const speech = createFakeSpeech({ fail: () => failureRef.current });
     // 点过「从头再来」之后，上一轮迟到的结果不再显示
     const current = () => latestRun.current === run;
@@ -62,14 +65,18 @@ function Live({ framed }: { framed: boolean }) {
         return true;
       },
     });
-    return { controller };
+    return { controller, client };
     // run 变化时整套重来
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run]);
   const phone = (
-    <Phone controller={controller} onAdd={() => setLog((l) => ["点了「+」，具体加什么还没定", ...l].slice(0, 6))} />
+    <Phone controller={controller} onNewTodo={() => setLog((l) => ["打开新建待办", ...l].slice(0, 6))} />
   );
   if (!framed) return phone;
+  const choose = (patch: Partial<FakeAttachmentSetup>) => {
+    backend.setAttachments(patch);
+    setSetup((now) => now && { ...now, ...patch });
+  };
   return (
     <div className="flex min-h-full flex-wrap items-start justify-center gap-[40px] bg-[#E9ECEF] p-[32px] text-[#141821]">
       <div className="h-[844px] w-[390px] overflow-hidden rounded-[36px] shadow-[0_20px_60px_rgb(24_39_75/0.18)]">{phone}</div>
@@ -104,11 +111,46 @@ function Live({ framed }: { framed: boolean }) {
           >
             麦克风权限：{failure ? "已拒绝" : "允许"}
           </button>
+          {setup && (
+            <>
+              <button
+                type="button"
+                className="rounded-[10px] bg-white px-[12px] py-[8px]"
+                onClick={() => choose({ images: setup.images === "yes" ? "no" : setup.images === "no" ? "unknown" : "yes" })}
+              >
+                看图：{{ yes: "能", no: "不能", unknown: "没检查过" }[setup.images]}
+              </button>
+              {setup.photos !== "off" && (
+                <button
+                  type="button"
+                  className="rounded-[10px] bg-white px-[12px] py-[8px]"
+                  onClick={() => choose({ photos: setup.photos === "yes" ? "denied" : setup.photos === "denied" ? "none" : "yes" })}
+                >
+                  最近的照片：{{ yes: "有", denied: "不让看", none: "没有" }[setup.photos]}
+                </button>
+              )}
+              <button
+                type="button"
+                aria-pressed={setup.refuse_followup}
+                className="rounded-[10px] bg-white px-[12px] py-[8px]"
+                onClick={() => choose({ refuse_followup: !setup.refuse_followup })}
+              >
+                发过图再追问：{setup.refuse_followup ? "被拒" : "正常"}
+              </button>
+              <button
+                type="button"
+                className="rounded-[10px] bg-white px-[12px] py-[8px]"
+                onClick={() => choose({ consented: !setup.consented })}
+              >
+                发附件：{setup.consented ? "已同意" : "还没同意"}
+              </button>
+            </>
+          )}
         </section>
         <section>
           <h2 className="m-0 mb-[4px] text-[15px] font-bold">停在某个画面</h2>
           <ul className="m-0 grid list-none grid-cols-2 gap-x-[12px] p-0">
-            {Object.entries(BOARDS).map(([board, name]) => (
+            {Object.entries({ ...BOARDS, ...ATTACH_BOARDS }).map(([board, name]) => (
               <li key={board}>
                 <a className="text-[#04704E] underline" href={`?board=${board}`}>{name}</a>
               </li>
@@ -125,8 +167,10 @@ async function main() {
   const query = new URLSearchParams(location.search);
   const board = query.get("board");
   const root = ReactDOM.createRoot(document.getElementById("root")!);
-  if (board && board in BOARDS) {
-    const { controller } = await openBoard(board as Board);
+  if (board && (board in BOARDS || board in ATTACH_BOARDS)) {
+    const controller = board in ATTACH_BOARDS
+      ? await openAttachBoard(board as AttachBoard)
+      : (await openBoard(board as Board)).controller;
     root.render(
       <div className="h-[844px] w-[390px]">
         <Phone controller={controller} now={BOARD_NOW} />

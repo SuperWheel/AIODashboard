@@ -95,6 +95,46 @@ export interface ResultCard {
   url: AppUrl | null;
 }
 
+/** 随消息一起发的图片或文本文件。内容不在这里，图片用 readAttachment 取 */
+export interface Attachment {
+  attachment_id: string;
+  kind: "image" | "text";
+  /** 文件名；拍的照片没有名字时由后端起，如「图片 1」 */
+  name: string;
+  mime: string;
+  size_bytes: number;
+  width?: number | null;
+  height?: number | null;
+  /** 重开旧会话时文件已经不在了 */
+  missing?: boolean;
+}
+
+export interface RecentPhoto {
+  photo_id: string;
+  /** 小图，data:image/jpeg;base64,…，长边约 256 像素 */
+  thumbnail: string;
+  width: number;
+  height: number;
+}
+
+export interface RecentPhotos {
+  access: "granted" | "denied";
+  photos: RecentPhoto[];
+}
+
+/** 当前模型能不能看图。unknown 是服务没说、也没检查过 */
+export interface AttachmentCapability {
+  images: "yes" | "no" | "unknown";
+  /** 界面上写的服务名和模型名 */
+  service: string;
+  model: string;
+  /** 用户已经同意把图片和文件发给这个服务 */
+  consented: boolean;
+  /** 一条消息最多带几张图、几个文件 */
+  max_images: number;
+  max_files: number;
+}
+
 export interface SendRequest {
   /** 新会话为 null，后端在 session 事件里给出编号 */
   session_id: string | null;
@@ -102,6 +142,8 @@ export interface SendRequest {
   source: "typed" | "voice";
   /** 仍在等确认的卡片，item_ids 只含还勾选着的。给出时，新草稿应当是改过的完整版本 */
   revises: { draft_id: string; item_ids: string[] } | null;
+  /** 附件编号，按显示顺序。不带时和以前完全一样 */
+  attachments?: string[];
 }
 
 export type AssistantEvent =
@@ -163,6 +205,8 @@ export interface StoredMessage {
   commit?: CommitResult;
   /** 助手这一轮做了什么。0.0.3.1 之前的回复没有 */
   process?: Process | null;
+  /** 用户这条消息带的图片和文件 */
+  attachments?: Attachment[];
 }
 
 export interface StoredSession {
@@ -192,6 +236,34 @@ export interface AssistantClient {
   /** 顺序不限，界面自行按时间排列 */
   listSessions(): Promise<SessionSummary[]>;
   loadSession(session_id: string): Promise<StoredSession>;
+  /**
+   * 附件。后端没有这组方法时，加号菜单里不出现拍照、相册和文件。
+   * 出错时抛 AssistantError，code 见下，message 可以直接显示：
+   * attachment_invalid（坏文件或类型不对）、attachment_too_large、attachment_too_many、
+   * attachments_need_consent（发送时还没同意）、model_cannot_see_images（发送时模型看不了图或没检查过）。
+   */
+  attachments?: {
+    capability(): Promise<AttachmentCapability>;
+    /** 发一张很小的纯色图问颜色，看模型能不能看图。界面不直接调用：没测过的模型在发送带图的消息时由后端自动检查 */
+    probe(): Promise<{ images: "yes" | "no" }>;
+    /** 记下用户同意把图片和文件发给当前服务 */
+    consent(): Promise<void>;
+    /** bytes 必须是界面已经缩小并重画过的 JPEG：长边不超过 2048 像素、不超过 768 KB、不带拍摄信息 */
+    addImage(bytes: Uint8Array, name: string): Promise<Attachment>;
+    /** 文本类文件（txt、md、csv、json、ics），text 是界面解码后的文字 */
+    addText(text: string, name: string): Promise<Attachment>;
+    /** 选了又不要的。已经随消息发出的不能删 */
+    remove(attachment_id: string): Promise<void>;
+    /** 图片内容，用来显示缩略图 */
+    read(attachment_id: string): Promise<Uint8Array>;
+    /**
+     * 菜单里「最近的照片」那一行，按拍摄时间从新到旧。没有这个方法时不显示那一行。
+     * 第一次调用会让系统问用户要不要允许访问照片；用户不允许时 access 是 denied、photos 为空，之后不再问。
+     */
+    recentPhotos?(limit: number): Promise<RecentPhotos>;
+    /** 取一张最近的照片，已经摆正方向、缩到长边 2048 像素以内的 JPEG；界面再走一遍 addImage 前的处理 */
+    readPhoto?(photo_id: string): Promise<Uint8Array>;
+  };
 }
 
 /** 条目的时间安排；不是待办，或没有时间时为 null */

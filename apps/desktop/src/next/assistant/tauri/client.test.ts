@@ -153,3 +153,60 @@ describe("tauriAssistantClient", () => {
     await second.done;
   });
 });
+
+it("附件命令保留字节和编号，透传后端错误", async () => {
+  call.mockReset();
+  const api = client.attachments!;
+  const bytes = new Uint8Array([255, 216, 0]);
+  await api.capability();
+  await api.probe();
+  await api.consent();
+  await api.addImage(bytes, "a.jpg");
+  await api.addText("内容", "a.txt");
+  call.mockResolvedValueOnce([255, 216, 0]);
+  expect(await api.read("a")).toStrictEqual(bytes);
+  const error = { code: "attachment_invalid", message: "附件不可用。" };
+  call.mockRejectedValueOnce(error);
+  await expect(api.remove("a")).rejects.toEqual(error);
+  expect(call.mock.calls).toStrictEqual([
+    ["assistant_attachment_capability"],
+    ["assistant_attachment_probe"],
+    ["assistant_attachment_consent"],
+    ["assistant_attachment_add_image", { bytes, name: "a.jpg" }],
+    ["assistant_attachment_add_text", { text: "内容", name: "a.txt" }],
+    ["assistant_attachment_read", { attachmentId: "a" }],
+    ["assistant_attachment_remove", { attachmentId: "a" }],
+  ]);
+});
+
+it("非安卓不提供最近照片接口", () => {
+  expect(client.attachments?.recentPhotos).toBeUndefined();
+  expect(client.attachments?.readPhoto).toBeUndefined();
+});
+
+it("安卓按上限取最近照片，拒绝原样返回，按字符串编号取 JPEG 字节", async () => {
+  vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 14)" });
+  vi.resetModules();
+  try {
+    const api = (await import("./client")).tauriAssistantClient.attachments!;
+    call.mockReset();
+    const denied = { access: "denied", photos: [] };
+    const photoId = "9007199254740993";
+    const granted = { access: "granted", photos: [{ photo_id: photoId, thumbnail: "data:image/jpeg;base64,/9g=", width: 3, height: 4 }] };
+    call.mockResolvedValueOnce(denied).mockResolvedValueOnce(granted).mockResolvedValueOnce({ jpeg: "/9g=" });
+    expect(await api.recentPhotos!(12)).toEqual(denied);
+    expect(await api.recentPhotos!(4)).toEqual(granted);
+    expect(await api.readPhoto!(photoId)).toEqual(new Uint8Array([255, 216]));
+    expect(call.mock.calls).toEqual([
+      ["assistant_attachment_recent_photos", { limit: 12 }],
+      ["assistant_attachment_recent_photos", { limit: 4 }],
+      ["assistant_attachment_read_photo", { photoId }],
+    ]);
+    const error = { code: "attachment_invalid", message: "照片已不可用，请重新选择。" };
+    call.mockRejectedValueOnce(error);
+    await expect(api.readPhoto!("../1")).rejects.toEqual(error);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  }
+});

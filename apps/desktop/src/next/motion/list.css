@@ -71,6 +71,16 @@
   transition: opacity 260ms cubic-bezier(.2, .8, .2, 1);
   background: linear-gradient(transparent, rgb(250 251 252 / .94));
 }
+/* 按高度折叠：包住全部内容，只有最下面 58px 渐隐，其余照常清楚、能点。 */
+.mo-fold-tall > .mo-fold-window {
+  --mo-fold-mask: linear-gradient(180deg, #000 calc(100% - 58px), rgb(0 0 0 / calc(.55 + .45 * var(--mo-fold-alpha))) calc(100% - 36px), rgb(0 0 0 / var(--mo-fold-alpha)));
+  margin-top: -10px;
+  border-radius: 0;
+}
+.mo-fold-tall > .mo-fold-window::after { top: auto; height: 58px; }
+.mo-fold-tall > .mo-fold-window > .mo-fold-rows { padding-top: 10px; }
+.mo-fold-tall:not([data-foldable]), .mo-fold-tall:not([data-foldable]) > .mo-fold-window { margin-bottom: 0; }
+.mo-fold-tall:not([data-foldable]) > .mo-fold-window::after { content: none; }
 .mo-fold-toggle {
   position: relative;
   display: flex;

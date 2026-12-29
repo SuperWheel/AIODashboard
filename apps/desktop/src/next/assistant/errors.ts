@@ -1,6 +1,6 @@
 import type { AssistantError } from "./client";
 
-const MODEL_PAGE = "aiolist://settings/model";
+export const MODEL_PAGE = "aiolist://settings/model";
 /** 这几种要去「模型服务」才能解决，重试没有用 */
 const FIXES = new Map([
   ["no_key", "去填密钥"],
@@ -9,6 +9,7 @@ const FIXES = new Map([
   ["no_quota", "去看模型服务"],
   ["model_missing", "去换模型"],
   ["model_rejected", "去换模型"],
+  ["model_cannot_see_images", "去换模型"],
   ["incompatible", "去看模型服务"],
 ]);
 

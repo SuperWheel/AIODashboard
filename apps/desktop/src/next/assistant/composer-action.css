@@ -3,7 +3,8 @@
   position: relative;
   transition:
     background-color 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    color 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    color 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .as-action > span {
   position: absolute;
@@ -20,6 +21,9 @@
 .as-action > span[data-on] {
   opacity: 1;
   scale: 1;
+}
+.as-action[aria-disabled] {
+  opacity: 0.45;
 }
 .as-stop {
   width: 12px;

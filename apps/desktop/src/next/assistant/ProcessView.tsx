@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronTurn, Collapse } from "../motion";
-import { formatElapsed, stepElapsed, type ProcessState, type StepState, type ToolCall } from "./process";
+import { formatElapsed, mergeCalls, stepElapsed, type ProcessState, type StepState, type ToolCall } from "./process";
 import "./process.css";
 
 const PATHS = {
@@ -76,11 +76,12 @@ function Thought({ text, live, truncated }: { text: string; live: boolean; trunc
 function Calls({ calls, count }: { calls: ToolCall[]; count: number }) {
   return (
     <div className="mt-[4px] text-[14px] leading-[21px] text-[rgb(74_82_98/0.64)]">
-      {calls.map((call) => (
+      {mergeCalls(calls).map(({ call, times }) => (
         <p key={call.call_id} className="m-0 break-words">
           <span className="text-[#4A5262]">{call.label}</span>
           {call.detail && ` · ${call.detail}`}
           {call.result && <> · <span className="as-num">{call.result}</span></>}
+          {times > 1 && <span className="as-num"> ×{times}</span>}
         </p>
       ))}
       {count > calls.length && <p className="m-0">另外 {count - calls.length} 次没有记录</p>}

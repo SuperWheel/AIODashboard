@@ -82,6 +82,18 @@ export function restoreProcess(stored: Process | null | undefined): ProcessState
   return applyProcess(startProcess(0), { type: "process", steps: stored.steps, process: stored }, 0);
 }
 
+/** 连着几次写出来一模一样的合成一行，times 是次数。中间隔着别的就不合 */
+export function mergeCalls(calls: ToolCall[]): { call: ToolCall; times: number }[] {
+  const rows: { call: ToolCall; times: number }[] = [];
+  for (const call of calls) {
+    const last = rows[rows.length - 1];
+    const same = last && (["label", "detail", "result"] as const).every((key) => (last.call[key] || "") === (call[key] || ""));
+    if (same) last.times += 1;
+    else rows.push({ call, times: 1 });
+  }
+  return rows;
+}
+
 /** 停下时有没有值得留的内容。只等了一会儿不算 */
 export const processHasContent = (state: ProcessState | undefined) =>
   !!state?.steps.some((s) => s.text || s.calls?.length);

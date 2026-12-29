@@ -8,6 +8,8 @@ describe("输入框右边的按钮", () => {
     expect(composerMode("", false)).toBe("add");
     expect(composerMode("  \n", true)).toBe("stop");
     expect(composerMode("再问一句", true)).toBe("send");
+    expect(composerMode("", false, true)).toBe("send");
+    expect(composerMode("", false, true, true)).toBe("close");
   });
 
   it("刚变样时的点击不算，发送除外", () => {
@@ -41,6 +43,15 @@ describe("输入框右边的按钮", () => {
       renderToStaticMarkup(<ComposerAction mode={mode} onStop={() => {}} onSend={() => {}} />);
     expect(html("stop")).toContain('aria-label="停止"');
     expect(html("send")).toContain('aria-label="发送"');
-    expect(html("add")).toContain('aria-label="添加图片或链接"');
+    expect(html("add")).toContain('aria-label="新建待办"');
+  });
+
+  it("有菜单时读屏知道它会打开什么、开着没有", () => {
+    const html = (mode: ComposerMode, held = false) =>
+      renderToStaticMarkup(<ComposerAction mode={mode} menu held={held} onStop={() => {}} onSend={() => {}} />);
+    expect(html("add")).toContain('aria-label="添加图片或文件" aria-haspopup="dialog" aria-expanded="false"');
+    expect(html("close")).toContain('aria-label="收起菜单" aria-expanded="true"');
+    expect(html("send")).not.toContain("aria-expanded");
+    expect(html("send", true)).toContain('aria-disabled="true"');
   });
 });

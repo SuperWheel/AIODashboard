@@ -6,7 +6,11 @@ import {
   useSyncExternalStore,
 } from "react";
 import "./assistant.css";
+import { AttachMenu } from "./AttachMenu";
+import { AttachmentTray } from "./AttachmentTray";
+import { isFilled, isPreparing, pickedPhotos } from "./attachments";
 import { Composer } from "./Composer";
+import { ConsentDialog } from "./ConsentDialog";
 import type { AssistantController } from "./controller";
 import { Conversation, Intro } from "./Conversation";
 import { GlassVeil } from "./GlassVeil";
@@ -14,17 +18,22 @@ import { History } from "./History";
 import { OrbButton } from "./OrbButton";
 import type { PressOutput } from "./gesture";
 import { isReplying, type AssistantState } from "./state";
+import { useRaise } from "./useRaise";
 import type { VeilView } from "./veil";
 import { ComposerVoiceScreen, OrbVoiceScreen } from "./VoiceScreens";
 
-function veilView({ surface, voice, messages }: AssistantState): VeilView | null {
+function veilView({ surface, voice, messages, menu }: AssistantState): VeilView | null {
   if (voice?.origin === "orb") return "voice";
   if (surface === "history") return "history";
-  if (surface === "chat") return messages.length > 0 ? "chat" : "intro";
+  if (surface === "chat" && messages.length > 0) return "chat";
+  // 菜单把欢迎语推高了，毛玻璃也要到得更高，否则字压在总览上
+  if (surface === "chat") return menu ? "history" : "intro";
   return null;
 }
 
 const NOTICE_MS = 4000;
+/** 窄屏上这种提示会排成两行 */
+const FIX_NOTICE_ROOM = 56;
 
 /**
  * 助手界面。铺满一个 position: relative 的父容器，收起时只有小球可以点，其余部分不挡操作。
@@ -33,7 +42,7 @@ export function Assistant({
   controller,
   orb = true,
   holdToTalk = () => true,
-  onAdd,
+  onNewTodo,
   now = new Date(),
 }: {
   controller: AssistantController;
@@ -41,8 +50,8 @@ export function Assistant({
   orb?: boolean;
   /** 长按小球要不要开始说话，按下时才问；关掉时和点一下一样 */
   holdToTalk?(): boolean;
-  /** 点输入框里的「+」。具体加什么还没定，交给外壳 */
-  onAdd?(): void;
+  /** 后端收不了附件时没有菜单，点加号就是新建待办 */
+  onNewTodo?(): void;
   /** 只用来算「今天」「明天」 */
   now?: Date;
 }) {
@@ -60,11 +69,28 @@ export function Assistant({
 
   /** 输入框长高时，上方内容跟着让位 */
   const [grow, setGrow] = useState(0);
-  const { surface, voice, notice, messages } = state;
+  const { surface, voice, notice, messages, attachments } = state;
   const open = surface !== "closed";
+  const replying = isReplying(messages);
+  /** 留着不走的提示会一直挡住最后一行，上方内容再让出它的高度 */
+  const room = grow + (notice && typeof notice !== "string" ? FIX_NOTICE_ROOM : 0);
+
+  const layer = useRef<HTMLDivElement>(null);
+  const [menuHeight, setMenuHeight] = useState(0);
+  useRaise(layer, state.menu, menuHeight);
+  const tray = (expanded: boolean) => (
+    <AttachmentTray
+      attachments={attachments}
+      read={controller.readAttachment}
+      onRemove={controller.removeAttachment}
+      // 菜单在整屏抽屉的下面，那里只能看和移除
+      onMore={replying || expanded ? undefined : controller.openMenu}
+    />
+  );
 
   useEffect(() => {
-    if (!notice) return;
+    // 要用户处理的那种留着，等点了按钮或接着打字
+    if (typeof notice !== "string") return;
     const timer = setTimeout(controller.dismissNotice, NOTICE_MS);
     return () => clearTimeout(timer);
   }, [notice, controller]);
@@ -96,6 +122,7 @@ export function Assistant({
           <div aria-hidden="true" className="absolute inset-0" onClick={controller.close} />
           {/* 让开系统导航条，和小球用同一个高度 */}
           <div
+            ref={layer}
             className="absolute inset-x-0 top-0 bottom-[var(--as-lift)]"
             onClick={(e) => e.target === e.currentTarget && controller.close()}
           >
@@ -104,7 +131,7 @@ export function Assistant({
                 sessions={state.sessions}
                 current={state.session_id}
                 now={now}
-                grow={grow}
+                grow={room}
                 onPick={(id) => void controller.pickSession(id)}
                 onNew={controller.newSession}
               />
@@ -112,16 +139,21 @@ export function Assistant({
               <Conversation
                 key={messages[0].id}
                 messages={messages}
-                grow={grow}
+                grow={room}
                 now={now}
                 controller={controller}
               />
             ) : (
-              <Intro grow={grow} recipient={state.recipient} onPick={controller.suggest} />
+              <Intro grow={room} recipient={state.recipient} onPick={controller.suggest} />
             )}
             <Composer
               value={state.composer}
-              replying={isReplying(messages)}
+              replying={replying}
+              tray={attachments.length > 0 ? tray : undefined}
+              filled={isFilled(attachments)}
+              held={isPreparing(attachments)}
+              menu={controller.attachable}
+              menuOpen={state.menu}
               focus={state.focus}
               onFocused={controller.focused}
               historyOpen={surface === "history"}
@@ -131,20 +163,51 @@ export function Assistant({
               onSubmit={controller.submit}
               onStop={controller.stop}
               onHistory={() => void controller.toggleHistory()}
-              onAdd={onAdd}
+              onAdd={controller.attachable ? controller.openMenu : onNewTodo}
               onVoice={(output) => onVoice("composer", output)}
             />
             {notice && (
-              <p
+              <div
                 role="status"
-                className="as-glass as-rise pointer-events-none absolute left-1/2 m-0 -translate-x-1/2 rounded-[18px] px-[14px] py-[8px] text-[14px] leading-[1.4] whitespace-nowrap text-[#4A5262]"
+                className="as-glass as-rise pointer-events-none absolute left-1/2 flex w-max max-w-[calc(100%-32px)] -translate-x-1/2 items-center rounded-[18px] px-[12px] py-[8px] text-[14px] leading-[1.4] text-[#4A5262]"
                 style={{ bottom: 94 + grow }}
               >
-                {notice}
-              </p>
+                {typeof notice === "string" ? <span className="text-center">{notice}</span> : (
+                  <>
+                    <span className="text-balance">{notice.text}</span>
+                    <button
+                      type="button"
+                      data-press-scope="on"
+                      data-press="button"
+                      onClick={() => controller.follow(notice.fix.url)}
+                      className="pointer-events-auto -my-[12px] -mr-[10px] flex-none pr-[10px] pl-[6px] py-[12px] font-semibold whitespace-nowrap text-[var(--as-aci)]"
+                    >
+                      {notice.fix.label}
+                    </button>
+                  </>
+                )}
+              </div>
             )}
           </div>
         </div>
+      )}
+      {controller.attachable && (
+        <>
+          <AttachMenu
+            open={state.menu}
+            photos={state.photos}
+            picked={pickedPhotos(attachments)}
+            onPhoto={controller.togglePhoto}
+            onFiles={controller.addFiles}
+            onHeight={setMenuHeight}
+            onClose={controller.closeMenu}
+          />
+          <ConsentDialog
+            asking={state.asking}
+            onAccept={() => void controller.acceptConsent()}
+            onDecline={controller.declineConsent}
+          />
+        </>
       )}
       {/* 听写时盖住下面的一切，看不见的按钮不能被点到 */}
       {voice && <div aria-hidden="true" className="pointer-events-auto absolute inset-0" />}

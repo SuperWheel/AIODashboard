@@ -98,6 +98,14 @@ describe("结束后", () => {
     expect(text).toContain("另外 52 次没有记录");
   });
 
+  it("连着几行一样的查询合成一行，写次数", () => {
+    const calls = Array.from({ length: 7 }, (_, i) => ({ call_id: String(i), label: "查询", status: "failed" as const }));
+    const { text } = render([tools({ calls, call_count: 9 })], "stopped", undefined, true);
+    expect(text).toMatch(/查询 ×7 另外 2 次没有记录$/);
+    expect(text.match(/查询/g)).toHaveLength(1);
+    expect(render([tools()], "completed", "好", true).text).not.toContain("×");
+  });
+
   it("重开会话：点开和刚完成时一样", () => {
     const steps = [thinking(), tools(), answer].map(({ at: _, ...rest }) => rest);
     const restored = restoreProcess({ version: 1, status: "completed", elapsed_ms: 12_000, steps })!;

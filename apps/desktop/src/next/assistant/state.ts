@@ -1,6 +1,9 @@
 import type {
+  Attachment,
+  AttachmentCapability,
   CommitResult,
   Draft,
+  RecentPhoto,
   Recipient,
   ResultCard,
   SessionSummary,
@@ -27,7 +30,7 @@ export interface DraftState {
 }
 
 export type Message =
-  | { id: string; role: "user"; text: string }
+  | { id: string; role: "user"; text: string; attachments?: Attachment[] }
   | AssistantMessage;
 
 export interface AssistantMessage {
@@ -67,6 +70,23 @@ export interface VoiceState {
   finishing: boolean;
 }
 
+/** 输入框里还没发出去的附件。photo_id 是从「最近的照片」里选的那一张 */
+export type PendingAttachment = { key: string; kind: Attachment["kind"]; name: string; photo_id?: string } & (
+  | { status: "processing" }
+  | { status: "ready"; attachment: Attachment }
+  | { status: "failed"; error: string }
+);
+
+/** 正在问用户同不同意把附件发给这个服务。同意后接着做原来的事 */
+export interface ConsentAsk {
+  service: string;
+  then: { type: "send"; source: "typed" | "voice" } | { type: "retry"; id: string };
+  busy: boolean;
+}
+
+/** 输入框上方的一行提示。有 fix 的后面跟一个按钮，等用户处理，不会自己消失 */
+export type Notice = string | { text: string; fix: { label: string; url: string } };
+
 export type Surface = "closed" | "chat" | "history";
 export interface AssistantState {
   /** 说的话会发给谁；没读到时不写 */
@@ -79,9 +99,17 @@ export interface AssistantState {
   /** null 表示正在加载 */
   sessions: SessionSummary[] | null;
   /** 输入框上方的一行提示，如没有麦克风权限 */
-  notice: string | null;
+  notice: Notice | null;
   /** 请输入框获得一次焦点（再改改、语音转编辑），聚焦后由输入框清掉 */
   focus: boolean;
+  /** 加号菜单打开着 */
+  menu: boolean;
+  attachments: PendingAttachment[];
+  /** 服务名、同意过没有、最多带几个；还没读到，或后端没有附件功能时为 null */
+  capability: AttachmentCapability | null;
+  /** 菜单里「最近的照片」。空的是没有那一行：没有照片、用户不让看，或后端没有这个功能 */
+  photos: RecentPhoto[] | "loading";
+  asking: ConsentAsk | null;
 }
 
 export const INITIAL_STATE: AssistantState = {
@@ -93,4 +121,9 @@ export const INITIAL_STATE: AssistantState = {
   sessions: null,
   notice: null,
   focus: false,
+  menu: false,
+  attachments: [],
+  capability: null,
+  photos: [],
+  asking: null,
 };

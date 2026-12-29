@@ -38,7 +38,7 @@ export function AssistantHost({ client, speech, openLink, onDataChanged, orb, ho
       orb={orb}
       holdToTalk={holdToTalk}
       now={useClock()}
-      onAdd={() => controller.follow("aiolist://new/todo")}
+      onNewTodo={() => controller.follow("aiolist://new/todo")}
     />
   );
 }

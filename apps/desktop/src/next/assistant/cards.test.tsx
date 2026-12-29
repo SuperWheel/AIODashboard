@@ -99,6 +99,15 @@ describe("清单卡", () => {
   });
 });
 
+it("清单里只有条目跟着折叠，合计和按钮在折叠外面", () => {
+  const html = card();
+  const inside = html.slice(html.indexOf("mo-fold-rows"), html.indexOf("共 <span"));
+  expect(inside.match(/data-fold-item/g)).toHaveLength(4);
+  // 折叠的两层容器在合计之前已经关上
+  expect(html).toMatch(/<\/div><\/div><\/div><\/div><div class="mt-\[2px\][^>]*><span[^>]*>共 /);
+  expect(html.indexOf("再改改")).toBeGreaterThan(html.indexOf("共 <span"));
+});
+
 describe("单项卡", () => {
   const single = (items: CardItem[]): ItemsDraft => ({ ...draft, template: "single", items });
 
@@ -254,7 +263,7 @@ describe("只带路的卡片", () => {
 
 describe("结果卡", () => {
   const result: ResultCard = { result_id: "r", action: "todo.search", title: "搜索「体检」", rows: [], more: 0, url: null };
-  const view = (over: Partial<ResultCard>) => renderToStaticMarkup(<ResultView result={{ ...result, ...over }} now={now} onFollow={noop} />);
+  const view = (over: Partial<ResultCard>) => renderToStaticMarkup(<ResultView results={[{ ...result, ...over }]} now={now} onFollow={noop} />);
 
   it("搜索结果有地址的能点，没有的只是文字，列不下写还有几条", () => {
     const html = view({ rows: [{ title: "去体检", text: "周六上午", url: "aiolist://todo/1" }, { title: "旧的", text: null, url: null }], more: 3 });
@@ -270,7 +279,7 @@ describe("结果卡", () => {
   });
 
   it("上面已经有一句话说明时，单张搜索结果不写标题", () => {
-    const html = renderToStaticMarkup(<ResultView titled={false} result={{ ...result, rows: [{ title: "去体检", text: null, url: null }] }} now={now} onFollow={noop} />);
+    const html = renderToStaticMarkup(<ResultView titled={false} results={[{ ...result, rows: [{ title: "去体检", text: null, url: null }] }]} now={now} onFollow={noop} />);
     expect(html).toContain('aria-label="搜索「体检」"');
     expect(html).not.toContain(">搜索「体检」<");
   });
@@ -280,6 +289,38 @@ describe("结果卡", () => {
     const html = view({ headline: { value: "12", unit: "件已完成" }, rows: [row("按时", "10 件"), row("延期", "2 件"), row("最忙", "周三"), row("学习", "5 件")], url: "aiolist://stats" });
     expect(html).toMatch(/去看看.*>12<.*件已完成.*按时.*最忙.*as-panel.*学习/);
     expect(view({ rows: [row("按时", "10 件")] })).toContain("as-panel");
+  });
+
+  const group = (...results: Partial<ResultCard>[]) => renderToStaticMarkup(
+    <ResultView titled={false} results={results.map((over, i) => ({ ...result, result_id: String(i), ...over }))} now={now} onFollow={noop} />
+  );
+
+  it("几条同类结果合在一张卡里：一个组标题，每段有小标题、入口和没列出的条数，不再垫灰底", () => {
+    const html = group(
+      { title: "今天的待办", rows: [{ title: "去体检", text: "周六上午", url: "aiolist://todo/1" }], more: 3, url: "aiolist://todo" },
+      { title: "搜索「牛奶」" },
+      { title: "2026-12-30 安排", rows: [{ title: "开会", text: null, url: null }] },
+    );
+    expect(html.match(/as-soft-glass/g)).toHaveLength(1);
+    expect(html.match(/data-fold-item/g)).toHaveLength(3);
+    expect(html).not.toContain("as-panel");
+    expect(html).toMatch(/>查了 3 项<.*>今天的待办<.*去看看.*去体检.*周六上午.*还有 .*3.* 条没列出来.*>搜索「牛奶」<.*没有找到.*>明天安排<.*开会/);
+    // 「去看看」和能点的那一行
+    expect(html.match(/<button/g)).toHaveLength(2);
+  });
+
+  it("统计合在一张卡里时各有各的大数字；只有一条时没有组标题", () => {
+    const html = group(
+      { title: "本周", headline: { value: "12", unit: "件已完成" } },
+      { title: "上周", headline: { value: "9", unit: "件已完成" } },
+    );
+    expect(html).toMatch(/>查了 2 项统计<.*>本周<.*>12<.*>上周<.*>9</);
+    expect(group({ title: "本周", headline: { value: "12", unit: "件已完成" } })).not.toContain("查了");
+  });
+
+  it("只有一条结果时按行数算藏起来的项数", () => {
+    const rows = ["甲", "乙", "丙"].map((title) => ({ title, text: null, url: null }));
+    expect(view({ rows }).match(/data-fold-item/g)).toHaveLength(3);
   });
 });
 

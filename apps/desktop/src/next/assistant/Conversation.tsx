@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLongPress } from "../home/useLongPress";
 import { Presence } from "../motion";
 import { BlockedCard, ItemsCard, JumpCard, ResultView } from "./Cards";
@@ -8,10 +8,12 @@ import { copyText } from "./copyText";
 import { fitCount } from "./layout";
 import { Markdown } from "./Markdown";
 import { parseMarkdown, plainText } from "./parseMarkdown";
+import { MessageAttachments } from "./MessageAttachments";
 import { MessageMenu } from "./MessageMenu";
 import { ProcessView } from "./ProcessView";
 import { OrbAvatar } from "./Orb";
 import { linkLabel } from "./format";
+import { groupResults } from "./groupResults";
 import { isReplying, type AssistantMessage, type Message } from "./state";
 import { useTextSelection } from "./useTextSelection";
 
@@ -161,18 +163,22 @@ function Holdable({
   );
 }
 
-function UserBubble({ message, holding }: { message: Message; holding: Holding }) {
+function UserBubble({ message, holding, read }: {
+  message: Extract<Message, { role: "user" }>;
+  holding: Holding;
+  read: AssistantController["readAttachment"];
+}) {
   const anchor = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
   return (
     <div ref={anchor}>
       <Holdable id={message.id} holding={holding} anchor={anchor} text={text} className="">
         <div
-          ref={text}
           className="as-bubble rounded-[20px_20px_6px_20px] border border-white/90 px-[15px] py-[11px] text-[16px] leading-[1.5] break-words whitespace-pre-wrap"
           style={{ background: "color-mix(in srgb, var(--as-ac) 15%, #fff)" }}
         >
-          {message.text}
+          {message.attachments && <MessageAttachments attachments={message.attachments} read={read} />}
+          {message.text && <div ref={text}>{message.text}</div>}
         </div>
       </Holdable>
     </div>
@@ -208,6 +214,7 @@ function Reply({
   const anchor = useRef<HTMLSpanElement>(null);
   const words = useRef<HTMLDivElement>(null);
   const { id, status, draft, results, error } = message;
+  const groups = useMemo(() => groupResults(results), [results]);
   const items = draft?.draft.kind === "items" ? draft : null;
   const locked = replying && items?.phase === "pending";
   const text = lineOf(message, now);
@@ -265,9 +272,9 @@ function Reply({
       {steps.length || process?.status === "stopped"
         ? <ProcessView process={process!}>{answer}</ProcessView>
         : answer?.(null)}
-      {results.map((result) => (
-        <Presence key={result.result_id} data-part open appear preset="rise" className="flex-none">
-          <ResultView result={result} now={now} titled={!text || results.length > 1} onFollow={controller.follow} />
+      {groups.map((group) => (
+        <Presence key={group.kind} data-part open appear preset="rise" className="flex-none">
+          <ResultView results={group.results} now={now} titled={!text || groups.length > 1} onFollow={controller.follow} />
         </Presence>
       ))}
       {draft && (
@@ -392,7 +399,7 @@ export function Conversation({
               className={m.role === "user" ? "max-w-[80%] self-end" : "flex flex-col gap-[12px]"}
             >
               {m.role === "user" ? (
-                <UserBubble message={m} holding={holding} />
+                <UserBubble message={m} holding={holding} read={controller.readAttachment} />
               ) : (
                 <Reply
                   message={m}

@@ -51,6 +51,7 @@ cd apps/desktop && npx vite --port 1438
 | 整月视图点某天长出的小卡片 | `Popup variant="dialog" anchor={格子} halo={…}` | `demo/Popups.tsx` |
 | 父任务展开子任务 | `Collapse`、`ChevronTurn` | `demo/List.tsx` |
 | 「点击展示更多 / 收起」 | `FoldMore` | `demo/List.tsx` |
+| 内容超过半屏才折叠（助手卡片） | `FoldTall` | `../assistant/Cards.tsx` |
 | 勾选、完成后变淡 | `CheckDraw`、`DoneFade` | `demo/List.tsx` |
 | 完成后挪到下面、删除后补位、筛选后重排 | `FlipList` | `demo/List.tsx` |
 | 上滑后页头收成贴顶的玻璃条 | `PinHeader`、`PinPart` | `home/Hero.tsx`、`todo/TodoPage.tsx` |
@@ -141,6 +142,9 @@ cd apps/desktop && npx vite --port 1438
 
 **`FoldMore`** `expanded` `onToggle` `hiddenCount` `peek?` `renderPill?`
 只包第 6 项起的那几行；前 5 行照常放在外面。`peek` 是收起时露出来的高度，默认 58。
+
+**`FoldTall`** `expanded` `onToggle` `share?`
+按高度折叠，包住全部内容：超过所在滚动区域的一半（`share` 默认 0.5）才收起，胶囊、渐隐和时长与 `FoldMore` 相同。胶囊上的数字是没露全的 `data-fold-item` 个数，没有标记就不写。没收起的部分照常能点。
 
 **`CheckDraw`** `checked` `size?` `round?` `tone?`；**`DoneFade`** `done`
 `CheckDraw` 只画框和勾，外面仍要有真正的 `<button role="checkbox" aria-checked>`。`tone="late"` 是延期的红框，`"danger"` 是批量删除的红勾，`round` 是圆形。

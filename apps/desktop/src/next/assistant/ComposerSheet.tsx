@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { BottomSheet } from "../motion";
 import { Icon } from "./icons";
 
@@ -8,6 +8,9 @@ export function ComposerSheet({
   value,
   caret,
   input,
+  tray,
+  ready,
+  held,
   onChange,
   onSubmit,
   onCollapse,
@@ -17,6 +20,12 @@ export function ComposerSheet({
   /** 从小输入框接过来的选区 */
   caret: readonly [number, number];
   input: RefObject<HTMLTextAreaElement>;
+  /** 和文字一起发的附件 */
+  tray?: ReactNode;
+  /** 有内容可发 */
+  ready: boolean;
+  /** 附件还不能发。仍然点得动，点了说明原因 */
+  held: boolean;
   onChange(value: string): void;
   onSubmit(): void;
   onCollapse(): void;
@@ -26,7 +35,6 @@ export function ComposerSheet({
   useLayoutEffect(() => {
     if (open) input.current?.setSelectionRange(...from.current);
   }, [open, input]);
-  const ready = value.trim() !== "";
   return (
     <BottomSheet
       label="整屏输入"
@@ -54,6 +62,7 @@ export function ComposerSheet({
           <Icon name="down" size={22} weight={2.4} />
         </button>
       </div>
+      {tray && <div className="-mx-[14px] flex-none touch-pan-x">{tray}</div>}
       <textarea
         ref={input}
         aria-label="告诉助手"
@@ -71,10 +80,11 @@ export function ComposerSheet({
           type="button"
           data-press="button"
           disabled={!ready}
+          aria-disabled={held || undefined}
           // 和小输入框一样：按下时先不失焦，键盘一收按钮就不在原处了
           onMouseDown={(e) => e.preventDefault()}
           onClick={onSubmit}
-          className="as-btn-solid flex h-[44px] flex-none items-center justify-center gap-[6px] rounded-[22px] pr-[18px] pl-[16px] text-[15px] font-bold disabled:cursor-default disabled:opacity-45"
+          className="as-btn-solid flex h-[44px] flex-none items-center justify-center gap-[6px] rounded-[22px] pr-[18px] pl-[16px] text-[15px] font-bold disabled:cursor-default disabled:opacity-45 aria-disabled:opacity-45"
         >
           <Icon name="enter" size={18} weight={2.4} />
           发送

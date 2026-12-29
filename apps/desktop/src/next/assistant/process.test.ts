@@ -3,6 +3,7 @@ import {
   applyProcess,
   createThinkingBuffer,
   formatElapsed,
+  mergeCalls,
   processHasContent,
   restoreProcess,
   settleProcess,
@@ -10,6 +11,7 @@ import {
   stepElapsed,
   type ProcessEvent,
   type ProcessStep,
+  type ToolCall,
 } from "./process";
 
 const step = (over: Partial<ProcessStep> = {}): ProcessStep => ({
@@ -34,6 +36,22 @@ describe("用时", () => {
     expect(stepElapsed(running, 3500)).toBe(5500);
     const done = play({ type: "step", step: step({ status: "done", elapsed_ms: 2000 }) }).steps[0];
     expect(stepElapsed(done, 99_000)).toBe(2000);
+  });
+});
+
+describe("重复的工具行", () => {
+  const call = (label: string, over: Partial<ToolCall> = {}): ToolCall => ({ call_id: label, label, status: "done", ...over });
+  const merged = (...calls: ToolCall[]) => mergeCalls(calls).map(({ call: c, times }) => [c.label, c.detail, c.result, times]);
+
+  it("连着写得一样的合成一行并记次数，状态不同也算一样", () => {
+    expect(merged(call("查询"), call("查询", { status: "failed" }), call("查询", { detail: "" }))).toEqual([["查询", undefined, undefined, 3]]);
+  });
+
+  it("查的内容或结果不同就分开，中间隔着别的也不合", () => {
+    expect(merged(
+      call("查询", { detail: "今天" }), call("查询", { detail: "今天", result: "3 条" }), call("查询"), call("整理卡片"), call("查询"),
+    ).map((row) => row[3])).toEqual([1, 1, 1, 1, 1]);
+    expect(merged()).toEqual([]);
   });
 });
 

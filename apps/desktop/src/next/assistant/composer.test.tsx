@@ -92,7 +92,7 @@ describe("发送后收起键盘", () => {
     expect(button("发送")).toBeUndefined();
     enter();
     expect(calls).toEqual([]);
-    button("添加图片或链接")!.props.onClick();
+    button("新建待办")!.props.onClick();
     expect(calls).toEqual(["add"]);
   });
 });
@@ -100,7 +100,7 @@ describe("发送后收起键盘", () => {
 describe("助手正在回复", () => {
   it("输入框空着时右边是停止，点它不失焦；回车什么也不做", () => {
     const { calls, button, enter } = setup("", false, true);
-    expect(button("添加图片或链接")).toBeUndefined();
+    expect(button("新建待办")).toBeUndefined();
     enter();
     expect(calls).toEqual([]);
     button("停止")!.props.onClick();

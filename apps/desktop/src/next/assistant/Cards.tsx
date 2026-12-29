@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { CheckDraw, SwapView } from "../motion";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { CheckDraw, FoldTall, Presence, SwapView } from "../motion";
 import type { BlockedDraft, CardField, CardItem, CardTag, ItemsDraft, LinkDraft, ResultCard } from "./client";
 import {
   committedTitle,
@@ -18,6 +18,7 @@ import {
   readable,
   tagOf,
 } from "./format";
+import { groupTitle } from "./groupResults";
 import { Icon } from "./icons";
 import type { DraftState } from "./state";
 
@@ -52,8 +53,10 @@ function Heading({ children, link }: { children: ReactNode; link?: ReactNode }) 
   );
 }
 
+const PANEL = "as-panel flex flex-col rounded-[16px] px-[14px]";
+
 function Panel({ children }: { children: ReactNode }) {
-  return <div className="as-panel flex flex-col rounded-[16px] px-[14px]">{children}</div>;
+  return <div className={PANEL}>{children}</div>;
 }
 
 function Endpoint({ label, value }: { label: "开始" | "结束"; value: string }) {
@@ -129,7 +132,7 @@ function ItemRow({ item, now, first, checked, disabled, kept, onToggle }: {
   const note = "-mt-[6px] flex gap-[6px] pb-[11px] pl-[33px] text-[13px] leading-[1.3] text-[#646B78]";
 
   return (
-    <div className={first ? "" : `border-t ${LINE}`}>
+    <div data-fold-item className={first ? "" : `border-t ${LINE}`}>
       <div className="flex min-h-[48px] items-center gap-[10px]">
         <button
           type="button"
@@ -203,7 +206,7 @@ function ListBody({ draft, selected, state, now, disabled, onToggle }: {
 }) {
   const objects = [...new Set(draft.items.map((item) => item.object))];
   return (
-    <>
+    <div className="flex flex-col gap-[10px]">
       {objects.map((object) => (
         <Panel key={object}>
           <div className={`box-content flex h-[34px] items-center border-b ${LINE} ${SMALL}`}>{object}</div>
@@ -221,13 +224,19 @@ function ListBody({ draft, selected, state, now, disabled, onToggle }: {
           ))}
         </Panel>
       ))}
-      <div className="mt-[2px] flex items-baseline justify-between border-t border-dashed border-[#141821]/16 px-[4px] pt-[12px]">
-        <span className="flex-none text-[17px] leading-[1.3] font-bold">
-          共 <span className="as-num">{selected.length}</span> 项
-        </span>
-        <span className="text-[14px] leading-[1.3] text-[#4A5262]">{draftCounts(selected)}</span>
-      </div>
-    </>
+    </div>
+  );
+}
+
+/** 清单下面的合计。不跟着折叠，没展开也看得到一共要写几项 */
+function Total({ selected }: { selected: CardItem[] }) {
+  return (
+    <div className="mt-[2px] flex items-baseline justify-between border-t border-dashed border-[#141821]/16 px-[4px] pt-[12px]">
+      <span className="flex-none text-[17px] leading-[1.3] font-bold">
+        共 <span className="as-num">{selected.length}</span> 项
+      </span>
+      <span className="text-[14px] leading-[1.3] text-[#4A5262]">{draftCounts(selected)}</span>
+    </div>
   );
 }
 
@@ -256,7 +265,7 @@ function FieldsBody({ items, now }: { items: CardItem[]; now: Date }) {
         const line = i === 0 ? "" : `border-t ${LINE}`;
         const label = <span className="flex-none text-[15px] leading-[1.3] text-[#4A5262]">{field.label}</span>;
         return field.before_text ? (
-          <div key={id} className={`flex flex-col gap-[7px] pt-[12px] pb-[13px] ${line}`}>
+          <div key={id} data-fold-item className={`flex flex-col gap-[7px] pt-[12px] pb-[13px] ${line}`}>
             {label}
             <span className="flex min-h-[23px] flex-wrap items-center gap-x-[10px] gap-y-[4px] text-[16px] leading-[1.3]">
               <span className="as-num flex min-w-0 items-center gap-[8px] text-[#646B78] [overflow-wrap:anywhere]">
@@ -273,7 +282,7 @@ function FieldsBody({ items, now }: { items: CardItem[]; now: Date }) {
             </span>
           </div>
         ) : (
-          <div key={id} className={`flex items-center justify-between gap-[12px] py-[8px] ${i === 0 ? "min-h-[46px]" : "min-h-[47px]"} ${line}`}>
+          <div key={id} data-fold-item className={`flex items-center justify-between gap-[12px] py-[8px] ${i === 0 ? "min-h-[46px]" : "min-h-[47px]"} ${line}`}>
             {label}
             <span className="as-num flex min-w-0 items-center gap-[8px] text-right text-[16px] leading-[1.3] font-semibold [overflow-wrap:anywhere]">
               <Swatch value={field.value} />
@@ -298,9 +307,10 @@ interface ItemsCardProps {
   onFollow(url: string): void;
 }
 
-/** 清单卡和单项卡。写入之后收成一行「已加入 …」。 */
+/** 清单卡和单项卡。写入之后收成一行「已加入 …」。清单超过半屏时折叠，合计和按钮一直看得到。 */
 export function ItemsCard({ state, now, undoable = true, onToggle, onRevise, onConfirm, onUndo, onFollow }: ItemsCardProps) {
   const { phase, failed, kept } = state;
+  const [expanded, setExpanded] = useState(false);
   const draft = state.draft as ItemsDraft;
   const selected = pickedItems(state);
   const committed = phase === "committed" || phase === "undoing";
@@ -356,11 +366,14 @@ export function ItemsCard({ state, now, undoable = true, onToggle, onRevise, onC
         >
           {single ? `${first.verb}${first.tag ?? first.object}` : "等你确认"}
         </Heading>
-        {single ? (
-          <FieldsBody items={draft.items} now={now} />
-        ) : (
-          <ListBody draft={draft} selected={selected} state={state} now={now} disabled={committing} onToggle={onToggle} />
-        )}
+        <FoldTall expanded={expanded} onToggle={() => setExpanded(!expanded)}>
+          {single ? (
+            <FieldsBody items={draft.items} now={now} />
+          ) : (
+            <ListBody draft={draft} selected={selected} state={state} now={now} disabled={committing} onToggle={onToggle} />
+          )}
+        </FoldTall>
+        {!single && <Total selected={selected} />}
         {single && settings && (
           <p className="m-0 px-[4px] text-[13px] leading-[1.45] text-[#646B78]">
             {draft.items.some(asksDark) ? "深色还没做好，先记下你的选择。" : "确认后马上生效，可以撤销。"}
@@ -467,7 +480,14 @@ export function BlockedCard({ draft, onFollow }: { draft: BlockedDraft; onFollow
   );
 }
 
-function ResultRow({ row, now, first, onFollow }: { row: ResultCard["rows"][number]; now: Date; first: boolean; onFollow(url: string): void }) {
+function ResultRow({ row, now, first, counted, onFollow }: {
+  row: ResultCard["rows"][number];
+  now: Date;
+  first: boolean;
+  /** 折叠时按行数写还藏着几条 */
+  counted: boolean;
+  onFollow(url: string): void;
+}) {
   const { title, text, url } = row;
   const className = `flex min-h-[48px] w-full items-center gap-[10px] p-0 text-left ${first ? "" : `border-t ${LINE}`}`;
   const content = (
@@ -476,9 +496,10 @@ function ResultRow({ row, now, first, onFollow }: { row: ResultCard["rows"][numb
       {text && <span className="as-num flex-none text-[14px] leading-[1.3] font-semibold">{readable(text, now)}</span>}
     </>
   );
-  if (!url) return <div className={className}>{content}</div>;
+  const item = counted || undefined;
+  if (!url) return <div data-fold-item={item} className={className}>{content}</div>;
   return (
-    <button type="button" data-press="row" onClick={() => onFollow(url)} className={`bg-transparent ${className}`}>
+    <button type="button" data-press="row" data-fold-item={item} onClick={() => onFollow(url)} className={`bg-transparent ${className}`}>
       {content}
       <span aria-hidden="true" className="-mr-[4px] flex flex-none text-[#8A909C]">
         <Icon name="chevron" size={18} weight={2.2} />
@@ -489,25 +510,20 @@ function ResultRow({ row, now, first, onFollow }: { row: ResultCard["rows"][numb
 
 const asksDark = (item: CardItem) => item.fields.some((f) => f.key === "theme" && f.value !== "light");
 
-/** 结果卡。统计类有一个大数字，下面最多三个小数；搜索类每行一条，点了就去。 */
-export function ResultView({ result, now, titled = true, onFollow }: {
+/** 一条结果：标题、大数字和小数、各行。merged 是同一张卡里还有别的结果，这时各行不再垫灰底，免得卡片套卡片。 */
+function ResultBody({ result, now, titled, merged, onFollow }: {
   result: ResultCard;
   now: Date;
-  /** 只有一张清单时，上面那句话已经说明是什么，不用再写标题 */
-  titled?: boolean;
+  titled: boolean;
+  merged: boolean;
   onFollow(url: string): void;
 }) {
   const { headline, url } = result;
   const figures = headline ? result.rows.filter((row) => !row.url).slice(0, 3) : [];
   const rows = result.rows.filter((row) => !figures.includes(row));
-  const header = titled || !!headline || !!url;
   return (
-    <section
-      aria-label={result.title}
-      data-press-scope="on"
-      className={`${GLASS} flex flex-col gap-[12px] ${header ? "p-[14px]" : "p-[12px]"}`}
-    >
-      {header && <div className="flex min-h-[24px] items-center justify-between gap-[8px] px-[4px]">
+    <>
+      {(titled || !!headline || !!url) && <div className="flex min-h-[24px] items-center justify-between gap-[8px] px-[4px]">
         <span className="as-num min-w-0 text-[13px] leading-[1.3] font-semibold text-[#646B78] [overflow-wrap:anywhere]">{/^搜索/.test(result.title) ? result.title : readable(result.title, now)}</span>
         {url && <CornerLink onClick={() => onFollow(url)}>去看看</CornerLink>}
       </div>}
@@ -528,14 +544,60 @@ export function ResultView({ result, now, titled = true, onFollow }: {
         </div>
       )}
       {rows.length > 0 && (
-        <Panel>
-          {rows.map((row, i) => <ResultRow key={i} row={row} now={now} first={i === 0} onFollow={onFollow} />)}
-        </Panel>
+        <div className={merged ? "-my-[6px] flex flex-col px-[4px]" : PANEL}>
+          {rows.map((row, i) => <ResultRow key={i} row={row} now={now} first={i === 0} counted={!merged} onFollow={onFollow} />)}
+        </div>
       )}
       {!headline && rows.length === 0 && <p className="m-0 px-[4px] text-[15px] leading-[1.4] text-[#4A5262]">没有找到</p>}
       {result.more > 0 && (
         <p className="m-0 px-[4px] text-[13px] leading-[1.3] text-[#646B78]">还有 <span className="as-num">{result.more}</span> 条没列出来</p>
       )}
-    </section>
+    </>
   );
 }
+
+/**
+ * 结果卡。统计类有一个大数字，下面最多三个小数；搜索类每行一条，点了就去。
+ * 同类的几条结果合在一张里，每条一段，超过半屏就折叠。后到的结果只有自己那一段浮现，整张卡不重播。
+ */
+export const ResultView = memo(function ResultView({ results, now, titled = true, onFollow }: {
+  /** 同一组的结果，见 groupResults */
+  results: ResultCard[];
+  now: Date;
+  /** 只有一张清单时，上面那句话已经说明是什么，不用再写标题 */
+  titled?: boolean;
+  onFollow(url: string): void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+  }, []);
+  const [first] = results;
+  const merged = results.length > 1;
+  const title = merged ? groupTitle(results) : first.title;
+  const header = merged || titled || !!first.headline || !!first.url;
+  return (
+    <section
+      aria-label={title}
+      data-press-scope="on"
+      className={`${GLASS} flex flex-col gap-[12px] ${header ? "p-[14px]" : "p-[12px]"}`}
+    >
+      {merged && <h3 className="as-num m-0 px-[4px] pt-[2px] text-[16px] leading-[1.35] font-semibold">{title}</h3>}
+      <FoldTall expanded={expanded} onToggle={() => setExpanded(!expanded)}>
+        {results.map((result, i) => (
+          <Presence
+            key={result.result_id}
+            open
+            appear={shown.current}
+            preset="rise"
+            data-fold-item={merged || undefined}
+            className={`flex flex-col gap-[12px] ${i === 0 ? "" : `mt-[14px] border-t pt-[14px] ${LINE}`}`}
+          >
+            <ResultBody result={result} now={now} titled={merged || titled} merged={merged} onFollow={onFollow} />
+          </Presence>
+        ))}
+      </FoldTall>
+    </section>
+  );
+});
