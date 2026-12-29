@@ -55,8 +55,10 @@ pub struct CreateTodoInput {
     pub repeat_weekdays: Vec<u8>,
     #[serde(default)]
     pub location: String,
-    #[serde(alias = "remindMinutes")]
-    pub remind_minutes: Option<i64>,
+    pub kind: Option<TodoKind>,
+    pub color: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    pub reminders: Option<Option<Vec<i64>>>,
     #[serde(alias = "tagId")]
     pub tag_id: Option<String>,
     #[serde(default)]
@@ -81,7 +83,9 @@ impl Default for CreateTodoInput {
             repeat_interval: default_interval(),
             repeat_weekdays: vec![],
             location: String::new(),
-            remind_minutes: None,
+            kind: None,
+            color: None,
+            reminders: None,
             tag_id: None,
             links: vec![],
             parent_id: None,
@@ -97,7 +101,7 @@ fn nullable<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     Option::deserialize(d).map(Some)
 }
 
-fn edit_repeat<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+fn required_value<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     d: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(d).map(Some)
@@ -106,11 +110,11 @@ fn edit_repeat<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 #[derive(Debug, Default, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct EditTodo {
-    #[serde(deserialize_with = "edit_repeat")]
+    #[serde(deserialize_with = "required_value")]
     pub repeat: Option<TodoRepeat>,
-    #[serde(alias = "repeatInterval", deserialize_with = "edit_repeat")]
+    #[serde(alias = "repeatInterval", deserialize_with = "required_value")]
     pub repeat_interval: Option<u8>,
-    #[serde(alias = "repeatWeekdays", deserialize_with = "edit_repeat")]
+    #[serde(alias = "repeatWeekdays", deserialize_with = "required_value")]
     pub repeat_weekdays: Option<Vec<u8>>,
     pub title: Option<String>,
     #[serde(deserialize_with = "nullable")]
@@ -121,8 +125,11 @@ pub struct EditTodo {
     pub schedule: Option<Option<Schedule>>,
     #[serde(deserialize_with = "nullable")]
     pub location: Option<Option<String>>,
-    #[serde(alias = "remindMinutes", deserialize_with = "nullable")]
-    pub remind_minutes: Option<Option<i64>>,
+    #[serde(deserialize_with = "required_value")]
+    pub kind: Option<TodoKind>,
+    pub color: Option<String>,
+    #[serde(deserialize_with = "nullable")]
+    pub reminders: Option<Option<Vec<i64>>>,
     #[serde(alias = "tagId", deserialize_with = "nullable")]
     pub tag_id: Option<Option<String>>,
 }
@@ -236,11 +243,6 @@ fn visible(conn: &Connection, id: &str) -> CoreResult<TodoRow> {
 }
 
 fn display_tag(conn: &Connection, mut t: Todo) -> CoreResult<Todo> {
-    if (t.remind_minutes.is_some() || !t.reminders.is_empty())
-        && !todo_repo::legacy_reminder_ids(conn, &[&t.id])?.is_empty()
-    {
-        t.reminders = t.remind_minutes.into_iter().collect();
-    }
     if let Some(id) = &t.tag_id {
         if tag_repo::get(conn, id)?.is_none_or(|tag| tag.deleted_at.is_some()) {
             t.tag_id = None;
@@ -270,21 +272,8 @@ fn current_view(conn: &Connection, input: &str) -> CoreResult<TodoView> {
         .ok_or_else(missing)
 }
 
-/// 仅用于旧写入、草稿校验和撤销。保留原始端点，不能把读取投影作为写前值。
 pub(crate) fn write_view(conn: &Connection, id: &str) -> CoreResult<TodoView> {
-    with_snapshot(conn, |tx| {
-        let mut view = current_view(tx, id)?;
-        let row = visible(tx, id)?;
-        let parent = parent_of(tx, &row)?;
-        let raw = present(tx, row)?;
-        view.todo.schedule = raw.schedule;
-        view.effective = if let Some(p) = parent {
-            schedule::child_effective(&view.todo.schedule, &p.schedule, &p.schedule).0
-        } else {
-            view.todo.schedule.clone()
-        };
-        Ok(view)
-    })
+    with_snapshot(conn, |tx| current_view(tx, id))
 }
 
 fn load_records(
@@ -429,15 +418,6 @@ pub(crate) fn family_nodes(
         .map(|r| r.id.as_str())
         .collect::<Vec<_>>();
     let counts = todo_repo::attachment_counts(conn, &ids)?;
-    // 过渡期旧写入口只改 remind_minutes。显式同步过 reminders（包括空数组）时以新字段为准。
-    let legacy = todo_repo::legacy_reminder_ids(conn, &ids)?;
-    for f in roots.values_mut() {
-        for row in std::iter::once(&mut f.root).chain(&mut f.children) {
-            if legacy.contains(&row.id) {
-                row.reminders = row.remind_minutes.into_iter().collect();
-            }
-        }
-    }
     let today = parse_day(&now.day)?;
     let mut nodes = vec![];
     for family in roots.into_values() {
@@ -732,13 +712,29 @@ pub fn list_range_kind(
 fn change<'a>(
     tx: &Connection,
     id: &str,
-    patch: Value,
+    mut patch: Value,
     actor: impl Into<Author<'a>>,
     action: &str,
 ) -> CoreResult<TodoRow> {
+    // 旧的助手操作可能只带时间。所有本地改期都要同时固定类型。
+    if patch.get("schedule").is_some() && patch.get("kind").is_none() {
+        patch["kind"] = json!(effective_kind(tx, &lookup(tx, id)?)?);
+    }
     local_change(tx, TODO, id, patch, actor, action)?
         .todo
         .ok_or_else(|| CoreError::NotFound(id.into()))
+}
+
+fn effective_kind(tx: &Connection, row: &TodoRow) -> CoreResult<TodoKind> {
+    let children = row.kind == TodoKind::Event && !children_of(tx, row)?.is_empty();
+    Ok(kind::effective_kind(row, children))
+}
+
+pub(crate) fn check_completion(kind: TodoKind) -> CoreResult<()> {
+    if kind == TodoKind::Event {
+        return Err(CoreError::Validation("日程到点自动结束，不用打勾".into()));
+    }
+    Ok(())
 }
 
 /// 可以挂子任务的父任务：未删除，且自己不是子任务。
@@ -748,6 +744,9 @@ fn valid_parent(tx: &Connection, id: &str) -> CoreResult<TodoRow> {
         return Err(CoreError::Validation(
             "只支持一级子任务，不能放到子任务下面".into(),
         ));
+    }
+    if effective_kind(tx, &p)? == TodoKind::Event {
+        return Err(CoreError::Validation("日程不能添加子任务".into()));
     }
     Ok(p)
 }
@@ -765,7 +764,10 @@ fn check_limit(tx: &Connection, t: &TodoRow) -> CoreResult<()> {
     let parent = parent_row(tx, t)?;
     schedule::validate(&t.schedule, parent.is_some())?;
     if let Some(p) = parent {
-        schedule::check_child(&t.schedule, &p.schedule)?;
+        schedule::check_child(
+            &kind::effective_schedule(TodoKind::Todo, &t.schedule),
+            &kind::effective_schedule(TodoKind::Todo, &p.schedule),
+        )?;
     }
     Ok(())
 }
@@ -799,13 +801,25 @@ pub(crate) fn insert(
     if let Some(id) = &input.tag_id {
         tag_service::require_active(tx, id)?;
     }
+    let has_children = !input.children.is_empty();
+    let inferred = kind::infer_kind(&input.schedule, parent.is_some());
+    let mut schedule = input.schedule.clone();
+    // 兼容旧批量输入：带子任务的有效区间按结束时间建立待办（023 D3）。
+    let kind = if input.kind.is_none() && has_children && inferred == TodoKind::Event {
+        schedule::validate(&schedule, false)?;
+        schedule = kind::effective_schedule(TodoKind::Todo, &schedule);
+        TodoKind::Todo
+    } else {
+        input.kind.unwrap_or(inferred)
+    };
+    let schedule = kind::validate_schedule(kind, schedule, parent.is_some(), has_children)?;
     let (rule, schedule) = repeat::normalize(
         RepeatSpec {
             repeat: input.repeat,
             interval: input.repeat_interval,
             weekdays: input.repeat_weekdays.clone(),
         },
-        input.schedule.clone(),
+        schedule,
         parent.is_some(),
     )?;
     let mut patch = json!({
@@ -813,12 +827,18 @@ pub(crate) fn insert(
         "notes": input.notes,
         "schedule": schedule,
         "location": input.location,
-        "remind_minutes": input.remind_minutes,
+        "kind":kind,
+        "reminders":kind::create_reminders(&schedule,false,input.reminders.clone())?,
         "tag_id": input.tag_id,
-        "completion": {"status":"open","completed_at":null,"completed_day":null},
         "sort_order": 0.0,
         "deleted": false
     });
+    if kind == TodoKind::Todo {
+        patch["completion"] = completion(None)["completion"].take();
+    }
+    if let Some(color) = &input.color {
+        patch["color"] = json!(kind::normalize_color(kind, color)?);
+    }
     if input.repeat != TodoRepeat::None {
         patch["repeat"] = rule.sync_value();
     }
@@ -844,6 +864,7 @@ pub(crate) fn insert(
         let draft = CreateTodoInput {
             title: child.title.clone(),
             parent_id: Some(t.id.clone()),
+            reminders: Some(None),
             ..Default::default()
         };
         insert(tx, &draft, actor.clone())?;
@@ -922,9 +943,6 @@ pub fn edit(
                 patch["location"] = json!(value);
             }
         }
-        if let Some(minutes) = input.remind_minutes.filter(|v| *v != t.remind_minutes) {
-            patch["remind_minutes"] = json!(minutes);
-        }
         if let Some(tag) = &input.tag_id {
             if let Some(id) = tag {
                 tag_service::require_active(tx, id)?;
@@ -963,7 +981,11 @@ pub(crate) fn save_edit(
     actor: Author<'_>,
     action: &str,
 ) -> CoreResult<Todo> {
-    save_fields(tx, visible(tx, &t.id)?, patch, actor, action)
+    let row = visible(tx, &t.id)?;
+    if patch.get("completion").is_some() {
+        check_completion(effective_kind(tx, &row)?)?;
+    }
+    save_fields(tx, row, patch, actor, action)
 }
 
 fn save_fields(
@@ -980,17 +1002,23 @@ fn save_fields(
     let next = change(tx, &t.id, patch, actor.clone(), action)?;
     if reschedule {
         check_limit(tx, &next)?;
-        let delta = schedule::shift_days(&t.schedule, &next.schedule)?;
+        let delta = schedule::shift_days(
+            &kind::effective_schedule(TodoKind::Todo, &t.schedule),
+            &next.schedule,
+        )?;
         if delta != 0 {
             for child in children_of(tx, &t)?
                 .into_iter()
                 .filter(|c| schedule::dates(&c.schedule).is_some())
             {
-                let shifted = schedule::shifted(&child.schedule, delta)?;
+                let shifted = schedule::shifted(
+                    &kind::effective_schedule(TodoKind::Todo, &child.schedule),
+                    delta,
+                )?;
                 change(
                     tx,
                     &child.id,
-                    json!({"schedule":shifted}),
+                    json!({"schedule":shifted,"kind":"todo"}),
                     actor.clone(),
                     "todo.move",
                 )?;
@@ -1012,6 +1040,9 @@ fn reparent(
         Some(p) if p.id == t.id => {
             return Err(CoreError::Validation("不能把待办放到自己下面".into()));
         }
+        Some(_) if effective_kind(tx, &t)? == TodoKind::Event => {
+            return Err(CoreError::Validation("日程不能成为子任务".into()))
+        }
         Some(_) if Rule::of(&t).is_some() => {
             return Err(CoreError::Validation("重复待办不能放到别的待办下面".into()))
         }
@@ -1024,7 +1055,10 @@ fn reparent(
         // 提成顶层后没有父任务可跟随，把当时的日期写成自己的。
         None => {
             if let Some(old) = parent_row(tx, &t)? {
-                let promoted = schedule::promoted(&t.schedule, &old.schedule);
+                let promoted = schedule::promoted(
+                    &kind::effective_schedule(TodoKind::Todo, &t.schedule),
+                    &kind::effective_schedule(TodoKind::Todo, &old.schedule),
+                );
                 if promoted != t.schedule {
                     patch["schedule"] = json!(promoted);
                 }
@@ -1037,6 +1071,9 @@ fn reparent(
         return Ok(t);
     }
     repeat_write::reparent(tx, &t, parent.as_ref(), &mut patch)?;
+    if patch.get("schedule").is_some() {
+        patch["kind"] = json!(TodoKind::Todo);
+    }
     change(tx, &t.id, patch, actor, "todo.set_parent")
 }
 
@@ -1062,6 +1099,7 @@ pub(crate) fn set_done_tx(
     actor: Author<'_>,
 ) -> CoreResult<TodoSetDone> {
     let t = visible(tx, id)?;
+    check_completion(effective_kind(tx, &t)?)?;
     if let Some(series) = Series::of(tx, &t)? {
         return repeat_write::set_done(tx, &t, series, done, occurrence, actor);
     }
@@ -1357,7 +1395,7 @@ pub fn import_once_tasks(
             if !dry_run {
                 let input = CreateTodoInput {
                     title: task.title.clone(),
-                    schedule: Schedule::on(&today),
+                    schedule: Schedule::due_on(&today),
                     ..Default::default()
                 };
                 report.todos.push(insert(tx, &input, actor.clone().into())?);

@@ -3,7 +3,7 @@ mod common;
 use chrono::{DateTime, TimeDelta, Utc};
 use common::Server;
 use dashboard_core::{blob_store, sync_service::*, todo_service::*, CoreError};
-use dashboard_domain::{Actor, Schedule, TodoStatus};
+use dashboard_domain::{Actor, Schedule, TodoKind, TodoStatus};
 use dashboard_storage::{open_in_dir, sync_repo};
 use rusqlite::Connection;
 use std::{
@@ -96,11 +96,8 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
         run_once(&a, left.path()),
         Err(CoreError::Unavailable(_))
     ));
-    // 离线编辑仍回显原始端点，两端读取均使用协议 18 的到期时间。
-    let expected = dashboard_domain::Todo {
-        schedule: Schedule::due_on("2027-01-02"),
-        ..edited
-    };
+    assert_eq!(edited.schedule, Schedule::due_on("2027-01-02"));
+    let expected = edited;
     assert_eq!(get_todo(&a, id).unwrap(), expected);
     assert_eq!(before, sync_repo::list(&a).unwrap());
     let failed = status(&a).unwrap();
@@ -782,7 +779,7 @@ fn h7_tagged_interval_and_concurrent_completion_converge() {
     let t = create(&a, &input, Actor::Cli).unwrap();
     sync_agenda(PLAN_DAY);
     assert_eq!(tag_service::list(&b).unwrap(), [tag]);
-    // 写入接上类型后（切片 3）这里应读成日程。
+    assert_eq!(show(&b, &t.id).unwrap().view.todo.kind, TodoKind::Event);
     assert_eq!(
         show(&a, &t.id).unwrap().view.todo,
         show(&b, &t.id).unwrap().view.todo
@@ -799,13 +796,40 @@ fn h7_tagged_interval_and_concurrent_completion_converge() {
         Actor::Cli,
     )
     .unwrap();
-    set_done(&a, &t.id, true, None, Actor::Cli).unwrap();
+    assert!(matches!(
+        set_done(&a, &t.id, true, None, Actor::Cli),
+        Err(CoreError::Validation(_))
+    ));
     let day = sync_agenda(PLAN_DAY);
-    assert_eq!((day.done_count, day.total_count), (1, 1));
+    assert_eq!(day.total_count, 1);
     let result = &day.planned[0].todo;
-    assert_eq!(result.schedule, schedule(None, Some("15:00")));
+    assert_eq!(result.schedule, schedule(Some("14:00"), Some("15:00")));
     assert_eq!(result.tag_id, t.tag_id);
-    assert_eq!(result.status, TodoStatus::Done);
+    assert_eq!(result.kind, TodoKind::Event);
+    assert_eq!(result.status, TodoStatus::Open);
+}
+
+#[test]
+fn h8_event_and_todo_exchange_then_convert() {
+    two_clients!(a, b, sync_agenda);
+    let event = serde_json::from_value(serde_json::json!({
+        "title": "会议", "schedule": schedule(Some("11:00"), Some("12:00")),
+        "color": "#123abc", "reminders": [60, 0]
+    }))
+    .unwrap();
+    let e = create(&a, &event, Actor::Cli).unwrap();
+    let t = create(&b, &planned("任务"), Actor::Cli).unwrap();
+    sync_agenda(PLAN_DAY);
+    assert_eq!(get_todo(&a, &t.id).unwrap(), t);
+    assert_eq!(get_todo(&b, &e.id).unwrap(), e);
+    assert_eq!(e.color.as_deref(), Some("#123ABC"));
+    assert_eq!(e.reminders, [0, 60]);
+    assert_eq!(t.reminders, [0]);
+    let patch = serde_json::from_value(serde_json::json!({"kind":"todo"})).unwrap();
+    let changed = edit(&a, &e.id, &patch, None, Actor::Cli).unwrap();
+    sync_agenda(PLAN_DAY);
+    assert_eq!(changed.kind, TodoKind::Todo);
+    assert_eq!(get_todo(&b, &e.id).unwrap(), changed);
 }
 
 #[test]

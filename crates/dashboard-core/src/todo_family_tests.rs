@@ -125,25 +125,28 @@ fn is_missing<T>(r: CoreResult<T>) -> bool {
 }
 
 #[test]
-fn time_accepts_three_forms_and_rejects_bad_values() {
+fn time_normalizes_start_and_rejects_period_and_bad_values() {
     let c = db();
     let t = top(&c, "a", 0, None);
-    for time in [
-        at("00:00"),
-        at("23:59"),
-        before("15:00"),
-        period(DayPeriod::Morning),
-        None,
-    ] {
+    for time in [at("00:00"), at("23:59"), before("15:00"), None] {
         assert_eq!(
             update_clock(&c, &t.id, time.clone(), CLI).unwrap().schedule,
-            on_day(Some(0), time.clone())
+            kind::effective_schedule(t.kind, &on_day(Some(0), time.clone()))
         );
-        assert_eq!(raw(&c, &t).schedule, on_day(Some(0), time));
+        assert_eq!(
+            raw(&c, &t).schedule,
+            kind::effective_schedule(t.kind, &on_day(Some(0), time))
+        );
     }
     let count = ops(&c);
     update_clock(&c, &t.id, None, CLI).unwrap();
     assert_eq!(ops(&c), count, "写同样的值不产生变更");
+    assert!(is_validation(update_clock(
+        &c,
+        &t.id,
+        period(DayPeriod::Morning),
+        CLI
+    )));
     for bad in ["24:00", "9:5", "12:60", "+1:00", "12:00:00", "", "十二"] {
         assert!(
             is_validation(update_clock(&c, &t.id, at(bad), CLI)),
@@ -154,7 +157,7 @@ fn time_accepts_three_forms_and_rejects_bad_values() {
     assert_eq!(ops(&c), count);
     update_clock(&c, &t.id, at("20:00"), CLI).unwrap();
     let moved = move_todo(&c, &t.id, Some(&day(-2)), CLI).unwrap();
-    assert_eq!(moved.schedule, on_day(Some(-2), at("20:00")));
+    assert_eq!(moved.schedule, on_day(Some(-2), before("20:00")));
     let view = &day_agenda(&c, &local_today()).unwrap().carried[0];
     assert!(view.is_overdue && view.todo.schedule == on_day(Some(-2), before("20:00")));
 }
@@ -164,9 +167,9 @@ fn time_orders_only_until_manual_sort() {
     let c = db();
     let none = top(&c, "none", 0, None);
     for (title, time) in [
-        ("evening", period(DayPeriod::Evening)),
+        ("evening", None),
         ("1630", at("16:30")),
-        ("morning", period(DayPeriod::Morning)),
+        ("morning", None),
         ("before15", before("15:00")),
         ("0700", at("07:00")),
     ] {
@@ -276,7 +279,7 @@ fn parent_without_time_stays_date_only() {
     }
     assert_eq!(titles(&view.children)[0], "earlier-day");
     assert_eq!(view.todo.schedule, Schedule::due_on(&day(5)));
-    assert!(raw(&c, &p).schedule == Schedule::on(&day(5)));
+    assert!(raw(&c, &p).schedule == Schedule::due_on(&day(5)));
 }
 
 #[test]
@@ -313,8 +316,8 @@ fn parent_must_exist_and_be_top_level() {
     // 提成顶层：跟随日期的写成当时的日期
     move_todo(&c, &p.id, Some(&day(3)), CLI).unwrap();
     let promoted = set_parent(&c, &k.id, None, CLI).unwrap();
-    assert!(promoted.parent_id.is_none() && promoted.schedule.start.is_some());
-    assert_eq!(promoted.schedule, Schedule::on(&day(3)));
+    assert!(promoted.parent_id.is_none() && promoted.schedule.end.is_some());
+    assert_eq!(promoted.schedule, Schedule::due_on(&day(3)));
     set_parent(&c, &other.id, None, CLI).unwrap();
     set_parent(&c, &p.id, Some(&k.id), CLI).unwrap();
 }
@@ -328,7 +331,7 @@ fn moving_parent_shifts_own_days_only() {
     let count = ops(&c);
     move_todo(&c, &p.id, Some(&day(2)), CLI).unwrap();
     assert_eq!(ops(&c), count + 2, "跟随的子任务不产生变更");
-    assert_eq!(raw(&c, &own).schedule, on_day(Some(0), at("20:00")));
+    assert_eq!(raw(&c, &own).schedule, on_day(Some(0), before("20:00")));
     assert_eq!(
         get_todo(&c, &follow.id).unwrap().parent_id,
         raw(&c, &follow).parent_id
@@ -340,7 +343,7 @@ fn moving_parent_shifts_own_days_only() {
 
     let back = move_todo(&c, &own.id, None, CLI).unwrap();
     assert!(
-        back.schedule == at("20:00").unwrap()
+        back.schedule == before("20:00").unwrap()
             && show(&c, &own.id).unwrap().view.effective == on_day(Some(2), before("20:00"))
     );
     let count = ops(&c);
@@ -348,7 +351,7 @@ fn moving_parent_shifts_own_days_only() {
     assert_eq!(ops(&c), count);
 
     let again = move_todo(&c, &own.id, Some(&day(2)), CLI).unwrap();
-    assert_eq!(again.schedule, on_day(Some(2), at("20:00")));
+    assert_eq!(again.schedule, on_day(Some(2), before("20:00")));
     assert_eq!(
         move_todo(&c, &p.id, None, CLI).unwrap().schedule,
         Schedule::default()

@@ -283,6 +283,23 @@ impl Rule {
         self.due(d) == d
     }
 
+    pub(crate) fn event_current(
+        self,
+        schedule: &Schedule,
+        now: &LocalNow,
+        today: NaiveDate,
+    ) -> CoreResult<Option<NaiveDate>> {
+        let due = self.due(today);
+        let schedule = at(schedule, self.start, due)?;
+        Ok(
+            if kind::event_state(TodoKind::Event, &schedule, now) == Some(EventState::Ended) {
+                self.after(due)
+            } else {
+                Some(due)
+            },
+        )
+    }
+
     pub fn current(
         self,
         today: NaiveDate,
@@ -352,14 +369,7 @@ impl Family {
         let Some(rule) = Rule::of(&self.root) else {
             return Ok(vec![plain(&self.root, false)]);
         };
-        let due = rule.due(today);
-        let schedule = at(&self.root.schedule, rule.start, due)?;
-        let current =
-            if kind::event_state(TodoKind::Event, &schedule, now) == Some(EventState::Ended) {
-                rule.after(due)
-            } else {
-                Some(due)
-            };
+        let current = rule.event_current(&self.root.schedule, now, today)?;
         let mut days = BTreeSet::new();
         days.extend(current);
         match window {
@@ -501,7 +511,7 @@ fn instance(
     Ok(node)
 }
 
-/// 写入回显仍使用旧锚点和快照，避免将读取时的换算写回。
+/// 先定位到指定一次，再由调用方按生效类型投影。
 pub(crate) fn occurrence_todo(
     row: &TodoRow,
     active: Option<Rule>,

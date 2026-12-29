@@ -71,7 +71,6 @@ fn item(id: &str, planned: &str, done: Option<&str>, order: f64) -> Todo {
         notes: String::new(),
         schedule: Schedule::on(planned),
         location: String::new(),
-        remind_minutes: None,
         kind: Default::default(),
         color: None,
         reminders: vec![],
@@ -202,11 +201,11 @@ fn mutations_have_minimal_patches_and_activity() {
     let ops = sync_repo::list(&c).unwrap();
     let open = json!({"status":"open","completed_at":null,"completed_day":null});
     let expected = [
-        json!({"title":"a","notes":"","schedule":t.schedule,"location":"","remind_minutes":null,"tag_id":null,"completion":open,"sort_order":t.sort_order,"deleted":false}),
+        json!({"title":"a","notes":"","schedule":t.schedule,"location":"","kind":"todo","reminders":[],"tag_id":null,"completion":open,"sort_order":t.sort_order,"deleted":false}),
         json!({"title":"b","notes":"notes","sort_order":9.}),
         json!({"completion":{"status":"done","completed_day":local_today(),"completed_at":d.completed_at}}),
         json!({"completion":open}),
-        json!({"schedule":Schedule::on("2001-01-01")}),
+        json!({"schedule":Schedule::due_on("2001-01-01"),"kind":"todo"}),
         json!({"deleted":true}),
         json!({"deleted":false}),
     ];
@@ -873,3 +872,6 @@ fn e11_legacy_period_snapshot_is_read_as_due_date() {
             .is_err()
     );
 }
+
+#[path = "todo_split_tests.rs"]
+mod split;

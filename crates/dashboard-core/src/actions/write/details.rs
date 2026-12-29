@@ -51,7 +51,7 @@ pub(super) fn create_input(a: &Value) -> CoreResult<CreateTodoInput> {
     Ok(CreateTodoInput {
         parent_id: a["parent"].as_str().map(String::from),
         location: a["location"].as_str().unwrap_or_default().into(),
-        remind_minutes: a["remind_minutes"].as_i64(),
+        reminders: a.get("remind_minutes").map(|m| m.as_i64().map(|n| vec![n])),
         notes: a["notes"].as_str().unwrap_or_default().into(),
         links: a.get("links").map(decode).transpose()?.unwrap_or_default(),
         children: a
@@ -141,8 +141,19 @@ fn links(c: &Connection, id: &str) -> CoreResult<Value> {
         .filter_map(|a| a.meta.url)
         .collect::<Vec<_>>()))
 }
-fn stored(k: &str, v: &Value) -> Value {
-    if k != "remind_minutes" && v.is_null() {
+// 旧助手动作只收一个提前量，持久化和字段时钟使用完整数组。
+pub(super) fn storage_key(k: &str) -> &str {
+    if k == "remind_minutes" {
+        "reminders"
+    } else {
+        k
+    }
+}
+
+pub(super) fn stored(k: &str, v: &Value) -> Value {
+    if k == "remind_minutes" && !v.is_array() {
+        json!(v.as_i64().into_iter().collect::<Vec<_>>())
+    } else if v.is_null() {
         json!("")
     } else {
         v.clone()
@@ -154,18 +165,27 @@ pub(super) fn update_fields(
     a: &Value,
     v: &TodoView,
 ) -> CoreResult<()> {
-    let mut old = json!(v.todo);
-    old["remind_minutes"] = json!(v.todo.remind_minutes);
+    let old = json!(v.todo);
     let s = row.args.get("schedule").map(parse_time).transpose()?;
     for (k, label) in DETAILS {
         let Some(value) = a.get(k) else { continue };
-        if stored(k, value) == old[k] {
+        let previous = &old[storage_key(k)];
+        if stored(k, value) == *previous {
             continue;
         }
-        let before = detail(k, label, &old[k], &v.effective);
+        let before = detail(
+            k,
+            label,
+            if k == "remind_minutes" {
+                &previous[0]
+            } else {
+                previous
+            },
+            &v.effective,
+        );
         let next = detail(k, label, value, s.as_ref().unwrap_or(&v.effective));
         row.fields.push(changed(next, before.value, &before.text));
-        row.before[k] = old[k].clone();
+        row.before[k] = previous.clone();
         row.args[k] = value.clone();
     }
     if let Some(add) = a.get("add_links") {
@@ -191,14 +211,13 @@ pub(super) fn apply_fields(
     v: &TodoView,
     patch: &mut Value,
 ) -> CoreResult<()> {
-    let mut old = json!(v.todo);
-    old["remind_minutes"] = json!(v.todo.remind_minutes);
+    let old = json!(v.todo);
     for (k, label) in DETAILS {
         if let Some(value) = row.args.get(k) {
-            if old[k] != row.before[k] {
+            if old[storage_key(k)] != stored(k, &row.before[k]) {
                 return Err(stale(&format!("{label}已变化")));
             }
-            patch[k] = stored(k, value);
+            patch[storage_key(k)] = stored(k, value);
         }
     }
     if row.args.get("add_links").is_some() && links(tx, &v.todo.id)? != row.before["links"] {

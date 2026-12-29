@@ -473,7 +473,9 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                 repeat_interval: fields.repeat_interval.unwrap_or(1),
                 repeat_weekdays: fields.repeat_weekdays.unwrap_or_default(),
                 location: fields.location.unwrap_or_default(),
-                remind_minutes: fields.remind,
+                kind: None,
+                color: None,
+                reminders: fields.remind.map(|n| Some(vec![n])),
                 tag_id: tag_id(fields.tag)?,
                 children: children
                     .into_iter()
@@ -618,10 +620,12 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                 repeat_interval: fields.repeat_interval,
                 repeat_weekdays: fields.repeat_weekdays,
                 location: fields.location.map(Some),
-                remind_minutes: if no_remind {
+                kind: None,
+                color: None,
+                reminders: if no_remind {
                     Some(None)
                 } else {
-                    fields.remind.map(Some)
+                    fields.remind.map(|n| Some(vec![n]))
                 },
                 tag_id: if no_tag {
                     Some(None)

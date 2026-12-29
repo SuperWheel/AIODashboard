@@ -243,8 +243,6 @@ pub struct Todo {
     #[serde(default)]
     pub repeat_weekdays: Vec<u8>,
     pub location: String,
-    #[serde(skip_serializing)]
-    pub remind_minutes: Option<i64>,
     #[serde(default)]
     pub kind: TodoKind,
     #[serde(default)]

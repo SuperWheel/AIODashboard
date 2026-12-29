@@ -220,7 +220,7 @@ fn a3_v11_rollback_and_retry() -> rusqlite::Result<()> {
 }
 
 fn old_todo(c: &Connection) -> rusqlite::Result<Option<todo_repo::TodoRow>> {
-    c.query_row("SELECT id,title,notes,parent_id,status,completed_at,completed_day,sort_order,created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,location,remind_minutes,tag_id,'none',1,0,'todo',NULL,'[]' FROM todos WHERE id='tdo_old'",[],todo_repo::map).map(Some)
+    c.query_row("SELECT id,title,notes,parent_id,status,completed_at,completed_day,sort_order,created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,location,tag_id,'none',1,0,'todo',NULL,'[]' FROM todos WHERE id='tdo_old'",[],todo_repo::map).map(Some)
 }
 
 #[test]

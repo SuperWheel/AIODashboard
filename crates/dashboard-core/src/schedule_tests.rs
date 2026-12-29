@@ -42,14 +42,6 @@ fn new(c: &Connection, s: Schedule) -> Todo {
 }
 
 fn patch(c: &Connection, t: &Todo, v: Value) -> CoreResult<Todo> {
-    let mut v = v;
-    // 旧版写入测试还会构造 period，公开 JSON 入口已不接受。
-    if v["schedule"]["start"].get("period").is_some() {
-        let s = schedule(v["schedule"].take());
-        let mut input: EditTodo = serde_json::from_value(v).unwrap();
-        input.schedule = Some(Some(s));
-        return edit(c, &t.id, &input, None, CLI);
-    }
     edit(c, &t.id, &serde_json::from_value(v).unwrap(), None, CLI)
 }
 
@@ -84,13 +76,15 @@ fn b1_five_forms_round_trip_move_and_noop() {
     for s in [
         Schedule::default(),
         Schedule::on(A),
-        schedule(json!({"start":{"day":A,"period":"evening"}})),
         schedule(json!({"end":{"day":A,"time":"09:00"}})),
         span(A, B),
         schedule(json!({"start":{"day":A},"end":{"day":B},"all_day":true})),
     ] {
         let t = new(&c, s.clone());
-        assert_eq!(todo_repo::get(&c, &t.id).unwrap().unwrap().schedule, s);
+        assert_eq!(
+            todo_repo::get(&c, &t.id).unwrap().unwrap().schedule,
+            t.schedule
+        );
         assert_eq!(
             view(&c, &t).todo.schedule,
             kind::effective_schedule(t.kind, &s)
@@ -111,7 +105,14 @@ fn b1_five_forms_round_trip_move_and_noop() {
             ))
         );
         if s != Schedule::default() {
-            assert_eq!(move_todo(&c, &t.id, Some(A), CLI).unwrap().schedule, s);
+            assert_eq!(
+                move_todo(&c, &t.id, Some(A), CLI).unwrap().schedule,
+                t.schedule
+            );
+        }
+        if t.kind == dashboard_domain::TodoKind::Event {
+            assert!(move_todo(&c, &t.id, None, CLI).is_err());
+            continue;
         }
         assert_eq!(
             move_todo(&c, &t.id, None, CLI).unwrap().schedule,
@@ -130,6 +131,8 @@ fn b2_reject_invalid_forms_and_old_keys() {
         json!({"start":{"time":"10:00"}}),
         json!({"end":{"time":"10:00"}}),
         json!({"start":{"period":"morning"}}),
+        json!({"start":{"day":A,"period":"evening"}}),
+        json!({"start":{"day":A},"all_day":true}),
         json!({"start":{"day":A,"time":"10:00","period":"morning"}}),
         json!({"start":{"day":A,"period":"morning"},"end":{"day":A,"time":"11:00"}}),
         json!({"start":{"day":A,"time":"10:00"},"all_day":true}),
@@ -165,7 +168,6 @@ fn b3_all_day_is_explicit() {
     let c = db();
     for s in [
         Schedule::on(A),
-        schedule(json!({"start":{"day":A},"all_day":true})),
         schedule(json!({"start":{"day":A},"end":{"day":C},"all_day":true})),
     ] {
         let t = new(&c, s.clone());
@@ -259,16 +261,29 @@ fn d1_deadline_uses_day_not_clock() {
 }
 
 #[test]
-fn d2_unfinished_interval_carries() {
+fn d2_ended_interval_never_carries() {
     let c = db();
     new(&c, span(A, A));
-    assert_eq!(agenda_on(&c, B, B).unwrap().carried[0].overdue_days, 1);
+    assert!(agenda_on(&c, B, B).unwrap().carried.is_empty());
+}
+
+// 同步可能得到类型为待办、时间仍有起止的旧条目。
+fn legacy_interval(c: &Connection, a: &str, b: &str) -> Todo {
+    apply_remote_ops(
+        c,
+        &[op(
+            1,
+            json!({"title":"旧待办","kind":"todo","schedule":span(a,b)}),
+        )],
+    )
+    .unwrap();
+    get_todo(c, "tdo_mix").unwrap()
 }
 
 #[test]
 fn d3_cross_month_todo_counts_due_day() {
     let c = db();
-    let t = new(&c, span(A, C));
+    let t = legacy_interval(&c, A, C);
     for d in [A, B, C] {
         let a = agenda_on(&c, d, C).unwrap();
         assert_eq!(a.total_count, usize::from(d == C));
@@ -298,7 +313,7 @@ fn d3_cross_month_todo_counts_due_day() {
 #[test]
 fn d4_range_and_heatmap_count_once() {
     let c = db();
-    let t = new(&c, span(A, C));
+    let t = legacy_interval(&c, A, C);
     set_done(&c, &t.id, true, None, CLI).unwrap();
     for (l, r) in [(A, C), (B, B)] {
         assert_eq!(
@@ -312,15 +327,15 @@ fn d4_range_and_heatmap_count_once() {
 #[test]
 fn d5_daily_order_uses_visible_endpoint() {
     let c = db();
-    let t = new(&c, span(A, C));
+    let t = legacy_interval(&c, A, C);
     for d in [A, B, C] {
         let mut ids = vec![];
         for s in [
             json!({"start":{"day":d,"time":"09:00"}}),
             json!({"end":{"day":d,"time":"10:00"}}),
-            json!({"start":{"day":d,"period":"morning"}}),
+            json!({"end":{"day":d}}),
             json!({"start":{"day":d,"time":"17:00"},"end":{"day":d,"time":"18:00"}}),
-            json!({"start":{"day":d},"all_day":true}),
+            json!({"start":{"day":d},"end":{"day":d},"all_day":true}),
             json!({"start":{"day":d}}),
         ] {
             ids.push(new(&c, schedule(s)).id);
@@ -332,11 +347,12 @@ fn d5_daily_order_uses_visible_endpoint() {
             json!({"sort_order":-1}),
         )
         .unwrap();
-        ids.swap(2, 3); // 时段已丢弃，无钟点的排最后。
+        let timed = ids.remove(3);
+        let all_day = ids.pop().unwrap();
         if d == C {
             ids.insert(2, t.id.clone());
         }
-        ids.insert(0, manual);
+        ids.splice(0..0, [all_day, timed, manual]);
         assert_eq!(
             day_agenda(&c, d)
                 .unwrap()
@@ -352,7 +368,7 @@ fn d5_daily_order_uses_visible_endpoint() {
 #[test]
 fn d6_calendar_matches_agenda_and_limits_range() {
     let c = db();
-    let p = new(&c, span(A, C));
+    let p = legacy_interval(&c, A, C);
     kid(&c, &p, Schedule::on(A)).unwrap();
     let u = new(&c, Schedule::default());
     set_done(&c, &u.id, true, None, CLI).unwrap();
@@ -371,9 +387,10 @@ fn d6_calendar_matches_agenda_and_limits_range() {
 #[test]
 fn e2_parent_end_limits_child() {
     let c = db();
-    let p = new(&c, span(B, C));
-    kid(&c, &p, span(A, A)).unwrap();
-    kid(&c, &p, span(B, C)).unwrap();
+    let p = legacy_interval(&c, B, C);
+    assert!(kid(&c, &p, span(A, A)).is_err());
+    kid(&c, &p, Schedule::due_on(A)).unwrap();
+    kid(&c, &p, schedule(json!({"end":{"day":C,"time":"16:00"}}))).unwrap();
     kid(&c, &p, Schedule::on(C)).unwrap();
     assert!(kid(&c, &p, schedule(json!({"end":{"day":C,"time":"16:01"}}))).is_err());
 }
@@ -382,7 +399,7 @@ fn e2_parent_end_limits_child() {
 fn e3_undated_parent_has_child_due_once() {
     let c = db();
     let p = new(&c, Schedule::default());
-    kid(&c, &p, span(&day(-1), &day(0))).unwrap();
+    assert!(kid(&c, &p, span(&day(-1), &day(0))).is_err());
     kid(&c, &p, Schedule::on(&day(0))).unwrap();
     for d in [day(-1), day(0)] {
         let a = day_agenda(&c, &d).unwrap();
@@ -397,7 +414,7 @@ fn e3_undated_parent_has_child_due_once() {
 #[test]
 fn e4_clock_only_child_matches_parent_endpoints() {
     let c = db();
-    let p = new(&c, span(A, C));
+    let p = legacy_interval(&c, A, C);
     let u = new(&c, Schedule::default());
     for (s, e) in [
         (
@@ -408,15 +425,17 @@ fn e4_clock_only_child_matches_parent_endpoints() {
             json!({"end":{"time":"16:00"}}),
             json!({"end":{"day":C,"time":"16:00"}}),
         ),
-        (
-            json!({"start":{"time":"08:00"},"end":{"time":"16:00"}}),
-            json!({"end":{"day":C,"time":"16:00"}}),
-        ),
     ] {
         let k = kid(&c, &p, schedule(s.clone())).unwrap();
         assert_eq!(view(&c, &k).effective, schedule(e));
         assert!(kid(&c, &u, schedule(s)).is_err());
     }
+    assert!(kid(
+        &c,
+        &p,
+        schedule(json!({"start":{"time":"08:00"},"end":{"time":"16:00"}}))
+    )
+    .is_err());
     let p = new(&c, schedule(json!({"end":{"day":A}})));
     let k = kid(&c, &p, schedule(json!({"start":{"time":"12:00"}}))).unwrap();
     assert_eq!(schedule::dates(&view(&c, &k).effective), Some((A, A)));
@@ -425,11 +444,7 @@ fn e4_clock_only_child_matches_parent_endpoints() {
 #[test]
 fn e5_parent_never_borrows_child_clock() {
     let c = db();
-    for s in [
-        json!({"start":{"day":A}}),
-        json!({"end":{"day":A}}),
-        json!({"start":{"day":A},"all_day":true}),
-    ] {
+    for s in [json!({"start":{"day":A}}), json!({"end":{"day":A}})] {
         let p = new(&c, schedule(s));
         kid(&c, &p, schedule(json!({"start":{"time":"11:00"}}))).unwrap();
         let v = view(&c, &p);
@@ -445,10 +460,8 @@ fn e6_only_translation_shifts_dated_children() {
     let k = kid(&c, &p, Schedule::on(A)).unwrap();
     for (s, d) in [
         (Schedule::on(B), B),
-        (span(A, B), A),
-        (span(B, C), B),
-        (span(A, C), B),
-        (span(A, B), B),
+        (Schedule::due_on(C), C),
+        (Schedule::due_on(B), B),
         (Schedule::default(), B),
         (Schedule::on(C), B),
     ] {
@@ -458,45 +471,48 @@ fn e6_only_translation_shifts_dated_children() {
 }
 
 #[test]
-fn e6_adding_or_removing_other_end_keeps_children() {
+fn e6_invalid_interval_keeps_children() {
     let c = db();
     let due = |d: &str| schedule(json!({"end":{"day":d,"time":"16:00"}}));
     let p = new(&c, due(C));
     let k = kid(&c, &p, Schedule::on(B)).unwrap();
-    for (s, d) in [
-        (span(A, C), B),
-        (due(C), B),
-        (due(B), A),
-        (Schedule::on(C), B),
-    ] {
+    assert!(patch(&c, &p, json!({"schedule":span(A,C)})).is_err());
+    for (s, d) in [(due(C), B), (due(B), A), (Schedule::on(C), B)] {
         patch(&c, &p, json!({"schedule":s})).unwrap();
         assert_eq!(view(&c, &k).todo.schedule, Schedule::due_on(d));
     }
 }
 
 #[test]
-fn e8_overnight_clock_is_dropped_when_it_cannot_fit_one_day() {
+fn e8_overnight_child_rejected_locally_and_legacy_uses_end() {
     let c = db();
     let overnight =
         schedule(json!({"start":{"day":A,"time":"20:00"},"end":{"day":B,"time":"08:00"}}));
     let p = new(&c, Schedule::on(B));
-    let k = kid(&c, &p, overnight.clone()).unwrap();
-    let t = move_todo(&c, &k.id, None, CLI).unwrap();
-    assert_eq!(t.schedule, Schedule::default());
-
-    let k = kid(&c, &p, overnight).unwrap();
-    patch(&c, &p, json!({"schedule":span(A, A)})).unwrap();
-    patch(&c, &k, json!({"title":"child"})).unwrap();
-    let t = set_parent(&c, &k.id, None, CLI).unwrap();
-    assert!(schedule::validate(&t.schedule, false).is_ok());
+    assert!(kid(&c, &p, overnight.clone()).is_err());
+    apply_remote_ops(
+        &c,
+        &[op(
+            1,
+            json!({"title":"旧子任务","parent_id":p.id,"schedule":overnight}),
+        )],
+    )
+    .unwrap();
+    let t = move_todo(&c, "tdo_mix", None, CLI).unwrap();
+    assert_eq!(t.schedule, schedule(json!({"end":{"time":"08:00"}})));
+    let t = set_parent(&c, &t.id, None, CLI).unwrap();
+    assert_eq!(
+        t.schedule,
+        schedule(json!({"end":{"day":B,"time":"08:00"}}))
+    );
 }
 
 #[test]
 fn e7_shortening_clamps_without_overwrite_or_overdue() {
     let c = db();
-    let p = new(&c, span(A, C));
-    let k = kid(&c, &p, span(B, C)).unwrap();
-    patch(&c, &p, json!({"schedule":span(A,B)})).unwrap();
+    let p = legacy_interval(&c, A, C);
+    let k = kid(&c, &p, schedule(json!({"end":{"day":C,"time":"16:00"}}))).unwrap();
+    patch(&c, &p, json!({"schedule":{"end":{"day":C,"time":"15:00"}}})).unwrap();
     let v = view(&c, &k);
     assert_eq!(
         v.todo.schedule,
@@ -504,7 +520,7 @@ fn e7_shortening_clamps_without_overwrite_or_overdue() {
     );
     assert_eq!(
         v.effective,
-        schedule(json!({"end":{"day":B,"time":"16:00"}}))
+        schedule(json!({"end":{"day":C,"time":"15:00"}}))
     );
     assert_eq!(v.effective_from, "parent");
     assert_eq!(v.overdue_days, 0);
@@ -557,18 +573,17 @@ fn f1_location_trim_limit_newline_clear() {
 #[test]
 fn f2_reminders_follow_effective_wall_clock() {
     let c = db();
-    let t = new(&c, span(B, C));
+    let t = legacy_interval(&c, B, C);
     let k = kid(&c, &t, Schedule::default()).unwrap();
     let at = |x: &Todo| view(&c, x).remind_times.into_iter().next();
-    patch(&c, &t, json!({"remind_minutes":0})).unwrap();
+    patch(&c, &t, json!({"reminders":[0]})).unwrap();
     assert_eq!(at(&t).as_deref(), Some("2026-02-02T16:00"));
-    patch(&c, &k, json!({"remind_minutes":510})).unwrap();
+    patch(&c, &k, json!({"reminders":[510]})).unwrap();
     assert_eq!(at(&k).as_deref(), Some("2026-02-02T07:30"));
-    move_todo(&c, &t.id, Some(C), CLI).unwrap();
+    move_todo(&c, &t.id, Some("2026-02-03"), CLI).unwrap();
     assert_eq!(at(&k).as_deref(), Some("2026-02-03T07:30"));
     for s in [
-        json!({"start":{"day":A},"all_day":true}),
-        json!({"start":{"day":A,"period":"morning"}}),
+        json!(Schedule::due_on(A)),
         json!(Schedule::on(A)),
         json!(null),
     ] {
@@ -581,7 +596,7 @@ fn f2_reminders_follow_effective_wall_clock() {
     patch(
         &c,
         &t,
-        json!({"schedule":{"end":{"day":B,"time":"00:10"}},"remind_minutes":15}),
+        json!({"schedule":{"end":{"day":B,"time":"00:10"}},"reminders":[15]}),
     )
     .unwrap();
     assert_eq!(at(&t).as_deref(), Some("2026-01-31T23:55"));
@@ -592,11 +607,11 @@ fn f2_reminders_follow_effective_wall_clock() {
         (20_000, "2026-01-18T02:50"),
         (schedule::REMIND_MAX, "2025-01-31T00:10"),
     ] {
-        patch(&c, &t, json!({"remind_minutes":minutes})).unwrap();
+        patch(&c, &t, json!({"reminders":[minutes]})).unwrap();
         assert_eq!(at(&t).as_deref(), Some(expected));
     }
     for bad in [-1, schedule::REMIND_MAX + 1] {
-        assert!(patch(&c, &t, json!({"remind_minutes":bad})).is_err());
+        assert!(patch(&c, &t, json!({"reminders":[bad]})).is_err());
     }
     set_done(&c, &t.id, true, None, CLI).unwrap();
     assert_eq!(at(&t), None);
@@ -675,24 +690,24 @@ fn g1_patch_atomic_minimal_and_nullable() {
     assert!(patch(&c, &t, json!({"title":"new","location":"bad\nline"})).is_err());
     assert_eq!(count(&c), n);
     assert_eq!(todo_repo::get(&c, &t.id).unwrap().unwrap().0, t);
-    let changed=patch(&c,&t,json!({"title":"new","notes":"n","location":"room","schedule":span(A,C),"tag_id":tag.id,"remind_minutes":15,"sort_order":1})).unwrap();
+    let changed=patch(&c,&t,json!({"title":"new","notes":"n","location":"room","schedule":Schedule::due_on(C),"tag_id":tag.id,"reminders":[15],"sort_order":1})).unwrap();
     assert_eq!(count(&c), n + 1);
     assert_eq!(view(&c, &t).todo, kind::effective(changed, false));
-    patch(&c,&t,json!({"title":"new","notes":"n","location":" room ","schedule":span(A,C),"tag_id":tag.id,"remind_minutes":0,"sort_order":1})).unwrap();
+    patch(&c,&t,json!({"title":"new","notes":"n","location":" room ","schedule":Schedule::due_on(C),"tag_id":tag.id,"reminders":[0],"sort_order":1})).unwrap();
     assert_eq!(
         sync_repo::list(&c).unwrap().last().unwrap().patch,
-        json!({"remind_minutes":0})
+        json!({"reminders":[0]})
     );
     let r = patch(
         &c,
         &t,
-        json!({"notes":null,"schedule":null,"tag_id":null,"remind_minutes":null}),
+        json!({"notes":null,"schedule":null,"tag_id":null,"reminders":null}),
     )
     .unwrap();
     assert_eq!(r.schedule, Schedule::default());
     assert_eq!(r.notes, "");
     assert_eq!(r.location, "room");
-    assert!(r.tag_id.is_none() && r.remind_minutes.is_none());
+    assert!(r.tag_id.is_none() && r.reminders.is_empty());
 }
 
 #[test]
@@ -798,7 +813,7 @@ fn h1_schedule_lww_independent_of_other_fields() {
         ("new", "room", TodoStatus::Done)
     );
     assert_eq!(t.tag_id.as_deref(), Some("tag_a"));
-    assert_eq!(t.remind_minutes, Some(0));
+    assert_eq!(t.reminders, [0]);
 }
 
 fn shuffle(ops: &mut [SyncOp], seed: &mut u64) {
@@ -1010,6 +1025,6 @@ fn once_import_still_plans_today() {
     assert_eq!(import_once_tasks(&c, true, CLI).unwrap().task_ids.len(), 1);
     assert_eq!(count(&c), 0);
     let report = import_once_tasks(&c, false, CLI).unwrap();
-    assert_eq!(report.todos[0].schedule, Schedule::on(&local_today()));
+    assert_eq!(report.todos[0].schedule, Schedule::due_on(&local_today()));
     assert!(import_once_tasks(&c, false, CLI).unwrap().todos.is_empty());
 }

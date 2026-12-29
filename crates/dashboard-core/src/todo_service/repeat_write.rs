@@ -6,7 +6,7 @@ use dashboard_storage::sync_repo;
 pub(super) struct Series {
     root: TodoRow,
     rule: Rule,
-    today: String,
+    now: LocalNow,
 }
 
 fn record(
@@ -29,16 +29,21 @@ impl Series {
         Ok(Rule::of(&root).map(|rule| Self {
             root,
             rule,
-            today: local_now().day,
+            now: local_now(),
         }))
     }
 
     fn current(&self, tx: &Connection) -> CoreResult<NaiveDate> {
-        self.rule
-            .current(parse_day(&self.today)?, |d| {
+        let today = parse_day(&self.now.day)?;
+        let current = if effective_kind(tx, &self.root)? == TodoKind::Event {
+            self.rule
+                .event_current(&self.root.schedule, &self.now, today)?
+        } else {
+            self.rule.current(today, |d| {
                 Ok(record(tx, &self.root, self.rule, d)?.is_some())
             })?
-            .ok_or_else(|| CoreError::Validation("重复日期超出范围".into()))
+        };
+        current.ok_or_else(|| CoreError::Validation("重复日期超出范围".into()))
     }
 
     fn selected(&self, tx: &Connection, key: Option<&str>) -> CoreResult<NaiveDate> {
@@ -77,33 +82,7 @@ impl Series {
             .expand(Window::Current, Some(day), [day].into(), &records)?
             .pop()
             .ok_or_else(invalid_day)?;
-        let mut view = todo_view::project(&node, &self.today)?;
-        // 写入完成快照仍使用原记录或按起点平移的时间，不把读投影写回。
-        let original = |row: &TodoRow| match records.get(&row.id).and_then(|m| m.get(&day)) {
-            Some(v) => Ok(v.schedule.clone()),
-            None => self.at(row, day),
-        };
-        view.todo.schedule = original(&self.root)?;
-        view.effective = view.todo.schedule.clone();
-        for child in &mut view.children {
-            let row = family
-                .children
-                .iter()
-                .find(|r| r.id == child.todo.id)
-                .ok_or_else(invalid_day)?;
-            child.todo.schedule = original(row)?;
-            child.effective = if child.todo.status == TodoStatus::Done {
-                child.todo.schedule.clone()
-            } else {
-                schedule::child_effective(
-                    &child.todo.schedule,
-                    &view.todo.schedule,
-                    &view.effective,
-                )
-                .0
-            };
-        }
-        Ok(view)
+        todo_view::project(&node, &self.now)
     }
 }
 
@@ -123,8 +102,9 @@ pub(crate) fn complete_once(
 
 fn due_for_card(tx: &Connection, view: &TodoView) -> CoreResult<(TodoRow, Series)> {
     let row = visible(tx, &view.todo.id)?;
+    check_completion(effective_kind(tx, &row)?)?;
     let series = Series::of(tx, &row)?.ok_or_else(invalid_day)?;
-    let today = parse_day(&series.today)?;
+    let today = parse_day(&series.now.day)?;
     let due = series.rule.due(today);
     if view
         .occurrence
@@ -150,9 +130,14 @@ fn invalid_day() -> CoreError {
 }
 
 pub(super) fn present(tx: &Connection, row: TodoRow) -> CoreResult<Todo> {
-    let todo = if let Some(series) = Series::of(tx, &row)? {
+    let kind = effective_kind(tx, &row)?;
+    let mut todo = if let Some(series) = Series::of(tx, &row)? {
         let day = series.current(tx)?;
-        let v = record(tx, &row, series.rule, day)?;
+        let v = if kind == TodoKind::Event {
+            None
+        } else {
+            record(tx, &row, series.rule, day)?
+        };
         let mut t = repeat::occurrence_todo(&row, Some(series.rule), day, v.as_ref())?;
         if series.root.id == row.id {
             t.set_repeat(series.rule.spec());
@@ -163,7 +148,8 @@ pub(super) fn present(tx: &Connection, row: TodoRow) -> CoreResult<Todo> {
         t.set_repeat(TodoRepeat::None.into());
         t
     };
-    display_tag(tx, todo)
+    todo.kind = kind;
+    display_tag(tx, kind::effective(todo, false))
 }
 
 fn put(patch: &mut Value, day: NaiveDate, v: Option<&TodoOccurrence>) {
@@ -216,7 +202,7 @@ pub(super) fn set_done(
     key: Option<&str>,
     actor: Author<'_>,
 ) -> CoreResult<TodoSetDone> {
-    let today = &series.today;
+    let today = &series.now.day;
     let day = if let Some(d) = key {
         validate_day(d)?;
         parse_day(d)?
@@ -270,7 +256,7 @@ pub(super) fn set_done(
             result.completed_day = None;
             result.completed_at = None;
             if series.rule.contains(day) {
-                result.schedule = series.at(row, day)?;
+                result.schedule = kind::effective_schedule(TodoKind::Todo, &series.at(row, day)?);
             }
         }
         result.updated_at = lookup(tx, &row.id)?.updated_at;
@@ -327,7 +313,10 @@ pub(super) fn reparent(
     let s = if let Some(r) = next {
         r.anchor(tx, &shown.todo.schedule)?
     } else if let (Some(r), Some(day)) = (&prev, old) {
-        schedule::promoted(&shown.todo.schedule, &r.at(&r.root, day)?)
+        schedule::promoted(
+            &shown.todo.schedule,
+            &kind::effective_schedule(TodoKind::Todo, &r.at(&r.root, day)?),
+        )
     } else {
         shown.todo.schedule.clone()
     };
@@ -433,19 +422,40 @@ pub(super) fn edit(
         return Err(invalid_day());
     }
     let day = series.as_ref().map(|r| r.selected(tx, key)).transpose()?;
-    if input.schedule.is_none() && !input.edits_repeat() {
+    let old_kind = effective_kind(tx, &row)?;
+    let kind = input.kind.unwrap_or(old_kind);
+    let converting = old_kind != kind;
+    if let Some(color) = &input.color {
+        let value = kind::normalize_color(kind, color)?;
+        if row.color.as_ref() != Some(&value) {
+            patch["color"] = json!(value);
+        }
+    } else if converting && kind == TodoKind::Event && row.color.is_none() {
+        patch["color"] = json!(kind::DEFAULT_EVENT_COLOR);
+    }
+    if let Some(minutes) = &input.reminders {
+        let value = kind::normalize_reminders(minutes.clone().unwrap_or_default())?;
+        if value != row.reminders {
+            patch["reminders"] = json!(value);
+        }
+    }
+    if input.schedule.is_none() && !input.edits_repeat() && !converting {
         return Ok((save_fields(tx, row, patch, actor, action)?, undo));
     }
     let shown = match (&series, day) {
         (Some(r), Some(d)) => r.at(&row, d)?,
         _ => row.schedule.clone(),
     };
-    let submitted = input
-        .schedule
-        .clone()
-        .map(Option::unwrap_or_default)
-        .unwrap_or_else(|| shown.clone());
+    let shown = kind::effective_schedule(old_kind, &shown);
     let child = row.parent_id.is_some();
+    let has_children = kind == TodoKind::Event && !children_of(tx, &row)?.is_empty();
+    let submitted = match &input.schedule {
+        Some(s) => {
+            kind::validate_schedule(kind, s.clone().unwrap_or_default(), child, has_children)?
+        }
+        None if converting => kind::convert_schedule(kind, &shown, child, has_children)?,
+        None => shown.clone(),
+    };
     // 合并后实际显示的周几可能包含起点，单改钟点不能把这天移走。
     let existing = match &series {
         Some(r) if !child => r.rule.spec(),
@@ -453,13 +463,18 @@ pub(super) fn edit(
     };
     let (spec, submitted) = repeat::normalize(input.repeat_spec(&existing)?, submitted, child)?;
     let unchanged = spec == existing;
+    // 改日程日期（包括跨天的结束日）或规则时，从所选这一次重新起算。
+    let restart_event = kind == TodoKind::Event
+        && (converting || schedule::dates(&shown) != schedule::dates(&submitted) || !unchanged);
     let anchor = match (&series, day) {
+        _ if restart_event || converting => submitted.clone(),
         (Some(r), Some(d)) if child => repeat::at(&submitted, d, r.rule.start)?,
         (Some(r), Some(d)) => r.rule.origin(d, &submitted, spec.clone())?,
         _ => submitted.clone(),
     };
     let new = Rule::new(spec.clone(), &anchor, child)?;
-    if anchor != row.schedule {
+    if converting || anchor != row.schedule || restart_event {
+        patch["kind"] = json!(kind);
         patch["schedule"] = json!(anchor);
     }
     if !unchanged {
@@ -467,6 +482,14 @@ pub(super) fn edit(
     }
     if series.is_none() && new.is_none() {
         return Ok((save_fields(tx, row, patch, actor, action)?, undo));
+    }
+    // 日程与换类型都保留原完成记录，不把旧打勾搬到别的日期。
+    if converting || kind == TodoKind::Event {
+        if restart_event && !converting {
+            patch["repeat"] = spec.sync_value();
+        }
+        let next = save_change(tx, &row, patch, actor, action, &mut undo)?;
+        return Ok((present(tx, next)?, undo));
     }
     let start = new.map(|r| r.start);
     if child
@@ -489,6 +512,7 @@ pub(super) fn edit(
             return Err(CoreError::Validation("那天已经完成过".into()));
         }
     }
+    patch["kind"] = json!(kind);
     patch["schedule"] = json!(anchor);
     patch["repeat"] = spec.sync_value();
     let before = current_view(tx, &row.id)?;
@@ -507,10 +531,11 @@ pub(super) fn edit(
             (Some(r), Some(d)) => r.at(&child, d)?,
             _ => child.schedule.clone(),
         };
-        let next = schedule::shifted(&visible, delta)?;
+        let next = schedule::shifted(&kind::effective_schedule(TodoKind::Todo, &visible), delta)?;
         if next != child.schedule {
             schedule::validate(&next, true)?;
             change_set["schedule"] = json!(next);
+            change_set["kind"] = json!(TodoKind::Todo);
         }
         let finished = if let (Some(r), Some(d)) = (&series, day) {
             preserve_legacy(tx, &child, r.rule, &mut change_set)?;
@@ -615,6 +640,7 @@ pub(crate) fn undo_occurrence(
 // 重开后只允许撤销这一批未被再次修改的完成状态。
 pub(crate) fn reopen_before(tx: &Connection, id: &str, key: Option<&str>) -> CoreResult<Value> {
     let t = visible(tx, id)?;
+    check_completion(effective_kind(tx, &t)?)?;
     let series = Series::of(tx, &t)?;
     let date = match (&series, key) {
         (Some(_), None) => {

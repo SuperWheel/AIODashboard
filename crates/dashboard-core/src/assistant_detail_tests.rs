@@ -53,7 +53,7 @@ fn t1_create_reminder() {
         .contains("remind=60"));
     let a = commit(&c, &d);
     let t = created(&c).pop().unwrap();
-    assert_eq!(t.remind_minutes, Some(60));
+    assert_eq!(t.reminders, [60]);
     assert!(todo::show(&c, &t.id)
         .unwrap()
         .view
@@ -70,6 +70,11 @@ fn t2_t4_details_stale_clear_and_partial_undo() {
     for key in ["remind_minutes", "location", "notes"] {
         let c = db();
         let t = add(&c, "上课", 0, None);
+        run(
+            &c,
+            "todo.update",
+            json!({"target":t.id,"remind_minutes":null}),
+        );
         let data = one(
             "todo.update",
             json!({"target":"t1","remind_minutes":0,"location":"教室","notes":"书"}),
@@ -106,12 +111,20 @@ fn t2_t4_details_stale_clear_and_partial_undo() {
         let b = commit(&c, &clear);
         let get = || todo::get_todo(&c, &t.id).unwrap();
         assert_eq!(
-            (get().remind_minutes, get().notes, get().location),
+            (
+                get().reminders.first().copied(),
+                get().notes,
+                get().location
+            ),
             (None, String::new(), String::new())
         );
         assert!(undo(&c, &b).unwrap().kept.is_empty());
         assert_eq!(
-            (get().remind_minutes, get().notes, get().location),
+            (
+                get().reminders.first().copied(),
+                get().notes,
+                get().location
+            ),
             (Some(0), "书".into(), "教室".into())
         );
         assert_eq!(undo(&c, &a).unwrap().kept.len(), 1);
@@ -131,7 +144,7 @@ fn t2_t4_details_stale_clear_and_partial_undo() {
         for k in ["remind_minutes", "location", "notes"] {
             let t = get();
             let actual = if k == "remind_minutes" {
-                json!(t.remind_minutes)
+                json!(t.reminders.first())
             } else {
                 json!(t)[k].clone()
             };
@@ -269,7 +282,7 @@ fn t6_links_repeat() {
         ),
     );
     let a = commit(&c, &d);
-    assert_eq!(todo::get_todo(&c, id).unwrap().remind_minutes, Some(10));
+    assert_eq!(todo::get_todo(&c, id).unwrap().reminders, [10]);
     assert_eq!(occurrence_repo::get(&c, id, TODAY).unwrap().unwrap(), old);
     todo::attach_link(&c, id, "https://example.org/later", None, Actor::User).unwrap();
     assert!(undo(&c, &a).unwrap().kept.is_empty());
@@ -279,7 +292,7 @@ fn t6_links_repeat() {
         .attachments
         .iter()
         .all(|v| !v.meta.url.as_ref().unwrap().ends_with("new")));
-    assert_eq!(detail.view.todo.remind_minutes, None);
+    assert_eq!(detail.view.todo.reminders, [0]);
 }
 #[test]
 fn t7_reopen_preserves_timestamp() {

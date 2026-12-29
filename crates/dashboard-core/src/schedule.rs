@@ -223,7 +223,7 @@ pub(crate) fn promoted(child: &Schedule, parent: &Schedule) -> Schedule {
         return Schedule::default();
     };
     if child == &Schedule::default() {
-        return Schedule::on(first);
+        return Schedule::due_on(first);
     }
     if dates(child).is_none() || later(child, parent) {
         let s = fill_days(child, first, last);
@@ -231,7 +231,7 @@ pub(crate) fn promoted(child: &Schedule, parent: &Schedule) -> Schedule {
         return if validate(&s, false).is_ok() {
             s
         } else {
-            Schedule::on(first)
+            Schedule::due_on(first)
         };
     }
     child.clone()
@@ -274,7 +274,7 @@ pub(crate) fn moved(s: &Schedule, day: Option<&str>, child: bool) -> CoreResult<
             return shifted(s, logical_day::days_between(first, day)?);
         }
         if *s == Schedule::default() {
-            return Ok(Schedule::on(day));
+            return Ok(Schedule::due_on(day));
         }
         return Ok(fill_days(s, day, day));
     }

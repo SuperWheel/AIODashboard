@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension, Result, Row};
 
 const COLS: &str = "id,title,notes,parent_id,status,completed_at,completed_day,sort_order,
     created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,
-    location,remind_minutes,tag_id,repeat,repeat_interval,repeat_weekdays,kind,color,reminders";
+    location,tag_id,repeat,repeat_interval,repeat_weekdays,kind,color,reminders";
 
 /// 外层表须为 todos t。只判断生效类型，是否显示已删除条目由调用方决定。
 pub const EFFECTIVE_EVENT_SQL: &str = "(t.kind='event' AND t.parent_id IS NULL
@@ -60,11 +60,12 @@ pub enum LegacyTime {
 pub struct LegacyFields {
     pub day: Option<String>,
     pub time: Option<LegacyTime>,
+    pub remind_minutes: Option<i64>,
 }
 
 pub fn legacy(c: &Connection, id: &str) -> Result<Option<LegacyFields>> {
     c.query_row(
-        "SELECT planned_day,day_inherited,time_kind,time_value FROM todos WHERE id=?1",
+        "SELECT planned_day,day_inherited,time_kind,time_value,remind_minutes FROM todos WHERE id=?1",
         [id],
         |r| {
             let day = if r.get::<_, bool>(1)? {
@@ -82,7 +83,7 @@ pub fn legacy(c: &Connection, id: &str) -> Result<Option<LegacyFields>> {
                 (Some("period"), Some(v)) => Some(LegacyTime::Period(period(&v)?)),
                 _ => return Err(rusqlite::Error::InvalidQuery),
             };
-            Ok(LegacyFields { day, time })
+            Ok(LegacyFields { day, time, remind_minutes:r.get(4)? })
         },
     )
     .optional()
@@ -100,8 +101,8 @@ pub fn save_legacy(c: &Connection, t: &TodoRow, old: &LegacyFields) -> Result<()
         .clone()
         .unwrap_or_else(|| t.created_at.date_naive().to_string());
     c.execute(
-        "UPDATE todos SET planned_day=?2,day_inherited=?3,time_kind=?4,time_value=?5 WHERE id=?1",
-        params![t.id, day, old.day.is_none(), kind, value],
+        "UPDATE todos SET planned_day=?2,day_inherited=?3,time_kind=?4,time_value=?5,remind_minutes=?6 WHERE id=?1",
+        params![t.id, day, old.day.is_none(), kind, value,old.remind_minutes],
     )?;
     Ok(())
 }
@@ -142,20 +143,19 @@ pub(super) fn map(r: &Row) -> Result<TodoRow> {
             all_day: r.get(16)?,
         },
         location: r.get(17)?,
-        remind_minutes: r.get(18)?,
-        tag_id: r.get(19)?,
-        repeat_interval: r.get(21)?,
-        repeat_weekdays: weekdays(r.get(22)?),
-        kind: match r.get::<_, String>(23)?.as_str() {
+        tag_id: r.get(18)?,
+        repeat_interval: r.get(20)?,
+        repeat_weekdays: weekdays(r.get(21)?),
+        kind: match r.get::<_, String>(22)?.as_str() {
             "todo" => TodoKind::Todo,
             "event" => TodoKind::Event,
             _ => return Err(rusqlite::Error::InvalidQuery),
         },
-        color: r.get(24)?,
-        reminders: serde_json::from_str(&r.get::<_, String>(25)?).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(25, rusqlite::types::Type::Text, Box::new(e))
+        color: r.get(23)?,
+        reminders: serde_json::from_str(&r.get::<_, String>(24)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(24, rusqlite::types::Type::Text, Box::new(e))
         })?,
-        repeat: match r.get::<_, String>(20)?.as_str() {
+        repeat: match r.get::<_, String>(19)?.as_str() {
             "none" => TodoRepeat::None,
             "daily" => TodoRepeat::Daily,
             "weekly" => TodoRepeat::Weekly,
@@ -292,13 +292,13 @@ pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
     let s = t.schedule.start.as_ref();
     let e = t.schedule.end.as_ref();
     let sql=format!("INSERT INTO todos ({COLS},planned_day,day_inherited)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,1)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,1)
         ON CONFLICT(id) DO UPDATE SET title=excluded.title,notes=excluded.notes,parent_id=excluded.parent_id,
         status=excluded.status,completed_at=excluded.completed_at,completed_day=excluded.completed_day,
         sort_order=excluded.sort_order,created_at=excluded.created_at,updated_at=excluded.updated_at,
         deleted_at=excluded.deleted_at,start_day=excluded.start_day,start_time=excluded.start_time,
         start_period=excluded.start_period,end_day=excluded.end_day,end_time=excluded.end_time,
-        all_day=excluded.all_day,location=excluded.location,remind_minutes=excluded.remind_minutes,tag_id=excluded.tag_id,repeat=excluded.repeat,
+        all_day=excluded.all_day,location=excluded.location,tag_id=excluded.tag_id,repeat=excluded.repeat,
         repeat_interval=excluded.repeat_interval,repeat_weekdays=excluded.repeat_weekdays,
         kind=excluded.kind,color=excluded.color,reminders=excluded.reminders");
     c.execute(
@@ -322,7 +322,6 @@ pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
             e.and_then(|v| v.time.as_ref()),
             t.schedule.all_day,
             t.location,
-            t.remind_minutes,
             t.tag_id,
             repeat_name(t.repeat),
             t.repeat_interval,
@@ -488,21 +487,6 @@ pub fn children_many(c: &Connection, ids: &[&str]) -> Result<Vec<TodoRow>> {
         "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND parent_id IN (SELECT value FROM json_each(?1))"
     ))?;
     let rows = stmt.query_map([id_list(ids)?], map)?;
-    rows.collect()
-}
-
-/// 过渡期仅写过单次提醒的条目。一次查询整组，不能把显式空数组读成旧提醒。
-pub fn legacy_reminder_ids(
-    c: &Connection,
-    ids: &[&str],
-) -> Result<std::collections::HashSet<String>> {
-    let mut stmt = c.prepare(
-        "SELECT entity_id FROM sync_field_clock
-        WHERE field='remind_minutes' AND entity_id IN (SELECT value FROM json_each(?1))
-        AND NOT EXISTS (SELECT 1 FROM sync_field_clock f
-          WHERE f.entity_id=sync_field_clock.entity_id AND f.field='reminders')",
-    )?;
-    let rows = stmt.query_map([id_list(ids)?], |r| r.get(0))?;
     rows.collect()
 }
 

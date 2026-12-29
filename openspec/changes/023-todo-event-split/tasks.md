@@ -51,26 +51,26 @@
 
 测试组 D、H。
 
-- [ ] 写 D、H 组测试（先失败）
-- [ ] `CreateTodoInput`、`EditTodo` 增 `kind`、`color`、`reminders`；去掉 `remind_minutes`
-- [ ] `create`、`create_batch`：按类型校验、没给 `kind` 时推断、默认提醒、日程补结束
-- [ ] `save_edit`：换类型（`kind` 和 `schedule` 同一条变更）、有子任务时拒绝、第一次改时间时写 `kind`
-- [ ] `set_done_tx` 拒绝日程；`set_parent` 拒绝挂到日程下面；`move_todo` 两种类型
-- [ ] `repeat_write.rs`：日程不写完成记录
-- [ ] `sync_merge`：`kind`、`color`、`reminders` 三个字段；没收到过时的推断；非法值跳过
-- [ ] Tauri：`todo_commands.rs` 参数透传
-- [ ] `check.sh rust` 通过；两库一服互见
+- [x] 写 D、H 组测试（先失败）
+- [x] `CreateTodoInput`、`EditTodo` 增 `kind`、`color`、`reminders`；去掉 `remind_minutes`
+- [x] `create`、`create_batch`：按类型校验、没给 `kind` 时推断、默认提醒、日程补结束
+- [x] `save_edit`：换类型（`kind` 和 `schedule` 同一条变更）、有子任务时拒绝、第一次改时间时写 `kind`
+- [x] `set_done_tx` 拒绝日程；`set_parent` 拒绝挂到日程下面；`move_todo` 两种类型
+- [x] `repeat_write.rs`：日程不写完成记录
+- [x] `sync_merge`：`kind`、`color`、`reminders` 三个字段；没收到过时的推断；非法值跳过
+- [x] Tauri：`todo_commands.rs` 参数透传
+- [ ] `check.sh rust` 通过（695 过、2 不过；不过的是两项覆盖检查）；两库一服互见
 
 ## 切片 4：统计和热力图（后端 Codex，依赖 2；可与切片 3 并行）
 
 测试组 F。U4 用户已确认，U5 主会话代定（待用户复核）。
 
-- [ ] 写 F 组测试（先失败）
-- [ ] `stats.rs`、`stats_service.rs`：日程一路取数、`event_count`、按时率和连续天数只看待办
-- [ ] `todo_service::heatmap_on`、`completion_counts`、`month_summary`、`range_summary`
-- [ ] 完成列表里的日程（`CompletedItem.kind`）
-- [ ] F11 的耗时记进实施记录
-- [ ] `check.sh rust` 通过
+- [x] 写 F 组测试（先失败）
+- [x] `stats.rs`、`stats_service.rs`：日程一路取数、`event_count`、按时率和连续天数只看待办
+- [x] `todo_service::heatmap_on`、`completion_counts`、`month_summary`、`range_summary`
+- [x] 完成列表里的日程（`CompletedItem.kind`）
+- [x] F11 的耗时记进实施记录
+- [ ] `check.sh rust` 通过（合并后见实施记录；不过的是两项覆盖检查）
 
 ## 切片 5：命令行（后端 Codex，依赖 3）
 
@@ -167,6 +167,28 @@
 - 同步来的 `reminders` 必须已经是升序、不重复，否则整个字段跳过（spec ADDED-14 原文就是这样要求的）；本地写入才会帮着排序去重。
 - 补读到旧版本跳过的字段时会补写该字段的时间戳，不产生新的同步操作。
 - `fixed_day` 固定在当天 00:00；要固定到分钟用 `fixed_now(day, minute)`。
+
+### 切片 3（写入和同步，Codex）
+
+- 门禁（主导会话在沙盒外分四步复跑）：fmt、clippy、build 通过；测试 695 过、2 不过、6 忽略。不过的仍是两项覆盖检查。同步服务的 `h7_tagged_interval_and_concurrent_completion_converge`（现在按日程断言）和新增的 `h8_event_and_todo_exchange_then_convert`（两库一服）这次实际跑过并通过。
+- 覆盖检查的报错条数从 6 条变成 22 条（`broken_coverage` 24 条）：写入结构接上三个字段后，检查器开始逐项查命令行和助手有没有入口。Codex 归类为命令行 10 条、助手 10 条、旧 `remind_minutes` 的改名映射过期 2 条——都是切片 5、6 的内容。没有加例外。
+- 测试先行：`todo_tests::split`（`todo_split_tests.rs`）23 项，实现前 1 过 22 不过。H7 在旧代码上本来就过；D13 的第一次失败是测试数据编号不合法造成的，不能证明旧实现有问题。后补的几条断言（A6 的后两条样本、转换边界、旧助手多提醒恢复）和同步服务的 H7、H8 没有单独跑过红灯。
+- 测试对应：D1–D13、H1–H9、A6 各一个同名前缀的函数（`d1_due_defaults_and_audit` … `h9_legacy_event_completion_and_occurrence_are_hidden`、`a6_v18_upgrade_matches_remote_replay`）。H3 枚举了全部 24 种到达顺序。A6 用 V18 的实际迁移和 V19 的 `apply_remote_ops` 回放，比较原始行、字段时钟、日志和详情。
+- 收回的过渡代码：`Todo`、`CreateTodoInput`、`EditTodo` 的 `remind_minutes`；`legacy_reminder_ids`；重复写入里把读取结果改回旧端点的逻辑；助手直接读旧字段的适配。库里的旧列和旧同步字段的解析保留，供回放和兼容。
+- 为了编译做的最小适配（留给后面）：命令行旧的 `--remind` 转成单元素数组、`--no-remind` 清除（切片 5 做 `--kind`、`--due`、`--color`、多个 `--remind`）；助手旧的单个提醒参数转数组、提议阶段拒绝给日程打勾（切片 6 做参数说明、卡片、撤销）。旧的单提醒操作改到多提醒的条目时，改前的值保留完整数组，恢复时不截断。
+- 代定并写进 spec ADDED-1：新建时没给 `kind` 又带子任务的一律是待办，起止都填时到期取结束。
+- Codex 代定：换类型放在 `repeat_write::edit`（普通编辑和重复编辑共用的写入路径）；重复日程改结束日期也算改日期，从所选那一次重新起算，只改钟点、标题、颜色、提醒不重置。
+
+### 切片 4（统计和热力图，Codex，在单独的工作区里做）
+
+- 在 `.claude/worktrees/r3-023-slice4`（本地分支 `claude/r3-023-slice4`）里和切片 3 并行做，做完拣回主分支。
+- 门禁（那个工作区里沙盒外复跑）：fmt、clippy、build 通过；测试 681 过、2 不过、7 忽略。拣回主分支后的数字见提交说明。
+- 测试先行：F1–F11（`f1_end_day_and_minute` … `f11_year_1000_tasks_50_daily_events`）先写，10 条失败、F8 本来就过（待办原来就按天比）。
+- F11 的耗时：1000 条已完成待办加 50 条从两年前起每天重复的日程，读 2026 自然年，一次约 665 毫秒（调试构建，内存库，不含造数；18250 次已结束日程）。Codex 测的，是 `#[ignore]` 的手动计时测试，没有时限断言。
+- 字段和前端的 `stats/types.ts`、`api/types.ts` 逐项对过，没有出入。
+- 范围外的适配：`v10_baseline.json` 的热力图 7 天各补 `event_count: 0`；`apps/desktop/src-tauri/src/stats_commands.rs` 的旧测试补新字段（主导会话改的）。
+- Codex 代定：`planned_count` 是全部完成数加未完成待办数（已结束的日程计入，没结束的不计）；全天日程在完成列表里排在同一天有钟点的后面；`completion_counts` 仍只数待办，供连续天数用，首页另用 `ended_events` 合并日程。
+- 留给后面：命令行的完成明细把已结束的日程写成「按时」（切片 5）；助手的统计卡片没有单列日程数（切片 6）。
 
 ### 切片 2（读取，Codex）
 

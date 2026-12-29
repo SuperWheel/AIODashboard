@@ -125,7 +125,11 @@ fn created(c: &Connection) -> Vec<Todo> {
     sync_repo::list(c)
         .unwrap()
         .into_iter()
-        .filter(|op| op.patch.get("completion").is_some() && op.patch.get("title").is_some())
+        .filter(|op| {
+            op.entity_type == "todo"
+                && op.patch.get("deleted") == Some(&Value::Bool(false))
+                && op.patch.get("title").is_some()
+        })
         .map(|op| todo_repo::get(c, &op.entity_id).unwrap().unwrap().0)
         .collect()
 }
@@ -196,7 +200,6 @@ fn a3_schedule_roundtrip() {
         json!({}),
         json!({"start":{"day":start}}),
         json!({"start":{"day":start,"time":"09:00"}}),
-        json!({"start":{"day":start,"period":"morning"}}),
         json!({"end":{"day":start,"time":"10:00"}}),
         json!({"start":{"day":start,"time":"14:00"},"end":{"day":start,"time":"15:00"}}),
         json!({"start":{"day":start},"end":{"day":"2026-12-29"},"all_day":true}),
@@ -217,7 +220,7 @@ fn a3_schedule_roundtrip() {
     for (t, s) in todos.iter().zip(schedules) {
         assert_eq!(
             t.schedule,
-            Schedule::from(serde_json::from_value::<dashboard_domain::LegacySchedule>(s).unwrap())
+            crate::kind::effective_schedule(t.kind, &serde_json::from_value(s).unwrap())
         );
     }
     // 没提到时间时，模型常常直接省略 schedule。
@@ -234,7 +237,7 @@ fn a3_schedule_roundtrip() {
     let tags = list_sessions(&c, 10).unwrap().remove(0).tags;
     assert_eq!(
         tags.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(),
-        ["待办 5", "日程 2"]
+        ["待办 4", "日程 2"]
     );
 }
 
@@ -1571,7 +1574,7 @@ fn v19_fields_survive_v17_edit_replay_confirm_and_undo() {
     let _today = crate::context_service::fixed_day("2026-12-29");
     let c = db();
     let id = add(&c, "原题", 0, None).id;
-    // 模拟 V19 补读完成后的原始行，旧入口尚不能设置这三个字段。
+    // 模拟 V19 补读完成后的原始行。
     let mut row = todo_repo::get(&c, &id).unwrap().unwrap();
     row.kind = TodoKind::Event;
     row.color = Some("#123ABC".into());
@@ -1613,22 +1616,47 @@ fn v19_fields_survive_v17_edit_replay_confirm_and_undo() {
         one(
             "todo.update",
             json!({
-                "target":"t1","location":"教室","notes":"助手备注","remind_minutes":30,
-                "schedule": Schedule::on(&day(1))
+                "target":"t1","location":"教室","notes":"助手备注"
             }),
         ),
     );
     let commit_id = commit(&c, &d);
     let edited = check();
     assert_eq!(edited.notes, "助手备注");
-    assert_eq!(edited.remind_minutes, Some(30));
-    assert_eq!(edited.schedule, Schedule::on(&day(1)));
+    assert_eq!(edited.schedule, row.schedule);
     assert!(undo(&c, &commit_id).unwrap().kept.is_empty());
     let restored = check();
     assert_eq!(restored.notes, "远端备注");
-    assert_eq!(restored.remind_minutes, None);
     assert_eq!(restored.schedule, row.schedule);
-    for op in sync_repo::list(&c).unwrap() {
+    for op in sync_repo::list(&c).unwrap().into_iter().skip(1) {
         assert!(fields.iter().all(|key| op.patch.get(key).is_none()));
+    }
+
+    // 旧单提醒操作写入数组，不得把原来的多个提醒截断后再还原。
+    let moved = json!({"start":{"day":day(1),"time":"10:00"},"end":{"day":day(1),"time":"11:00"}});
+    let d = propose(
+        &c,
+        None,
+        one(
+            "todo.update",
+            json!({"target":"t1","schedule":moved,"remind_minutes":30}),
+        ),
+    );
+    let commit_id = commit(&c, &d);
+    let edited = todo::get_todo(&c, &id).unwrap();
+    assert_eq!(edited.reminders, [30]);
+    assert_eq!(
+        edited.schedule,
+        serde_json::from_value::<Schedule>(moved).unwrap()
+    );
+    assert!(undo(&c, &commit_id).unwrap().kept.is_empty());
+    let restored = todo::get_todo(&c, &id).unwrap();
+    assert_eq!(restored.schedule, row.schedule);
+    assert_eq!(restored.reminders, row.reminders);
+    assert_eq!(restored.color, row.color);
+    for op in sync_repo::list(&c).unwrap() {
+        if op.patch.get("schedule").is_some() {
+            assert!(op.patch.get("kind").is_some());
+        }
     }
 }

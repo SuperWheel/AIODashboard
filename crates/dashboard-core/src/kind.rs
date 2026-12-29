@@ -96,6 +96,16 @@ fn event_end(a: &ScheduleStart, all_day: bool) -> CoreResult<ScheduleEnd> {
     })
 }
 
+fn check_event_links(has_parent: bool, has_children: bool) -> CoreResult<()> {
+    if has_parent {
+        return Err(CoreError::Validation("子任务不能改成日程".into()));
+    }
+    if has_children {
+        return Err(CoreError::Validation("先处理子任务，才能改成日程".into()));
+    }
+    Ok(())
+}
+
 /// 仅用于新写入。已有起止时沿用 schedule 对日期、钟点及先后关系的校验。
 pub fn validate_schedule(
     kind: TodoKind,
@@ -122,12 +132,7 @@ pub fn validate_schedule(
             }
         }
         TodoKind::Event => {
-            if has_parent {
-                return Err(CoreError::Validation("子任务不能改成日程".into()));
-            }
-            if has_children {
-                return Err(CoreError::Validation("先处理子任务，才能改成日程".into()));
-            }
+            check_event_links(has_parent, has_children)?;
             let a = s
                 .start
                 .as_ref()
@@ -151,6 +156,7 @@ pub fn convert_schedule(
     let s = match to {
         TodoKind::Todo => effective_schedule(to, current),
         TodoKind::Event => {
+            check_event_links(has_parent, has_children)?;
             let due = current
                 .end
                 .as_ref()

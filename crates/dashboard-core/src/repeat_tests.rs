@@ -268,7 +268,14 @@ fn c2_c3_c6_overdue() {
         state(&agenda_on(&c, "2026-12-21", TODAY).unwrap().planned[0]),
         "missed"
     );
+    // 未写明类型的区间按日程读取，不进入延期清单。
     change(&c, ID, json!({"schedule":span("2026-12-21","2026-12-23")}));
+    assert!(agenda_on(&c, "2026-12-24", "2026-12-24")
+        .unwrap()
+        .carried
+        .is_empty());
+    // 显式待办收到旧区间后，按结束日判断延期。
+    change(&c, ID, json!({"kind":"todo"}));
     assert!(agenda_on(&c, "2026-12-23", "2026-12-23")
         .unwrap()
         .carried
@@ -776,7 +783,7 @@ fn d1_create_batch_atomic() {
     });
     let items = create_batch(&c, &batch, USER).unwrap();
     assert_eq!(items.len(), 4);
-    assert_eq!(items[0].schedule, Schedule::on(TODAY));
+    assert_eq!(items[0].schedule, Schedule::due_on(TODAY));
     assert_eq!(show(&c, &items[0].id).unwrap().view.children.len(), 1);
     let before = sync_repo::list(&c).unwrap();
     batch[3].schedule = Schedule::default();
@@ -797,7 +804,7 @@ fn d2_d3_audit_idempotent() {
     let d = set_done(&c, &id, true, None, USER).unwrap();
     assert_eq!(d.occurrence_day.as_deref(), Some(TODAY));
     assert_eq!(d.next_day.as_deref(), Some("2026-12-29"));
-    assert_eq!(d.todo.schedule, Schedule::on(TODAY));
+    assert_eq!(d.todo.schedule, Schedule::due_on(TODAY));
     assert_eq!(d.todo.status, TodoStatus::Done);
     let after = raw(&c, &id);
     assert_eq!(after.schedule, before.schedule);
@@ -857,7 +864,7 @@ fn d6_d7_d8_children_and_cascade() {
     let id = add(&c, "2026-01-31", Monthly);
     let first = child(&c, &id, Some("2026-02-27"));
     let second = child(&c, &id, None);
-    assert_eq!(raw(&c, &first).schedule, Schedule::on("2026-01-30"));
+    assert_eq!(raw(&c, &first).schedule, Schedule::due_on("2026-01-30"));
     assert_eq!(day_agenda(&c, "2026-02-27").unwrap().child_due.len(), 1);
     set_done(&c, &first, true, None, USER).unwrap();
     crate::fixtures::observe_snapshots(&c);
@@ -887,7 +894,7 @@ fn d6_d7_d8_children_and_cascade() {
 }
 
 fn clocked(d: &str, time: &str) -> Schedule {
-    serde_json::from_value(json!({"start":{"day":d,"time":time}})).unwrap()
+    serde_json::from_value(json!({"end":{"day":d,"time":time}})).unwrap()
 }
 fn timed(d: &str, time: &str) -> EditTodo {
     EditTodo {
@@ -940,18 +947,19 @@ fn d10_d11_move_and_rule() {
 }
 
 #[test]
-fn d10_move_and_resize_keeps_child_offset() {
+fn d10_move_keeps_child_offset_and_rejects_interval() {
     let _date = context_service::fixed_day(TODAY);
     let c = db();
     let mut draft = input(TODAY, Weekly);
-    draft.schedule = span(TODAY, "2026-12-29");
+    draft.schedule = Schedule::due_on(TODAY);
     let id = create(&c, &draft, USER).unwrap().id;
     let k = child(&c, &id, Some("2026-12-27"));
     let patch = EditTodo {
         schedule: Some(Some(span("2026-12-30", "2027-01-01"))),
         ..Default::default()
     };
-    edit(&c, &id, &patch, Some(TODAY), USER).unwrap();
+    assert!(edit(&c, &id, &patch, Some(TODAY), USER).is_err());
+    move_todo(&c, &id, Some("2026-12-30"), USER).unwrap();
     assert_eq!(
         get_todo(&c, &k).unwrap().schedule,
         Schedule::due_on("2026-12-29")
@@ -1014,7 +1022,7 @@ fn d16_d17_promote_delete_restore() {
     let k = child(&c, &id, None);
     set_done(&c, &k, true, None, USER).unwrap();
     let t = set_parent(&c, &k, None, USER).unwrap();
-    assert_eq!(t.schedule, Schedule::on(TODAY));
+    assert_eq!(t.schedule, Schedule::due_on(TODAY));
     assert_eq!(t.status, TodoStatus::Done);
     assert_eq!(report(&c).done_count, 1);
     set_done(&c, &id, true, None, USER).unwrap();
@@ -1027,7 +1035,7 @@ fn d16_d17_promote_delete_restore() {
             } else {
                 set_deleted(&c, &id, deleted, USER).unwrap()
             };
-            assert_eq!(t.schedule, Schedule::on("2026-12-29"));
+            assert_eq!(t.schedule, Schedule::due_on("2026-12-29"));
             assert_eq!(report(&c).done_count, if deleted { 1 } else { 2 });
         }
     }

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use dashboard_domain::{
     new_id, Actor, AttachmentKind, AttachmentMeta, Hlc, Schedule, SpecialDay, SpecialDayKind,
-    SpecialDayRepeat, SyncOp, Tag, Todo, TodoAttachment, TodoOccurrence, TodoStatus,
+    SpecialDayRepeat, SyncOp, Tag, Todo, TodoAttachment, TodoKindField, TodoOccurrence, TodoStatus,
 };
 use dashboard_storage::{
     attachment_repo, occurrence_repo, settings_repo, special_day_repo, sync_repo, tag_repo,
@@ -188,6 +188,14 @@ fn tag_field(t: &mut Tag, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResult
 }
 
 fn legacy_field(old: &mut todo_repo::LegacyFields, key: &str, v: &Value) -> CoreResult<()> {
+    if key == "remind_minutes" {
+        let minutes: Option<i64> = decode(v)?;
+        if minutes.is_some_and(|n| !(0..=schedule::REMIND_MAX).contains(&n)) {
+            return Err(invalid_field(key));
+        }
+        old.remind_minutes = minutes;
+        return Ok(());
+    }
     let mut candidate = old.clone();
     match key {
         "planned_day" => candidate.day = decode(v)?,
@@ -264,15 +272,12 @@ fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResu
             }
             t.location = location.trim().into();
         }
-        "remind_minutes" => {
-            let minutes: Option<i64> = decode(v)?;
-            if minutes.is_some_and(|n| !(0..=schedule::REMIND_MAX).contains(&n)) {
-                return Err(CoreError::Validation(format!(
-                    "提醒须提前 0–{} 分钟",
-                    schedule::REMIND_MAX
-                )));
+        "kind" | "color" | "reminders" => {
+            match TodoKindField::from_sync(key, v).ok_or_else(|| invalid_field(key))? {
+                TodoKindField::Kind(kind) => t.kind = kind,
+                TodoKindField::Color(color) => t.color = color,
+                TodoKindField::Reminders(reminders) => t.reminders = reminders,
             }
-            t.remind_minutes = minutes;
         }
         "tag_id" => {
             let id: Option<String> = decode(v)?;
@@ -393,7 +398,6 @@ fn merge_fields(
                     notes: String::new(),
                     schedule: Schedule::default(),
                     location: String::new(),
-                    remind_minutes: None,
                     kind: Default::default(),
                     color: None,
                     reminders: vec![],
@@ -471,7 +475,9 @@ fn merge_fields(
             &mut target.tag,
             &mut target.special_day,
         ) {
-            (Some(_), _, _, _) if matches!(field.as_str(), "planned_day" | "time") => {
+            (Some(_), _, _, _)
+                if matches!(field.as_str(), "planned_day" | "time" | "remind_minutes") =>
+            {
                 legacy_field(&mut target.legacy, field, value)
             }
             (Some(t), _, _, _) => match field.strip_prefix("occurrence:") {
@@ -500,6 +506,12 @@ fn merge_fields(
         {
             t.schedule = schedule::from_legacy(&next.legacy);
         }
+        if !next.clocks.contains_key("kind") {
+            t.kind = crate::kind::infer_kind(&t.schedule, t.parent_id.is_some());
+        }
+        if !next.clocks.contains_key("reminders") && fields.contains_key("remind_minutes") {
+            t.reminders = next.legacy.remind_minutes.into_iter().collect();
+        }
     }
     Ok(next)
 }
@@ -515,6 +527,13 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
     if fields.contains(&"planned_day") || fields.contains(&"time") {
         fields.push("schedule");
     }
+    // 即使本次只改标题，也要区分历史推断和已经写实的类型。
+    if op.entity_type == TODO {
+        fields.push("kind");
+        if fields.contains(&"remind_minutes") {
+            fields.push("reminders");
+        }
+    }
     let mut current = MergeState {
         clocks: sync_repo::field_clocks(tx, id, &fields)?,
         ..Default::default()
@@ -522,7 +541,10 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
     match op.entity_type.as_str() {
         TODO => {
             current.todo = todo_repo::get(tx, id)?;
-            if op.patch.get("planned_day").is_some() || op.patch.get("time").is_some() {
+            if ["planned_day", "time", "remind_minutes"]
+                .iter()
+                .any(|field| op.patch.get(*field).is_some())
+            {
                 current.legacy = todo_repo::legacy(tx, id)?.unwrap_or_default();
             }
         }

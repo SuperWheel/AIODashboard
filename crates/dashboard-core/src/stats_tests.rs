@@ -43,7 +43,6 @@ fn open(id: &str, s: Schedule) -> Todo {
         parent_id: None,
         tag_id: None,
         location: String::new(),
-        remind_minutes: None,
         kind: Default::default(),
         color: None,
         reminders: vec![],
