@@ -76,6 +76,13 @@ fn path(dir: &Path, hash: &str) -> CoreResult<PathBuf> {
     Ok(dir.join("blobs").join(&hash[..2]).join(hash))
 }
 
+/// 只看文件在不在，不读内容。断电可能留下空文件，也算不在。
+pub(crate) fn present(dir: &Path, hash: &str) -> bool {
+    path(dir, hash)
+        .and_then(|file| fs::metadata(file).map_err(unavailable))
+        .is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+
 fn load(file: &Path) -> CoreResult<Vec<u8>> {
     let mut bytes = Vec::new();
     fs::File::open(file)

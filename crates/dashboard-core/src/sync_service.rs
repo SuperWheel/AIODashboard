@@ -1,6 +1,6 @@
 //! 单轮同步。只在提交确认、回放一页或记录状态时持有写事务，网络 I/O 在事务外。
 use crate::{blob_store, log_activity, snapshot, sync_merge, CoreError, CoreResult};
-use chrono::Utc;
+use chrono::{DateTime, TimeDelta, Utc};
 use dashboard_domain::Actor;
 use dashboard_protocol::sync::*;
 use dashboard_storage::{
@@ -9,15 +9,21 @@ use dashboard_storage::{
     sync_repo, with_tx,
 };
 use rusqlite::Connection;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
-use std::{io::Read, path::Path, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::Read,
+    path::Path,
+    time::Duration,
+};
 
 const URL: &str = "sync.url";
 const TOKEN: &str = "sync.token";
 const CURSOR: &str = "sync.cursor";
 const SUCCESS: &str = "sync.last_success_at";
 const ERROR: &str = "sync.last_error";
+const IMAGES: &str = "sync.images";
 const PAGE: usize = 64;
 const INCOMPATIBLE: &str = "同步协议不兼容，需 sync.protocol/v1，请升级客户端或服务端";
 
@@ -31,7 +37,57 @@ pub struct SyncStatus {
     pub pending_count: i64,
     pub cursor: i64,
     pub last_success_at: Option<String>,
+    /// 同步成功但还缺图片时也有内容，此时 `last_success_at` 照常更新。
     pub last_error: Option<String>,
+}
+
+/// 图片核对进度，只对当前地址和令牌有效。丢失或读不懂时从头核对。
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ImageState {
+    /// 已确认在服务器上的图片
+    stored: BTreeSet<String>,
+    /// 服务器和本机都没有的图片
+    missing: BTreeMap<String, Retry>,
+    /// 上次发现服务器数据重置时的游标。新序号追上它之前不重复清空。
+    reset_at: i64,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Retry {
+    attempts: u32,
+    at: DateTime<Utc>,
+}
+
+impl ImageState {
+    fn load(c: &Connection) -> CoreResult<Self> {
+        Ok(get(c, IMAGES)?
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default())
+    }
+    fn save(&self, c: &Connection) -> CoreResult<()> {
+        let value = serde_json::to_string(self).map_err(|_| unavailable("同步编码失败"))?;
+        if get(c, IMAGES)?.as_ref() != Some(&value) {
+            set(c, IMAGES, &value)?;
+        }
+        Ok(())
+    }
+}
+
+impl Retry {
+    /// 依次等 1、2、4……分钟，最长 1 小时。对方多半正在上传，所以头几次隔得近。
+    fn after(previous: Option<&Self>, now: DateTime<Utc>) -> Self {
+        let attempts = previous.map_or(0, |r| r.attempts).saturating_add(1);
+        let minutes = (1_i64 << (attempts - 1).min(6)).min(60);
+        Self {
+            attempts,
+            at: now + TimeDelta::minutes(minutes),
+        }
+    }
+    /// 系统时间往回拨过时，不按过远的时间等。
+    fn waiting(&self, now: DateTime<Utc>) -> bool {
+        now < self.at && self.at - now <= TimeDelta::hours(1)
+    }
 }
 
 fn unavailable(msg: &str) -> CoreError {
@@ -88,6 +144,7 @@ pub fn config_set(c: &Connection, url: &str, token: &str, actor: Actor) -> CoreR
         // 服务器序号只在原空间有效。重发本地日志，永不把远端日志当成本机变更上传。
         sync_repo::reset_sequences(tx)?;
         set(tx, CURSOR, "0")?;
+        set(tx, IMAGES, "")?;
         set(tx, SUCCESS, "")?;
         set(tx, ERROR, "")?;
         log_activity(
@@ -218,11 +275,23 @@ impl Client {
             }
             with_tx(c, |tx| -> CoreResult<()> {
                 self.check(tx)?;
+                let cursor = cursor(tx)?;
+                let mut restarted = false;
                 for (op, ack) in batch.ops.iter().zip(reply.acks) {
                     if ack.op_id != op.op_id || ack.server_seq <= 0 {
                         return Err(unavailable("同步确认无效"));
                     }
+                    restarted |= ack.server_seq <= cursor;
                     sync_repo::confirm(tx, &ack.op_id, ack.server_seq)?;
+                }
+                // 新变更的序号本应大于游标，否则服务器数据重置过，图片也可能没了。
+                // 误判只会多核对一遍。
+                if restarted && ImageState::load(tx)?.reset_at != cursor {
+                    ImageState {
+                        reset_at: cursor,
+                        ..Default::default()
+                    }
+                    .save(tx)?;
                 }
                 Ok(())
             })?;
@@ -264,51 +333,88 @@ impl Client {
             }
         }
     }
-    fn images(&self, c: &Connection, dir: &Path) -> CoreResult<()> {
+    /// 补传或补下一张图片，返回服务器上是否已有。
+    fn image(&self, dir: &Path, hash: &str, local: Option<Vec<u8>>) -> CoreResult<bool> {
+        let path = format!("blobs/{hash}");
+        if let Some(bytes) = local {
+            match self.request("HEAD", &path).call() {
+                Err(ureq::Error::Status(404, _)) => {
+                    let info = blob_store::inspect(&bytes)?;
+                    response(
+                        self.request("PUT", &path)
+                            .set("Content-Type", info.mime)
+                            .send_bytes(&bytes),
+                    )?;
+                }
+                other => {
+                    response(other)?;
+                }
+            }
+        } else {
+            match self.request("GET", &path).call() {
+                Err(ureq::Error::Status(404, _)) => return Ok(false),
+                other => {
+                    let bytes = read(response(other)?, blob_store::MAX_BYTES)?;
+                    blob_store::put_verified(dir, hash, &bytes)?;
+                }
+            }
+        }
+        Ok(true)
+    }
+    /// 只处理还没确认的图片，返回两边都没有的张数。
+    fn images(&self, c: &Connection, dir: &Path, now: DateTime<Utc>) -> CoreResult<usize> {
         self.check(c)?;
-        let mut missing = false;
-        for hash in attachment_repo::image_hashes(c)? {
-            if !blob_store::valid_hash(&hash) {
+        let hashes: BTreeSet<_> = attachment_repo::image_hashes(c)?.into_iter().collect();
+        let known = ImageState::load(c)?;
+        let mut checked = Vec::new();
+        let result = hashes.iter().try_for_each(|hash| -> CoreResult<()> {
+            if !blob_store::valid_hash(hash) {
                 return Err(unavailable("图片哈希无效"));
             }
-            let path = format!("blobs/{hash}");
-            if let Ok(bytes) = blob_store::read(dir, &hash) {
-                match self.request("HEAD", &path).call() {
-                    Err(ureq::Error::Status(404, _)) => {
-                        let info = blob_store::inspect(&bytes)?;
-                        response(
-                            self.request("PUT", &path)
-                                .set("Content-Type", info.mime)
-                                .send_bytes(&bytes),
-                        )?;
-                    }
-                    other => {
-                        response(other)?;
-                    }
-                }
-            } else {
-                match self.request("GET", &path).call() {
-                    Err(ureq::Error::Status(404, _)) => missing = true,
-                    other => {
-                        let bytes = read(response(other)?, blob_store::MAX_BYTES)?;
-                        blob_store::put_verified(dir, &hash, &bytes)?;
-                    }
+            if known.stored.contains(hash) && blob_store::present(dir, hash) {
+                return Ok(());
+            }
+            let local = blob_store::read(dir, hash).ok();
+            let retry = known.missing.get(hash);
+            if local.is_none() && retry.is_some_and(|r| r.waiting(now)) {
+                return Ok(());
+            }
+            let found = self.image(dir, hash, local)?;
+            checked.push((hash, (!found).then(|| Retry::after(retry, now))));
+            Ok(())
+        });
+        // 中途失败也记下已经确认的。重新读取再合并，不覆盖别的进程记的进度。
+        let missing = with_tx(c, |tx| -> CoreResult<_> {
+            self.check(tx)?;
+            let mut state = ImageState::load(tx)?;
+            for (hash, retry) in checked {
+                if let Some(retry) = retry {
+                    state.stored.remove(hash);
+                    state.missing.insert(hash.clone(), retry);
+                } else {
+                    state.missing.remove(hash);
+                    state.stored.insert(hash.clone());
                 }
             }
-        }
-        if missing {
-            return Err(unavailable("部分图片尚未上传，请稍后重试"));
-        }
-        Ok(())
+            state.stored.retain(|hash| hashes.contains(hash));
+            state.missing.retain(|hash, _| hashes.contains(hash));
+            state.save(tx)?;
+            Ok(state.missing.len())
+        })?;
+        result.map(|()| missing)
     }
-    fn sync(&self, c: &Connection, dir: &Path) -> CoreResult<SyncStatus> {
+    fn sync(&self, c: &Connection, dir: &Path, now: DateTime<Utc>) -> CoreResult<SyncStatus> {
         self.upload(c)?;
         self.pull(c)?;
-        self.images(c, dir)?;
+        // 缺图要等有原图的设备上传，不算这次同步失败，只留一句提示。
+        let notice = match self.images(c, dir, now)? {
+            0 => String::new(),
+            n => format!("部分图片尚未上传（{n} 张），稍后会自动重试"),
+        };
         with_tx(c, |tx| -> CoreResult<_> {
             self.check(tx)?;
-            set(tx, SUCCESS, &Utc::now().to_rfc3339())?;
-            set(tx, ERROR, "")?;
+            set(tx, SUCCESS, &now.to_rfc3339())?;
+            set(tx, ERROR, &notice)?;
             status(tx)
         })
     }
@@ -322,10 +428,15 @@ fn sanitized(error: CoreError) -> CoreError {
 }
 
 pub fn run_once(c: &Connection, dir: &Path) -> CoreResult<SyncStatus> {
+    run_once_at(c, dir, Utc::now())
+}
+
+/// `now` 决定缺图何时重试，也记作成功时间。
+pub fn run_once_at(c: &Connection, dir: &Path, now: DateTime<Utc>) -> CoreResult<SyncStatus> {
     let client = Client::new(c).map_err(sanitized)?;
     let result = match client.health() {
         Ok(health) if health.protocol != PROTOCOL => return Err(unavailable(INCOMPATIBLE)),
-        Ok(_) => client.sync(c, dir),
+        Ok(_) => client.sync(c, dir, now),
         Err(e) => Err(e),
     }
     .map_err(sanitized);
@@ -338,4 +449,28 @@ pub fn run_once(c: &Connection, dir: &Path) -> CoreResult<SyncStatus> {
         });
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_image_retry_backs_off_to_one_hour() {
+        let now = Utc::now();
+        let mut retry = None;
+        let mut waits = Vec::new();
+        for _ in 0..8 {
+            let next = Retry::after(retry.as_ref(), now);
+            waits.push((next.at - now).num_minutes());
+            retry = Some(next);
+        }
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+        let last = Retry {
+            attempts: u32::MAX,
+            at: now,
+        };
+        assert_eq!(Retry::after(Some(&last), now).attempts, u32::MAX);
+        assert!(!last.waiting(now));
+    }
 }
