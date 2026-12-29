@@ -2,7 +2,9 @@ import {
   createContext, useCallback, useContext, useMemo, useRef, type ComponentPropsWithoutRef,
 } from "react";
 import { useReducedMotion } from "./MotionRoot";
-import { PIN_DURATION, pinFrames, pinInert, pinProgress, pinRange, pinTime, type PinPose } from "./pin";
+import {
+  EDGE_FADE_FRAMES, EDGE_FADE_RANGE, PIN_DURATION, pinFrames, pinInert, pinProgress, pinRange, pinTime, type PinPose,
+} from "./pin";
 import { DURATION, EASE } from "./tokens";
 import "./pin.css";
 
@@ -34,7 +36,7 @@ type Part = {
   animation?: Animation;
 };
 
-// 每个页头共用一条时间线。子节点的 ref 先到，等页头接上再一起启动。
+// 每个滚动区共用一条时间线。子节点的 ref 先到，等滚动区接上再一起启动。
 function createPin() {
   const parts = new Set<Part>();
   const paused = new Set<Part>();
@@ -52,6 +54,14 @@ function createPin() {
       const time = pinTime(value, part.start, part.end);
       if (part.animation && time !== pinTime(previous, part.start, part.end)) part.animation.currentTime = time;
     }
+    // 内容变短到不能滚动时时间线会失效，动画却停在最后的值上。重新开始，滚动区自己的淡出才会归零。
+    if (timeline && !value && source.scrollHeight <= source.clientHeight) {
+      for (const part of parts) {
+        if (part.el !== source) continue;
+        part.animation?.cancel();
+        start(part);
+      }
+    }
     if (pinInert("out", previous) === pinInert("out", value)) return;
     for (const { el, swap } of parts) {
       if (swap) el.toggleAttribute("inert", pinInert(swap, value));
@@ -60,7 +70,8 @@ function createPin() {
 
   function start(part: Part) {
     const { el, frames, start, end, swap } = part;
-    el.toggleAttribute("inert", !!swap && pinInert(swap, value));
+    // 滚动区自己的 inert 归调用方管
+    if (el !== source) el.toggleAttribute("inert", !!swap && pinInert(swap, value));
     if (!frames.length || !el.animate) return;
     if (timeline) {
       part.animation = el.animate(frames, { timeline, fill: "both", ...pinRange(start, end) });
@@ -72,13 +83,12 @@ function createPin() {
     paused.add(part);
   }
 
-  function attach(header: HTMLElement | null) {
+  function connect(next: Element | null) {
     source?.removeEventListener("scroll", sync);
     observer?.disconnect();
     for (const part of parts) part.animation?.cancel();
     paused.clear();
-    const parent = header?.parentElement;
-    source = parent?.closest(".nx-scroll") ?? parent ?? null;
+    source = next;
     if (!source) return;
     timeline = typeof ScrollTimeline === "function" ? new ScrollTimeline({ source, axis: "block" }) : undefined;
     value = pinProgress(source.scrollTop);
@@ -87,6 +97,11 @@ function createPin() {
     // 常驻页从 display:none 恢复时，滚动位置可能恢复却没有 scroll 事件。
     observer = new ResizeObserver(sync);
     observer.observe(source);
+  }
+
+  function attach(header: HTMLElement | null) {
+    const parent = header?.parentElement;
+    connect(parent?.closest(".nx-scroll") ?? parent ?? null);
   }
 
   function add(part: Part) {
@@ -103,7 +118,16 @@ function createPin() {
     };
   }
 
-  return { attach, add };
+  return { attach, connect, add };
+}
+
+/** 滚动区离开顶部后，用 --mo-edge-fade 从 0 到 1 驱动它自己的顶边蒙版。返回清理函数。 */
+export function bindEdgeFade(scroller: HTMLElement) {
+  const pin = createPin();
+  const [start, end] = EDGE_FADE_RANGE;
+  pin.add({ el: scroller, frames: EDGE_FADE_FRAMES, start, end });
+  pin.connect(scroller);
+  return () => pin.connect(null);
 }
 
 const Pin = createContext<ReturnType<typeof createPin> | null>(null);

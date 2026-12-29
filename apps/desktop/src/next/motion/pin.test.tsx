@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { PinHeader, PinPart } from "./PinHeader";
-import { pinFrames, pinInert, pinProgress, pinRange, pinTime } from "./pin";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bindEdgeFade, PinHeader, PinPart } from "./PinHeader";
+import { EDGE_FADE_FRAMES, EDGE_FADE_RANGE, pinFrames, pinInert, pinProgress, pinRange, pinTime } from "./pin";
 
 describe("页头跟手置顶", () => {
   it("前 64px 线性收起，下拉回弹和继续上滑都停在端点", () => {
@@ -61,5 +61,74 @@ describe("页头跟手置顶", () => {
     expect(html).toContain("transform:translateY(44px)");
     expect(html).toContain("transition:transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)");
     expect(html.match(/aria-hidden="true" class="mo-pin-layer mo-pin-[abc]" style="opacity:0"/g)).toHaveLength(3);
+  });
+});
+
+describe("滚动区顶边淡出", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function scroller() {
+    const animation = { currentTime: null as number | null, pause: vi.fn(), cancel: vi.fn() };
+    const listeners = new Set<() => void>();
+    const el = {
+      scrollTop: 0,
+      scrollHeight: 1000,
+      clientHeight: 500,
+      animate: vi.fn((_frames: Keyframe[], _options: object) => animation),
+      toggleAttribute: vi.fn(),
+      addEventListener: (_: string, run: () => void) => listeners.add(run),
+      removeEventListener: (_: string, run: () => void) => listeners.delete(run),
+    };
+    const scroll = (top: number) => {
+      el.scrollTop = top;
+      listeners.forEach(run => run());
+      return animation.currentTime;
+    };
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    return { el, animation, listeners, scroll, bind: () => bindEdgeFade(el as unknown as HTMLElement) };
+  }
+
+  it("顶部不淡，24px 时到最强，之后不再变", () => {
+    expect([-8, 0, 12, 24, 100].map(y => pinTime(pinProgress(y), ...EDGE_FADE_RANGE))).toEqual([0, 0, 500, 1000, 1000]);
+    expect(pinRange(...EDGE_FADE_RANGE)).toEqual({ rangeStart: "0px", rangeEnd: "24px" });
+  });
+
+  it("有 ScrollTimeline 时交给时间线，区间是前 24px", () => {
+    const { el, bind } = scroller();
+    const sources: unknown[] = [];
+    vi.stubGlobal("ScrollTimeline", class { constructor(options: { source: unknown }) { sources.push(options.source); } });
+    bind();
+    expect(sources).toEqual([el]);
+    expect(el.animate).toHaveBeenCalledTimes(1);
+    expect(el.animate.mock.calls[0][0]).toBe(EDGE_FADE_FRAMES);
+    expect(el.animate.mock.calls[0][1]).toMatchObject({ fill: "both", rangeStart: "0px", rangeEnd: "24px" });
+  });
+
+  it("内容变短到不能滚动时重新开始，淡出不会停在原来的强度", () => {
+    const { el, animation, scroll, bind } = scroller();
+    vi.stubGlobal("ScrollTimeline", class {});
+    bind();
+    scroll(100);
+    scroll(0);
+    expect(el.animate).toHaveBeenCalledTimes(1);
+    scroll(100);
+    el.scrollHeight = 500;
+    scroll(0);
+    expect(animation.cancel).toHaveBeenCalledTimes(1);
+    expect(el.animate).toHaveBeenCalledTimes(2);
+  });
+
+  it("没有 ScrollTimeline 时跟着滚动事件走，回到顶部复位，卸载后不再监听", () => {
+    vi.stubGlobal("ScrollTimeline", undefined);
+    const { el, animation, listeners, scroll, bind } = scroller();
+    const unbind = bind();
+    expect(animation.pause).toHaveBeenCalled();
+    expect(animation.currentTime).toBe(0);
+    expect([12, 100, 0].map(scroll)).toEqual([500, 1000, 0]);
+    // 整月视图给清单加的 inert 不能被这里去掉
+    expect(el.toggleAttribute).not.toHaveBeenCalled();
+    unbind();
+    expect(animation.cancel).toHaveBeenCalled();
+    expect(listeners.size).toBe(0);
   });
 });

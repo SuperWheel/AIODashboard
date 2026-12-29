@@ -1,3 +1,9 @@
+/* 注册成数字才能跟着滚动连续变化。 */
+@property --mo-edge-fade {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
 .mo-calendar {
   position: relative;
   flex: 1;
@@ -23,6 +29,16 @@
   overflow-y: auto;
   overscroll-behavior-y: contain;
   overflow-anchor: none;
+  /*
+   * 靠近卡片下沿 40px 内淡出，强度见 bindEdgeFade。蒙版一直挂着、只改变量：
+   * 滚动中增删 mask 会让里面的白玻璃换一次背景，看起来是闪一下。
+   */
+  --mo-edge-mask: linear-gradient(to bottom,
+    rgb(0 0 0 / calc(1 - var(--mo-edge-fade))) 0,
+    rgb(0 0 0 / calc(1 - 0.55 * var(--mo-edge-fade))) 16px,
+    #000 40px);
+  -webkit-mask-image: var(--mo-edge-mask);
+  mask-image: var(--mo-edge-mask);
 }
 .mo-calendar-footer { position: relative; min-height: 24px; }
 .mo-calendar-handle {

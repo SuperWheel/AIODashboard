@@ -5,6 +5,11 @@ export const PIN_DISTANCE = 64;
 // 暂停动画只用时间标尺，不随时钟播放。
 export const PIN_DURATION = 1000;
 
+/** 滚动区顶上的淡出，上滑多少像素到最强。没滚动时是 0，内容完全清楚 */
+export const EDGE_FADE_DISTANCE = 24;
+export const EDGE_FADE_RANGE = [0, EDGE_FADE_DISTANCE / PIN_DISTANCE] as const;
+export const EDGE_FADE_FRAMES = [{ "--mo-edge-fade": 0 }, { "--mo-edge-fade": 1 }];
+
 export type PinPose = {
   x?: number;
   y?: number;

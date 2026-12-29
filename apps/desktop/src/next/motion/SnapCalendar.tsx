@@ -4,6 +4,7 @@ import {
 import { clamp, snapTarget } from "./physics";
 import { dragStage, stageHeights, stageLayout, type CalendarView } from "./calendarStage";
 import { useReducedMotion } from "./MotionRoot";
+import { bindEdgeFade } from "./PinHeader";
 import { DURATION } from "./tokens";
 import { useDrag } from "./useDrag";
 import { useSpringValue } from "./useSpring";
@@ -116,6 +117,8 @@ export function SnapCalendar({
   useLayoutEffect(() => {
     if (view === "month") list.current!.scrollTop = 0;
   }, [view]);
+
+  useLayoutEffect(() => bindEdgeFade(list.current!), []);
 
   const drag = useDrag({
     axis: "y",
