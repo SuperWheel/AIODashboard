@@ -1,0 +1,187 @@
+import type { SettingItem } from "../settings/catalog";
+import { relativeDay } from "../model/schedule";
+import type {
+  ConflictField, EventDetail, EventScope, ExportItem, ExportItemInfo, ExportPreview, ExportStatus,
+} from "./exportTypes";
+import type { SystemCalendar } from "./types";
+
+/** 「写进系统日历」要显示的字，都是纯函数。 */
+export const EXPORT = "写进系统日历";
+
+const SKIP_TEXT: Record<string, string> = {
+  undated: "没有日期",
+  countdown: "倒数日不写",
+  invalid_time: "时间没填完整",
+  invalid_repeat: "系统日历写不了这种重复",
+  invalid_reminders: "系统日历写不了这些提醒",
+  done: "已经完成",
+  child: "子任务不写",
+  past: "已经过去",
+  duplicate: "系统日历里已经有了",
+};
+export const skipText = (reason: string) => SKIP_TEXT[reason] ?? "现在写不了";
+
+const NOTE_TEXT: Record<string, string> = {
+  unsupported_rule: "系统日历里的重复规则 AIOlist 认不出来，时间和重复没有同步",
+  multiline_location: "系统日历里的地点有好几行，地点没有同步",
+  long_title: "系统日历里的标题太长，标题没有同步",
+  february_gap: "2 月没有这一天，那个月不会出现",
+  reminder_unavailable: "系统日历没有存下提醒",
+  alarm_unavailable: "只有普通提醒",
+  occurrence_removed: "其中一次在系统日历里已经删了",
+  calendar_guests: "有其他参与人，只从系统日历读，不写回去",
+  calendar_readonly: "这个日历只读，不写回去",
+  calendar_permission: "没有日历权限，还没写进去",
+  duplicate: "系统日历里有两条一样的，先不动它们",
+  identity: "和系统日历里那条对不上了，先不动它",
+};
+export const noteText = (note: string) => NOTE_TEXT[note] ?? "没有同步好，之后会再试";
+
+const REASON_TEXT: Record<string, string> = {
+  calendar_guests: "有其他参与人，没有删。请到系统日历里删",
+  calendar_readonly: "这个日历只读，没有删",
+  calendar_permission: "没有日历权限，没有删",
+};
+export const deleteFailText = (reason: string | null) =>
+  REASON_TEXT[reason ?? ""] ?? "没有删成，这条日程可能刚改过，请重新打开再试";
+
+/** 报错前面可能带着「没有权限：」这样的话 */
+export const hasCode = (error: unknown, code: string) =>
+  String(error instanceof Error ? error.message : error).includes(code);
+
+export function itemTime({ day, time, repeat }: ExportItem, today: string): string {
+  const when = day ? `${relativeDay(day, today)}${time ? ` ${time}` : ""}` : "没有日期";
+  return repeat ? `${when} · 重复` : when;
+}
+export const itemTitle = ({ title }: Pick<ExportItem, "title">) => title.trim() || "没有标题";
+
+/** 接上以后提醒由谁弹 */
+export const ringText = (status: Pick<ExportStatus, "system_rings"> | null) =>
+  status?.system_rings
+    ? "接上以后，提醒由系统日历弹。两台手机登同一个账号时，两台都会提醒。"
+    : "这台手机的日历应用不一定会弹提醒，所以还是由 AIOlist 弹。日历应用也弹时，会提醒两次。";
+
+/** 只在本机的日历不会同步到云端 */
+export const isLocal = ({ account_type }: SystemCalendar) => account_type.toUpperCase() === "LOCAL";
+export const accountText = (calendar: SystemCalendar) =>
+  isLocal(calendar) ? "只在这台手机" : calendar.account_name || "没有账号名";
+export const cloudText = (calendar: SystemCalendar) =>
+  isLocal(calendar) ? "这个日历只在这台手机里，不会同步到云端。" : "标题会随这个账号同步到云端。";
+
+/** 「没有日期 3 条、已经过去 2 条」。可能重复的在下面单独列，这里不算 */
+export function skippedText(preview: Pick<ExportPreview, "skipped" | "duplicates">): string {
+  const listed = new Set(preview.duplicates.map(({ item }) => `${item.kind}:${item.id}`));
+  const counts = new Map<string, number>();
+  for (const { item, reason } of preview.skipped) {
+    if (listed.has(`${item.kind}:${item.id}`)) continue;
+    counts.set(skipText(reason), (counts.get(skipText(reason)) ?? 0) + 1);
+  }
+  const total = [...counts.values()].reduce((a, b) => a + b, 0);
+  if (total === 0) return "";
+  return `跳过 ${total} 条：${[...counts].map(([text, n]) => `${text} ${n} 条`).join("、")}`;
+}
+
+export function writeText(preview: Pick<ExportPreview, "write" | "with_reminders">, included: number): string {
+  const total = preview.write.length + included;
+  if (total === 0) return "现在没有要写入的，以后新建的会写进去";
+  const remind = preview.with_reminders > 0 ? `，其中 ${preview.with_reminders} 条会提醒` : "";
+  return `将写入 ${total} 条${remind}`;
+}
+
+/** 状态下面那句话和按钮。没有要说的返回 null。 */
+export function pauseText(status: Pick<ExportStatus, "state" | "paused">): { text: string; action: "authorize" | "rewrite" | "retry"; label: string } | null {
+  if (status.state === "needs_permission") {
+    return { text: "日历权限被关掉了，现在写不进系统日历，提醒由 AIOlist 弹。", action: "authorize", label: "重新授权" };
+  }
+  if (status.paused === "empty") {
+    return {
+      text: "系统日历里一条都读不到，已经暂停。AIOlist 里的都还在。",
+      action: "rewrite", label: "重新写进系统日历",
+    };
+  }
+  if (status.paused === "disconnected") {
+    return {
+      text: "原来写的那个日历或账号不在了，已经暂停。要换日历，先关掉再打开。",
+      action: "retry", label: "重试",
+    };
+  }
+  if (status.state === "paused" || status.state === "error") {
+    return { text: "系统日历没有读出来，已经暂停。下次打开 AIOlist 会再试。", action: "retry", label: "重试" };
+  }
+  return null;
+}
+
+export function countText({ waiting, failed }: Pick<ExportStatus, "waiting" | "failed">): string {
+  return [
+    waiting > 0 && `还在排队 ${waiting} 条`,
+    failed > 0 && `没写成 ${failed} 条，会自动重试`,
+  ].filter(Boolean).join("，");
+}
+
+const FIELD_TEXT: Record<ConflictField, string> = {
+  title: "标题", time: "时间", location: "地点", repeat: "重复", remind: "提醒",
+};
+export const fieldText = (field: ConflictField) => FIELD_TEXT[field] ?? "内容";
+
+/** 等用户决定的事。冲突已经按 AIOlist 的处理了，不算。 */
+export function pendingText({ missing, deletes, paused }: ExportStatus): string {
+  if (missing.length > 0) return `有 ${missing.length} 条在系统日历里不见了，要你决定`;
+  if (deletes.length > 0) return `有 ${deletes.length} 条系统日程等你确认删除`;
+  return paused === "empty" ? "系统日历里一条都读不到，已经暂停写入" : "";
+}
+/** 是不是同一批事。只有编号，没有标题，可以存下来 */
+export function pendingMark(status: ExportStatus): string {
+  if (!pendingText(status)) return "";
+  const ids = (items: ExportItem[]) => items.map(({ id }) => id).sort().join(",");
+  return [status.paused === "empty" ? "empty" : "", ids(status.missing), ids(status.deletes)].join("|");
+}
+export const deletedText = (count: number) => `系统日历里删了 ${count} 条，这里也删了`;
+
+export function exportValue(status: ExportStatus): string {
+  if (status.state === "off") return "已关闭";
+  if (status.state === "needs_permission") return "需要授权";
+  return status.state === "on" ? "已开启" : "已暂停";
+}
+export function exportItems(status: ExportStatus | null): SettingItem[] {
+  if (!status || status.state === "mobile_only") return [];
+  return [{ key: "system_export", name: EXPORT, group: "system", value: exportValue(status), row: "system_export" }];
+}
+
+/* ---------- 系统日程的详情 ---------- */
+
+/** 不重复的没有「哪一次」可选，按整条处理 */
+export const defaultScope = ({ repeating }: Pick<EventDetail, "repeating">): EventScope => (repeating ? "once" : "series");
+
+export const DELETE_WARNING = "系统日历里也会删掉，找不回来，登了同一账号的其他设备也会删。";
+
+/** 不能在这里删的原因；能删返回 null */
+export function deleteBlocked({ writable, has_guests, can_delete }: EventDetail): { text: string; open: boolean } | null {
+  if (!writable) return { text: "这个日历只读，不能删里面的日程。", open: false };
+  if (has_guests) return { text: "有其他参与人，请到系统日历里删。", open: true };
+  return can_delete ? null : { text: "这条不能在这里删，请到系统日历里删。", open: true };
+}
+
+/* ---------- 删除由系统日程转来的待办 ---------- */
+
+/** 原日程不会跟着删的两种情况 */
+export const keepsOriginal = ({ note }: Pick<ExportItemInfo, "note">) =>
+  note === "calendar_guests" || note === "calendar_readonly";
+
+const ORIGINAL_GONE = "系统日历里原来的日程也会删掉，找不回来，登了同一账号的其他设备也会删。";
+/** 删除确认里补的话。total 是一共要删几条，notes 是其中由系统日程转来的 */
+export function originalsText(total: number, notes: readonly Pick<ExportItemInfo, "note">[]): string {
+  const kept = notes.filter(keepsOriginal).length;
+  const gone = notes.length - kept;
+  const lines: string[] = [];
+  if (total === 1) {
+    if (gone > 0) lines.push(`这条是从系统日历转来的，${ORIGINAL_GONE}`);
+    if (kept > 0) {
+      const why = notes[0].note === "calendar_guests" ? "有其他参与人" : "在只读日历里";
+      lines.push(`系统日历里原来的日程${why}，不会跟着删。`);
+    }
+  } else {
+    if (gone > 0) lines.push(`其中 ${gone} 条是从系统日历转来的，${ORIGINAL_GONE}`);
+    if (kept > 0) lines.push(`另有 ${kept} 条原来的日程不能从这里删，会留在系统日历里。`);
+  }
+  return lines.join("");
+}

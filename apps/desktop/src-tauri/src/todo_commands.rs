@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn todo_create_camel_case_and_snake_case_schedule() {
         let input: CreateTodoInput = from_value(json!({
-            "title":"备课","parentId":"tdo_p","tagId":"tag_x","reminders":[0,15],"kind":"todo",
+            "title":"备课","parentId":"tdo_p","tagId":"tag_x","reminders":[0,15],"remindAlarm":true,"kind":"todo",
             "links":["https://example.com"],"children":[{"title":"大纲"}],
             "location":"教室","schedule":{"start":{"day":"2026-12-28"},"all_day":true}
         }))
@@ -240,6 +240,7 @@ mod tests {
         assert_eq!(input.parent_id.as_deref(), Some("tdo_p"));
         assert_eq!(input.tag_id.as_deref(), Some("tag_x"));
         assert_eq!(input.reminders, Some(Some(vec![0, 15])));
+        assert!(input.remind_alarm);
         assert_eq!(input.kind, Some(dashboard_domain::TodoKind::Todo));
         assert_eq!(input.links.len(), 1);
         assert_eq!(input.children[0].title, "大纲");
@@ -281,10 +282,11 @@ mod tests {
         assert_eq!(clear.reminders, Some(None));
         assert_eq!(clear.tag_id, Some(None));
         let set: EditTodo = from_value(json!({
-            "schedule":{"end":{"day":"2026-12-28"}},"reminders":[0],"kind":"event","color":"#123ABC","tagId":"tag_x","sortOrder":2
+            "schedule":{"end":{"day":"2026-12-28"}},"reminders":[0],"remindAlarm":false,"kind":"event","color":"#123ABC","tagId":"tag_x","sortOrder":2
         }))
         .unwrap();
         assert_eq!(set.reminders, Some(Some(vec![0])));
+        assert_eq!(set.remind_alarm, Some(false));
         assert_eq!(set.kind, Some(dashboard_domain::TodoKind::Event));
         assert_eq!(set.color.as_deref(), Some("#123ABC"));
         assert_eq!(set.tag_id, Some(Some("tag_x".into())));

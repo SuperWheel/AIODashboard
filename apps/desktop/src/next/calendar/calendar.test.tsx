@@ -43,7 +43,7 @@ it.each(["week", "month", "full"] as const)("%s 共用一个分页器，每格�
   const pages = calendarPages({ month: "2026-12", selected: day }, view === "week", today, 0);
   const html = renderToStaticMarkup(
     <MonthCard {...pages} view={view} weekStart={0} today={today} space={638} width={346}
-      days={new Map([[day, info]])} specials={new Map([[day, specials]])}
+      days={new Map([[day, info]])} specials={new Map([[day, specials]])} systemEvents={new Map()}
       onPrev={noop} onNext={noop} onPick={noop} onViewChange={noop}>
       <span>清单</span>
     </MonthCard>,
@@ -71,7 +71,7 @@ it("应用要求减少动态效果时仍按到位状态显示条目，取消位�
     <MotionRoot reduced>
       <MonthCard {...calendarPages({ month: "2026-12", selected: day }, false, today, 0)}
         view="full" weekStart={0} today={today} space={638} width={346}
-        days={new Map([[day, info]])} specials={new Map()}
+        days={new Map([[day, info]])} specials={new Map()} systemEvents={new Map()}
         onPrev={noop} onNext={noop} onPick={noop} onViewChange={noop}>
         {null}
       </MonthCard>
@@ -170,7 +170,7 @@ it("特殊日的色块前面是主题色的类型图标，普通条目没有", (
 
 it("特殊日独占一行且不能左滑，接下来有特殊日时保留区块", () => {
   const actions = {
-    onToggleDone: noop, onOpenDetail: noop, onOpenSpecial: noop, onOpenEvent: noop, swipeOpenId: null,
+    onToggleDone: noop, onOpenDetail: noop, onOpenSpecial: noop, onOpenEvent: noop, onOpenSystem: noop, now: new Date("2026-12-26T12:00:00"), swipeOpenId: null,
     swipe: { onOpenChange: noop, onRequestDelete: noop },
   };
   const props = { today, specials, actions };

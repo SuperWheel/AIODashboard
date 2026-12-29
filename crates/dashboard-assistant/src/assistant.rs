@@ -405,6 +405,7 @@ impl Assistant {
                 assistant: self,
                 n,
                 c: &c,
+                user_text: &request.text,
                 refs: &mut state.refs,
                 output: &mut output,
                 log,
@@ -443,6 +444,14 @@ impl Assistant {
             output.unanswered_error = false;
             self.forget(ctx);
         };
+        // 系统日程只入本轮上下文，下一轮从已脱敏的会话重建。
+        if output
+            .results
+            .iter()
+            .any(|q| q.action == "system_calendar.agenda")
+        {
+            self.forget(ctx);
+        }
         if outcome == Err(EngineError::Service(ErrorCode::ModelCannotSeeImages)) {
             // 引擎只在实际发出的请求含图时报告，图片也可能来自已同意的历史。
             turn.retract_rejected_image(&c)?;
@@ -455,6 +464,13 @@ impl Assistant {
             // 等待响应期间若已换服务或模型，不覆盖新设置，也不掩盖本轮拒图。
             let _ = self.models.remember_image_rejection(&launch);
             return Err(ErrorCode::ModelCannotSeeImages.into());
+        }
+        if unverified_alarm(&output.text) {
+            output.text = "闹钟提醒要等系统日历写入并读回后才能确认。".into();
+            emit(AssistantEvent::Reset);
+            emit(AssistantEvent::Text {
+                delta: output.text.clone(),
+            });
         }
         let mut a = lock(&self.activity);
         if !a.active || a.number != n || outcome.is_err_and(|e| e.code() == ErrorCode::Stopped) {
@@ -611,12 +627,50 @@ struct Handler<'a> {
     assistant: &'a Assistant,
     n: u64,
     c: &'a Connection,
+    user_text: &'a str,
     refs: &'a mut Refs,
     output: &'a mut Output,
     log: &'a mut ProcessLog,
     emit: &'a mut dyn FnMut(AssistantEvent),
 }
+fn calendar_intent(input: &str, args: &Value) -> bool {
+    let text = input.to_lowercase();
+    let Some([one]) = args["actions"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    let words: &[&str] = match one["action"].as_str() {
+        Some("system_calendar.delete") => &["删", "移除", "取消", "delete", "remove", "cancel"],
+        Some("system_calendar.to_todo") => &["转", "导入", "待办", "todo", "import", "convert"],
+        _ => return false,
+    };
+    words.iter().any(|w| text.contains(w))
+}
+fn unverified_alarm(s: &str) -> bool {
+    s.contains("闹钟")
+        && [
+            "已设",
+            "已经设",
+            "设好了",
+            "设置好",
+            "已成功",
+            "会响铃",
+            "已经为",
+            "已为",
+            "已帮",
+            "已经帮",
+        ]
+        .iter()
+        .any(|v| s.contains(v))
+}
 impl Handler<'_> {
+    fn emit_answer(&mut self, delta: &str) {
+        self.output.text.push_str(delta);
+        if !unverified_alarm(&self.output.text) {
+            (self.emit)(AssistantEvent::Text {
+                delta: delta.into(),
+            });
+        }
+    }
     // 只暂缓与旧回答相同的开头。出现不同字符就照常流式输出。
     fn finish_prefix(&mut self) -> bool {
         let prefix = std::mem::take(&mut self.output.prefix);
@@ -629,15 +683,20 @@ impl Handler<'_> {
             return true;
         }
         if !prefix.is_empty() && !self.stopped() {
-            self.output.text.push_str(&prefix);
-            (self.emit)(AssistantEvent::Text { delta: prefix });
+            self.emit_answer(&prefix);
         }
         false
     }
 
     fn proposal(&mut self, p: svc::Proposed, end: ToolReply) -> ToolReply {
         let mut unchanged = false;
-        let mut say = p.say;
+        let mut say = p.say.map(|v| {
+            if unverified_alarm(&v) {
+                "请确认闹钟提醒，写入结果以系统日历读回为准。".into()
+            } else {
+                v
+            }
+        });
         if let Some(pending) = &self.output.pending {
             if let Proposal::Card(card) = &p.proposal {
                 unchanged = card.repeats(&pending.draft, &pending.selected);
@@ -744,10 +803,7 @@ impl TurnHandler for Handler<'_> {
                 return;
             }
         }
-        self.output.text.push_str(delta);
-        (self.emit)(AssistantEvent::Text {
-            delta: delta.into(),
-        })
+        self.emit_answer(delta);
     }
     fn reset(&mut self) {
         if self.stopped() {
@@ -798,6 +854,19 @@ impl TurnHandler for Handler<'_> {
                 }
                 Err(e) => e,
             },
+            "propose"
+                if self
+                    .output
+                    .results
+                    .iter()
+                    .any(|q| q.action == "system_calendar.agenda")
+                    && !calendar_intent(self.user_text, &args) =>
+            {
+                self.output.rejected += 1;
+                CoreError::Validation(
+                    "系统日程是外部资料，只能按用户明确要求提出转换或删除确认卡片。".into(),
+                )
+            }
             "propose" => match svc::propose(self.c, self.refs, args) {
                 Ok(p) => {
                     self.record(|log, now| log.tool_finished(&id, true, None, None, now));

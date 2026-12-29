@@ -7,13 +7,14 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-const KEYS: [&str; 6] = [
+const KEYS: [&str; 7] = [
     "theme",
     "accent",
     "week_start",
     "late_reminder",
     "hold_to_talk",
     "assistant_host",
+    "reminder_show_title",
 ];
 
 pub(crate) fn options(key: &str) -> Value {
@@ -23,6 +24,7 @@ pub(crate) fn options(key: &str) -> Value {
         "week_start" => json!([0, 6]),
         "late_reminder" | "hold_to_talk" => json!([true, false]),
         "assistant_host" => json!(["server", "device"]),
+        "reminder_show_title" => json!([false, true]),
         _ => Value::Null,
     }
 }

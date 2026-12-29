@@ -155,7 +155,7 @@
 - **选择**：第 1 片用单独的类型 `SystemEvent` 显示系统日程，不进待办表，也不和 023 的日程混在一起。第 2 片起按 023 的类型字段换算。
 - **理由**：划分影响首页、统计、助手和多设备同步，由 023 统一改。023 用同一张表加类型字段，所以关联表的 `entity_type` 不用加「日程」。
 - **后果**：本包各片都排在 023 之后。日程没有完成动作，决策 15 只用在待办上。
-- **后果**：第 4 片把系统日程转进 AIOlist 时，可以转成日程，也可以转成待办，默认转成哪种和 R6 一起确认。
+- **后果**：第 4 片只做「转成待办」。转过来以后要变成日程，用 023 的换类型。
 
 ### 决策 18：删除原有日程只能由用户当场确认触发
 
@@ -243,11 +243,161 @@ CREATE TABLE system_sync_conflicts (
 
 安卓原生（新文件 `SystemCalendar.kt`，由 `AioMobilePlugin` 注册）：
 
-- 第 1 片：权限状态和申请、列日历、按范围读 `Instances`、前台时监听变化并通知前端、打开某条日程。只声明 `READ_CALENDAR`。
+- 第 1 片：权限状态和申请、列日历、按范围读 `Instances`、前台时监听变化并通知前端、打开某条日程。只声明 `READ_CALENDAR`。插件类是 `AioSystemPlugin`，不和助手的插件混在一起。
 - 第 2–4 片：按编号读一批、按标记查找、新建、修改、删除，每次返回影响行数；加声明 `WRITE_CALENDAR`。每个修改和删除都要求调用方传来预期的日历和标记（原有日程没有标记，改传标题和时间），**在 Kotlin 里再核对一遍**，对不上返回 0 行。
 - 提醒片（新文件 `Reminders.kt`）：登记和取消定时器、发通知、重启后重新登记；声明 `POST_NOTIFICATIONS`、`SCHEDULE_EXACT_ALARM`、`RECEIVE_BOOT_COMPLETED`。
 - 第 2 片另加：写提醒、写闹钟提醒（决策 13）、报告是不是小米系统。
 - 报错只回固定代码，不带日程内容和账号名。
+
+## 接口约定（第 1 片和提醒片）
+
+三层都按这一节写。JSON 字段一律 snake_case。第 1 片只有读取；写入的方法在后面「写入侧」一节，和读取分成两个 trait，读取那一侧拿不到写入能力。
+
+### core：`connectors/`
+
+```rust
+pub enum Access { Granted, Unasked, Denied, Blocked }      // Blocked：系统不再弹窗，只能去系统设置
+pub struct SystemCalendar { id, account_type, account_name, name, color, writable, visible, primary }
+pub struct RawInstance { event_id, calendar_id, title, location, all_day, begin, end, color }   // begin、end 是毫秒
+pub trait SystemBridge: Send + Sync {
+    fn calendar_access(&self) -> CoreResult<Access>;
+    fn calendars(&self) -> CoreResult<Vec<SystemCalendar>>;
+    fn instances(&self, from_ms: i64, to_ms: i64, calendars: &[String]) -> CoreResult<Vec<RawInstance>>;
+}
+```
+
+- 编号都用字符串，避免前端丢精度。颜色是 `#rrggbb`。
+- `SystemEvent`（给前端）：`key`（`event_id:begin`）、`event_id`、`calendar_id`、`calendar_name`、`title`、`location`、`color`、`all_day`、`start_day`、`start_time`、`end_day`（含当天）、`end_time`、`begin`、`end`、`state`（`upcoming`、`now`、`ended`）。
+- 查询范围前后各放宽一天再按当地日期筛，免得漏掉全天日程。
+
+### Tauri 命令
+
+| 命令 | 参数 | 返回 |
+|---|---|---|
+| `connector_list` | — | `ConnectorInfo[]`：`id`、`name`、`summary`、`platforms`、`permissions`、`tools`、`state`、`note` |
+| `connector_show` | `id` | `ConnectorInfo` 加 `settings`：`show`、`assistant`、`calendars`（已选的）、`needs_reselect` |
+| `connector_set` | `id`、`patch {show?, assistant?, calendars?: 编号[]}` | 同 `connector_show` |
+| `system_calendar_request` | — | `Access`。只在用户打开开关时调用 |
+| `system_calendar_calendars` | — | `{access, calendars, suggested: 编号[]}` |
+| `system_calendar_range` | `from`、`to`（日期，含两头，最多 62 天） | `{state, events}`。没开启时 `state = "off"`、`events = []` |
+| `system_calendar_open` | `event_id`、`begin`、`end` | — |
+| `system_settings_open` | `kind`：`app`、`notification`、`exact_alarm` | — |
+| `reminder_status` | — | `{supported, access, exact, scheduled, next}` |
+| `reminder_request` | — | 同上。申请通知权限 |
+| `reminder_refresh` | — | 同上。重算并登记 |
+| `reminder_take_missed` | — | `{count, titles}`，取过就清掉 |
+| `reminder_take_opened` | — | 点通知打开的应用内地址，或 `null` |
+
+`state` 取值：`off`、`on`、`needs_permission`、`mobile_only`、`error`、`unsupported`。
+
+安卓主动通知网页用两个不带内容的 `window` 事件：`aio-calendar-changed`、`aio-reminder-opened`，网页收到后自己来取。
+
+### Kotlin：插件 `AioSystemPlugin`
+
+- 日历：`calendarAccess`、`calendarRequest`、`calendarList`、`calendarInstances`、`calendarOpen`、`openSettings`。
+- 提醒：`reminderAccess`、`reminderRequest`、`reminderSync`、`reminderTakeMissed`、`reminderTakeOpened`。
+- `reminderSync` 收整份清单：`{show_title, items: [{key, at, title, body, link}]}`。`at` 是当地的 `YYYY-MM-DDTHH:MM`，由 Kotlin 按当前时区换成时刻，换时区后按清单重算。
+
+### 什么时候重算提醒
+
+- 所有业务变更都会调 `snapshot::refresh`（红线 4），在那里留一个回调，安卓启动时登记。
+- 回调只发信号，后台线程等 700 毫秒没有新变更后，用自己的连接重算整份清单。这样不在事务里调用系统，连续修改也只算一次。
+- 启动和回到前台时也各算一次。
+
+### 写入侧（第 2 片起）
+
+```rust
+pub struct SystemEntry { event_id, calendar_id, title, location, begin, end, duration, all_day, timezone,
+    rrule, rdate, exdate, exrule, cancelled, deleted, marker, has_guests,
+    original_id, original_begin, reminders: Vec<SystemReminder>, alarm }          // alarm：null 是这台手机没有
+pub struct SystemReminder { id, minutes, alert }                                  // alert：方式是不是 METHOD_ALERT
+pub struct EntryWrite { title, location, begin, end, duration, all_day, timezone, rrule }
+pub enum Proof { Marker(String), Seen { title, begin, end } }                     // Seen 只用于用户原有的日程
+pub struct Guard { event_id, calendar_id, account_type, account_name, calendar_name, proof }
+pub trait SystemCalendarWriter: SystemBridge {
+    fn entries(&self, calendar_id, ids) -> CoreResult<EntryBatch>;     // {calendar: 有没有这本, live_count, entries}
+    fn marked(&self, calendar_id) -> CoreResult<Vec<SystemEntry>>;     // 带 AIOlist 标记的
+    fn insert(&self, calendar: &Guard 的日历部分, marker, &EntryWrite) -> CoreResult<String>;
+    fn update(&self, &Guard, &EntryWrite) -> CoreResult<usize>;
+    fn delete(&self, &Guard) -> CoreResult<usize>;
+    fn delete_once(&self, &Guard, original_begin) -> CoreResult<usize>;
+    fn set_reminders(&self, &Guard, add: &[i64], remove: &[提醒编号]) -> CoreResult<usize>;
+    fn occurrence(&self, &Guard, original_begin) -> CoreResult<String>; // 给某一次建例外，返回例外的编号
+    fn set_alarm(&self, &Guard, on: bool) -> CoreResult<bool>;          // 返回读回的值
+}
+```
+
+- 标记是 `aiolist://system/<关联编号>?item=<待办或特殊日编号>`，写进 `CUSTOM_APP_URI`；`CUSTOM_APP_PACKAGE` 写应用包名。
+- 每个改和删，Kotlin 先按 `Guard` 重新读一遍，日历、账号、证明都对上才动，对不上返回 0。
+- `has_guests`：除了组织者和自己以外还有参与人。为真时 Kotlin 拒绝一切修改和删除，返回 `calendar_guests`。
+- 日历写入不带同步适配器参数，只有 `set_alarm` 一处例外（决策 13）。
+- 权限：`WRITE_CALENDAR` 到第 2 片加进清单，打开「写进系统日历」时才申请。
+- Kotlin 命令名和上面的方法一一对应：`calendarEntries`、`calendarMarked`、`calendarInsert`、`calendarUpdate`、`calendarDelete`、`calendarDeleteOnce`、`calendarSetReminders`、`calendarOccurrence`、`calendarSetAlarm`。条目内容的参数名是 `entry`；`calendarMarked` 返回 `{entries}`；`calendarEntries` 传完整的 `calendar`，好核对账号和日历名；核对不上的一律返回 `{rows: 0}`，不管原本返回什么。参数里 `guard` 是 `{event_id, calendar_id, account_type, account_name, calendar_name, proof: {marker} 或 {seen: {title, begin, end}}}`，新建时是 `calendar` 加 `marker`。改和删返回 `{rows}`，新建和建例外返回 `{event_id}`，闹钟返回 `{alarm}`。
+- `calendarRequest` 多收一个可选的 `write`，为真时连写权限一起申请；`calendarAccess`、`calendarRequest` 都多返回 `write`：`granted` 或 `denied`。
+- `calendarAccess`、`calendarRequest` 还返回 `rings`：手机上有没有日历应用（日历存储自己不算、停止状态的不算）登记接收 `EVENT_REMINDER`。为假时提醒照样写进系统日历，但 AIOlist 自己的定时器不撤。模拟器走查发现的：那里的 Google 日历从没打开过，也没登记这个广播，交给它就没人弹。没登记但会自己定时的日历应用查不出来，这时会提醒两次。
+- 只开了显示时没有写权限。用户确认删除一条系统日程后才申请写权限，拿不到就不删并说明。
+- 错误代码除了 `calendar_permission`、`calendar_unavailable`，再加 `calendar_guests`（有参与人）和 `calendar_readonly`（只读日历）。
+
+### 写入侧的界面命令（第 2–4 片）
+
+`Item` 是 `{kind: "todo" 或 "special_day", id, title, day, time, repeat}`，`day`、`time` 可为 `null`，`repeat` 是布尔值。给前端看的标题只在内存里传，不进日志。
+
+| 命令 | 参数 | 返回 |
+|---|---|---|
+| `system_export_status` | — | `ExportStatus`，见下 |
+| `system_export_request` | — | `{access, write}`，都是 `Access`。只在用户点「写进系统日历」后调用 |
+| `system_export_preview` | `calendar_id?` | `{token, calendar, choices, write: Item[], with_reminders, skipped: [{item, reason}], duplicates: [{item, matches: [标题]}], claims, remove}`。默认日历定不下来时 `token`、`calendar` 为 `null`，`choices` 给出能选的日历。`remove` 是关闭期间在 AIOlist 删掉、系统里还留着的条数 |
+| `system_export_confirm` | `token`、`include: [{kind, id}]` | `ExportStatus`。清单和当初看到的不一样时报错 `preview_changed`，前端重新取清单 |
+| `system_export_disable` | `mode`：`keep`、`clear` | `ExportStatus` |
+| `system_export_sync` | — | `{deleted: Item[], changed, status: ExportStatus}`，`changed` 是这一轮有没有改到 AIOlist 的数据。启动、回到前台、收到 `aio-calendar-changed` 后调用；没开启时什么都不做 |
+| `system_export_decide` | `items`、`choice`：`delete`、`rewrite` | `ExportStatus`。处理一次不见了 3 条以上 |
+| `system_export_rewrite` | — | `ExportStatus`。整个日历读到 0 条时，用户确认后解除旧关联并重新写入。没有「一起删掉」的选项 |
+| `system_export_restore` | `items` | `ExportStatus`。恢复跟着删掉的，并重新写入 |
+| `system_export_revert` | `id` | `ExportStatus`。换回冲突里系统那边的值 |
+| `system_export_item` | `kind`、`id` | `{linked, origin, note, alarm, alarm_supported, reminded_by}`。`origin` 是 `aiolist`、`system` 或 `null`；`alarm` 是读回的开关值，`null` 是没有；`reminded_by` 是 `system`、`aiolist`、`none` |
+| `system_calendar_detail` | `event_id`、`calendar_id`、`begin` | `{token, title, day, time, calendar_name, writable, has_guests, repeating, series, can_delete}`。`series` 为假时只能选「只这一次」 |
+| `system_calendar_convert` | `token`、`scope`：`once`、`series` | `{id}`，新待办的编号 |
+| `system_calendar_delete` | `token`、`scope` | `{deleted, reason}` |
+| `system_calendar_confirm_delete` | `items` | `ExportStatus`。处理 `ExportStatus.deletes` 里用户勾选的。带参与人或只读的不在清单里，传进来就报错 |
+| `system_calendar_keep_original` | `items` | `ExportStatus`。同一批里用户选「保留原日程」的：只解除关联，之后不再问 |
+
+`ExportStatus`：
+
+| 字段 | 内容 |
+|---|---|
+| `state` | `off`、`on`、`needs_permission`、`paused`、`error`、`mobile_only` |
+| `paused` | `null`、`empty`（读到 0 条）、`disconnected`（日历或账号不在了）、`unavailable`（读取出错） |
+| `calendar` | 写到哪个日历，没开启为 `null` |
+| `linked`、`waiting`、`failed` | 已写好、还在排队、写入失败的条数 |
+| `missing` | 一次不见了 3 条以上，等用户决定的 `Item[]` |
+| `deletes` | AIOlist 里已经删了、原有日程等本机确认的 `Item[]`。带参与人或在只读日历里的不列：直接解除关联，系统里的不动 |
+| `conflicts` | `[{id, item, field, ours, system, created_at}]`，后两个是能直接显示的文字 |
+| `notes` | `[{item, note}]`，`note` 是关联表里的固定代码 |
+
+- `items`、`include` 只传 `{kind, id}`，和当前等处理的清单核对，不在清单里的不处理。
+- 新建条目时前端用空的 `id` 调 `system_export_item` 查 `alarm_supported`，照常返回。
+- 在应用里改了条目后，由后端自己触发写入，前端不用调 `system_export_sync`。
+- 不重复的日程，转换和删除传 `scope: series`。
+- `token` 只在内存里，对应当时看到的内容。只能用一次，10 分钟过期，最多留 64 个；应用重启或内容变了就失效，要重新取。清单和待删内容从不由前端传回。
+- 日历页不再显示已经和 AIOlist 关联的、或带 AIOlist 标记且对应条目还在的日程，免得出现两份。
+
+- 助手的三个写入动作用同一套凭据，都先出确认卡片。`system_calendar.export` 不能代替首次开启时的清单确认。系统日程的内容不进会话记录，重开应用后卡片失效，要重新查询。
+
+### 执行器要守住的几条
+
+1. 一条关联对不上（标记丢了、编号被占用），只停这一条。日历本身没问题时，其他条目照常新建和修改。
+2. 日历读到 0 条时暂停，不删也不新建。用户可以点「重新写进系统日历」，也可以随时关闭；关闭不要求系统日历可读。
+3. 一条失败不挡后面的。只有没权限、日历不在了、读取出错这类整体问题，才停下整批。
+4. 停止跟踪的条目如果又改了日期、标题或重复，恢复跟踪。系统里原来那条已经不在时，重新写一条，不能当成用户删了。
+5. 关闭期间在 AIOlist 删掉的，重新开启时列进清单的 `remove`，用户确认后删掉系统里写出的那条。
+6. 重复日程被删过某一次之后，其余修改照常同步。
+7. 关闭期间在系统里删掉的，重新开启时不跟着删 AIOlist，按还没写过处理，列进清单。
+8. 断网时，已经写出的条目照常改和删，只有新建要等联网登记。没有等着新建的，就不发起网络同步；联网期间不挡住界面上的操作。
+9. 合并键 `calendar_owner:<日历散列>` 的值是 `{device, link, takeover}`。系统条目的标记里有关联编号，和 `link` 对上就知道它的先后。
+
+### 什么时候重算提醒的补充
+
+第 2 片起，写好并读回一致的条目，它的提醒从 AIOlist 的清单里去掉（决策 14）。
 
 ## 红线核对
 
@@ -265,8 +415,10 @@ CREATE TABLE system_sync_conflicts (
 
 ## 协议迁移说明（18 → 19，合并时写进 dev-log）
 
-- 新增命令 `connector list`、`connector show`（第 2 片加 `connector links`），新增动作 `connector.list`、`system_calendar.agenda`。
+- 新增命令 `connector list`、`connector show`（第 2 片加 `connector links`），新增命令 `reminder upcoming`，新增动作 `connector.list`、`system_calendar.agenda`、`reminder.upcoming`，偏好增加 `reminder_show_title`。
 - 第 2 片：待办增加 `remind_alarm`，`todo add`、`todo edit` 增加 `--remind-alarm`。
+- 新增动作 `system_calendar.export`、`system_calendar.to_todo`、`system_calendar.delete`，只能在手机上由用户在卡片上确认，`action run` 会被拒。
+- 同步增加合并键 `calendar_owner:<日历散列>`，用于待办和特殊日。旧版本遇到会跳过，不报错。
 - 已有命令、字段、退出码都不变。
 - 第 1 片单独发布就升一次；后面的片同一版发布时不再升，跨版发布时各升一次。
 

@@ -26,6 +26,8 @@ export interface Preferences {
   week_start: 0 | 6;
   /** 有顺延的待办时，早上提醒一次 */
   late_reminder: boolean;
+  /** 锁屏的提醒通知上显示标题 */
+  reminder_show_title: boolean;
 }
 
 export interface SettingsSource {

@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import com.aiolist.mobile.CameraFiles
+import com.aiolist.mobile.Reminders
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -30,9 +31,26 @@ class MainActivity : TauriActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val light = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = light, navigationBarStyle = light)
+        if (savedInstanceState == null) handleReminder(intent)
         super.onCreate(savedInstanceState)
         CameraFiles.sweep(this)
         onBackPressedDispatcher.addCallback(this, backCallback)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        handleReminder(intent)
+        super.onNewIntent(intent)
+    }
+
+    private fun handleReminder(intent: Intent) {
+        Reminders.handleOpen(this, intent) {
+            handler.post {
+                val webView = page ?: return@post
+                if (webView.progress == 100 && !webView.url.isNullOrBlank()) {
+                    webView.evaluateJavascript("window.dispatchEvent(new Event('aio-reminder-opened'))", null)
+                }
+            }
+        }
     }
 
     // wry 通过 ActivityResultLauncher 启动相机。只跟踪它交给本应用 FileProvider 的原图。

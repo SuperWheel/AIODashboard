@@ -25,6 +25,7 @@ pub mod special_day_repo;
 pub mod sync_repo;
 #[cfg(feature = "sync-server")]
 pub mod sync_server;
+pub mod system_link_repo;
 pub mod tag_repo;
 pub mod task_repo;
 mod timeutil;
@@ -100,7 +101,7 @@ pub fn with_snapshot<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
-const MAX_VERSION: i64 = 19;
+const MAX_VERSION: i64 = 20;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -279,6 +280,17 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
                 tx.execute_batch(SCHEMA_V19)?;
                 todo_repo::backfill_kind_fields(tx)?;
                 tx.pragma_update(None, "user_version", 19)?;
+            }
+            Ok(())
+        })?;
+    }
+    if version < 20 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 20 {
+                tx.execute_batch(system_link_repo::SCHEMA_V20_TODOS)?;
+                tx.execute_batch(system_link_repo::SCHEMA_V20)?;
+                todo_repo::backfill_alarm(tx)?;
+                tx.pragma_update(None, "user_version", 20)?;
             }
             Ok(())
         })?;

@@ -988,7 +988,14 @@ fn assert_v10_baseline(c: &Connection) {
             let g = agenda_on(c, &d.day, today).unwrap();
             let parts = [&g.planned, &g.carried, &g.completed_earlier, &g.child_due].map(|rows| {
                 rows.iter()
-                    .map(|v| json!([v.todo.title, v.overdue_days, v.carried_forward]))
+                    .map(|v| {
+                        json!([
+                            v.todo.title,
+                            v.overdue_days,
+                            v.carried_forward,
+                            v.todo.remind_alarm
+                        ])
+                    })
                     .collect::<Vec<_>>()
             });
             json!([

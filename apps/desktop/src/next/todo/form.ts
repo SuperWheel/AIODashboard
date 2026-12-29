@@ -18,6 +18,7 @@ export function toTodoForm(todo: TodoDetail, previews: ReadonlyMap<string, strin
     repeat: repeatOf(todo),
     color: todo.color,
     reminders: todo.reminders,
+    remind_alarm: todo.remind_alarm ?? false,
     location: todo.location,
     tag_id: todo.tag_id,
     children: (todo.children ?? []).map(({ id, title }) => ({ id, title })),

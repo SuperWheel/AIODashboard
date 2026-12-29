@@ -147,8 +147,13 @@ export function useCalendar(
     [source, write],
   );
   const remove = useCallback(
-    (ids: string[]) => {
-      for (const id of ids) write(id, "deleted", () => source.remove(id), "没能删除，已恢复原样");
+    (ids: string[], after?: () => void) => {
+      for (const id of ids) {
+        write(id, "deleted", async () => {
+          await source.remove(id);
+          after?.();
+        }, "没能删除，已恢复原样");
+      }
     },
     [source, write],
   );

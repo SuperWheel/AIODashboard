@@ -1,10 +1,12 @@
 import { memo, type CSSProperties, type ReactNode } from "react";
+import { DEFAULT_EVENT_COLOR } from "../days/color";
 import type { DayView } from "../days/types";
 import { formatShortDay, monthOf, weekdayOrder, type WeekStart } from "../model/day";
 import { DURATION, EASE, SnapCalendar, SwipePager, type CalendarView } from "../motion";
+import type { SystemEvent } from "../system/types";
 import DayCell from "./DayCell";
 import { type calendarPages, WEEKDAYS } from "./dates";
-import { CARD_RADIUS, CLIP_BLEED, FOOTER_HEIGHT, fullGrid, gridRange, isFullSettled, monthMorph, ROW_HEIGHT } from "./layout";
+import { CARD_RADIUS, CLIP_BLEED, FOOTER_HEIGHT, fullGrid, gridRange, isFullSettled, legendHasSystem, monthMorph, ROW_HEIGHT } from "./layout";
 import type { CalendarDay } from "./types";
 
 type Page = ReturnType<typeof calendarPages>["current"];
@@ -12,13 +14,15 @@ interface GridProps {
   today: string;
   days: ReadonlyMap<string, CalendarDay>;
   specials: ReadonlyMap<string, DayView[]>;
+  /** 每天的系统日程，没开启时是空的 */
+  systemEvents: ReadonlyMap<string, SystemEvent[]>;
   space: number;
   width: number;
   onPick: (day: string, cell: HTMLElement) => void;
 }
 
 const Grid = memo(function Grid({
-  page, weekly, today, days, specials, space, width, onPick,
+  page, weekly, today, days, specials, systemEvents, space, width, onPick,
 }: GridProps & { page: Page; weekly: boolean }) {
   const rows = page.days.length / 7;
   const { month, growth, fullRow } = gridRange(rows, space);
@@ -41,6 +45,7 @@ const Grid = memo(function Grid({
           day={day}
           info={days.get(day)}
           specials={specials.get(day)}
+          systemEvents={systemEvents.get(day)?.length}
           inMonth={monthOf(day) === page.cursor.month}
           isToday={day === today}
           selected={day === page.cursor.selected}
@@ -54,7 +59,7 @@ const Grid = memo(function Grid({
   );
 });
 
-function Legend() {
+function Legend({ system }: { system: boolean }) {
   return (
     <>
       <span className="flex items-center gap-1">
@@ -69,6 +74,12 @@ function Legend() {
         <span className="size-1 rounded-full bg-[var(--nx-ink)]" />
         还没做完
       </span>
+      {system && (
+        <span className="ml-[10px] flex items-center gap-[5px]">
+          <span className="size-1 rounded-full" style={{ background: DEFAULT_EVENT_COLOR }} />
+          系统日程
+        </span>
+      )}
       <span className="ml-[10px] flex items-center gap-[5px]">
         <span className="flex">
           <span className="size-[5px] rounded-full bg-[#C4588F]" />
@@ -99,6 +110,7 @@ export default function MonthCard({
 }) {
   const weekly = view === "week";
   const { weekIndex, weekKey, days, cursor: { month } } = current;
+  const shown = weekly ? days.slice(weekIndex * 7, weekIndex * 7 + 7) : days;
   const full = fullGrid(days.length / 7, grid.space);
   const label = weekly
     ? `${formatShortDay(weekKey)}到${formatShortDay(days[weekIndex * 7 + 6])}这一周`
@@ -143,7 +155,7 @@ export default function MonthCard({
       footer={
         <>
           <div aria-hidden="true" className="cal-legend absolute inset-x-0 bottom-0 flex h-6 items-center px-1.5 pt-[2px] text-[11px] leading-none text-[var(--nx-ink-3)]">
-            <Legend />
+            <Legend system={legendHasSystem(shown, grid.systemEvents, grid.width)} />
           </div>
           <button
             type="button"

@@ -325,14 +325,26 @@ pub struct Proposed {
 }
 
 pub fn propose(c: &Connection, refs: &Refs, args: Value) -> CoreResult<Proposed> {
-    with_snapshot(c, |tx| {
+    let external = args["actions"].as_array().is_some_and(|a| {
+        a.iter().any(|v| {
+            v["action"]
+                .as_str()
+                .is_some_and(|n| n.starts_with("system_calendar."))
+        })
+    });
+    let prepare = |tx: &Connection| {
         let (payload, say, direct) = actions::prepare(tx, refs, args)?;
         let proposal = match payload {
             DraftPayload::Link { url, label, .. } if direct => Proposal::Navigate { url, label },
             payload => Proposal::Card(ValidatedDraft(payload)),
         };
         Ok(Proposed { proposal, say })
-    })
+    };
+    if external {
+        prepare(c)
+    } else {
+        with_snapshot(c, prepare)
+    }
 }
 
 pub fn save_reply(
@@ -360,7 +372,22 @@ pub fn save_reply(
             draft: None,
             commit: None,
         };
-        repo::insert_message(tx, &m)?;
+        let mut stored = m.clone();
+        if stored
+            .results
+            .iter()
+            .any(|r| r.action == "system_calendar.agenda")
+            || draft
+                .as_ref()
+                .is_some_and(|d| actions::calendar::is_calendar(d.payload()))
+        {
+            stored.process = None;
+            stored.text = "系统日程的内容只在本次查看时显示。".into();
+            stored
+                .results
+                .retain(|r| r.action != "system_calendar.agenda");
+        }
+        repo::insert_message(tx, &stored)?;
         if let Some(ValidatedDraft(payload)) = draft {
             repo::supersede_pending(tx, &m.session_id, payload.kind())?;
             let d = AssistantDraft {
@@ -372,7 +399,17 @@ pub fn save_reply(
                 settled_item_ids: vec![],
                 created_at: now,
             };
-            repo::insert_draft(tx, &d)?;
+            let mut stored = d.clone();
+            if actions::calendar::is_calendar(&stored.payload) {
+                if let DraftPayload::Items { items, .. } = &mut stored.payload {
+                    for i in items {
+                        i.title = "请重新查询系统日程后确认".into();
+                        i.args = json!({});
+                        i.fields.clear();
+                    }
+                }
+            }
+            repo::insert_draft(tx, &stored)?;
             m.draft = Some(d);
         }
         repo::touch(tx, &m.session_id, now)?;
@@ -405,6 +442,12 @@ fn author(draft_id: &str) -> Author<'_> {
 }
 
 pub fn confirm(c: &Connection, draft_id: &str, item_ids: &[String]) -> CoreResult<CommitResult> {
+    // 外部写入前核对本机待确认卡片，凭据只能从进程内取出一次。平台调用不持有 SQLite 事务。
+    let shown = draft(c, draft_id)?;
+    let external = actions::calendar::is_calendar(&shown.payload);
+    if external && shown.status == DraftStatus::Pending {
+        actions::calendar::confirm(c, &rules::selected(&shown, item_ids, false)?)?;
+    }
     todo::write(c, |tx| {
         let mut d = draft(tx, draft_id)?;
         let selected = rules::selected(&d, item_ids, false)?;
@@ -426,10 +469,14 @@ pub fn confirm(c: &Connection, draft_id: &str, item_ids: &[String]) -> CoreResul
             return Err(stale("已关闭附带近期待办"));
         }
         let message = format!("已确认 {} 项。", selected.len());
-        let undo = selected
-            .into_iter()
-            .map(|item| Ok(actions::apply(tx, item, author(draft_id))?.1))
-            .collect::<CoreResult<_>>()?;
+        let undo = if external {
+            vec![]
+        } else {
+            selected
+                .into_iter()
+                .map(|item| Ok(actions::apply(tx, item, author(draft_id))?.1))
+                .collect::<CoreResult<_>>()?
+        };
         let now = Utc::now();
         let commit = AssistantCommit {
             result: CommitResult {
@@ -459,6 +506,9 @@ pub fn undo(c: &Connection, commit_id: &str) -> CoreResult<UndoResult> {
             return Ok(result);
         }
         let mut d = draft(tx, &commit.draft_id)?;
+        if actions::calendar::is_calendar(&d.payload) {
+            return Err(stale("系统日历操作不能撤销"));
+        }
         let mut result = UndoResult::default();
         for record in commit.undo.iter().rev() {
             let item = d
@@ -525,6 +575,11 @@ pub fn list_sessions(c: &Connection, limit: usize) -> CoreResult<Vec<SessionSumm
 
 pub fn load_session(c: &Connection, id: &str) -> CoreResult<StoredSession> {
     let mut session = session_metadata(c, id)?;
+    for d in session.messages.iter_mut().filter_map(|m| m.draft.as_mut()) {
+        if d.status == DraftStatus::Pending && actions::calendar::is_calendar(&d.payload) {
+            actions::calendar::restore_card(c, &mut d.payload)?;
+        }
+    }
     for a in session.messages.iter_mut().flat_map(|m| &mut m.attachments) {
         if a.kind == dashboard_domain::AssistantAttachmentKind::Image {
             a.missing = files::read(c, &a.attachment_id).is_err();

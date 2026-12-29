@@ -12,6 +12,8 @@ describe("parseLink", () => {
     ["aiolist://days/mom", { to: "special_day", id: "mom" }],
     ["aiolist://settings/model", { to: "settings", row: "model_service" }],
     ["aiolist://settings/appearance", { to: "settings", row: "accent" }],
+    ["aiolist://settings/system", { to: "settings", row: "system" }],
+    ["aiolist://settings/reminder", { to: "settings", row: "reminder_access" }],
     ["AIOLIST://settings/", { to: "settings" }],
   ])("%s", (url, target) => {
     expect(parseLink(url)).toEqual(target);

@@ -62,11 +62,16 @@
 //! | `CompletedItem.band` 必有 | 全天日程为 null | — |
 //! | 没有 | `color`、`event_state`、`event_count`、`ended_event_count` | — |
 
+//!
+//! - "19"：系统日历和本机提醒（020），数据库 V20。Todo 新增布尔值 `remind_alarm`，
+//!   默认 false，随 sync.protocol/v1 合并。旧客户端可跳过，升级时从已有操作补读。
+//!   偏好新增 `reminder_show_title`，默认 false。退出码、既有字段和同步协议版本不变。
+
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "18";
+pub const SCHEMA_VERSION: &str = "19";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

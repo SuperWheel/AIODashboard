@@ -55,9 +55,17 @@ export function monthMorph(p: number) {
   };
 }
 
-// 数字和圆点在 38px 内一起居中，间距 4px，特殊日点径 5px，待办点径 4px。
-export function numberLift(open: boolean, special: boolean) {
-  return special ? 4.5 : open ? 4 : 0;
+// 数字和圆点在 38px 内一起居中，间距 4px，特殊日点径 5px，待办和系统日程点径 4px。
+export function numberLift(small: boolean, special: boolean) {
+  return special ? 4.5 : small ? 4 : 0;
+}
+
+/** 图例右半边写得下「系统日程」这一项的最小卡片宽度：再窄就会压到中间的手柄。 */
+const LEGEND_MIN_WIDTH = 428;
+
+/** days 是正显示的那几天。范围里有系统日程、又放得下才列进图例。 */
+export function legendHasSystem(days: readonly string[], events: ReadonlyMap<string, readonly unknown[]>, width: number) {
+  return width >= LEGEND_MIN_WIDTH && days.some((day) => events.has(day));
 }
 
 export type WorkLevel = 0 | 1 | 2 | 3 | 4;

@@ -145,3 +145,22 @@ describe("K2.5 有子任务的待办不能改成日程", () => {
     expect(eventBlocked("new", [child], start(), "")).toBeNull();
   });
 });
+
+describe("闹钟提醒", () => {
+  const due = start({ initial: { title: "交表", schedule: dueAt("2026-12-28", "15:00"), reminders: [15] } });
+  it("默认不响；打开后新建和编辑都交出去", () => {
+    expect(formValue(due).remind_alarm).toBe(false);
+    expect(toCreateParams(formValue(due))).not.toHaveProperty("remindAlarm");
+    const on = formValue(pickReminders(due, [15], true));
+    expect(toCreateParams(on).remindAlarm).toBe(true);
+    expect(todoChanges(formValue(due), on).patch).toEqual({ remindAlarm: true });
+    expect(todoChanges(on, formValue(due)).patch).toEqual({ remindAlarm: false });
+  });
+  it("提醒去掉、日期去掉都不再响；再填回日期也不会自己打开", () => {
+    const on = pickReminders(due, [15], true);
+    expect(formValue(pickReminders(on, [], true)).remind_alarm).toBe(false);
+    const cleared = setTime(on, clearDue(on.time));
+    expect(formValue(cleared).remind_alarm).toBe(false);
+    expect(formValue(setTime(cleared, setDueDay(cleared.time, "2026-12-29"))).remind_alarm).toBe(false);
+  });
+});

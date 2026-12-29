@@ -1,5 +1,7 @@
 //! 工具、命令行与确认流程共用动作清单。
+pub(crate) mod calendar;
 pub mod exceptions;
+pub use calendar::install_calendar;
 mod labels;
 mod navigation;
 mod read;
@@ -24,6 +26,7 @@ pub struct Refs {
     pub enabled: bool,
     codes: HashMap<String, String>,
     next: usize,
+    events: HashMap<String, calendar::EventRef>,
 }
 pub fn new_refs(brief: &TodoBrief) -> Refs {
     Refs {
@@ -36,6 +39,7 @@ pub fn new_refs(brief: &TodoBrief) -> Refs {
             .map(|i| (i.code.clone(), i.id.clone()))
             .collect(),
         next: 1,
+        events: HashMap::new(),
     }
 }
 impl Refs {
@@ -94,6 +98,8 @@ type Undo = fn(&Connection, &CardItem, &UndoItem, Author<'_>) -> CoreResult<Opti
 
 #[derive(Clone, Copy)]
 enum Handler {
+    Calendar,
+    PhoneQuery,
     Write(Prepare, Apply, Undo),
     Read(fn(&Connection, &str, &Value) -> CoreResult<read::Results>),
     Link(fn(&Connection, Option<&Refs>, &Value) -> CoreResult<DraftPayload>),
@@ -119,8 +125,8 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let mut add =
         |name: &str, description: &str, properties: Value, required: &[&str], handler: Handler| {
             let category = match handler {
-                Write(..) => "write",
-                Read(_) => "read",
+                Write(..) | Calendar => "write",
+                Read(_) | PhoneQuery => "read",
                 Link(_) => "link",
                 Blocked(..) => "sensitive",
             };
@@ -162,18 +168,58 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let reminders = json!({"type":["array","null"],"maxItems":5,"items":object(json!({"days_before":{"type":"integer","minimum":0,"maximum":30},"time":{"type":"string","pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"}}), &["days_before","time"])});
     let boolean = json!({"type":"boolean"});
     let color = json!({"type":"string","description":"颜色中文名或 #RRGGBB"});
+    add(
+        "connector.list",
+        "查看系统连接和开启状态",
+        json!({}),
+        &[],
+        PhoneQuery,
+    );
+    add(
+        "system_calendar.agenda",
+        "查询系统日程 {day,to?} 最多 31 天。日程代号只用于转换或删除。",
+        json!({"day":day,"to":day}),
+        &["day"],
+        PhoneQuery,
+    );
+    add(
+        "reminder.upcoming",
+        "接下来会弹的提醒 {limit?}",
+        json!({"limit":{"type":"integer","minimum":1,"maximum":100}}),
+        &[],
+        PhoneQuery,
+    );
+    for (name, description) in [
+        (
+            "system_calendar.export",
+            "把待办写进系统日历 {targets:待办代号数组}",
+        ),
+        ("system_calendar.to_todo", "转成待办 {targets:日程代号数组}"),
+        (
+            "system_calendar.delete",
+            "删除系统日程 {targets:日程代号数组}，重复时只删本次",
+        ),
+    ] {
+        add(
+            name,
+            description,
+            json!({"targets":strings}),
+            &["targets"],
+            Calendar,
+        );
+    }
     let create = Write(write::todo, write::apply_todo, write::undo_todo);
     add(
         "todo.create",
-        "新建待办或新建日程 {title, kind?:todo|event, color?:日程颜色, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, reminders?:提前分钟数组, notes?, location?, links?:[网址], children?:[子任务标题], parent?:父任务代号}，parent 和 children 互斥，重复时给出第一次的日期，工作日用 weekly 加 [1,2,3,4,5]",
-        json!({"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag,"kind":todo_kind,"color":color,"reminders":remind,"notes":text,"location":text,"links":strings,"children":strings,"parent":text}),
+        "新建待办或新建日程 {title, kind?:todo|event, color?:日程颜色, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, reminders?:提前分钟数组, remind_alarm?:布尔, notes?, location?, links?:[网址], children?:[子任务标题], parent?:父任务代号}，parent 和 children 互斥，重复时给出第一次的日期，工作日用 weekly 加 [1,2,3,4,5]",
+        json!({"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag,"kind":todo_kind,"color":color,"reminders":remind,"remind_alarm":boolean,"notes":text,"location":text,"links":strings,"children":strings,"parent":text}),
         &["title"],
         create,
     );
     add(
         "todo.update",
-        "修改待办或日程，可把待办改成日程或改回待办、设多个提醒 {target, kind?:todo|event, color?:日程颜色, title?, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, reminders?:提前分钟数组, notes?, location?, add_links?:[网址]}，省略不改，null 清除时间、标签、提醒、备注或地点，none 停止重复，改时间影响以后每一次。给 repeat 替换整个规则，单给间隔或周几只改该项。工作日用 weekly 加 [1,2,3,4,5]",
-        json!({"target":text,"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag,"kind":todo_kind,"color":color,"reminders":remind,"notes":nullable,"location":nullable,"add_links":strings}),
+        "修改待办或日程，可把待办改成日程或改回待办、设多个提醒 {target, kind?:todo|event, color?:日程颜色, title?, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, reminders?:提前分钟数组, remind_alarm?:布尔, notes?, location?, add_links?:[网址]}，省略不改，null 清除时间、标签、提醒、备注或地点，none 停止重复，改时间影响以后每一次。给 repeat 替换整个规则，单给间隔或周几只改该项。工作日用 weekly 加 [1,2,3,4,5]",
+        json!({"target":text,"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag,"kind":todo_kind,"color":color,"reminders":remind,"remind_alarm":boolean,"notes":nullable,"location":nullable,"add_links":strings}),
         &["target"],
         create,
     );
@@ -221,6 +267,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
         "accent",
         "week_start",
         "late_reminder",
+        "reminder_show_title",
         "hold_to_talk",
     ] {
         prefs[key] = json!({"enum":preferences::options(key)});
@@ -229,7 +276,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
         "settings.update",
         concat!(
             "修改设置，至少一项 {theme?:light|dark|system, accent?:green|blue|amber|graphite, ",
-            "week_start?:0周一或6周日, late_reminder?:布尔, hold_to_talk?:布尔（长按小球说话）}"
+            "week_start?:0周一或6周日, late_reminder?:布尔, reminder_show_title?:布尔, hold_to_talk?:布尔（长按小球说话）}"
         ),
         prefs,
         &[],
@@ -240,12 +287,12 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
         concat!(
             "打开页面 {page:overview|todo|calendar|stats|days|settings}，",
             "todo 可加 q 或 target，days 可加 target，calendar 可加 day，",
-            "stats 可加 scope:week|month|year，settings 可加 section:model|sync|appearance|data"
+            "stats 可加 scope:week|month|year，settings 可加 section:model|sync|appearance|data|system"
         ),
         json!({
             "page":{"enum":["overview","todo","calendar","stats","days","settings"]},
             "q":text,"target":text,"day":day,"scope":scope,
-            "section":{"enum":["model","sync","appearance","data"]}
+            "section":{"enum":["model","sync","appearance","data","system"]}
         }),
         &["page"],
         Link(navigation::page),
@@ -500,7 +547,7 @@ fn tool(query: bool) -> ToolSpec {
     let mut names = vec![];
     for a in catalog()
         .iter()
-        .filter(|a| matches!(a.handler, Handler::Read(_)) == query)
+        .filter(|a| matches!(a.handler, Handler::Read(_) | Handler::PhoneQuery) == query)
     {
         description.push_str(&format!("\n{} {}", a.name, a.description));
         names.push(&a.name);
@@ -590,7 +637,7 @@ pub(crate) fn prepare(
         let a = find(&action)?;
         a.check(&args)?;
         match a.handler {
-            Handler::Read(_) => return Err(invalid("查询动作请使用 query")),
+            Handler::Read(_) | Handler::PhoneQuery => return Err(invalid("查询动作请使用 query")),
             Handler::Write(f, ..) => {
                 items.push(prepare_write(c, Some(refs), a, f, args, &mut new_tags)?)
             }
@@ -598,6 +645,9 @@ pub(crate) fn prepare(
                 return Err(invalid(
                     "跳转和敏感动作必须单独提出，混合时请只保留写入动作",
                 ))
+            }
+            Handler::Calendar => {
+                return Ok((calendar::prepare(c, refs, &action, &args)?, None, false))
             }
             Handler::Link(f) => return Ok((f(c, Some(refs), &args)?, say, direct)),
             Handler::Blocked(title, reason, url, label) => {
@@ -706,6 +756,9 @@ pub fn query(
 ) -> CoreResult<QueryOutcome> {
     let a = find(action)?;
     a.check(&args)?;
+    if matches!(a.handler, Handler::PhoneQuery) {
+        return calendar::query(c, refs, action, &args);
+    }
     let Handler::Read(f) = a.handler else {
         return Err(invalid("query 只能查询，其他动作请使用 propose"));
     };
@@ -732,6 +785,16 @@ pub fn run(c: &Connection, name: &str, args: Value, actor: Actor) -> CoreResult<
             DraftPayload::Link { url, .. } => Ok(json!({"url":url})),
             _ => Err(invalid("无法跳转")),
         },
+        Handler::Calendar => Err(CoreError::PermissionDenied("需要本人在手机上确认".into())),
+        Handler::PhoneQuery => Ok(json!(
+            calendar::query(
+                c,
+                &mut new_refs(&assistant_service::todo_brief(c)?),
+                name,
+                &args
+            )?
+            .card
+        )),
         Handler::Blocked(title, ..) => Err(CoreError::PermissionDenied(title.into())),
     }
 }

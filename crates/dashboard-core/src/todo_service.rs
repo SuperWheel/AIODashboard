@@ -59,6 +59,8 @@ pub struct CreateTodoInput {
     pub color: Option<String>,
     #[serde(default, deserialize_with = "nullable")]
     pub reminders: Option<Option<Vec<i64>>>,
+    #[serde(default, alias = "remindAlarm")]
+    pub remind_alarm: bool,
     #[serde(alias = "tagId")]
     pub tag_id: Option<String>,
     #[serde(default)]
@@ -86,6 +88,7 @@ impl Default for CreateTodoInput {
             kind: None,
             color: None,
             reminders: None,
+            remind_alarm: false,
             tag_id: None,
             links: vec![],
             parent_id: None,
@@ -130,6 +133,8 @@ pub struct EditTodo {
     pub color: Option<String>,
     #[serde(deserialize_with = "nullable")]
     pub reminders: Option<Option<Vec<i64>>>,
+    #[serde(alias = "remindAlarm", deserialize_with = "required_value")]
+    pub remind_alarm: Option<bool>,
     #[serde(alias = "tagId", deserialize_with = "nullable")]
     pub tag_id: Option<Option<String>>,
 }
@@ -860,13 +865,15 @@ pub(crate) fn insert(
         schedule,
         parent.is_some(),
     )?;
+    let reminders = kind::create_reminders(&schedule, false, input.reminders.clone())?;
     let mut patch = json!({
         "title": input.title.trim(),
         "notes": input.notes,
         "schedule": schedule,
         "location": input.location,
         "kind":kind,
-        "reminders":kind::create_reminders(&schedule,false,input.reminders.clone())?,
+        "reminders":reminders,
+        "remind_alarm":input.remind_alarm && !reminders.is_empty() && schedule::dates(&schedule).is_some(),
         "tag_id": input.tag_id,
         "sort_order": 0.0,
         "deleted": false
@@ -952,45 +959,53 @@ pub fn edit(
     occurrence: Option<&str>,
     actor: Actor,
 ) -> CoreResult<Todo> {
+    write(conn, |tx| edit_tx(tx, id, input, occurrence, actor))
+}
+
+pub(crate) fn edit_tx(
+    tx: &Connection,
+    id: &str,
+    input: &EditTodo,
+    occurrence: Option<&str>,
+    actor: Actor,
+) -> CoreResult<Todo> {
     if input == &EditTodo::default() {
         return Err(CoreError::Validation("请提供要修改的字段".into()));
     }
-    write(conn, |tx| {
-        let t = visible(tx, id)?;
-        let mut patch = json!({});
-        if let Some(title) = input
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| *s != t.title)
-        {
-            patch["title"] = json!(title);
+    let t = visible(tx, id)?;
+    let mut patch = json!({});
+    if let Some(title) = input
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| *s != t.title)
+    {
+        patch["title"] = json!(title);
+    }
+    if let Some(notes) = &input.notes {
+        let value = notes.as_deref().unwrap_or_default();
+        if value != t.notes {
+            patch["notes"] = json!(value);
         }
-        if let Some(notes) = &input.notes {
-            let value = notes.as_deref().unwrap_or_default();
-            if value != t.notes {
-                patch["notes"] = json!(value);
-            }
+    }
+    if let Some(order) = input.sort_order.filter(|n| *n != t.sort_order) {
+        patch["sort_order"] = json!(order);
+    }
+    if let Some(location) = &input.location {
+        let value = location.as_deref().unwrap_or_default();
+        if value.contains(['\r', '\n']) || value.trim() != t.location {
+            patch["location"] = json!(value);
         }
-        if let Some(order) = input.sort_order.filter(|n| *n != t.sort_order) {
-            patch["sort_order"] = json!(order);
+    }
+    if let Some(tag) = &input.tag_id {
+        if let Some(id) = tag {
+            tag_service::require_active(tx, id)?;
         }
-        if let Some(location) = &input.location {
-            let value = location.as_deref().unwrap_or_default();
-            if value.contains(['\r', '\n']) || value.trim() != t.location {
-                patch["location"] = json!(value);
-            }
+        if *tag != t.tag_id {
+            patch["tag_id"] = json!(tag);
         }
-        if let Some(tag) = &input.tag_id {
-            if let Some(id) = tag {
-                tag_service::require_active(tx, id)?;
-            }
-            if *tag != t.tag_id {
-                patch["tag_id"] = json!(tag);
-            }
-        }
-        Ok(repeat_write::edit(tx, t, input, occurrence, patch, actor.into(), "todo.edit")?.0)
-    })
+    }
+    Ok(repeat_write::edit(tx, t, input, occurrence, patch, actor.into(), "todo.edit")?.0)
 }
 
 pub(crate) fn edit_from_card(

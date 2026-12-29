@@ -1,6 +1,7 @@
 import { KindIcon } from "../days/icons";
 import { distance, rowText } from "../days/text";
 import type { DayView } from "../days/types";
+import { CalendarIcon } from "../home/icons";
 import EventIcon from "../home/EventIcon";
 import { openOnTap } from "../home/eventTap";
 import { ProgressBadge } from "../home/GroupCard";
@@ -11,6 +12,8 @@ import { scheduleText } from "../model/schedule";
 import { eventStateText, isOver, lateText, summarize } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import { CheckDraw, DoneFade, Popup } from "../motion";
+import { eventColor, eventState, eventTitle, rowTime, stateText } from "../system/events";
+import type { SystemEvent } from "../system/types";
 import { dayTitle } from "./dates";
 import type { RowActions } from "./DayList";
 import { POPOVER } from "./layout";
@@ -86,14 +89,45 @@ function PopoverTask({ task, day, today, onToggleDone, onOpenDetail, onOpenEvent
   );
 }
 
+function PopoverSystem({ event, today, now, onOpen }: {
+  event: SystemEvent;
+  today: string;
+  now: Date;
+  onOpen: RowActions["onOpenSystem"];
+}) {
+  const sub = [rowTime(event, today), stateText(event, now), event.calendar_name].filter(Boolean).join(" · ");
+  return (
+    <li className="flex flex-none">
+      <button
+        type="button"
+        data-press="row"
+        className={`${rowLook} min-w-0 flex-1! text-left ${eventState(event, now) === "ended" ? "opacity-60" : ""}`}
+        onClick={() => onOpen(event)}
+      >
+        <span role="img" aria-label="系统日程" className="flex-none" style={{ color: eventColor(event) }}>
+          <CalendarIcon size={18} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className={titleLook}>{eventTitle(event)}</span>
+          <span className={`${timeLook} truncate`}>{sub}</span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
 /** 整月展开时点某一天弹出的小卡片。点卡片外或按 Esc 收起。 */
 export default function DayPopover({
-  anchor, day, today, state, specials, box, onClose, onToggleDone, onOpenDetail, onOpenSpecial, onOpenEvent,
+  anchor, day, today, state, specials, events = [], stale, now, box, onClose, onToggleDone, onOpenDetail, onOpenSpecial, onOpenEvent, onOpenSystem,
 }: {
   day: string;
   today: string;
   state: PlanState;
   specials: DayView[];
+  events?: SystemEvent[];
+  /** 系统日程没读成时的一句话 */
+  stale?: string;
+  now: Date;
   anchor?: HTMLElement;
   box?: { left: number; top: number };
   onClose: () => void;
@@ -101,6 +135,7 @@ export default function DayPopover({
   onOpenDetail: RowActions["onOpenDetail"];
   onOpenSpecial: RowActions["onOpenSpecial"];
   onOpenEvent: RowActions["onOpenEvent"];
+  onOpenSystem: RowActions["onOpenSystem"];
 }) {
   const { plan, failed } = state;
   const { done, total } = summarize(plan?.tasks ?? []);
@@ -146,6 +181,10 @@ export default function DayPopover({
             </button>
           </li>
         ))}
+        {events.map((event) => (
+          <PopoverSystem key={`system-${event.key}`} event={event} today={today} now={now} onOpen={onOpenSystem} />
+        ))}
+        {stale && <li className="px-2 py-1 text-[12px] leading-[1.45] text-[var(--nx-ink-3)]">{stale}</li>}
         {plan?.tasks.map((task) => (
           <PopoverTask
             key={task.id}
@@ -157,7 +196,7 @@ export default function DayPopover({
             onOpenEvent={onOpenEvent}
           />
         ))}
-        {(failed || (plan && !plan.tasks.length && !specials.length)) && (
+        {(failed || (plan && !plan.tasks.length && !specials.length && !events.length)) && (
           <li className="px-2 py-3 text-[13px] text-[var(--nx-ink-3)]">
             {failed ? "没能读出来" : "这一天没有安排"}
           </li>

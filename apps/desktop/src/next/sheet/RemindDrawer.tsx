@@ -1,23 +1,30 @@
 import { useEffect, useState } from "react";
 import { Collapse } from "../motion";
+import { alarmRow, remindWarning, type AlarmInfo } from "../system/alarm";
 import { AddButton, ChipGrid, Drawer, DrawerContent, DrawerLabel, ExpandRow, Segments, Stepper } from "./Drawer";
 import {
   addReminder, canAddReminder, customMinutes, customReminders, leadText, MAX_REMINDERS, momentText, REMIND_PRESETS,
   REMIND_UNITS, remindNote, remindValue, toggleReminder, type RemindUnit,
 } from "./remind";
 import type { Schedule } from "./types";
-import { Card, Divider, ValueRow } from "./ui";
+import { Card, Divider, Switch, ValueRow } from "./ui";
 
 export interface RemindFormProps {
   value: number[];
   /** 提醒的时刻从它往前算：日程是开始，待办是到期 */
   schedule: Schedule;
-  onChange(reminders: number[]): void;
+  /** 不给就没有「闹钟提醒」 */
+  alarm?: { on: boolean; /** 这一条原来就开着 */ saved: boolean; info: AlarmInfo };
+  onChange(reminders: number[], alarm: boolean): void;
 }
 
 /** 面板里的「提醒」一行，点了弹出小抽屉。disabled：待办还没有到期日期。 */
-export function RemindRow({ autoOpen, disabled, ...form }: RemindFormProps & {
+export function RemindRow({ autoOpen, disabled, coming = false, onEnable, ...form }: RemindFormProps & {
   disabled?: boolean;
+  /** 原来存的提醒里还有没到的 */
+  coming?: boolean;
+  /** 点「现在不会提醒」后面的「开启」 */
+  onEnable?(): void;
   /** 演示用：一进来就打开 */
   autoOpen?: boolean;
 }) {
@@ -26,13 +33,16 @@ export function RemindRow({ autoOpen, disabled, ...form }: RemindFormProps & {
   useEffect(() => {
     if (autoOpen) setOpen(true);
   }, [autoOpen]);
+  const { alarm, value } = form;
+  const warning = alarm ? remindWarning({ alarm: alarm.saved, coming, info: alarm.info }) : null;
+  const ring = alarm?.on && value.length > 0 ? "、闹钟" : "";
   return (
     <>
       <ValueRow
         popup
         label="提醒"
-        value={disabled ? "先填到期时间" : remindValue(form.value)}
-        filled={form.value.length > 0}
+        value={disabled ? "先填到期时间" : `${remindValue(value)}${ring}`}
+        filled={value.length > 0}
         disabled={disabled}
         open={open}
         onClick={(event) => {
@@ -41,6 +51,16 @@ export function RemindRow({ autoOpen, disabled, ...form }: RemindFormProps & {
           setOpen(true);
         }}
       />
+      {warning && (
+        <div className="-mt-[6px] flex min-h-[32px] items-center justify-end gap-[4px] pr-[14px] pl-[18px] text-[13px] leading-[1.3] text-[var(--nx-late)]">
+          <span role="status">{warning.text}</span>
+          {warning.enable && onEnable && (
+            <button type="button" onClick={onEnable} className="-my-[6px] min-h-[44px] px-[10px] text-[14px] font-semibold text-[var(--aci)]">
+              开启
+            </button>
+          )}
+        </div>
+      )}
       <Drawer open={open} title="提醒" onClose={() => setOpen(false)}>
         <RemindForm {...form} />
       </Drawer>
@@ -51,11 +71,13 @@ export function RemindRow({ autoOpen, disabled, ...form }: RemindFormProps & {
 const UNITS = REMIND_UNITS.map(({ key, name }) => ({ value: key, text: name }));
 
 /** 抽屉里的内容。改动先留在 list 里，点「确定」才交出去。 */
-export function RemindForm({ value, schedule, onChange }: RemindFormProps) {
+export function RemindForm({ value, schedule, alarm, onChange }: RemindFormProps) {
   const [list, setList] = useState(value);
   const [custom, setCustom] = useState(false);
   const [count, setCount] = useState(2);
   const [unit, setUnit] = useState<RemindUnit>("day");
+  const [ringing, setRinging] = useState(alarm?.on ?? false);
+  const ring = alarm ? alarmRow({ on: ringing, saved: alarm.saved, reminders: list.length, info: alarm.info }) : null;
   const minutes = customMinutes(count, unit);
   const full = list.length >= MAX_REMINDERS;
   const label = `${schedule.start ? "开始" : "到期"}前多久提醒`;
@@ -70,7 +92,8 @@ export function RemindForm({ value, schedule, onChange }: RemindFormProps) {
     <DrawerContent
       note={`${remindNote(schedule, list)}${full ? `；最多 ${MAX_REMINDERS} 个` : ""}`}
       onConfirm={() => {
-        if (String(list) !== String(value)) onChange(list);
+        const on = ringing && list.length > 0;
+        if (String(list) !== String(value) || on !== (alarm?.on ?? false)) onChange(list, on);
       }}
     >
       <Card>
@@ -93,6 +116,19 @@ export function RemindForm({ value, schedule, onChange }: RemindFormProps) {
           />
         </Collapse>
       </Card>
+      {ring && (
+        <Card>
+          <div className="flex min-h-[60px] items-center gap-[12px] py-[8px] pr-[14px] pl-[18px]">
+            <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
+              <span className="text-[16px] leading-[1.3] font-semibold">闹钟提醒</span>
+              <span role="status" className="text-[13px] leading-[1.35] text-[var(--nx-ink-3)]">{ring.note}</span>
+            </span>
+            {ring.toggle && (
+              <Switch label="闹钟提醒" checked={ringing && list.length > 0} disabled={ring.disabled} onChange={setRinging} />
+            )}
+          </div>
+        </Card>
+      )}
     </DrawerContent>
   );
 }

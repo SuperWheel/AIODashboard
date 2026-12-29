@@ -6,6 +6,7 @@ import { AddButton, ChipGrid, Drawer, DrawerContent, DrawerLabel, ExpandRow, Seg
 import type { RemindUnit } from "./remind";
 import { RemindForm, RemindRow, type RemindFormProps } from "./RemindDrawer";
 import type { Schedule } from "./types";
+import { Switch } from "./ui";
 
 // 和 drawer.test.tsx 同一个办法：测试保管 state，把组件当函数反复调用，就能点里面的控件。
 const hooks = vi.hoisted(() => ({ cells: null as unknown[] | null, at: 0 }));
@@ -36,13 +37,13 @@ const meeting: Schedule = {
   start: { day: "2026-12-28", time: "15:00" }, end: { day: "2026-12-28", time: "16:00" }, all_day: false,
 };
 
-function drive(value: number[], schedule = report) {
+function drive(value: number[], schedule = report, alarm?: RemindFormProps["alarm"]) {
   const cells: unknown[] = [];
   const onChange = vi.fn();
   function all<P>(type: (props: P) => ReactNode): P[] {
     hooks.cells = cells;
     hooks.at = 0;
-    const tree = RemindForm({ value, schedule, onChange });
+    const tree = RemindForm({ value, schedule, alarm, onChange });
     hooks.cells = null;
     return elements(tree).filter((el) => el.type === type).map((el) => el.props as P);
   }
@@ -64,6 +65,7 @@ function drive(value: number[], schedule = report) {
     unit: (unit: RemindUnit) => all<ComponentProps<typeof Segments<RemindUnit>>>(Segments)[0].onChange(unit),
     plus: () => all(AddButton)[0],
     note: () => all(DrawerContent)[0].note,
+    ring: () => all(Switch)[0],
     confirm: () => {
       all(DrawerContent)[0].onConfirm();
       return onChange.mock.lastCall?.[0] as number[] | undefined;
@@ -202,4 +204,43 @@ it("灰掉的胶囊点不了", () => {
     <ChipGrid multiple label="提前多久" columns={4} options={[{ value: 0, text: "准时", disabled: true }]} value={[]} onChange={() => {}} />,
   );
   expect(text).toMatch(/type="checkbox"[^>]* disabled=""/);
+});
+
+describe("闹钟提醒", () => {
+  const info = { supported: true, connected: true, item: null, notify: "granted" as const };
+
+  it("点「确定」才写回，和提醒一起交出去", () => {
+    const form = drive([15], report, { on: false, saved: false, info });
+    expect(form.ring()).toMatchObject({ label: "闹钟提醒", checked: false, disabled: false });
+    form.ring().onChange(true);
+    expect(form.ring().checked).toBe(true);
+    expect(form.onChange).not.toHaveBeenCalled();
+    form.confirm();
+    expect(form.onChange).toHaveBeenCalledExactlyOnceWith([15], true);
+  });
+
+  it("提醒都去掉时开关变灰，也不会留着闹钟", () => {
+    const form = drive([15], report, { on: true, saved: true, info });
+    form.tap(15);
+    expect(form.ring()).toMatchObject({ checked: false, disabled: true });
+    form.confirm();
+    expect(form.onChange).toHaveBeenCalledExactlyOnceWith([], false);
+  });
+
+  it("手机不支持时没有开关；生日等不传就整行没有", () => {
+    const none = { ...info, supported: false };
+    expect(drive([15], report, { on: true, saved: true, info: none }).ring()).toBeUndefined();
+    expect(drive([15]).ring()).toBeUndefined();
+  });
+
+  it("编辑时没人提醒，写出来并能开启", () => {
+    const item = { linked: false, origin: null, note: null, alarm: null, alarm_supported: true, reminded_by: "none" as const };
+    const html = renderToStaticMarkup(
+      <RemindRow value={[15]} schedule={report} coming onChange={() => {}} onEnable={() => {}}
+        alarm={{ on: true, saved: true, info: { ...info, connected: false, item, notify: "denied" } }} />,
+    );
+    expect(html).toContain("现在不会提醒");
+    expect(html).toMatch(/<button[^>]*>开启</);
+    expect(html).toContain("提前 15 分钟、闹钟");
+  });
 });

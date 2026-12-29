@@ -1,16 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { PageStack, PinHeader, PinPart, useOverlayHost } from "../motion";
 import { useClock } from "../home/useClock";
 import { useBack } from "../shell/back";
 import { showNotice } from "../shell/Notice";
 import { PIN_BLEED, PIN_ROW_OUT, PinCorner, PinTitle } from "../shell/PinTitle";
+import { describeSystem, systemItems } from "../system/describe";
+import { exportItems } from "../system/exportText";
+import SystemPage from "../system/SystemPage";
+import type { SystemSource } from "../system/types";
+import { useSystem } from "../system/useSystem";
 import {
   APP_NAME,
   ASSISTANT_RUNS_ON,
   THEMES,
   WEEK_STARTS,
   buildCatalog,
+  inSystemPage,
   nameOf,
   type RowKey,
 } from "./catalog";
@@ -21,7 +27,7 @@ import ModelPage from "./model/ModelPage";
 import type { ModelServiceSource } from "./model/types";
 import { useModelSettings } from "./model/useModelSettings";
 import { ACCENTS, applyAccent } from "./preferences";
-import { Group, LinkRow, Row, RowValue, Segments, Swatches, Switch } from "./rows";
+import { Group, LinkRow, Row, RowButton, RowValue, Segments, Swatches, Switch } from "./rows";
 import { SearchBox, SearchResults } from "./Search";
 import { searchSettings } from "./match";
 import { describeSync, serverHost } from "./sync";
@@ -29,6 +35,12 @@ import { SyncDialog } from "./SyncDialog";
 import type { Preferences, SettingsSource, SyncConfig, SyncStatus } from "./types";
 
 type OpenDialog = "server" | "token" | "week_start";
+
+/** 打开着的子页，from 是从哪一行进的，关上后焦点回到那里 */
+interface Sub {
+  page: "model" | "system";
+  from: RowKey;
+}
 
 const TONE = { ok: "var(--ac)", bad: "var(--nx-late-box)", idle: "var(--nx-idle)" };
 
@@ -42,11 +54,12 @@ export interface SettingsPageProps {
   /** 立即同步成功后调用，其他页面据此重新读取 */
   onSynced?: () => void;
   modelSource: ModelServiceSource;
+  systemSource: SystemSource;
   /** 变了就重新读设置：助手可能改过 */
   refreshKey?: number;
-  /** 打开时跳到哪一行，「模型服务」直接打开子页。每次跳转传新的对象 */
+  /** 打开时跳到哪一行，「模型服务」和「系统连接」直接打开子页。每次跳转传新的对象 */
   focus?: { row?: RowKey } | null;
-  /** 「模型服务」子页打开和关上时调用，外壳据此收起助手小球 */
+  /** 子页打开和关上时调用，外壳据此收起助手小球 */
   onSubpage?: (open: boolean) => void;
 }
 
@@ -55,6 +68,7 @@ export default function SettingsPage({
   onOpenClassic,
   onSynced,
   modelSource,
+  systemSource,
   refreshKey = 0,
   focus,
   onSubpage,
@@ -72,8 +86,10 @@ export default function SettingsPage({
   const host = useOverlayHost();
   const modelState = useModelSettings(modelSource);
   const modelText = useMemo(() => describeModel(modelState.settings), [modelState.settings]);
-  /** 从哪一行进的「模型服务」子页，null 是没打开 */
-  const [modelFrom, setModelFrom] = useState<RowKey | null>(null);
+  const system = useSystem(systemSource);
+  const [sub, setSub] = useState<Sub | null>(null);
+  const openModel = (from: RowKey) => setSub({ page: "model", from });
+  const openSystem = () => setSub({ page: "system", from: "system" });
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -105,6 +121,10 @@ export default function SettingsPage({
     source.savePreferences(next);
     if (patch.accent) applyAccent(patch.accent);
     if (patch.theme && patch.theme !== "light") showNotice("深色还没做好，先记下你的选择");
+    if (patch.reminder_show_title !== undefined) {
+      // 通知上写什么是登记时定的。等偏好存进后端再重新登记
+      source.pullPreferences().then(() => systemSource.refreshReminders()).catch(() => {});
+    }
   };
 
   const syncNow = async () => {
@@ -150,8 +170,12 @@ export default function SettingsPage({
         classic,
         exports,
         model: modelText,
+        system: [
+          ...systemItems(system.view, preferences.reminder_show_title),
+          ...exportItems(system.exportView.status),
+        ],
       }),
-    [preferences, sync.value, server, config, version, classic, exports, modelText],
+    [preferences, sync.value, server, config, version, classic, exports, modelText, system.view, system.exportView.status],
   );
   const searching = query.trim() !== "";
   const hits = useMemo(() => searchSettings(items, query), [items, query]);
@@ -169,10 +193,13 @@ export default function SettingsPage({
   };
   const jump = (row: RowKey) => {
     exitSearch();
+    if (inSystemPage(row)) openSystem();
     setFlash(row);
   };
+  const clearFlash = useCallback(() => setFlash(null), []);
   useEffect(() => {
-    if (!flash) return;
+    // 子页里的几行由子页自己亮
+    if (!flash || inSystemPage(flash)) return;
     page.current
       ?.querySelector(`[data-setting="${flash}"]`)
       ?.scrollIntoView({ block: "center" });
@@ -182,40 +209,56 @@ export default function SettingsPage({
 
   useEffect(() => {
     if (!focus) return;
-    const model = focus.row === "model_service";
+    const { row } = focus;
     setQuery("");
-    setModelFrom(model ? "model_service" : null);
-    if (!model && focus.row) setFlash(focus.row);
+    if (row === "model_service") setSub({ page: "model", from: row });
+    else if (row === "system" || (row && inSystemPage(row))) setSub({ page: "system", from: "system" });
+    else setSub(null);
+    if (row && row !== "model_service" && row !== "system") setFlash(row);
   }, [focus]);
 
-  const closeModel = useCallback(() => setModelFrom(null), []);
+  const closeSub = useCallback(() => setSub(null), []);
   useBack(searching, exitSearch);
-  useBack(!!modelFrom, closeModel);
+  useBack(!!sub, closeSub);
   const subpage = useRef(onSubpage);
   subpage.current = onSubpage;
+  const subFrom = sub?.from;
   useEffect(() => {
     const main = page.current;
-    if (!modelFrom || !main) return;
+    if (!subFrom || !main) return;
     // 盖在子页下面时不能被点到、也不能用 Tab 走到
     main.inert = true;
     subpage.current?.(true);
     return () => {
       main.inert = false;
       main
-        .querySelector<HTMLElement>(`[data-setting="${modelFrom}"]`)
+        .querySelector<HTMLElement>(`[data-setting="${subFrom}"]`)
         ?.focus({ preventScroll: true });
       subpage.current?.(false);
     };
-  }, [modelFrom]);
+  }, [subFrom]);
 
   const closeDialog = useCallback(() => setDialog(null), []);
   const openSync = (which: "server" | "token") => config && setDialog(which);
   // PageSwitch 切页时会形成层叠上下文，子页和弹层共用外壳挂载点。
-  const modelStack = (
+  const stack = (page: Sub["page"], children: ReactNode) => (
+    <PageStack open={sub?.page === page} base={null} onBack={closeSub} className="pointer-events-auto z-30">
+      {children}
+    </PageStack>
+  );
+  const subpages = (
     <div className="pointer-events-none contents">
-      <PageStack open={!!modelFrom} base={null} onBack={closeModel} className="pointer-events-auto z-30">
-        <ModelPage source={modelSource} state={modelState} onBack={closeModel} />
-      </PageStack>
+      {stack("model", <ModelPage source={modelSource} state={modelState} onBack={closeSub} />)}
+      {stack("system", (
+        <SystemPage
+          {...system}
+          flash={flash}
+          onFlashed={clearFlash}
+          showTitle={preferences.reminder_show_title}
+          onShowTitle={(reminder_show_title) => change({ reminder_show_title })}
+          onBack={closeSub}
+        />
+      ))}
     </div>
   );
 
@@ -265,14 +308,9 @@ export default function SettingsPage({
                   </>
                 }
               >
-                <button
-                  type="button"
-                  disabled={!sync.ready || syncing}
-                  onClick={() => void syncNow()}
-                  className="h-[40px] flex-none rounded-[22px] bg-[color-mix(in_srgb,var(--ac)_13%,#fff)] px-[16px] text-[14px] font-bold text-[var(--aci)] disabled:cursor-default disabled:opacity-55"
-                >
+                <RowButton disabled={!sync.ready || syncing} onClick={() => void syncNow()}>
                   {syncing ? "正在同步" : "立即同步"}
-                </button>
+                </RowButton>
               </Row>
               <LinkRow
                 row="server"
@@ -315,21 +353,21 @@ export default function SettingsPage({
                 name="模型服务"
                 value={modelText.service}
                 flash={flash}
-                onOpen={() => setModelFrom("model_service")}
+                onOpen={() => openModel("model_service")}
               />
               <LinkRow
                 row="model"
                 name="模型"
                 value={modelText.model}
                 flash={flash}
-                onOpen={() => setModelFrom("model")}
+                onOpen={() => openModel("model")}
               />
               <LinkRow
                 row="thinking"
                 name="思考强度"
                 value={modelText.thinking}
                 flash={flash}
-                onOpen={() => setModelFrom("thinking")}
+                onOpen={() => openModel("thinking")}
               />
               <Row row="hold_to_talk" name="长按小球说话" flash={flash}>
                 <Switch
@@ -373,6 +411,16 @@ export default function SettingsPage({
               </Row>
             </Group>
 
+            <Group group="system">
+              <LinkRow
+                row="system"
+                name="系统连接"
+                value={describeSystem(system.view)}
+                flash={flash}
+                onOpen={openSystem}
+              />
+            </Group>
+
             <Group group="about">
               <Row row="app" name="应用" flash={flash}>
                 <span className="mr-[6px] flex-none">
@@ -400,7 +448,7 @@ export default function SettingsPage({
         )}
       </main>
 
-      {host ? createPortal(modelStack, host) : modelStack}
+      {host ? createPortal(subpages, host) : subpages}
       <SyncDialog
         config={config}
         focus={dialog === "server" || dialog === "token" ? dialog : null}

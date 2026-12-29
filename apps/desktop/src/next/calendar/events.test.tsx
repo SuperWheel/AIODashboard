@@ -9,9 +9,15 @@ import { openOnTap } from "../home/eventTap";
 import { minuteOf, msToNextMinute } from "../model/day";
 import { dueAt } from "../model/schedule";
 import type { TaskItem } from "../model/types";
+import { eventsByDay, upcomingEvents } from "../system/events";
+import { staleText } from "../system/feed";
+import { sampleEvents } from "../system/sample";
+import type { SystemEvent } from "../system/types";
+import { calendarPages } from "./dates";
 import DayCell from "./DayCell";
-import { DayList, type RowActions } from "./DayList";
+import { DayList, UpcomingList, type RowActions } from "./DayList";
 import DayPopover from "./DayPopover";
+import MonthCard from "./MonthCard";
 import { createCalendarSource } from "./source";
 import type { CalendarDay } from "./types";
 
@@ -44,7 +50,7 @@ const mixed: CreateTodoParams[] = [
 ];
 
 const actions: RowActions = {
-  onToggleDone: noop, onOpenDetail: noop, onOpenSpecial: noop, onOpenEvent: noop, swipeOpenId: null,
+  onToggleDone: noop, onOpenDetail: noop, onOpenSpecial: noop, onOpenEvent: noop, onOpenSystem: noop, now: new Date("2026-12-29T10:00:00"), swipeOpenId: null,
   swipe: { onOpenChange: noop, onRequestDelete: noop },
 };
 const specials = daysOn([{
@@ -105,7 +111,8 @@ describe("K4.3 整月展开时点开的小卡片", () => {
   });
   const popover = (tasks: TaskItem[]) => renderToStaticMarkup(
     <DayPopover day={today} today={today} state={{ plan: { day: today, tasks }, failed: false }} specials={[]}
-      anchor={{} as HTMLElement} onClose={noop} onToggleDone={noop} onOpenDetail={noop} onOpenSpecial={noop} onOpenEvent={noop} />,
+      anchor={{} as HTMLElement} onClose={noop} onToggleDone={noop} onOpenDetail={noop} onOpenSpecial={noop} onOpenEvent={noop}
+      onOpenSystem={noop} now={new Date("2026-12-29T10:00:00")} />,
   );
 
   it("日程用图标，没有勾选框，写出状态", () => {
@@ -173,5 +180,119 @@ describe("K4.7 到下一个整分重读", () => {
     expect(minute(10, 0, 20)).toBe(minute(10, 0, 59, 999));
     expect(minute(10, 1, 0)).toBe(minute(10, 0, 20) + 1);
     expect(minute(11, 0, 0)).toBe(minute(10, 0, 0) + 60);
+  });
+});
+
+describe("系统日程在日历页", () => {
+  const now = new Date("2026-12-29T10:00:00");
+  const events = sampleEvents(today).filter((e) => e.start_day <= today && today <= e.end_day);
+  const titles = events.map((e) => e.title);
+  const day = (stale = "") => renderToStaticMarkup(
+    <DayList day={today} direction={0} today={today} state={{ plan: { day: today, tasks: [] }, failed: false }}
+      specials={specials} events={events} stale={stale} actions={actions} onAdd={noop} onRetry={noop} />,
+  );
+
+  it("排在特殊日后面，没有勾选框；没读出来时说明是上次的", () => {
+    expect(events.length).toBeGreaterThan(0);
+    const order = ["在一起 3 周年", titles[0]];
+    expect(titlesIn(day(), order)).toEqual(order);
+    expect(day()).not.toContain('role="checkbox"');
+    expect(day()).not.toContain("上次的内容");
+    const stale = staleText({ failed: true, byDay: new Map([[today, events]]) });
+    expect(day(stale)).toContain("系统日程没有读出来，显示的是上次的内容");
+    expect(staleText({ failed: false, byDay: new Map() })).toBe("");
+  });
+
+  it("整月展开的小卡片也有；只有系统日程的那天不算空", () => {
+    const html = renderToStaticMarkup(
+      <DayPopover day={today} today={today} state={{ plan: { day: today, tasks: [] }, failed: false }} specials={[]}
+        events={events} now={now} anchor={{} as HTMLElement} onClose={noop} onToggleDone={noop} onOpenDetail={noop}
+        onOpenSpecial={noop} onOpenEvent={noop} onOpenSystem={noop} />,
+    );
+    for (const title of titles) expect(html).toContain(title);
+    expect(html).not.toContain('role="checkbox"');
+  });
+
+  it("「接下来」里跨天的只出现一次，结束的不列，写出日期", () => {
+    const [long] = events;
+    const ended = { ...long, key: "x", title: "早就结束", begin: +now - 9e6, end: +now - 6e6 };
+    const byDay = new Map([[today, [{ ...long, end: +now + 9e8 }, ended]], ["2026-12-30", [{ ...long, end: +now + 9e8 }]]]);
+    const list = upcomingEvents(byDay, today, "2026-12-31", now);
+    expect(list.map(({ day, event }) => [day, event.key])).toEqual([[today, long.key]]);
+    const html = renderToStaticMarkup(<UpcomingList tasks={[]} specials={[]} events={list} today={today} actions={actions} />);
+    expect(html).toContain(long.title);
+  });
+});
+
+describe("月历格子上的系统日程小点", () => {
+  const day = "2026-12-30";
+  const special = (id: string, color: string) => ({ ...specials[0], day: { ...specials[0].day, id, color } });
+  const cell = (more: Partial<ComponentProps<typeof DayCell>> = {}) => renderToStaticMarkup(
+    <DayCell day={day} info={undefined} inMonth isToday={false} selected={false} lineWidth={41} onPick={noop} {...more} />,
+  );
+  const colors = (html: string) => {
+    const dots = /<span class="cal-dots[^"]*">(.*?)<\/span><\/span>/.exec(html)?.[1] ?? "";
+    return [...dots.matchAll(/size-(1|\[5px\]) rounded-full" style="background:([^"]*)"/g)].map((m) => [m[1], m[2]]);
+  };
+  const month = (systemEvents: ReadonlyMap<string, SystemEvent[]>, view: "week" | "month" = "month", width = 346) => {
+    const pages = calendarPages({ month: "2026-12", selected: today }, view === "week", today, 0);
+    return renderToStaticMarkup(
+      <MonthCard {...pages} view={view} weekStart={0} today={today} space={638} width={width}
+        days={new Map()} specials={new Map()} systemEvents={systemEvents}
+        onPrev={noop} onNext={noop} onPick={noop} onViewChange={noop}>{null}</MonthCard>,
+    );
+  };
+
+  it("有就一个点，条数再多也是一个，数字跟着上移；没有就没有点", () => {
+    expect(colors(cell({ systemEvents: 1 }))).toEqual([["1", "#4C97D8"]]);
+    expect(colors(cell({ systemEvents: 9 }))).toHaveLength(1);
+    expect(cell({ systemEvents: 1 })).toContain("--cal-lift:4px");
+    expect(cell()).not.toContain("class=\"cal-dots");
+    expect(cell()).toContain("--cal-lift:0px");
+  });
+
+  it("四个点并存，顺序是还没做完、系统日程、特殊日，放得进格子", () => {
+    const info: CalendarDay = { day, total: 1, open: 1, done: 0, events: 0, entries: [] };
+    const all = { info, systemEvents: 2, specials: [special("a", "#C4588F"), special("b", "#C08424"), special("c", "#087F5B")] };
+    const dots = colors(cell(all));
+    expect(dots).toEqual([["1", "var(--nx-ink)"], ["1", "#4C97D8"], ["[5px]", "#C4588F"], ["[5px]", "#C08424"]]);
+    const width = dots.reduce((sum, [size]) => sum + (size === "1" ? 4 : 5), 3 * (dots.length - 1));
+    expect(width).toBe(27);
+    // 格子 38px、圆角 12px，点的下沿离底边 7px，那里圆角只收进约 1px
+    expect(width).toBeLessThanOrEqual(38 - 2 * 2);
+    expect(cell(all)).toContain("--cal-lift:4.5px");
+  });
+
+  it("选中格上和特殊日一样调浅", () => {
+    expect(colors(cell({ systemEvents: 1, selected: true, specials: [special("a", "#C4588F")] })))
+      .toEqual([["1", "color-mix(in srgb, #4C97D8 38%, #fff)"], ["[5px]", "color-mix(in srgb, #C4588F 38%, #fff)"]]);
+  });
+
+  it("朗读文字写出几个系统日程，和 AIOlist 的日程分开", () => {
+    const label = (more: Parameters<typeof cell>[0]) => /aria-label="([^"]*)"/.exec(cell(more))![1];
+    expect(label({ systemEvents: 2 })).toBe("12月30日 周三，2 个系统日程");
+    const info: CalendarDay = { day, total: 2, open: 1, done: 0, events: 1, entries: [] };
+    expect(label({ info, systemEvents: 1 })).toBe("12月30日 周三，还有 1 件没做，1 个日程，1 个系统日程");
+    expect(label({})).toBe("12月30日 周三，没有安排");
+  });
+
+  it("跨天的每天都有点", () => {
+    const [long] = sampleEvents(today).filter((e) => e.start_day < e.end_day && e.all_day);
+    const html = month(eventsByDay([long], "2026-12-01", "2026-12-31"));
+    const marked = [...html.matchAll(/aria-label="(\d+月\d+日)[^"]*1 个系统日程"/g)].map((m) => m[1]);
+    expect(marked).toEqual(["12月28日", "12月29日", "12月30日", "12月31日"]);
+    expect(html.match(/class="cal-dots/g)).toHaveLength(4);
+  });
+
+  it("没开启时没有点也没有图例；开启后宽屏才列图例，窄屏不挤", () => {
+    const byDay = new Map([[today, sampleEvents(today).slice(0, 1)]]);
+    for (const view of ["week", "month"] as const) {
+      expect(month(new Map(), view, 436)).not.toMatch(/系统日程|#4C97D8/);
+      expect(month(byDay, view, 436)).toMatch(/>系统日程</);
+      expect(month(byDay, view)).not.toMatch(/>系统日程</);
+      expect(month(byDay, view)).toContain("class=\"cal-dots");
+    }
+    // 单周只看这一周
+    expect(month(new Map([["2026-12-07", byDay.get(today)!]]), "week", 436)).not.toMatch(/>系统日程</);
   });
 });

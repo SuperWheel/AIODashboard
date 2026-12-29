@@ -9,7 +9,7 @@ export interface SwipeRows {
 }
 
 /** 一页里的左滑：同时只有一张露着按钮，点编辑先合上再打开面板，删除前先确认。 */
-export function useSwipeDelete(onDelete: (id: string) => void, onEdit?: (id: string) => void) {
+export function useSwipeDelete(onDelete: (id: string, after?: () => void) => void, onEdit?: (id: string) => void) {
   const [openId, setOpenId] = useState<string | null>(null);
   /** 等着确认的那条 */
   const [targetId, setTargetId] = useState<string | null>(null);
@@ -42,8 +42,8 @@ export function useSwipeDelete(onDelete: (id: string) => void, onEdit?: (id: str
     setTargetId(null);
     setOpenId(null);
   }, []);
-  const confirm = useCallback(() => {
-    if (targetId !== null) onDelete(targetId);
+  const confirm = useCallback((after?: () => void) => {
+    if (targetId !== null) onDelete(targetId, after);
     cancel();
   }, [targetId, onDelete, cancel]);
 

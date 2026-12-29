@@ -6,8 +6,15 @@ use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use dashboard_storage as ds;
+
+static ON_CHANGE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+pub fn on_change(f: impl Fn() + Send + Sync + 'static) -> bool {
+    ON_CHANGE.set(Box::new(f)).is_ok()
+}
 
 pub const SNAPSHOT_KIND_TODAY: &str = "today";
 const SCHEMA: &str = "widget.snapshot/v1";
@@ -128,5 +135,9 @@ pub fn refresh(conn: &Connection) {
             }
         }
         Err(e) => eprintln!("[dashboard] widget snapshot build failed: {e}"),
+    }
+    // 快照写盘失败也需要重排提醒，监听方的异常不能影响已提交的变更。
+    if let Some(f) = ON_CHANGE.get() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     }
 }

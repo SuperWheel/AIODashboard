@@ -12,7 +12,7 @@ import type { DayFormValue, DayKind, SheetCarry, SheetKind, TodoFormValue } from
  * 单独用 TodoSheet、DaySheet 也可以，这里只是把切换接好。
  */
 export function CreateSheet({
-  open = true, session, kind: first = "event", presetDate, initial, onSaveTodo, onSaveDay, ...rest
+  open = true, session, alarm, kind: first = "event", presetDate, initial, onSaveTodo, onSaveDay, ...rest
 }: {
   open?: boolean;
   session?: number;
@@ -23,7 +23,7 @@ export function CreateSheet({
   initial?: SheetCarry;
   onSaveTodo(value: TodoFormValue): void;
   onSaveDay(value: DayFormValue): void;
-} & Pick<TodoSheetProps, "tags" | "onCreateTag" | "onClose" | "hideRemind" | "saving" | "now">) {
+} & Pick<TodoSheetProps, "tags" | "onCreateTag" | "onClose" | "hideRemind" | "alarm" | "saving" | "now">) {
   const [choice, setChoice] = useState<{
     kind: SheetKind;
     carry: SheetCarry;
@@ -66,6 +66,7 @@ export function CreateSheet({
             initial={{ ...common.initial, kind: kind === "todo" ? "todo" : "event" }}
             mode="new"
             tags={tags}
+            alarm={alarm}
             onCreateTag={onCreateTag}
             onSave={onSaveTodo}
           />

@@ -46,6 +46,7 @@ fn open(id: &str, s: Schedule) -> Todo {
         kind: Default::default(),
         color: None,
         reminders: vec![],
+        remind_alarm: false,
         status: TodoStatus::Open,
         completed_day: None,
         completed_at: None,

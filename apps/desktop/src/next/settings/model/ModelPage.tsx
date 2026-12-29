@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Collapse, DURATION, FlipList, PinHeader, PinPart, Presence, SwapView } from "../../motion";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Collapse, DURATION, FlipList, Presence, SwapView } from "../../motion";
 import { showNotice } from "../../shell/Notice";
-import { PIN_BLEED, ROUND_SCALE, ROW_LIFT } from "../../shell/PinTitle";
-import { Dialog } from "../Dialog";
+import { AskDialog } from "../Dialog";
+import SubPage, { NOTE, TEXT_BUTTON } from "../SubPage";
 import { RadioRow, Section, SegmentBar } from "./choices";
-import { Back, Edit, Plus } from "./icons";
+import { Edit, Plus } from "./icons";
 import KeySheet from "./KeySheet";
 import {
   THINKING,
@@ -18,10 +18,6 @@ import ServiceSheet from "./ServiceSheet";
 import type { ModelService, ModelServiceSource, ModelSettings, ThinkingLevel } from "./types";
 import type { ModelSettingsState } from "./useModelSettings";
 
-const NOTE = "m-0 text-[13px] leading-[1.45] text-[var(--nx-ink-3)]";
-const TEXT_BUTTON =
-  "min-h-[44px] self-start px-[10px] text-left text-[14px] font-semibold text-[var(--aci)]";
-
 /** 「模型服务」子页：盖住底部导航栏，自己带背景。 */
 export default function ModelPage({
   source,
@@ -33,7 +29,6 @@ export default function ModelPage({
   onBack: () => void;
 }) {
   const { settings, failed, apply, reload } = state;
-  const page = useRef<HTMLDivElement>(null);
   const [{ editing, openModel, session }, setSheet] = useState<{
     editing: string | null;
     openModel: string | null;
@@ -48,7 +43,6 @@ export default function ModelPage({
     setSheet((prev) => prev.session === session ? { editing: null, openModel: null, session } : prev);
   }, [session]);
   const closeConsent = useCallback(() => setConsenting(null), []);
-  useLayoutEffect(() => page.current?.focus({ preventScroll: true }), []);
 
   const change = (request: Promise<ModelSettings>) => {
     apply(request).catch(() => showNotice("没有改成功，再试一次"));
@@ -84,49 +78,41 @@ export default function ModelPage({
   };
 
   return (
-    <div
-      ref={page}
-      role="region"
-      aria-label="模型服务"
-      tabIndex={-1}
-      className="nx absolute inset-0 overflow-hidden"
-      style={{ outline: "none" }}
+    <SubPage
+      title="模型服务"
+      hint={source.sample && "示例数据，不会真的连接"}
+      onBack={onBack}
+      layers={
+        <>
+          <KeySheet
+            open={!!edited?.official}
+            session={session}
+            source={source}
+            service={edited}
+            apply={apply}
+            onClose={closeSheet}
+          />
+          <ServiceSheet
+            open={editing === "new" || (!!edited && !edited.official)}
+            session={session}
+            source={source}
+            settings={settings}
+            service={edited}
+            openModel={openModel}
+            apply={apply}
+            onClose={closeSheet}
+          />
+          <ConsentDialog
+            service={asked}
+            onClose={closeConsent}
+            onAccept={() => {
+              if (asked) change(source.chooseService(asked.id, true));
+              closeConsent();
+            }}
+          />
+        </>
+      }
     >
-      <div
-        data-keyboard-scroll
-        className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain scroll-pt-[calc(var(--nx-top)+48px)] px-[22px] pb-[calc(28px+env(safe-area-inset-bottom))]"
-      >
-        {source.sample && (
-          <p className="pointer-events-none absolute inset-x-0 top-[calc(var(--nx-top)-24px)] m-0 text-center text-[12px] leading-none text-[var(--nx-ink-3)]">
-            示例数据，不会真的连接
-          </p>
-        )}
-        <PinHeader className={`${PIN_BLEED} items-start gap-[14px]`}>
-          <PinPart to={{ y: ROW_LIFT, scale: ROUND_SCALE }}>
-            <button
-              type="button"
-              data-press="icon"
-              aria-label="返回设置"
-              onClick={onBack}
-              className="nx-glass flex size-[46px] items-center justify-center rounded-full"
-            >
-              <Back />
-            </button>
-          </PinPart>
-          <PinPart swap="out" range={[0, 0.5]} to={{ y: -32, opacity: 0 }}>
-            <h1 className="m-0 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">模型服务</h1>
-          </PinPart>
-          <PinPart
-            swap="in"
-            range={[0.5, 1]}
-            from={{ y: 8, opacity: 0 }}
-            className="absolute inset-x-[82px] top-[calc(var(--nx-top)-4px)] flex h-[40px] items-center justify-center text-[17px] font-bold"
-            style={{ pointerEvents: "none" }}
-          >
-            模型服务
-          </PinPart>
-        </PinHeader>
-
         <Section title="用哪个服务" open={failed && !settings}>
           <p className={`${NOTE} px-[10px] pt-[6px]`}>模型服务没读出来。</p>
           <button type="button" onClick={reload} className={TEXT_BUTTON}>
@@ -215,35 +201,7 @@ export default function ModelPage({
             </p>
           </>
         )}
-      </div>
-
-      <KeySheet
-        open={!!edited?.official}
-        session={session}
-        source={source}
-        service={edited}
-        apply={apply}
-        onClose={closeSheet}
-      />
-      <ServiceSheet
-        open={editing === "new" || (!!edited && !edited.official)}
-        session={session}
-        source={source}
-        settings={settings}
-        service={edited}
-        openModel={openModel}
-        apply={apply}
-        onClose={closeSheet}
-      />
-      <ConsentDialog
-        service={asked}
-        onClose={closeConsent}
-        onAccept={() => {
-          if (asked) change(source.chooseService(asked.id, true));
-          closeConsent();
-        }}
-      />
-    </div>
+    </SubPage>
   );
 }
 
@@ -348,28 +306,16 @@ function ConsentDialog({
   onClose: () => void;
 }) {
   return (
-    <Dialog open={!!service} title={service ? `启用「${service.name}」` : ""} onClose={onClose}>
-      <p className="mx-[10px] mt-[6px] mb-[16px] text-[15px] leading-[1.6] text-[var(--nx-ink-2)] [overflow-wrap:anywhere]">
-        启用后，你对助手说的话，还有近期待办的标题和日期，都会发到{" "}
-        <b className="nx-num font-semibold text-[var(--nx-ink)]">{service && serviceHost(service)}</b>
-        。对方怎么保存和使用这些内容，AIOlist 管不到。
-      </p>
-      <div className="flex gap-[10px]">
-        <button
-          type="button"
-          onClick={onClose}
-          className="h-[48px] flex-1 rounded-[24px] bg-white text-[16px] font-semibold"
-        >
-          取消
-        </button>
-        <button
-          type="button"
-          onClick={onAccept}
-          className="nx-btn-primary h-[48px] flex-1 rounded-[24px] text-[16px] font-semibold"
-        >
-          同意并启用
-        </button>
-      </div>
-    </Dialog>
+    <AskDialog
+      open={!!service}
+      title={service ? `启用「${service.name}」` : ""}
+      confirm="同意并启用"
+      onConfirm={onAccept}
+      onClose={onClose}
+    >
+      启用后，你对助手说的话，还有近期待办的标题和日期，都会发到{" "}
+      <b className="nx-num font-semibold text-[var(--nx-ink)]">{service && serviceHost(service)}</b>
+      。对方怎么保存和使用这些内容，AIOlist 管不到。
+    </AskDialog>
   );
 }

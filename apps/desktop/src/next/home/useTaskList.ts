@@ -23,9 +23,9 @@ export interface TaskList {
   /** 每写成功一次加一，依赖写入结果的其他读取可以跟着重读 */
   writes: number;
   reload: () => void;
-  /** 这两个收的是 TaskItem.id */
+  /** 这两个收的是 TaskItem.id。after 在删成之后调用 */
   toggleDone: (key: string, done: boolean) => void;
-  remove: (keys: string[]) => void;
+  remove: (keys: string[], after?: () => void) => void;
 }
 
 /** 还没被服务端数据确认的改动。settled = 写入已成功，等下一次读取来接手。 */
@@ -139,8 +139,11 @@ export function useTaskList(
     [source, write],
   );
   const remove = useCallback(
-    (keys: string[]) =>
-      write(keys, "deleted", () => source.setDeletedMany(todoIds(keys), true), "没能删除，已恢复原样"),
+    (keys: string[], after?: () => void) =>
+      write(keys, "deleted", async () => {
+        await source.setDeletedMany(todoIds(keys), true);
+        after?.();
+      }, "没能删除，已恢复原样"),
     [source, write],
   );
 

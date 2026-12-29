@@ -43,12 +43,14 @@ export interface DayExtras {
   notes?: string;
 }
 
-/** 设置只有「模型服务」是单独一页，其余是同一页里的分组，落在组里的第一行 */
+/** 「模型服务」和「系统连接」是单独一页，其余是同一页里的分组，落在组里的第一行 */
 const SETTING_ROWS = new Map<string, RowKey>([
   ["model", "model_service"],
   ["sync", "status"],
   ["appearance", "accent"],
   ["data", "version"],
+  ["system", "system"],
+  ["reminder", "reminder_access"],
 ]);
 const SCOPES: readonly StatsScope[] = ["week", "month", "year"];
 const REPEATS: readonly TodoRepeat[] = ["none", "daily", "weekly", "monthly", "yearly"];

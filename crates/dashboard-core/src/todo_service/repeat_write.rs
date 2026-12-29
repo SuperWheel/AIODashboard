@@ -353,17 +353,14 @@ fn guard_clocks(
     patch: &Value,
 ) -> CoreResult<BTreeMap<String, dashboard_domain::Hlc>> {
     let mut keys = vec!["schedule", "repeat", "parent_id", "completion", "deleted"];
-    if patch.get("kind").is_some() {
-        keys.push("kind");
-        if patch.get("color").is_some() {
-            keys.push("color");
-        }
-    }
     if let Some(fields) = patch.as_object() {
         keys.extend(
             fields
                 .keys()
-                .filter(|k| k.starts_with("occurrence:"))
+                .filter(|k| {
+                    k.starts_with("occurrence:")
+                        || matches!(k.as_str(), "remind_alarm" | "reminders" | "kind" | "color")
+                })
                 .map(String::as_str),
         );
     }
@@ -378,6 +375,28 @@ fn save_change(
     action: &str,
     undo: &mut Vec<TodoUndo>,
 ) -> CoreResult<TodoRow> {
+    let before = undo_fields(tx, row, &patch, &actor)?;
+    let next = if patch == json!({}) {
+        row.clone()
+    } else {
+        change(tx, &row.id, patch, actor.clone(), action)?
+    };
+    if actor.draft_id.is_some() {
+        undo.push(TodoUndo {
+            id: row.id.clone(),
+            clocks: guard_clocks(tx, &row.id, &before)?,
+            before,
+        });
+    }
+    Ok(next)
+}
+
+fn undo_fields(
+    tx: &Connection,
+    row: &TodoRow,
+    patch: &Value,
+    actor: &Author<'_>,
+) -> CoreResult<Value> {
     let mut before = json!({});
     if actor.draft_id.is_some() {
         if let Some(fields) = patch.as_object() {
@@ -388,6 +407,9 @@ fn save_change(
                         json!(row.color)
                     }
                     "schedule" => json!(row.schedule),
+                    "remind_alarm" => json!(row.remind_alarm),
+                    // 闹钟依赖提醒，两者一起变时才一起恢复。
+                    "reminders" if patch.get("remind_alarm").is_some() => json!(row.reminders),
                     "repeat" => row.repeat_spec().sync_value(),
                     "completion" => completion(row.completed_at.zip(row.completed_day.as_deref()))
                         ["completion"]
@@ -402,19 +424,29 @@ fn save_change(
             }
         }
     }
-    let next = if patch == json!({}) {
-        row.clone()
-    } else {
-        change(tx, &row.id, patch, actor.clone(), action)?
-    };
-    if actor.draft_id.is_some() {
+    Ok(before)
+}
+
+// 非重复待办也可能因清空日期或提醒而联动关掉闹钟。撤销需要同时恢复依赖字段。
+fn save_plain(
+    tx: &Connection,
+    row: TodoRow,
+    patch: Value,
+    actor: Author<'_>,
+    action: &str,
+) -> CoreResult<(Todo, Vec<TodoUndo>)> {
+    let mut undo = vec![];
+    if actor.draft_id.is_some() && patch.get("remind_alarm").is_some() {
+        let before = undo_fields(tx, &row, &patch, &actor)?;
+        let next = save_fields(tx, row, patch, actor, action)?;
         undo.push(TodoUndo {
-            id: row.id.clone(),
-            clocks: guard_clocks(tx, &row.id, &before)?,
+            id: next.id.clone(),
+            clocks: guard_clocks(tx, &next.id, &before)?,
             before,
         });
+        return Ok((next, undo));
     }
-    Ok(next)
+    Ok((save_fields(tx, row, patch, actor, action)?, undo))
 }
 
 pub(super) fn edit(
@@ -449,8 +481,21 @@ pub(super) fn edit(
             patch["reminders"] = json!(value);
         }
     }
+    let has_reminders = patch
+        .get("reminders")
+        .map_or(!row.reminders.is_empty(), |v| {
+            v.as_array().is_some_and(|a| !a.is_empty())
+        });
+    let dated = match &input.schedule {
+        Some(s) => s.as_ref().is_some_and(|s| schedule::dates(s).is_some()),
+        None => schedule::dates(&row.schedule).is_some(),
+    };
+    let alarm = has_reminders && dated && input.remind_alarm.unwrap_or(row.remind_alarm);
+    if alarm != row.remind_alarm {
+        patch["remind_alarm"] = json!(alarm);
+    }
     if input.schedule.is_none() && !input.edits_repeat() && !converting {
-        return Ok((save_fields(tx, row, patch, actor, action)?, undo));
+        return save_plain(tx, row, patch, actor, action);
     }
     let shown = match (&series, day) {
         (Some(r), Some(d)) => r.at(&row, d)?,
@@ -492,7 +537,7 @@ pub(super) fn edit(
     }
     // 助手换类型即使不重复也要记录原始起点，与类型及本次写入的颜色一起恢复。
     if series.is_none() && new.is_none() && !(converting && actor.draft_id.is_some()) {
-        return Ok((save_fields(tx, row, patch, actor, action)?, undo));
+        return save_plain(tx, row, patch, actor, action);
     }
     // 日程与换类型都保留原完成记录，不把旧打勾搬到别的日期。
     if converting || kind == TodoKind::Event {
