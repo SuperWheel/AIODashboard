@@ -210,6 +210,7 @@ export default function CalendarPage({
               today={today}
               days={data.days}
               specials={specialsByDay}
+              systemEvents={events.byDay}
               weekStart={weekStart}
               view={view}
               onViewChange={changeView}

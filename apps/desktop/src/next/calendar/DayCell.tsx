@@ -2,7 +2,7 @@ import { memo, type CSSProperties } from "react";
 import { Presence } from "../motion";
 import { dayTitle } from "./dates";
 import { LINE_ICON, numberLift, overflowsLine, specialLineWidth, visibleLines, workLevel } from "./layout";
-import { coverColor } from "../days/color";
+import { coverColor, DEFAULT_EVENT_COLOR } from "../days/color";
 import { KindIcon } from "../days/icons";
 import { KIND_LABEL } from "../days/text";
 import type { DayView } from "../days/types";
@@ -13,6 +13,8 @@ interface DayCellProps {
   info: CalendarDay | undefined;
   /** 没有就不给，免得每次都是新数组 */
   specials?: DayView[];
+  /** 当天有几个系统日程。只传条数，日程重读后没变的格子不用重画 */
+  systemEvents?: number;
   inMonth: boolean;
   isToday: boolean;
   selected: boolean;
@@ -26,30 +28,39 @@ interface DayCellProps {
 }
 
 function describe(
-  day: string, info: CalendarDay | undefined, specials: DayView[], isToday: boolean,
+  day: string, info: CalendarDay | undefined, specials: DayView[], systemEvents: number, isToday: boolean,
 ): string {
   const parts = [dayTitle(day)];
   if (isToday) parts.push("今天");
   if (info?.done) parts.push(`做完 ${info.done} 件`);
   if (info?.open) parts.push(`还有 ${info.open} 件没做`);
   if (info?.events) parts.push(`${info.events} 个日程`);
+  if (systemEvents) parts.push(`${systemEvents} 个系统日程`);
   for (const s of specials) parts.push(`${KIND_LABEL[s.day.kind]}：${s.day.name}`);
   if (parts.length === (isToday ? 2 : 1)) parts.push("没有安排");
   return parts.join("，");
 }
 
-function Dots({ open, specials, onJade }: { open: boolean; specials: DayView[]; onJade: boolean }) {
-  if (!open && !specials.length) return null;
+/** 还没做完、系统日程、特殊日，前两种一天各一个。 */
+function Dots({ open, system, specials, onJade }: {
+  open: boolean;
+  system: boolean;
+  specials: DayView[];
+  onJade: boolean;
+}) {
+  if (!open && !system && !specials.length) return null;
+  const tint = (color: string) => (onJade ? `color-mix(in srgb, ${color} 38%, #fff)` : color);
   return (
     <span className="cal-dots absolute flex items-center gap-[3px]">
       {open && (
         <span className="size-1 rounded-full" style={{ background: onJade ? "#fff" : "var(--nx-ink)" }} />
       )}
+      {system && <span className="size-1 rounded-full" style={{ background: tint(DEFAULT_EVENT_COLOR) }} />}
       {specials.slice(0, 2).map(({ day: s }) => (
         <span
           key={s.id}
           className="size-[5px] rounded-full"
-          style={{ background: onJade ? `color-mix(in srgb, ${s.color} 38%, #fff)` : s.color }}
+          style={{ background: tint(s.color) }}
         />
       ))}
     </span>
@@ -57,7 +68,7 @@ function Dots({ open, specials, onJade }: { open: boolean; specials: DayView[]; 
 }
 
 export default memo(function DayCell({
-  day, info, specials = [], inMonth, isToday, selected, offWeek, fullRow, lineWidth, onPick,
+  day, info, specials = [], systemEvents = 0, inMonth, isToday, selected, offWeek, fullRow, lineWidth, onPick,
 }: DayCellProps) {
   const number = Number(day.slice(8));
   const strong = isToday || selected;
@@ -75,13 +86,14 @@ export default memo(function DayCell({
   ] : [];
   const { shown, more } = visibleLines(lines.length, fullRow ?? 0);
   const open = (info?.open ?? 0) > 0;
-  const lift = numberLift(open, specials.length > 0);
+  const system = systemEvents > 0;
+  const lift = numberLift(open || system, specials.length > 0);
   const fullColor = selected ? "#fff" : inMonth || isToday ? "var(--nx-ink)" : "var(--nx-ink-done)";
 
   return (
     <button
       type="button"
-      aria-label={describe(day, info, specials, isToday)}
+      aria-label={describe(day, info, specials, systemEvents, isToday)}
       aria-current={isToday ? "date" : undefined}
       aria-pressed={selected}
       onClick={(e) => onPick(day, e.currentTarget)}
@@ -111,7 +123,7 @@ export default memo(function DayCell({
           >
             {number}
           </span>
-          <Dots open={open} specials={specials} onJade={selected} />
+          <Dots open={open} system={system} specials={specials} onJade={selected} />
         </span>
         {(shown > 0 || more > 0) && (
           <span className="cal-lines absolute inset-x-0 flex flex-col gap-[2px]">

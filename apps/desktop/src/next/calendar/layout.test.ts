@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { dragStage, stageHeights, stageLayout } from "../motion/calendarStage";
 import { originFor } from "../motion/overlay";
 import {
-  CARD_RADIUS, FOOTER_HEIGHT, fullGrid, gridRange, isFullSettled, monthMorph, numberLift, overflowsLine, POPOVER, popoverBox,
+  CARD_RADIUS, FOOTER_HEIGHT, fullGrid, gridRange, isFullSettled, legendHasSystem, monthMorph, numberLift, overflowsLine, POPOVER, popoverBox,
   ROW_HEIGHT, specialLineWidth, visibleLines, workLevel,
 } from "./layout";
 
@@ -145,4 +145,14 @@ describe("当天小卡片", () => {
       .toBe("27px 50px");
     expect(popoverBox({ x: 337, y: 700 }, bounds)).toMatchObject({ left: 134, top: 396 });
   });
+});
+
+it("图例：显示的几天里有系统日程、右半边写得下才列", () => {
+  const events = new Map([["2026-12-26", [1]]]);
+  const week = ["2026-12-26", "2026-12-27"];
+  expect(legendHasSystem(week, events, 436)).toBe(true);
+  // 390 宽的手机，卡片 346，加上会压到手柄
+  expect(legendHasSystem(week, events, 346)).toBe(false);
+  expect(legendHasSystem(["2026-12-28"], events, 436)).toBe(false);
+  expect(legendHasSystem(week, new Map(), 436)).toBe(false);
 });
