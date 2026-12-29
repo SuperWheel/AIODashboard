@@ -46,6 +46,9 @@ pub enum Converted {
 // 确认只消费一次，不参与队列序列化。
 pub struct ConfirmedDelete(Guard);
 impl ConfirmedDelete {
+    pub(super) fn shown(&self) -> &Guard {
+        &self.0
+    }
     pub fn by_user(shown: &Guard) -> Option<Self> {
         matches!(shown.proof, Proof::Seen { .. }).then(|| Self(shown.clone()))
     }

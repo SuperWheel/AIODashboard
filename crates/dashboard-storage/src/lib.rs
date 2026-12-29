@@ -25,6 +25,7 @@ pub mod special_day_repo;
 pub mod sync_repo;
 #[cfg(feature = "sync-server")]
 pub mod sync_server;
+pub mod system_link_repo;
 pub mod tag_repo;
 pub mod task_repo;
 mod timeutil;

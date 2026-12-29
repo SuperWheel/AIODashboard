@@ -32,7 +32,7 @@ impl Field {
         }
     }
 
-    fn value(self, c: &Content) -> Conflict {
+    pub(super) fn value(self, c: &Content) -> Conflict {
         match self {
             Self::Title => Conflict::Title(c.title.clone()),
             Self::Time => Conflict::Time(c.time),

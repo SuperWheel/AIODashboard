@@ -1,4 +1,8 @@
-//! 同步只决定该写哪些字段，实际写入和写后回读由调用方负责。
+//! 系统日历同步的换算、核对和执行。
+mod engine;
+pub use engine::*;
+mod writer;
+pub use writer::*;
 mod batch;
 mod entry;
 mod guard;

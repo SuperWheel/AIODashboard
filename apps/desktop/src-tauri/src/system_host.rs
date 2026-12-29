@@ -1,6 +1,10 @@
 use dashboard_core::{
     connectors::{Access, RawInstance, SystemBridge, SystemCalendar},
-    reminder_plan, CoreError, CoreResult,
+    reminder_plan,
+    system_sync::{
+        CalendarAccess, EntryBatch, EntryWrite, Guard, SystemCalendarWriter, SystemEntry,
+    },
+    CoreError, CoreResult,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::json;
@@ -74,9 +78,47 @@ fn unavailable() -> CoreError {
     CoreError::Unavailable("系统连接调用失败".into())
 }
 
+#[cfg(any(test, target_os = "android"))]
+fn calendar_error(code: &str) -> CoreError {
+    match code {
+        "calendar_permission" | "calendar_readonly" => CoreError::PermissionDenied(code.into()),
+        "calendar_guests" => CoreError::Conflict(code.into()),
+        "calendar_unavailable" => CoreError::Unavailable(code.into()),
+        _ => unavailable(),
+    }
+}
+
 #[derive(Deserialize)]
-struct CalendarAccess {
-    access: Access,
+#[serde(untagged, deny_unknown_fields)]
+enum WriteReply {
+    Rows { rows: usize },
+    Created { event_id: String },
+    Alarm { alarm: serde_json::Value },
+}
+impl WriteReply {
+    fn id(&self) -> CoreResult<String> {
+        match self {
+            Self::Created { event_id } if !event_id.is_empty() => Ok(event_id.clone()),
+            Self::Rows { rows: 0 } => Err(CoreError::Conflict("identity".into())),
+            _ => Err(unavailable()),
+        }
+    }
+    fn alarm(&self) -> CoreResult<Option<bool>> {
+        match self {
+            Self::Alarm {
+                alarm: serde_json::Value::Null,
+            } => Ok(None),
+            Self::Alarm {
+                alarm: serde_json::Value::Bool(v),
+            } => Ok(Some(*v)),
+            Self::Rows { rows: 0 } => Err(CoreError::Conflict("identity".into())),
+            _ => Err(unavailable()),
+        }
+    }
+}
+#[derive(Deserialize)]
+struct Rows {
+    rows: usize,
 }
 
 #[derive(Deserialize)]
@@ -122,9 +164,18 @@ impl Host {
 
     #[cfg(target_os = "android")]
     fn call<T: DeserializeOwned>(&self, name: &str, args: impl Serialize) -> CoreResult<T> {
-        self.handle
-            .run_mobile_plugin(name, args)
-            .map_err(|_| unavailable())
+        self.handle.run_mobile_plugin(name, args).map_err(|err| {
+            if let tauri::plugin::mobile::PluginInvokeError::InvokeRejected(response) = err {
+                return calendar_error(
+                    response
+                        .message
+                        .as_deref()
+                        .or(response.code.as_deref())
+                        .unwrap_or_default(),
+                );
+            }
+            unavailable()
+        })
     }
 
     #[cfg(not(target_os = "android"))]
@@ -133,9 +184,7 @@ impl Host {
     }
 
     pub(crate) fn calendar_request(&self) -> CoreResult<Access> {
-        Ok(self
-            .call::<CalendarAccess>("calendarRequest", json!({}))?
-            .access)
+        Ok(self.request_access(false)?.access)
     }
 
     pub(crate) fn calendar_open(&self, event_id: String, begin: i64, end: i64) -> CoreResult<()> {
@@ -228,9 +277,7 @@ impl Host {
 
 impl SystemBridge for Host {
     fn calendar_access(&self) -> CoreResult<Access> {
-        Ok(self
-            .call::<CalendarAccess>("calendarAccess", json!({}))?
-            .access)
+        Ok(self.permissions()?.access)
     }
     fn calendars(&self) -> CoreResult<Vec<SystemCalendar>> {
         #[derive(Deserialize)]
@@ -254,6 +301,76 @@ impl SystemBridge for Host {
     }
 }
 
+impl SystemCalendarWriter for Host {
+    fn permissions(&self) -> CoreResult<CalendarAccess> {
+        self.call("calendarAccess", json!({}))
+    }
+    fn request_access(&self, write: bool) -> CoreResult<CalendarAccess> {
+        self.call("calendarRequest", json!({"write":write}))
+    }
+    fn entries(&self, calendar: &SystemCalendar, ids: &[String]) -> CoreResult<EntryBatch> {
+        self.call("calendarEntries", json!({"calendar":calendar,"ids":ids}))
+    }
+    fn marked(&self, calendar_id: &str) -> CoreResult<Vec<SystemEntry>> {
+        #[derive(Deserialize)]
+        struct Marked {
+            entries: Vec<SystemEntry>,
+        }
+        Ok(self
+            .call::<Marked>("calendarMarked", json!({"calendar_id":calendar_id}))?
+            .entries)
+    }
+    fn insert(
+        &self,
+        calendar: &SystemCalendar,
+        marker: &str,
+        entry: &EntryWrite,
+    ) -> CoreResult<String> {
+        self.call::<WriteReply>(
+            "calendarInsert",
+            json!({"calendar":calendar,"marker":marker,"entry":entry}),
+        )?
+        .id()
+    }
+    fn update(&self, guard: &Guard, entry: &EntryWrite) -> CoreResult<usize> {
+        Ok(self
+            .call::<Rows>("calendarUpdate", json!({"guard":guard,"entry":entry}))?
+            .rows)
+    }
+    fn delete(&self, guard: &Guard) -> CoreResult<usize> {
+        Ok(self
+            .call::<Rows>("calendarDelete", json!({"guard":guard}))?
+            .rows)
+    }
+    fn delete_once(&self, guard: &Guard, original_begin: i64) -> CoreResult<usize> {
+        Ok(self
+            .call::<Rows>(
+                "calendarDeleteOnce",
+                json!({"guard":guard,"original_begin":original_begin}),
+            )?
+            .rows)
+    }
+    fn set_reminders(&self, guard: &Guard, add: &[i64], remove: &[String]) -> CoreResult<usize> {
+        Ok(self
+            .call::<Rows>(
+                "calendarSetReminders",
+                json!({"guard":guard,"add":add,"remove":remove}),
+            )?
+            .rows)
+    }
+    fn occurrence(&self, guard: &Guard, original_begin: i64) -> CoreResult<String> {
+        self.call::<WriteReply>(
+            "calendarOccurrence",
+            json!({"guard":guard,"original_begin":original_begin}),
+        )?
+        .id()
+    }
+    fn set_alarm(&self, guard: &Guard, on: bool) -> CoreResult<Option<bool>> {
+        self.call::<WriteReply>("calendarSetAlarm", json!({"guard":guard,"on":on}))?
+            .alarm()
+    }
+}
+
 #[cfg(all(test, not(target_os = "android")))]
 mod tests {
     use super::*;
@@ -273,5 +390,31 @@ mod tests {
         }
         assert!(host.opened().unwrap().is_none());
         assert_eq!(host.missed().unwrap().count, 0);
+    }
+}
+
+#[cfg(test)]
+mod writer_tests {
+    use super::*;
+    #[test]
+    fn zero_rows_is_neither_a_new_event_nor_an_alarm_result() {
+        let rejected: WriteReply = serde_json::from_value(json!({"rows":0})).unwrap();
+        assert!(rejected.id().is_err());
+        assert!(rejected.alarm().is_err());
+        for alarm in [None, Some(true), Some(false)] {
+            let reply: WriteReply = serde_json::from_value(json!({"alarm":alarm})).unwrap();
+            assert_eq!(reply.alarm().unwrap(), alarm);
+        }
+        let result: WriteReply = serde_json::from_value(json!({"event_id":"77"})).unwrap();
+        assert_eq!(result.id().unwrap(), "77");
+        for code in [
+            "calendar_permission",
+            "calendar_unavailable",
+            "calendar_readonly",
+            "calendar_guests",
+        ] {
+            assert!(calendar_error(code).to_string().contains(code));
+        }
+        assert!(!calendar_error("私人信息").to_string().contains("私人信息"));
     }
 }

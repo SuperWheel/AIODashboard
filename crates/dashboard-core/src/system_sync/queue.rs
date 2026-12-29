@@ -18,7 +18,7 @@ pub fn retry_after_failure(failures: u32, now: DateTime<Utc>) -> Retry {
         .map_or(Retry::Foreground, Retry::At)
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, PartialEq, Eq)]
 pub enum Change {
     Local,
     Remote { received_at: DateTime<Utc> },
