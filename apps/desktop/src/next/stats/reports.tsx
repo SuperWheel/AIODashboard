@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { countTicks, percentTicks } from "./chart";
 import { OutcomeBar, WeekdayBars } from "./Bars";
 import { Card, FiguresCard, PlainRow, PlainRows } from "./Card";
@@ -26,7 +26,9 @@ import { TagPie } from "./TagPie";
 import type { DoneItem, StatsPeriod, StatsReport } from "./types";
 import { WeekHeat } from "./WeekHeat";
 import { WordCloud } from "./WordCloud";
-import { YearHeat } from "./YearHeat";
+import { YearHeat as YearGrid } from "./YearHeat";
+
+const YearHeat = memo(YearGrid);
 
 export interface ReportProps {
   period: StatsPeriod;
@@ -81,7 +83,7 @@ function DailyCard({
   onSelect,
   month = false,
 }: ReportProps & { month?: boolean }) {
-  const points = dailyPoints(period, report.days, today);
+  const points = useMemo(() => dailyPoints(period, report.days, today), [period, report.days, today]);
   const average = dailyAverage(report.days);
   return (
     <Card title="每天完成" note={<>日均 <StatNumber value={average} tenths /> 件</>}>
@@ -143,7 +145,7 @@ export function WeekReport(props: ReportProps) {
 
 export function MonthReport(props: ReportProps) {
   const { report, period, today, weekStart, loadDay, selection, onSelect } = props;
-  const averages = weekdayAverages(report.days);
+  const averages = useMemo(() => weekdayAverages(report.days), [report.days]);
   const top = topIndex(averages);
   // 这一块只讲待办，日程没有按时不按时
   const planned = report.on_time_count + report.late_count + report.open_count;
@@ -184,10 +186,10 @@ export function MonthReport(props: ReportProps) {
 
 export function YearReport(props: ReportProps) {
   const { report, period, today, weekStart, loadDay, selection, onSelect } = props;
-  const monthly = monthlyPoints(period, report.months, today);
-  const rates = onTimePoints(period, report.months, today);
+  const monthly = useMemo(() => monthlyPoints(period, report.months, today), [period, report.months, today]);
+  const rates = useMemo(() => onTimePoints(period, report.months, today), [period, report.months, today]);
   const knownRates = rates.flatMap((p) => (p.value === null ? [] : [p.value]));
-  const records = yearRecords(report.days, report.months, report.longest_streak);
+  const records = useMemo(() => yearRecords(report.days, report.months, report.longest_streak), [report]);
   const average = report.months.length ? report.done_count / report.months.length : 0;
   return (
     <>

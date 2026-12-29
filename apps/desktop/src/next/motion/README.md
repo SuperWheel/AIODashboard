@@ -21,19 +21,32 @@ cd apps/desktop && npx vite --port 1438
 
 ```tsx
 <MotionRoot className="nx relative mx-auto h-dvh w-full max-w-[480px] overflow-hidden">
-  <PageSwitch page={page} order={PAGES.map(p => p.key)} keepAlive={["home"]}
-    render={key => key === "home"
-      ? <HomePage source={source} active={page === "home"} refreshKey={refreshKey} onOpenTodo={onOpenTodo} />
-      : renderPage(key)} />
-  <BottomNav page={page} onNavigate={setPage} />
-  {assistant?.({ page, navigate: setPage, onDataChanged })}
-  <Notice />
+  <GlassScene themed background={<>
+    <PageSwitch page={page} order={PAGES.map(p => p.key)} keepAlive={["home"]}
+      render={key => key === "home"
+        ? <HomePage source={source} active={page === "home"} refreshKey={refreshKey} onOpenTodo={onOpenTodo} />
+        : renderPage(key)} />
+    <BottomNav page={page} onNavigate={setPage} />
+  </>}>
+    {assistantLayer}
+    <Notice />
+  </GlassScene>
 </MotionRoot>
 ```
 
 - `PageSwitch` 会把 `keepAlive` 里的页面一直挂着，原来的 `<div hidden={page !== "home"}>` 要删掉。总览的 `active` 照旧传，停轮询靠它。
 - `BottomNav` 里每个图标外面套 `<NavIconMotion active={current}>`，颜色仍由按钮决定。
 - 整页左右拖动时，浏览器会把整个页面拉歪一点。应用的 `html` 上加 `overscroll-behavior: none`。
+
+### 助手整屏毛玻璃
+
+- `GlassScene` 从 `../assistant/GlassVeil` 引入。把主题渐变、页面、底栏和常驻的三层玻璃放在同一个取样范围内。对话、输入框和弹窗留在外面。不要按会话换玻璃的 `key`。
+- 安卓 WebView 上逐帧改渐变色标会反复重画整屏蒙版。换画面只更新一次色标，过渡只动各层自己的位移和透明度。不要给玻璃的共同父层做淡入淡出。
+- 安卓 WebView 给图层的内存有硬上限，超了就缺一块画面，看起来就是闪。上限跟着视口面积变：1080×2400 全屏约 210 MB，键盘弹出后约 131 MB。一张整屏图层或整屏蒙版约 10.6 MB，换内容、换尺寸时新旧两份会同时占着。加整屏的 `mask-image`、`backdrop-filter`、`will-change` 之前先算这笔账。
+- 键盘弹出时不要改 WebView 的高度。瓦片大小按视口高度算，视口一变，尺寸没变的图层也要整层重画，预算还同时缩小。安卓外壳只写入 `--aio-keyboard`（键盘高度）并派发 `aiokeyboard` 事件，由 `[data-next-shell]` 自己变矮。要用「键盘上方的可见高度」时量外壳，不要用 `window.innerHeight` 或 `dvh`。
+- 做入场动画的元素各占一层，动画一停就撤掉、内容要重画进下面的大图层。别的元素还在动时撤，重画赶不上，整张卡片会消失一两帧。一次出现好几条时，用 `will-change` 先留着各自的层，等全部停下再一起撤；里面的卡片跟着整条出现，不再单独套一层动画。
+- 改动玻璃、蒙版或整屏图层后，在模拟器上用 Chrome DevTools 协议的 `Tracing` 录一段（类别带 `cc` 和 `disabled-by-default-cc.debug`），看 `TileManager::AssignGpuMemoryToTiles` 里眼前需要的瓦片有没有放不下，以及有没有缺瓦片的帧。历史往返三次、键盘弹出后输入框变高，这两段都要看。
+- 回归时反复切历史、长按、开关加号。逐帧同时看时钟、两侧空白和正文，排除文字移入探针区的帧。
 
 ## 每种交互用哪个
 
@@ -193,13 +206,17 @@ cd apps/desktop && npx vite --port 1438
 - 卡片高度跟手变化，也会重新排版；格子本身不变，已实测流畅。
 - 月历到整月有两种做法，二选一。传 `full`：另画一份整月，两份之间淡入淡出。传 `morph`：只用 `month` 这一份节点，拖动时把进度 `p`（0 是月历，1 是整月）交给 `morph.style(p)`，它返回一组 CSS 变量，格子靠这些变量把行距拉开、把色块长出来；`morph.isSettled(p)` 说明这个进度下是不是已经停在某一头。手机端日历用的是 `morph`（见 `calendar/`），行是位移过去的，不是淡入的。
 
-**`SwipePager`** `pageKey` `prev` `current` `next` `onPrev` `onNext` `canPrev?` `canNext?` `gap?` `direction?` `canStart?` `shouldClaim?` `onSwipeStart?` `onOffset?`
+**`SwipePager`** `pageKey` `prev` `current` `next` `onPrev` `onNext` `canPrev?` `canNext?` `gap?` `direction?` `canStart?` `shouldClaim?` `onSwipeStart?`
+或 `pageKey` `pages` `onPrev` `onNext` `indicator?` `scrollRef?` `onMotionStart?` `onSettled?` `canStart?` `shouldClaim?` `onSwipeStart?`
 松手的那一刻就调用 `onPrev` / `onNext`，页面要**同步**换掉 `pageKey` 和三份内容；新月份的数据可以晚到，格子先画出来。点箭头换月时传 `direction`，否则不知道往哪边滑。放在 `SnapCalendar` 的 `month` 和 `full` 里，横竖方向会自己区分。
 
 - `canStart(event)`：按下时问一次，返回 `false` 这次手势就不归翻页。统计页用它让开屏幕左右各 24px（留给系统的返回手势）。
 - `shouldClaim(start, move)`：判定成横滑、准备接管时再问一次，返回 `false` 就放手。统计页用它实现「在图表上按住 160ms 以上归图表看点，不翻页」。
 - `onSwipeStart()`：翻页真正接管的那一刻调用一次，用来收起悬浮提示这类东西。
-- `onOffset(fraction)`：跟手时每帧调用，`fraction` 是偏移占一页宽度的比例（往后翻为负）。统计页用它让上方的时间段标签跟着滑。
+- 时间段数量有限、单页又很重时（统计页），传 `pages={[{ key, node }, …]}` 代替 `prev/current/next`。按数组顺序定相邻页和边界，页面按 `key` 一直挂着，非当前页保持 `inert`。拖动时只改 `transform`，不触发 React 更新，也不量尺寸；松手的弹簧交给合成器。容器高度到停稳后才换成新页的。
+  - `indicator`：跟着一起动的东西（统计页的时间段下划线）。`move(fraction)` 跟手时每帧调用，往后翻为负；`track()` 给出松手后同一段弹簧里的关键帧。只能改 `transform`。
+  - `scrollRef`：外面的纵向滚动容器。翻到更矮的一页、当前滚动位置放不下时，会跟着横滑平滑收回，再收高度；不传就会在停稳时跳一下。
+  - `onMotionStart()` / `onSettled()`：开始动和停稳各调用一次。这期间不要往页面里挂新内容，统计页用它暂停邻页的预读发布。
 - 松手翻不翻页：位置加上「速度 × 180ms」后离哪一页近就去哪一页。松手前停住超过 80ms，速度按 0 算。
 
 **`PullRow`** `onPullEnd` `threshold?` `renderHint?`

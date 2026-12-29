@@ -1,7 +1,8 @@
 import "@fontsource-variable/manrope";
 import "./tokens.css";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AppSources } from "./api/sources";
+import { GlassScene } from "./assistant/GlassVeil";
 import { CalendarPage } from "./calendar";
 import { DayCardDialog, daysOn, DaysPage, DaysStrip, useDays, type DayView } from "./days";
 import { isMobileUserAgent, switchShell } from "./entry";
@@ -13,6 +14,7 @@ import { MotionRoot, PageStack, PageSwitch } from "./motion";
 import { SettingsPage, applyAccent } from "./settings";
 import { goBack, useBack } from "./shell/back";
 import BottomNav from "./shell/BottomNav";
+import { watchKeyboard } from "./shell/keyboard";
 import Notice from "./shell/Notice";
 import { PAGES, type PageKey } from "./shell/pages";
 import type { AssistantSlot, AssistantSlotProps } from "./shell/slots";
@@ -51,6 +53,7 @@ export default function NextApp({
   const [modelOpen, setModelOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const onDataChanged = useCallback(() => setRefreshKey((k) => k + 1), []);
+  useLayoutEffect(watchKeyboard, []);
 
   useEffect(() => {
     const { sync } = sources;
@@ -200,49 +203,58 @@ export default function NextApp({
     }
   }
 
-  return (
-    <MotionRoot data-next-shell className="nx relative mx-auto h-dvh w-full max-w-[480px] overflow-hidden">
-      <PageStack
-        className="nx z-30"
-        open={allDays}
-        onBack={() => daysBack.current?.()}
-        base={
-          <>
-            <PageSwitch page={page} order={order} keepAlive={["home"]} render={renderPage} />
-            <BottomNav page={page} onNavigate={goTo} />
-          </>
-        }
-      >
-        <DaysPage
-          model={days}
-          backRef={daysBack}
-          onBack={() => setAllDays(false)}
-          onNewDay={sheets.newDay}
-          onEditDay={editDay}
-          onConfirmDelete={(ids) => sheets.confirm(dayDeleteQuestion(ids.length))}
-        />
-      </PageStack>
-      <DayCardDialog
-        view={cardView ?? null}
-        onClose={closeCard}
-        onEdit={() => {
-          closeCard();
-          if (cardView) editDay(cardView.day.id);
-        }}
+  const pages = (
+    <PageStack
+      className="nx z-30"
+      open={allDays}
+      onBack={() => daysBack.current?.()}
+      base={
+        <>
+          <PageSwitch page={page} order={order} keepAlive={["home"]} render={renderPage} />
+          <BottomNav page={page} onNavigate={goTo} />
+        </>
+      }
+    >
+      <DaysPage
+        model={days}
+        backRef={daysBack}
+        onBack={() => setAllDays(false)}
+        onNewDay={sheets.newDay}
+        onEditDay={editDay}
+        onConfirmDelete={(ids) => sheets.confirm(dayDeleteQuestion(ids.length))}
       />
-      {links.layer}
-      {sheets.layer}
-      {assistant && (
-        <AssistantLayer
-          assistant={assistant}
-          open={sheets.open}
-          openLink={links.open}
-          onDataChanged={onAssistantChanged}
-          holdToTalk={() => sources.settings.readPreferences().hold_to_talk}
-          orb={!allDays && !modelOpen && !(page === "todo" && picking)}
+    </PageStack>
+  );
+
+  return (
+    <MotionRoot
+      data-next-shell
+      className="nx relative mx-auto w-full max-w-[480px] overflow-hidden"
+      style={{ height: "calc(100dvh - var(--aio-keyboard, 0px))" }}
+    >
+      <GlassScene background={pages} themed>
+        <DayCardDialog
+          view={cardView ?? null}
+          onClose={closeCard}
+          onEdit={() => {
+            closeCard();
+            if (cardView) editDay(cardView.day.id);
+          }}
         />
-      )}
-      <Notice />
+        {links.layer}
+        {sheets.layer}
+        {assistant && (
+          <AssistantLayer
+            assistant={assistant}
+            open={sheets.open}
+            openLink={links.open}
+            onDataChanged={onAssistantChanged}
+            holdToTalk={() => sources.settings.readPreferences().hold_to_talk}
+            orb={!allDays && !modelOpen && !(page === "todo" && picking)}
+          />
+        )}
+        <Notice />
+      </GlassScene>
     </MotionRoot>
   );
 }

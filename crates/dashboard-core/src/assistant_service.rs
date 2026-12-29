@@ -21,7 +21,7 @@ use dashboard_storage::{
 use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const INCLUDE_TODOS: &str = "assistant.include_todos";
 
@@ -391,7 +391,9 @@ pub fn prepare_revision(
         if d.status != DraftStatus::Pending {
             return Err(CoreError::Conflict("草稿已不再等待确认".into()));
         }
-        rules::revision(&d, item_ids, refs, refs.enabled_now(tx)?)
+        // 撤销后原卡仍可手动重新确认，但不能默认把撤销项交给模型续写。
+        let undone = repo::undone_item_ids(tx, draft_id)?;
+        rules::revision(&d, item_ids, &undone, refs, refs.enabled_now(tx)?)
     })
 }
 
@@ -556,6 +558,37 @@ pub fn session_metadata(c: &Connection, id: &str) -> CoreResult<StoredSession> {
             messages,
         })
     })
+}
+
+/// 模型用的最近六批结果，最新在前。同一项重新确认后仅展示最新状态。
+pub fn recent_card_outcomes(c: &Connection, id: &str) -> CoreResult<Vec<Vec<String>>> {
+    let mut seen = HashSet::new();
+    let mut outcomes = vec![];
+    for batch in repo::recent_batches(c, id, 6)? {
+        let mut rows = vec![];
+        for (index, item) in batch.draft.payload.items().iter().enumerate() {
+            if !batch.item_ids.contains(&item.item_id) || !seen.insert(item.item_id.clone()) {
+                continue;
+            }
+            let status = if !batch.undone {
+                "用户已确认"
+            } else if batch.draft.settled_item_ids.contains(&item.item_id) {
+                "撤销时保留"
+            } else {
+                "用户已撤销"
+            };
+            // 只带新建提议的标题。修改、完成等操作的标题可能来自已关闭的本地清单。
+            let mut row = format!("第{}项 {}{}：{}", index + 1, item.verb, item.object, status);
+            if item.action.ends_with(".create") {
+                row.push_str(&format!("「{}」", item.title));
+            }
+            rows.push(row);
+        }
+        if !rows.is_empty() {
+            outcomes.push(rows);
+        }
+    }
+    Ok(outcomes)
 }
 
 #[derive(Debug, Clone, Serialize)]

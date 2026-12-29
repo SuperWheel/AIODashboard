@@ -372,11 +372,20 @@ impl Assistant {
                 supports_images: spec.supports_images,
                 consented: spec.consented,
             });
-            let revision = output
+            let mut revision = output
                 .pending
                 .as_ref()
                 .map(|p| svc::prepare_revision(&c, &p.draft.draft_id, &p.selected, &state.refs))
                 .transpose()?;
+            if let (Some(p), Some(r)) = (&mut output.pending, &mut revision) {
+                if !p.selected.is_empty() && r.selected.is_empty() {
+                    // 全部勾选项均已撤销。明确要求恢复时，相同提议也应能出新卡。
+                    output.pending = None;
+                    revision = None;
+                } else {
+                    p.selected = std::mem::take(&mut r.selected);
+                }
+            }
             let mut session = EngineSession {
                 id: state.engine_id.clone(),
                 resume,

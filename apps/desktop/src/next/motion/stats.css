@@ -118,14 +118,14 @@ g:has(> .mo-pie-slice[aria-pressed="true"]) > .mo-pie-slice[aria-pressed="false"
 .stats-pager .mo-pager-side {
   box-sizing: border-box;
   padding-inline: 22px;
+  /* 两侧和中间用同一裁切，换页不切换溢出模式。 */
+  overflow-x: clip;
 }
 /* 给高度过渡中的 0 10px 30px 阴影留出模糊范围。 */
 .stats-content .mo-swap,
-.stats-pager.mo-pager,
-.stats-pane {
+.stats-pager.mo-pager {
   overflow-clip-margin: 60px;
 }
-.stats-pane[data-resizing] { overflow: clip; }
 
 @supports not (overflow-clip-margin: 1px) {
   .stats-pager.mo-pager { overflow: visible; }

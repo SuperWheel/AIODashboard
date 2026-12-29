@@ -23,3 +23,12 @@ export const VEIL: Record<VeilView, VeilStops> = {
   history: spread(0, 20),
   voice: spread(16, 48),
 };
+
+/** 底色跟随重模糊的范围，对话在 46% 处才到 84%。 */
+export function tintStops(view: VeilView): [number, string][] {
+  const { tint, light, heavy } = VEIL[view];
+  const stops: Span[] = tint === "linear"
+    ? [[light[1], 0], [heavy[1], 0.84], [100, 0.96]]
+    : [[2, 0], [8, 0.05], [14, 0.14], [20, 0.28], [26, 0.45], [32, 0.62], [38, 0.75], [46, 0.84], [100, 0.96]];
+  return stops.map(([at, alpha]) => [at, `rgb(244 246 248 / ${alpha})`]);
+}
