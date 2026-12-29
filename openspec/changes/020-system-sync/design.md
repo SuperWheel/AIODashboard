@@ -347,7 +347,7 @@ pub trait SystemCalendarWriter: SystemBridge {
 | `system_export_preview` | `calendar_id?` | `{token, calendar, choices, write: Item[], with_reminders, skipped: [{item, reason}], duplicates: [{item, matches: [标题]}], claims, remove}`。默认日历定不下来时 `token`、`calendar` 为 `null`，`choices` 给出能选的日历。`remove` 是关闭期间在 AIOlist 删掉、系统里还留着的条数 |
 | `system_export_confirm` | `token`、`include: [{kind, id}]` | `ExportStatus`。清单和当初看到的不一样时报错 `preview_changed`，前端重新取清单 |
 | `system_export_disable` | `mode`：`keep`、`clear` | `ExportStatus` |
-| `system_export_sync` | — | `{deleted: Item[], status: ExportStatus}`。启动、回到前台、收到 `aio-calendar-changed` 后调用；没开启时什么都不做 |
+| `system_export_sync` | — | `{deleted: Item[], changed, status: ExportStatus}`，`changed` 是这一轮有没有改到 AIOlist 的数据。启动、回到前台、收到 `aio-calendar-changed` 后调用；没开启时什么都不做 |
 | `system_export_decide` | `items`、`choice`：`delete`、`rewrite` | `ExportStatus`。处理一次不见了 3 条以上 |
 | `system_export_rewrite` | — | `ExportStatus`。整个日历读到 0 条时，用户确认后解除旧关联并重新写入。没有「一起删掉」的选项 |
 | `system_export_restore` | `items` | `ExportStatus`。恢复跟着删掉的，并重新写入 |
@@ -357,6 +357,7 @@ pub trait SystemCalendarWriter: SystemBridge {
 | `system_calendar_convert` | `token`、`scope`：`once`、`series` | `{id}`，新待办的编号 |
 | `system_calendar_delete` | `token`、`scope` | `{deleted, reason}` |
 | `system_calendar_confirm_delete` | `items` | `ExportStatus`。处理 `ExportStatus.deletes` 里用户勾选的 |
+| `system_calendar_keep_original` | `items` | `ExportStatus`。同一批里用户选「保留原日程」的：只解除关联，之后不再问 |
 
 `ExportStatus`：
 
@@ -371,6 +372,10 @@ pub trait SystemCalendarWriter: SystemBridge {
 | `conflicts` | `[{id, item, field, ours, system, created_at}]`，后两个是能直接显示的文字 |
 | `notes` | `[{item, note}]`，`note` 是关联表里的固定代码 |
 
+- `items`、`include` 只传 `{kind, id}`，和当前等处理的清单核对，不在清单里的不处理。
+- 新建条目时前端用空的 `id` 调 `system_export_item` 查 `alarm_supported`，照常返回。
+- 在应用里改了条目后，由后端自己触发写入，前端不用调 `system_export_sync`。
+- 不重复的日程，转换和删除传 `scope: series`。
 - `token` 只在内存里，对应当时看到的内容；应用重启或内容变了就失效，要重新取。清单和待删内容从不由前端传回。
 - 日历页不再显示已经和 AIOlist 关联的、或带 AIOlist 标记且对应条目还在的日程，免得出现两份。
 
