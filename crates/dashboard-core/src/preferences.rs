@@ -62,6 +62,18 @@ pub fn get(c: &Connection) -> CoreResult<Value> {
     })
 }
 
+/// 全部设置的当前取值，没存过的给默认值。
+pub fn current(c: &Connection) -> CoreResult<Value> {
+    let mut out = json!({});
+    for k in KEYS {
+        out[k] = options(k)[0].clone();
+    }
+    if let (Some(all), Value::Object(stored)) = (out.as_object_mut(), get(c)?) {
+        all.extend(stored);
+    }
+    Ok(out)
+}
+
 pub(crate) fn effective(c: &Connection, patch: &Value) -> CoreResult<Value> {
     let stored = get(c)?;
     let mut before = json!({});
