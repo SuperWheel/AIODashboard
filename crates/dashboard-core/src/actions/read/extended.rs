@@ -5,7 +5,7 @@ use crate::actions::{
 };
 
 impl Results {
-    fn info(&mut self, title: impl Into<String>, text: impl Into<String>) {
+    pub(super) fn info(&mut self, title: impl Into<String>, text: impl Into<String>) {
         if self.card.rows.len() >= 20 {
             self.card.more += 1;
             return;
@@ -35,10 +35,24 @@ pub(in crate::actions) fn todo_show(c: &Connection, _: &str, a: &Value) -> CoreR
         .map(|g| g.name);
     let mut out = Results::new(t.title.clone(), detail("todo", &t.id));
     let comments = notes(&t.notes);
-    out.info("时间", schedule_text(&v.effective, false));
+    out.info("类型", format!("{} · {}", kind_name(t.kind), status(&v)));
+    out.info(
+        if t.kind == TodoKind::Todo {
+            "到期"
+        } else {
+            "时间"
+        },
+        time_text(&v.effective),
+    );
+    if let Some(color) = &t.color {
+        out.info(
+            "颜色",
+            super::super::write::display("color", &json!(color), false)?.text,
+        );
+    }
     out.info(
         "提醒",
-        crate::actions::write::reminder(&json!(t.reminders.first()), &v.effective),
+        crate::actions::write::reminder(&json!(t.reminders), &v.effective),
     );
     let spec = t.repeat_spec();
     out.info("重复", crate::repeat::text(&spec));
@@ -55,6 +69,7 @@ pub(in crate::actions) fn todo_show(c: &Connection, _: &str, a: &Value) -> CoreR
     }
     let mut children = vec![];
     for child in v.children {
+        let mut data = todo_data(&child);
         let t = child.todo;
         out.info(
             &t.title,
@@ -65,7 +80,9 @@ pub(in crate::actions) fn todo_show(c: &Connection, _: &str, a: &Value) -> CoreR
             },
         );
         out.child_ids.push(t.id);
-        children.push(json!({"title":t.title,"status":t.status}));
+        data["title"] = json!(t.title);
+        data["status"] = json!(t.status);
+        children.push(data);
     }
     let mut links = vec![];
     for link in d.attachments {
@@ -74,7 +91,7 @@ pub(in crate::actions) fn todo_show(c: &Connection, _: &str, a: &Value) -> CoreR
             links.push(json!({"title":link.meta.title,"url":url}));
         }
     }
-    out.extra = json!({"status":t.status,"schedule":v.effective,"remind_minutes":t.reminders.first(),"remind_at":v.remind_times.first(),"notes":comments,"location":t.location,"tag":tag,"parent":parent,"children":children,"links":links,"image_count":v.image_count});
+    out.extra = json!({"status":t.status,"schedule":v.effective,"kind":t.kind,"color":t.color,"reminders":t.reminders,"remind_times":v.remind_times,"event_state":v.event_state,"is_overdue":v.is_overdue,"notes":comments,"location":t.location,"tag":tag,"parent":parent,"children":children,"links":links,"image_count":v.image_count});
     crate::actions::write::repeat_args(&mut out.extra, &spec);
     Ok(out)
 }
@@ -118,13 +135,25 @@ pub(in crate::actions) fn completed(c: &Connection, today: &str, a: &Value) -> C
             .map(|d| format!(" · 计划日 {d}"))
             .unwrap_or_default();
         if out.card.rows.len() < 20 {
-            out.row_details.push(json!({"completed_day":row.completed_day,"occurrence_day":row.occurrence_day,"tag":tag}));
+            let t = todo_service::get_todo(c, &row.id)?;
+            // 这里是历史完成项，不能用重复系列「下一次」的状态和提醒时刻。
+            out.row_details.push(json!({"completed_day":row.completed_day,"occurrence_day":row.occurrence_day,"tag":tag,
+                "kind":row.kind,"event_state":(row.kind==TodoKind::Event).then_some("ended"),"color":t.color,"reminders":t.reminders,"remind_times":[]}));
         }
         out.push(
             "todo",
             row.id,
             row.title,
-            format!("{} {}{planned}", row.completed_day, row.completed_time),
+            format!(
+                "{} · {} {}{planned}",
+                if row.kind == TodoKind::Event {
+                    "日程 · 已结束"
+                } else {
+                    "待办 · 已完成"
+                },
+                row.completed_day,
+                row.completed_time
+            ),
             None,
         );
     }

@@ -76,7 +76,7 @@ fn t1_create_existing_tag() {
     assert!(i.tag.is_none());
     assert!(i.url.as_ref().unwrap().contains(&format!("tag={}", a.id)));
     assert_eq!(
-        json!(i.fields.last().unwrap()),
+        json!(i.fields.iter().find(|f| f.key == "tag").unwrap()),
         json!({
             "key":"tag","type":"tag","label":"标签","value":{"id":a.id,"name":"Work","color":a.color,"is_new":false},
             "text":"Work","before":null,"before_text":"没有标签"

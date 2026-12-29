@@ -1,7 +1,7 @@
 use super::*;
 use dashboard_domain::SpecialDayReminder;
 
-const DAY_COLORS: [(&str, &str); 6] = [
+pub(super) const DAY_COLORS: [(&str, &str); 6] = [
     ("暖金", "#C08424"),
     ("玫红", "#C4588F"),
     ("藤紫", "#6A4FBE"),
@@ -18,7 +18,7 @@ const TAG_COLORS: [(&str, &str); 6] = [
     ("青绿", COLORS[5]),
 ];
 
-fn normalize_color(args: &mut Value, palette: &[(&str, &str)]) -> CoreResult<()> {
+pub(super) fn normalize_color(args: &mut Value, palette: &[(&str, &str)]) -> CoreResult<()> {
     if let Some(s) = args["color"].as_str() {
         let s = s.trim();
         let hex = palette.iter().find(|p| p.0 == s).map_or(s, |p| p.1);

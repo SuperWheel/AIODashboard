@@ -144,8 +144,8 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let weekdays = json!({"type":"array","items":{"type":"integer","minimum":1,"maximum":7},"description":"仅 weekly，周一为 1、周日为 7，工作日填 [1,2,3,4,5]，空数组跟随第一天"});
     let time = json!({"type":["string","null"],"pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"});
     let date = json!({"type":["string","null"],"format":"date"});
-    let period = json!({"enum":["morning","afternoon","evening",null]});
-    let mut start = object(json!({"day":date,"time":time,"period":period}), &[]);
+    let todo_kind = json!({"type":"string","enum":["todo","event"]});
+    let mut start = object(json!({"day":date,"time":time}), &[]);
     let mut end = object(json!({"day":date,"time":time}), &[]);
     start["type"] = json!(["object", "null"]);
     end["type"] = start["type"].clone();
@@ -157,7 +157,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let tag = json!({"type":["string","null"],"minLength":1,"maxLength":20,"description":"标签名称，不能用编号"});
     let nullable = json!({"type":["string","null"],"minLength":1});
     let tag_name = json!({"type":"string","minLength":1,"maxLength":20});
-    let remind = json!({"type":["integer","null"],"minimum":0,"maximum":crate::schedule::REMIND_MAX,"description":"提前分钟，0 到点，null 不提醒"});
+    let remind = json!({"type":["array","null"],"maxItems":5,"items":{"type":"integer","minimum":0,"maximum":crate::schedule::REMIND_MAX},"description":"提前分钟，最多 5 个，0 准时，[] 或 null 不提醒"});
     let strings = json!({"type":"array","items":text,"minItems":1});
     let reminders = json!({"type":["array","null"],"maxItems":5,"items":object(json!({"days_before":{"type":"integer","minimum":0,"maximum":30},"time":{"type":"string","pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"}}), &["days_before","time"])});
     let boolean = json!({"type":"boolean"});
@@ -165,15 +165,15 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let create = Write(write::todo, write::apply_todo, write::undo_todo);
     add(
         "todo.create",
-        "新建待办 {title, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, remind_minutes?, notes?, location?, links?:[网址], children?:[子任务标题], parent?:父任务代号}，parent 和 children 互斥，重复时给出第一次的日期，工作日用 weekly 加 [1,2,3,4,5]",
-        json!({"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag,"remind_minutes":remind,"notes":text,"location":text,"links":strings,"children":strings,"parent":text}),
+        "新建待办或新建日程 {title, kind?:todo|event, color?:日程颜色, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, reminders?:提前分钟数组, notes?, location?, links?:[网址], children?:[子任务标题], parent?:父任务代号}，parent 和 children 互斥，重复时给出第一次的日期，工作日用 weekly 加 [1,2,3,4,5]",
+        json!({"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag,"kind":todo_kind,"color":color,"reminders":remind,"notes":text,"location":text,"links":strings,"children":strings,"parent":text}),
         &["title"],
         create,
     );
     add(
         "todo.update",
-        "修改待办 {target, title?, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, remind_minutes?, notes?, location?, add_links?:[网址]}，省略不改，null 清除时间、标签、提醒、备注或地点，none 停止重复，改时间影响以后每一次。给 repeat 替换整个规则，单给间隔或周几只改该项。工作日用 weekly 加 [1,2,3,4,5]",
-        json!({"target":text,"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag,"remind_minutes":remind,"notes":nullable,"location":nullable,"add_links":strings}),
+        "修改待办或日程，可把待办改成日程或改回待办、设多个提醒 {target, kind?:todo|event, color?:日程颜色, title?, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, reminders?:提前分钟数组, notes?, location?, add_links?:[网址]}，省略不改，null 清除时间、标签、提醒、备注或地点，none 停止重复，改时间影响以后每一次。给 repeat 替换整个规则，单给间隔或周几只改该项。工作日用 weekly 加 [1,2,3,4,5]",
+        json!({"target":text,"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag,"kind":todo_kind,"color":color,"reminders":remind,"notes":nullable,"location":nullable,"add_links":strings}),
         &["target"],
         create,
     );
@@ -252,11 +252,11 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     );
     add(
         "open.new",
-        concat!("打开新建面板不保存 {type:todo,title?,schedule?,repeat?:none|daily|weekly|monthly|yearly,repeat_interval?:1–99,repeat_weekdays?:周一至周日用 1–7 的数组,tag?,remind_minutes?,notes?,location?,links?,children?}，工作日用 weekly 加 [1,2,3,4,5]。或 ",
+        concat!("打开新建面板不保存 {type:todo|event,title?,color?,schedule?,repeat?:none|daily|weekly|monthly|yearly,repeat_interval?:1–99,repeat_weekdays?:周一至周日用 1–7 的数组,tag?,reminders?:提前分钟数组,notes?,location?,links?,children?}，工作日用 weekly 加 [1,2,3,4,5]。或 ",
                 "{type:special_day,kind?:birthday|anniversary|countdown,name?,day?,repeat?:yearly|none,reminders?,color?,notes?}，参数同新建"),
         json!({
-            "type":{"enum":["todo","special_day"]},"title":text,"schedule":schedule,
-            "kind":kind,"name":text,"day":day,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag_name,"remind_minutes":remind,"notes":text,"location":text,"links":strings,"children":strings,"reminders":reminders,"color":color
+            "type":{"enum":["todo","event","special_day"]},"title":text,"schedule":schedule,
+            "kind":{"enum":["todo","event","birthday","anniversary","countdown"]},"name":text,"day":day,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag_name,"notes":text,"location":text,"links":strings,"children":strings,"reminders":{"anyOf":[remind,reminders]},"color":color
         }),
         &["type"],
         Link(navigation::new_panel),
@@ -270,21 +270,21 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     );
     add(
         "todo.list",
-        "列未完成的顶层待办 {scope?:untagged|all|overdue|undated, tag?:标签名, offset?:从0起的整数}，给 tag 默认 all，否则默认只列没有标签的，最多30条，total 为总数，more 为剩余条数",
-        json!({"scope":{"type":"string","enum":["untagged","all","overdue","undated"]},"tag":tag_name,"offset":{"type":"integer","minimum":0,"default":0}}),
+        "列未完成的顶层待办或未结束的日程 {kind?:todo|event（默认 todo）, scope?:untagged|all|overdue|undated, tag?:标签名, offset?:从0起的整数}，给 tag 或 kind=event 默认 all，否则默认只列没有标签的，最多30条，total 为总数，more 为剩余条数",
+        json!({"kind":todo_kind,"scope":{"type":"string","enum":["untagged","all","overdue","undated"]},"tag":tag_name,"offset":{"type":"integer","minimum":0,"default":0}}),
         &[],
         Read(read::list),
     );
     add(
         "todo.search",
-        "搜未完成待办 {q:关键词}",
+        "搜未完成待办和日程 {q:关键词}",
         json!({"q":text}),
         &["q"],
         Read(read::search),
     );
     add(
         "day.agenda",
-        "待办和特殊日 {day:YYYY-MM-DD,to?:结束日}，含首尾最多 31 天",
+        "待办、日程和特殊日 {day:YYYY-MM-DD,to?:结束日}，含首尾最多 31 天",
         json!({"day":day,"to":day}),
         &["day"],
         Read(read::agenda),
@@ -298,7 +298,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     );
     add(
         "todo.show",
-        "待办详情 {target:代号}，含子任务代号和链接",
+        "待办或日程详情 {target:代号}，含子任务代号和链接",
         json!({"target":text}),
         &["target"],
         Read(read::todo_show),
@@ -312,7 +312,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     );
     add(
         "stats.completed",
-        "已完成待办和代号 {day,to?,tag?:标签名}，含首尾最多 31 天，重复待办另列计划日",
+        "已完成待办、已结束日程和代号 {day,to?,tag?:标签名}，含首尾最多 31 天，重复待办另列计划日",
         json!({"day":day,"to":day,"tag":tag_name}),
         &["day"],
         Read(read::completed),
@@ -396,6 +396,19 @@ fn find(name: &str) -> CoreResult<&'static Action> {
 
 impl Action {
     fn check(&self, args: &Value) -> CoreResult<()> {
+        if matches!(
+            self.name.as_str(),
+            "todo.create" | "todo.update" | "open.new"
+        ) {
+            if args["schedule"]["start"].get("period").is_some() {
+                return Err(invalid("时段已经去掉，请填写具体钟点"));
+            }
+            if args.get("remind_minutes").is_some() {
+                return Err(invalid(
+                    "remind_minutes 已去掉，请用 reminders 提前分钟数组",
+                ));
+            }
+        }
         check_value(&self.name, args, &self.parameters)
     }
 }
@@ -425,7 +438,12 @@ fn check_value(k: &str, v: &Value, rule: &Value) -> CoreResult<()> {
             let prop = rule["properties"]
                 .get(key)
                 .ok_or_else(|| invalid(format!("{k} 不接受参数 {key}，请移除")))?;
-            check_value(key, value, prop)?;
+            if k == "open.new" && key == "reminders" {
+                let special = usize::from(v["type"] == "special_day");
+                check_value(key, value, &prop["anyOf"][special])?;
+            } else {
+                check_value(key, value, prop)?;
+            }
         }
     } else if accepts("integer") {
         let min = rule["minimum"].as_i64().unwrap_or_default();
@@ -465,11 +483,11 @@ fn check_value(k: &str, v: &Value, rule: &Value) -> CoreResult<()> {
 const PROPOSE: &str = concat!(
     "提出 1–30 个写入动作，或单个跳转或敏感动作。不能混合。say 可写卡片上方一句话。",
     "仅用户明确要求打开时 direct=true。target 只用 t1、s1 等代号。日期 YYYY-MM-DD。",
-    "parent 也用代号。待办提醒 remind_minutes 是提前分钟，0 到点，null 不提醒。链接用 http 或 https。特殊日提醒 [] 或 null 为不提醒。",
-    "颜色用 #RRGGBB，特殊日也可填暖金、玫红、藤紫、湖蓝、青玉、石墨，标签可填湖蓝、琥珀、藤紫、玫红、橄榄、青绿。",
+    "parent 也用代号。待办和日程可设多个提醒，reminders 如 [0,15,1440]，0 准时，最多 5 个 0–527040 的整数，[] 或 null 不提醒。链接用 http 或 https。特殊日提醒 [] 或 null 为不提醒。",
+    "颜色用 #RRGGBB，日程和特殊日也可填暖金、玫红、藤紫、湖蓝、青玉、石墨，标签可填湖蓝、琥珀、藤紫、玫红、橄榄、青绿。",
     "tag 填一个标签名称（1–20 字），优先用已有标签，一张卡片最多 6 个新标签。归类时每条 todo.update 只填 target 和 tag。",
     r#"schedule 示例 {"start":{"day":"2026-12-31","time":"09:00"},"end":{"day":"2026-12-31","time":"10:00"}}"#,
-    "，日期和时间都没提才省略 schedule。「某天前」只填 schedule.end.day，几点前只填 end，只说几点只填 start，start.time 可换 period:morning|afternoon|evening，全天加 all_day:true 且不填时刻。"
+    "，日期和时间都没提才省略 schedule。待办到期填 schedule.end，「某天前」只填 schedule.end.day，日程只说了开始时间就只填 start，全天日程加 all_day:true 且不填时刻。日程不用勾。"
 );
 
 fn tool(query: bool) -> ToolSpec {
@@ -657,6 +675,9 @@ pub(crate) fn apply(
     author: Author<'_>,
 ) -> CoreResult<(Value, UndoItem)> {
     let a = find(&item.action)?;
+    // 只在读回本机已保存的卡片时迁移。模型提交的新参数先经过 prepare 的严格检查。
+    let migrated = write::legacy_card(item)?;
+    let item = migrated.as_ref().unwrap_or(item);
     a.check(&item.args)?;
     match a.handler {
         Handler::Write(_, f, _) => f(c, item, author),
@@ -669,6 +690,8 @@ pub(crate) fn undo(
     record: &UndoItem,
     author: Author<'_>,
 ) -> CoreResult<Option<String>> {
+    let migrated = write::legacy_card(item)?;
+    let item = migrated.as_ref().unwrap_or(item);
     match find(&item.action)?.handler {
         Handler::Write(_, _, f) => f(c, item, record, author),
         _ => Err(invalid("只能撤销写入动作")),

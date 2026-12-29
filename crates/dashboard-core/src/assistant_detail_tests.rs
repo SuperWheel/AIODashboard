@@ -38,10 +38,10 @@ fn t1_create_reminder() {
         None,
         one(
             "todo.create",
-            json!({"title":"上课","schedule":{"start":{"day":day(0),"time":"10:00"}},"remind_minutes":60}),
+            json!({"title":"上课","schedule":{"start":{"day":day(0),"time":"10:00"}},"reminders":[60]}),
         ),
     );
-    let f = field(&d, "remind_minutes");
+    let f = field(&d, "reminders");
     assert_eq!(
         (&*f.label, &*f.text, &*f.field_type),
         ("提醒", "提前 1 小时", "choice")
@@ -67,17 +67,13 @@ fn t1_create_reminder() {
 }
 #[test]
 fn t2_t4_details_stale_clear_and_partial_undo() {
-    for key in ["remind_minutes", "location", "notes"] {
+    for key in ["reminders", "location", "notes"] {
         let c = db();
         let t = add(&c, "上课", 0, None);
-        run(
-            &c,
-            "todo.update",
-            json!({"target":t.id,"remind_minutes":null}),
-        );
+        run(&c, "todo.update", json!({"target":t.id,"reminders":null}));
         let data = one(
             "todo.update",
-            json!({"target":"t1","remind_minutes":0,"location":"教室","notes":"书"}),
+            json!({"target":"t1","reminders":[0],"location":"教室","notes":"书"}),
         );
         let d = propose(&c, None, data.clone());
         assert_eq!(field(&d, "notes").before_text.as_deref(), Some("没有备注"));
@@ -85,9 +81,9 @@ fn t2_t4_details_stale_clear_and_partial_undo() {
             field(&d, "location").before_text.as_deref(),
             Some("没有地点")
         );
-        assert!(field(&d, "remind_minutes").text.starts_with("到点时"));
-        let other = if key == "remind_minutes" {
-            json!(15)
+        assert!(field(&d, "reminders").text.starts_with("准时"));
+        let other = if key == "reminders" {
+            json!([15])
         } else {
             json!("别处")
         };
@@ -104,10 +100,10 @@ fn t2_t4_details_stale_clear_and_partial_undo() {
             None,
             one(
                 "todo.update",
-                json!({"target":"t1","remind_minutes":null,"notes":null,"location":null}),
+                json!({"target":"t1","reminders":null,"notes":null,"location":null}),
             ),
         );
-        assert_eq!(field(&clear, "remind_minutes").text, "不提醒");
+        assert_eq!(field(&clear, "reminders").text, "不提醒");
         let b = commit(&c, &clear);
         let get = || todo::get_todo(&c, &t.id).unwrap();
         assert_eq!(
@@ -133,21 +129,17 @@ fn t2_t4_details_stale_clear_and_partial_undo() {
             None,
             one(
                 "todo.update",
-                json!({"target":"t1","remind_minutes":30,"location":"操场","notes":"跑"}),
+                json!({"target":"t1","reminders":[30],"location":"操场","notes":"跑"}),
             ),
         );
         let a = commit(&c, &d);
         run(&c, "todo.update", json!({"target":t.id,key:other}));
         assert_eq!(undo(&c, &a).unwrap().kept.len(), 1);
-        let mut expected = json!({"remind_minutes":0,"location":"教室","notes":"书"});
+        let mut expected = json!({"reminders":[0],"location":"教室","notes":"书"});
         expected[key] = other;
-        for k in ["remind_minutes", "location", "notes"] {
+        for k in ["reminders", "location", "notes"] {
             let t = get();
-            let actual = if k == "remind_minutes" {
-                json!(t.reminders.first())
-            } else {
-                json!(t)[k].clone()
-            };
+            let actual = json!(t)[k].clone();
             assert_eq!(actual, expected[k]);
         }
     }
@@ -164,7 +156,10 @@ fn t3_reminder_validation() {
     ] {
         assert!(!valid(
             &c,
-            one("todo.create", json!({"title":"x","remind_minutes":v}))
+            one(
+                "todo.create",
+                json!({"title":"x","schedule":Schedule::due_on(TODAY),"reminders":[v]})
+            )
         ));
     }
     for (v, text) in [
@@ -175,28 +170,31 @@ fn t3_reminder_validation() {
         let d = propose(
             &c,
             None,
-            one("todo.create", json!({"title":"x","remind_minutes":v})),
+            one(
+                "todo.create",
+                json!({"title":"x","schedule":Schedule::due_on(TODAY),"reminders":[v]}),
+            ),
         );
-        assert!(field(&d, "remind_minutes").text.starts_with(text));
+        assert!(field(&d, "reminders").text.starts_with(text));
     }
-    let d = propose(
-        &c,
-        None,
-        one("todo.create", json!({"title":"x","remind_minutes":1440})),
-    );
-    assert_eq!(
-        field(&d, "remind_minutes").text,
-        "提前 1 天（填了具体时间才会提醒）"
-    );
     let d = propose(
         &c,
         None,
         one(
             "todo.create",
-            json!({"title":"x","remind_minutes":0,"schedule":{"start":{"day":day(0),"time":"09:00"},"end":{"day":day(0),"time":"10:00"}}}),
+            json!({"title":"x","schedule":Schedule::due_on(TODAY),"reminders":[1440]}),
         ),
     );
-    assert_eq!(field(&d, "remind_minutes").text, "开始时");
+    assert_eq!(field(&d, "reminders").text, "提前 1 天（当天 09:00 起算）");
+    let d = propose(
+        &c,
+        None,
+        one(
+            "todo.create",
+            json!({"title":"x","reminders":[0],"schedule":{"start":{"day":day(0),"time":"09:00"},"end":{"day":day(0),"time":"10:00"}}}),
+        ),
+    );
+    assert_eq!(field(&d, "reminders").text, "准时");
 }
 #[test]
 fn t5_family_and_parent() {
@@ -278,7 +276,7 @@ fn t6_links_repeat() {
         None,
         one(
             "todo.update",
-            json!({"target":"t1","remind_minutes":10,"add_links":["https://example.org/new"]}),
+            json!({"target":"t1","reminders":[10],"add_links":["https://example.org/new"]}),
         ),
     );
     let a = commit(&c, &d);
@@ -483,3 +481,6 @@ fn t11_old_card_and_undo_json() {
 }
 #[path = "assistant_query_tests.rs"]
 mod queries;
+
+#[path = "assistant_split_tests.rs"]
+mod split;

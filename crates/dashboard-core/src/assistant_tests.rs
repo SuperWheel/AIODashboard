@@ -793,7 +793,7 @@ fn d2_only_in_range_open_and_redacted() {
     for (i, title) in ["边界", "继承", "末尾"].iter().enumerate() {
         assert_eq!(
             data[i],
-            json!({"code":format!("t{}",i+1),"title":title,"repeat":"none","repeat_interval":1,"repeat_weekdays":[],"effective":Schedule::due_on(&day(if i==2{14}else{-7}))})
+            json!({"code":format!("t{}",i+1),"title":title,"kind":"todo","event_state":null,"repeat":"none","repeat_interval":1,"repeat_weekdays":[],"effective":Schedule::due_on(&day(if i==2{14}else{-7}))})
         );
     }
     for secret in ["tdo_", "隐藏", "example.org", "att_"] {
@@ -870,7 +870,7 @@ fn d5_revision_filters_and_remaps() {
         r.draft["actions"],
         json!([action(
             "todo.create",
-            json!({"title":"新建","schedule":Schedule::default()})
+            json!({"title":"新建","kind":"todo","reminders":[],"schedule":Schedule::default()})
         )])
     );
     assert_eq!(r.omitted.len(), 1);
@@ -1318,9 +1318,9 @@ fn g9_routes() {
     assert_eq!(
         link(
             "open.new",
-            json!({"type":"todo","title":"甲","schedule":{"start":{"day":"2026-12-31","period":"morning"}}})
+            json!({"type":"todo","title":"甲","schedule":{"start":{"day":"2026-12-31"}}})
         )["url"],
-        "aiolist://new/todo?title=%E7%94%B2&start=2026-12-31&period=morning"
+        "aiolist://new/todo?title=%E7%94%B2&due=2026-12-31"
     );
     assert_eq!(
         link(
@@ -1398,7 +1398,7 @@ fn g12_fields() {
         &c,
         None,
         json!({"actions":[
-            action("todo.create",json!({"title":"甲","schedule":{"start":{"day":"2026-12-31"},"all_day":true}})),
+            action("todo.create",json!({"title":"甲","kind":"event","schedule":{"start":{"day":"2026-12-31"},"all_day":true}})),
             action("todo.update",json!({"target":"t1","title":"改","schedule":null})),
             special("birthday"),
             action("settings.update",json!({"accent":"blue"}))
@@ -1409,7 +1409,7 @@ fn g12_fields() {
     let i = &j["items"];
     assert_eq!(
         i[0]["url"],
-        "aiolist://new/todo?title=%E7%94%B2&start=2026-12-31&all_day=1"
+        "aiolist://new/event?title=%E7%94%B2&start=2026-12-31&end=2026-12-31&all_day=1&color=%234C97D8&remind=0"
     );
     assert_eq!(i[0]["fields"][0]["before"], Value::Null);
     assert_eq!(i[1]["url"], format!("aiolist://todo/{}", t.id));
@@ -1632,14 +1632,14 @@ fn v19_fields_survive_v17_edit_replay_confirm_and_undo() {
         assert!(fields.iter().all(|key| op.patch.get(key).is_none()));
     }
 
-    // 旧单提醒操作写入数组，不得把原来的多个提醒截断后再还原。
+    // 只设一个提醒，不得把原来的多个提醒截断后再还原。
     let moved = json!({"start":{"day":day(1),"time":"10:00"},"end":{"day":day(1),"time":"11:00"}});
     let d = propose(
         &c,
         None,
         one(
             "todo.update",
-            json!({"target":"t1","schedule":moved,"remind_minutes":30}),
+            json!({"target":"t1","schedule":moved,"reminders":[30]}),
         ),
     );
     let commit_id = commit(&c, &d);

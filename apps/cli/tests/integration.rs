@@ -1952,7 +1952,7 @@ fn t14_action_reminders_and_capabilities() {
     };
     let todo = run(
         "todo.create",
-        json!({"title":"答辩","schedule":{"start":{"day":"2099-01-02","time":"10:00"}},"remind_minutes":15}),
+        json!({"title":"答辩","schedule":{"start":{"day":"2099-01-02","time":"10:00"}},"reminders":[15]}),
     );
     let id = todo["id"].as_str().unwrap();
     let check = |minutes: Value, at: Value| {
@@ -1962,9 +1962,9 @@ fn t14_action_reminders_and_capabilities() {
         assert!(shown.get("remind_minutes").is_none() && shown.get("remind_at").is_none());
     };
     check(json!([15]), json!(["2099-01-02T09:45"]));
-    run("todo.update", json!({"target":id,"remind_minutes":30}));
+    run("todo.update", json!({"target":id,"reminders":[30]}));
     check(json!([30]), json!(["2099-01-02T09:30"]));
-    run("todo.update", json!({"target":id,"remind_minutes":null}));
+    run("todo.update", json!({"target":id,"reminders":null}));
     check(json!([]), json!([]));
 
     let birthday = run(
