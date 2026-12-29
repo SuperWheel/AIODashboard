@@ -150,11 +150,12 @@
 - **理由**：安卓没有「默认日历是哪个」的统一接口。`IS_PRIMARY` 按账号算，登了两个账号就可能有两个。系统日历 App 里用户设的默认账号，是否读得到要看 T-0。
 - **后果**：只登一个账号的手机不用选。
 
-### 决策 17：日程和待办的划分不在本包里定
+### 决策 17：日程和待办的划分用 023 的，本包只换算
 
-- **选择**：第 1 片只显示系统日程，用单独的类型 `SystemEvent`，和待办没有任何共用字段。第 2 片等主会话的变更包合并后再开工。
-- **理由**：划分会改 012 的数据模型，影响首页、统计、助手和多设备同步，应单独立一个变更包。
-- **后果**：主会话倾向同一张表加类型字段，那样关联表不用改；如果拆成两张表，`entity_type` 要加「日程」。开工前核对。
+- **选择**：第 1 片用单独的类型 `SystemEvent` 显示系统日程，不进待办表，也不和 023 的日程混在一起。第 2 片起按 023 的类型字段换算。
+- **理由**：划分影响首页、统计、助手和多设备同步，由 023 统一改。023 用同一张表加类型字段，所以关联表的 `entity_type` 不用加「日程」。
+- **后果**：本包各片都排在 023 之后。日程没有完成动作，决策 15 只用在待办上。
+- **后果**：第 4 片把系统日程转进 AIOlist 时，可以转成日程，也可以转成待办，默认转成哪种和 R6 一起确认。
 
 ### 决策 18：删除原有日程只能由用户当场确认触发
 
@@ -184,7 +185,7 @@
 
 第 1 片只用 `app_settings`，新增这些键：`connector.calendar.show`、`connector.calendar.calendars`（编号、账号类型、账号名、名称）、`connector.calendar.assistant`、`connector.permission_asked`。
 
-第 2 片加 SCHEMA_V19。`todos` 的新列随多设备同步，三张表只在本机。升级时按 016 的办法，从 `sync_ops` 补读旧版本跳过的 `remind_alarm`。
+第 2 片加 SCHEMA_V20。`todos` 的新列随多设备同步，三张表只在本机。升级时按 016 的办法，从 `sync_ops` 补读旧版本跳过的 `remind_alarm`。
 
 ```sql
 ALTER TABLE todos ADD COLUMN remind_alarm INTEGER NOT NULL DEFAULT 0 CHECK(remind_alarm IN (0,1));
@@ -234,7 +235,7 @@ CREATE TABLE system_sync_conflicts (
 | 层 | 第 1 片 | 第 2–4 片 |
 |---|---|---|
 | domain | `SystemCalendar`、`SystemEvent`、`ConnectorState` | `Todo.remind_alarm`、`SystemCalendarLink`、换算后的条目 |
-| storage | 只用 `settings_repo` | V19、`system_link_repo` |
+| storage | 只用 `settings_repo` | V20、`system_link_repo` |
 | core | `connectors/`：登记、`SystemBridge`、日期换算、隐私开关 | 换算、合并、队列执行、删除判断、首次清单 |
 | protocol / CLI | `connector list`、`connector show`；协议加一 | `connector links` |
 | Tauri | `connector_list`、`connector_set`、`system_calendar_calendars`、`system_calendar_range` | `system_calendar_preview`、`_enable`、`_disable`、`_to_todo`、`_resolve` |
@@ -258,11 +259,11 @@ CREATE TABLE system_sync_conflicts (
 | 4 变更留痕并刷新快照 | 从系统来的修改走 `todo_service` 现有入口，来源用已有的 `system`。写系统的留痕只记条数 |
 | 5 domain 零依赖 | 新类型只依赖 serde |
 | 6 时间边界 | 「今天及以后」用 `context_service::local_today_range`。全天和 UTC 的换算只在 core 一处 |
-| 7 迁移只增不改 | 只新增 V19 |
-| 8 AI 协议 | 只增加，升到 18，说明见下 |
+| 7 迁移只增不改 | 只新增 V20 |
+| 8 AI 协议 | 只增加，升到 19，说明见下 |
 | 9 库代码禁 unwrap/expect | 遵守 |
 
-## 协议迁移说明（17 → 18，合并时写进 dev-log）
+## 协议迁移说明（18 → 19，合并时写进 dev-log）
 
 - 新增命令 `connector list`、`connector show`（第 2 片加 `connector links`），新增动作 `connector.list`、`system_calendar.agenda`。
 - 第 2 片：待办增加 `remind_alarm`，`todo add`、`todo edit` 增加 `--remind-alarm`。
@@ -275,7 +276,6 @@ CREATE TABLE system_sync_conflicts (
 |---|---|---|
 | 备注写不写进系统 | 不写 | 可能是私人内容，会随账号上云 |
 | 待办有钟点的放多长 | 30 分钟 | 太短在日历里看不清 |
-| 上午、下午、晚上 | 写成全天 | 编一个钟点会让人误以为定了时间 |
 | 完成后还没响的提醒 | 去掉，标题和时间不动 | 见决策 15 |
 | 过去多久的不再跟踪 | 结束后 30 天 | Google 日历会清掉一年以前的，早点放手更安全 |
 | 换时区 | 未来的条目重写，钟点不变 | 待办存的是钟面时间 |
@@ -291,4 +291,4 @@ CREATE TABLE system_sync_conflicts (
 | 来回触发 | 决策 5 的读回基准；测试直接数写入次数 |
 | 写进工作账号被同事看到 | 首次确认页写明日历名和账号名，用户确认才写 |
 | 日程里藏着给助手的指令 | 按不可信内容处理，写入仍要用户确认 |
-| 和 021、022 改同一批文件 | 两个都合并后再开工 |
+| 和 021、022、023 改同一批文件 | 都合并后再开工 |
