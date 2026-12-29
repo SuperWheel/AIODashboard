@@ -3,6 +3,7 @@ import { setClock } from "../model/clock";
 import { sampleModelSource } from "../settings/model/sample";
 import { createSampleSettingsSource } from "../settings/source";
 import { sampleStatsSource } from "../stats/sample";
+import { createSampleSystemSource } from "../system/sample";
 import { createDemoSource } from "./demo";
 import { CALENDAR_EXTRAS, DEMO_TODAY } from "./demoCalendar";
 import type { AppSources } from "./sources";
@@ -21,5 +22,6 @@ export function createDemoSources(): AppSources {
     stats: sampleStatsSource,
     settings: createSampleSettingsSource(),
     model: sampleModelSource,
+    system: createSampleSystemSource(),
   };
 }

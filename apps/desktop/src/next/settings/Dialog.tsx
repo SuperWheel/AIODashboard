@@ -39,6 +39,54 @@ export function Dialog({
   );
 }
 
+/** 动手前先说清楚会发生什么，两个按钮。 */
+export function AskDialog({ open, title, confirm, cancel = "取消", onConfirm, onClose, children }: {
+  open: boolean;
+  title: string;
+  confirm: string;
+  cancel?: string;
+  onConfirm: () => void;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Dialog open={open} title={title} onClose={onClose}>
+      <div className="mx-[10px] mt-[6px] mb-[16px] text-[15px] leading-[1.6] text-[var(--nx-ink-2)] [overflow-wrap:anywhere]">
+        {children}
+      </div>
+      <DialogButtons confirm={confirm} cancel={cancel} onConfirm={onConfirm} onClose={onClose} />
+    </Dialog>
+  );
+}
+
+export function DialogButtons({ confirm, cancel = "取消", disabled, onConfirm, onClose }: {
+  confirm: string;
+  cancel?: string;
+  disabled?: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="flex flex-none gap-[10px]">
+      <button
+        type="button"
+        onClick={onClose}
+        className="h-[48px] flex-1 rounded-[24px] bg-white text-[16px] font-semibold"
+      >
+        {cancel}
+      </button>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onConfirm}
+        className="nx-btn-primary h-[48px] flex-1 rounded-[24px] text-[16px] font-semibold disabled:cursor-default disabled:opacity-45"
+      >
+        {confirm}
+      </button>
+    </div>
+  );
+}
+
 /** 单选列表，点一项就生效并关上。 */
 export function ChoiceDialog<K extends string | number>({
   open,

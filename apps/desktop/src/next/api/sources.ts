@@ -6,6 +6,8 @@ import { tauriModelSource } from "../settings/model/source";
 import type { ModelServiceSource } from "../settings/model/types";
 import { tauriStatsSource } from "../stats/source";
 import type { StatsSource } from "../stats/types";
+import { tauriSystemSource } from "../system/source";
+import type { SystemSource } from "../system/types";
 import { afterWrites, createAutoSync, type AutoSync } from "../sync/autoSync";
 import { tauriTodoSource, type TodoSource } from "./source";
 
@@ -19,6 +21,8 @@ export interface AppSources {
   stats: StatsSource;
   settings: SettingsSource;
   model: ModelServiceSource;
+  /** 系统日历、提醒和它们的权限 */
+  system: SystemSource;
   /** 示例数据没有 */
   sync?: AutoSync;
 }
@@ -41,5 +45,6 @@ export const tauriSources: AppSources = {
     onSyncStatus: sync.onStatus,
   },
   model: tauriModelSource,
+  system: tauriSystemSource,
   sync,
 };

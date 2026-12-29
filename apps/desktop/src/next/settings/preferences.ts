@@ -9,6 +9,7 @@ export const DEFAULTS: Preferences = {
   assistant_host: "server",
   week_start: 0,
   late_reminder: true,
+  reminder_show_title: false,
 };
 
 const ALLOWED: { [K in keyof Preferences]: readonly Preferences[K][] } = {
@@ -18,6 +19,7 @@ const ALLOWED: { [K in keyof Preferences]: readonly Preferences[K][] } = {
   assistant_host: ["server", "device"],
   week_start: [0, 6],
   late_reminder: [true, false],
+  reminder_show_title: [true, false],
 };
 
 /** 存的内容可能来自旧版本或被改坏，不认识的取值一律回到默认。 */
@@ -40,6 +42,7 @@ export function parsePreferences(text: string | null): Preferences {
     assistant_host: pick("assistant_host"),
     week_start: pick("week_start"),
     late_reminder: pick("late_reminder"),
+    reminder_show_title: pick("reminder_show_title"),
   };
 }
 

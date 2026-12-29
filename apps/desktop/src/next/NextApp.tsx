@@ -19,6 +19,8 @@ import type { AssistantSlot, AssistantSlotProps } from "./shell/slots";
 import { dayDeleteQuestion, useSheets } from "./shell/useSheets";
 import { StatsPage } from "./stats";
 import { watchForeground } from "./sync/autoSync";
+import ReminderAsk from "./system/ReminderAsk";
+import { useReminderWatch } from "./system/reminders";
 import TodoPage from "./todo/TodoPage";
 
 const order = PAGES.map(({ key }) => key);
@@ -48,7 +50,7 @@ export default function NextApp({
   const [page, setPage] = useState<PageKey>("home");
   const [allDays, setAllDays] = useState(false);
   const [picking, setPicking] = useState(false);
-  const [modelOpen, setModelOpen] = useState(false);
+  const [settingOpen, setSettingOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const onDataChanged = useCallback(() => setRefreshKey((k) => k + 1), []);
 
@@ -114,6 +116,7 @@ export default function NextApp({
     sheets,
     onSaved: onDataChanged,
   });
+  useReminderWatch(sources.system, days.status === "ready", links.open);
   const { focus, clearFocus } = links;
   // 用户自己换页就忘掉上次跳转停在哪里，否则再回来又会跳过去
   const goTo = useCallback((next: PageKey) => {
@@ -190,9 +193,10 @@ export default function NextApp({
           <SettingsPage
             source={sources.settings}
             modelSource={sources.model}
+            systemSource={sources.system}
             refreshKey={refreshKey}
             focus={focus?.to === "settings" ? focus : null}
-            onSubpage={setModelOpen}
+            onSubpage={setSettingOpen}
             onOpenClassic={openClassic}
             onSynced={onDataChanged}
           />
@@ -232,6 +236,7 @@ export default function NextApp({
       />
       {links.layer}
       {sheets.layer}
+      <ReminderAsk />
       {assistant && (
         <AssistantLayer
           assistant={assistant}
@@ -239,7 +244,7 @@ export default function NextApp({
           openLink={links.open}
           onDataChanged={onAssistantChanged}
           holdToTalk={() => sources.settings.readPreferences().hold_to_talk}
-          orb={!allDays && !modelOpen && !(page === "todo" && picking)}
+          orb={!allDays && !settingOpen && !(page === "todo" && picking)}
         />
       )}
       <Notice />

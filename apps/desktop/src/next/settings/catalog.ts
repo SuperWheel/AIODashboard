@@ -1,12 +1,13 @@
 import type { Preferences } from "./types";
 
-export type GroupKey = "sync" | "appearance" | "assistant" | "todo" | "about";
+export type GroupKey = "sync" | "appearance" | "assistant" | "todo" | "system" | "about";
 
 export const GROUPS: Record<GroupKey, string> = {
   sync: "同步",
   appearance: "外观",
   assistant: "助手",
   todo: "待办",
+  system: "系统连接",
   about: "关于",
 };
 
@@ -24,10 +25,22 @@ export type RowKey =
   | "assistant_host"
   | "week_start"
   | "late_reminder"
+  | "system"
+  // 下面几行在「系统连接」子页里
+  | `connector_${string}`
+  | "system_show"
+  | "system_calendars"
+  | "system_assistant"
+  | "reminder_access"
+  | "reminder_exact"
+  | "reminder_show_title"
   | "app"
   | "version"
   | "export"
   | "classic";
+
+/** 这一行在「系统连接」子页里，要打开子页才看得到 */
+export const inSystemPage = (row: RowKey) => /^(connector|system|reminder)_/.test(row);
 
 /** 一条能被搜到的设置。 */
 export interface SettingItem {
@@ -75,6 +88,8 @@ export function buildCatalog(input: {
   exports?: boolean;
   /** 模型服务三行的取值 */
   model?: { service: string; model: string; thinking: string };
+  /** 「系统连接」和它子页里的几行 */
+  system?: SettingItem[];
 }): SettingItem[] {
   const { preferences: p, model } = input;
   const items: SettingItem[] = [
@@ -146,6 +161,7 @@ export function buildCatalog(input: {
       value: onOff(p.late_reminder),
       row: "late_reminder",
     },
+    ...(input.system ?? []),
     { key: "app", name: "应用", group: "about", value: APP_NAME, row: "app" },
     { key: "version", name: "版本", group: "about", value: input.version, row: "version" },
   ];

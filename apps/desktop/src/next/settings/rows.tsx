@@ -113,10 +113,12 @@ export function LinkRow({
 export function Switch({
   label,
   on,
+  disabled = false,
   onChange,
 }: {
   label: string;
   on: boolean;
+  disabled?: boolean;
   onChange: (on: boolean) => void;
 }) {
   return (
@@ -125,8 +127,9 @@ export function Switch({
       role="switch"
       aria-checked={on}
       aria-label={label}
+      disabled={disabled}
       onClick={() => onChange(!on)}
-      className="relative mr-[4px] flex h-[30px] w-[50px] flex-none rounded-[15px] after:absolute after:-inset-[8px]"
+      className="relative mr-[4px] flex h-[30px] w-[50px] flex-none rounded-[15px] after:absolute after:-inset-[8px] disabled:cursor-default disabled:opacity-45"
     >
       <SwitchKnob
         on={on}
@@ -134,6 +137,24 @@ export function Switch({
           backgroundColor: on ? "color-mix(in srgb, var(--ac) 62%, #4a5a66)" : "rgb(20 24 33 / 0.16)",
         }}
       />
+    </button>
+  );
+}
+
+/** 行尾的小按钮：「立即同步」「开启」 */
+export function RowButton({ disabled, onClick, children }: {
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className="h-[40px] flex-none rounded-[22px] bg-[color-mix(in_srgb,var(--ac)_13%,#fff)] px-[16px] text-[14px] font-bold text-[var(--aci)] disabled:cursor-default disabled:opacity-55"
+    >
+      {children}
     </button>
   );
 }
