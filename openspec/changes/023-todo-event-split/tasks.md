@@ -1,0 +1,155 @@
+# Tasks 023: 待办和日程重新区分
+
+> 状态：提案，等用户确认。**确认前不写实现代码。**
+> 切片提交时同步勾选。先写测试再实现；测试用例清单在 [test-cases.md](test-cases.md)，按组对应到切片。
+> 切片的依赖、负责人、哪些能并行见 [design.md](design.md) 的「切片」一节。
+> 门禁：Rust 套 `lockf -k /tmp/aiolist-rust-gate.lock`，前端套 `lockf -k /tmp/aiolist-frontend-gate.lock`；跑测试前把 `DASHBOARD_WIDGET_SNAPSHOT_PATH` 设到临时目录。
+
+## 切片 0：对齐（主导会话）
+
+- [x] 读 012、016、020、021、022 的 spec 和 design，读设计稿和六张画板，梳理前后端现状
+- [x] 四件套和测试用例清单初稿
+- [ ] 用户确认 proposal 里的 U1–U38（最要紧的是 U4、U5、U6，其次 U1–U3）
+- [ ] 按确认结果改 spec、design、test-cases；用例清单定稿
+- [ ] 主会话的小抽屉组件提交到 `claude/loving-spence-81f148` 后并入本分支
+- [ ] 主会话补「日历『+』五个页签」和「没有到期时间的待办面板」两处画板（U32；不补则按 spec 做，截图交用户过目）
+
+## 切片 1：存储和规则（后端 Codex）
+
+测试组 A、B、C。完成后没有入口能写出日程，现有行为不变。
+
+- [ ] 在内存库上试跑 V19 的 SQL，确认 `json_array`、`CHECK`、加列默认值在 bundled SQLite 上可用
+- [ ] 写 A 组测试（先失败）
+- [ ] domain：`TodoKind`；`Todo` 增 `kind`、`color`、`reminders`（`remind_minutes` 这一片先留着）
+- [ ] storage：`SCHEMA_V19`、`MAX_VERSION = 19`、`todo_repo::backfill_kind_fields`、三列的读写、「生效类型」的 SQL 写法
+- [ ] 写 B、C 组测试（先失败）
+- [ ] core：新文件 `kind.rs`（生效类型和时间、按类型校验、换类型换算、日程状态、逾期、提醒整理、提醒时刻、颜色）
+- [ ] core：`context_service::local_now`，`local_today` 从它取；测试里的固定办法
+- [ ] `check.sh rust` 通过；核对 diff 里没有改 V1–V18
+
+## 切片 2：读取（后端 Codex，依赖 1）
+
+测试组 E、G。
+
+- [ ] 写 E、G 组测试（先失败）；造数据直接写库
+- [ ] 原始行和生效值分成两个类型，全部查询经过换算
+- [ ] `todo_repo`：`open_roots`、`open_through` 放宽，`ordinary_counts_through` 排除日程，新增 `events_between`
+- [ ] `repeat.rs`：`plain`、`instance`、`expand` 接入换算；重复日程各次的状态
+- [ ] `todo_view.rs`：视图字段（`kind`、`color`、`reminders`、`remind_times`、`event_state`）、排序、按日计数（`event_count`、`ended_event_count`）
+- [ ] 收 `today: &str` 的函数改成收「现在」，全仓搜索逐个过
+- [ ] 去掉 `schedule::borrow` 和 `effective_from = "children"`（U19）
+- [ ] `context_today` 的剩余数（U3）
+- [ ] protocol：`SCHEMA_VERSION = "18"`；现有断言一起改
+- [ ] `check.sh rust` 通过；016、022 的用例原样通过
+
+## 切片 3：写入和同步（后端 Codex，依赖 2；可与切片 4 并行）
+
+测试组 D、H。
+
+- [ ] 写 D、H 组测试（先失败）
+- [ ] `CreateTodoInput`、`EditTodo` 增 `kind`、`color`、`reminders`；去掉 `remind_minutes`
+- [ ] `create`、`create_batch`：按类型校验、没给 `kind` 时推断、默认提醒、日程补结束
+- [ ] `save_edit`：换类型（`kind` 和 `schedule` 同一条变更）、有子任务时拒绝、第一次改时间时写 `kind`
+- [ ] `set_done_tx` 拒绝日程；`set_parent` 拒绝挂到日程下面；`move_todo` 两种类型
+- [ ] `repeat_write.rs`：日程不写完成记录
+- [ ] `sync_merge`：`kind`、`color`、`reminders` 三个字段；没收到过时的推断；非法值跳过
+- [ ] Tauri：`todo_commands.rs` 参数透传
+- [ ] `check.sh rust` 通过；两库一服互见
+
+## 切片 4：统计和热力图（后端 Codex，依赖 2；可与切片 3 并行）
+
+测试组 F。**U4、U5 确认前不开工。**
+
+- [ ] 写 F 组测试（先失败）
+- [ ] `stats.rs`、`stats_service.rs`：日程一路取数、`event_count`、按时率和连续天数只看待办
+- [ ] `todo_service::heatmap_on`、`completion_counts`、`month_summary`、`range_summary`
+- [ ] 完成列表里的日程（`CompletedItem.kind`）
+- [ ] F11 的耗时记进实施记录
+- [ ] `check.sh rust` 通过
+
+## 切片 5：命令行（后端 Codex，依赖 3）
+
+测试组 I。
+
+- [ ] 写 I 组测试（先失败），含 `integration.rs` 的链路
+- [ ] `todo_cmd.rs`：`--kind`、`--due`、`--color`、`--remind` 多值、`list --kind`
+- [ ] 待办用 `--start` 的兼容、`/morning` 的拒绝说明
+- [ ] 文字输出、`--stdin` 的新旧键
+- [ ] `coverage.rs`：`PACKED`、`REMIND`
+- [ ] `check.sh rust`、`check.sh coverage` 通过
+
+## 切片 6：助手（后端 Codex，依赖 5）
+
+测试组 J。
+
+- [ ] 写 J 组测试（先失败）
+- [ ] `actions/mod.rs`：`todo.create`、`todo.update` 的参数说明；`todo.list` 的 `kind`；`open.new` 的 `type: event`
+- [ ] `actions/write.rs`、`write/details.rs`、`labels.rs`：卡片标题和字段、提议时的校验、默认提醒写进卡片、旧卡片的兼容
+- [ ] 撤销：新建日程、换类型、改提醒
+- [ ] `actions/read.rs`、`read/extended.rs`：查询结果的新字段
+- [ ] `actions/navigation.rs`：`aiolist://new/event`、`new/todo` 的 `due` 和多个 `remind`
+- [ ] `dashboard-assistant/src/prompt.rs`：三段新说明，去掉 `period`、`remind_minutes`
+- [ ] `coverage.rs`：三种「故意弄坏」的自测
+- [ ] `check.sh rust`、`check.sh coverage` 通过
+
+## 切片 7：前端数据层（前端 Opus，依赖契约和小抽屉并入；可与切片 2–6 并行）
+
+测试组 K1。
+
+- [ ] 写 K1 组测试（先失败）
+- [ ] `api/types.ts`、`api/source.ts`、`api/demo.ts`、`api/demoCalendar.ts`
+- [ ] `model/types.ts`、`model/schedule.ts`、`model/tasks.ts`、`model/groups.ts`、`model/heatmap.ts`
+- [ ] `sheet/types.ts`（去掉重复声明的 `Schedule`）、`sheet/schedule.ts`、`sheet/value.ts`、新文件 `sheet/remind.ts`
+- [ ] `links/parse.ts`、`links/useLinks.tsx`
+- [ ] 共用的日历图标（从 `shell/BottomNav.tsx` 提出来）
+- [ ] 清掉四份「上午、下午、晚上」的文字
+- [ ] `check.sh frontend` 通过
+
+## 切片 8：面板和提醒抽屉（前端 Opus，依赖 7；可与切片 9 并行）
+
+测试组 K2、K3。
+
+- [ ] 写 K2、K3 组测试（先失败）
+- [ ] 顶栏「待办｜日程」切换；`sheet/ui.tsx` 的标题位
+- [ ] `sheet/TodoSheet.tsx`：待办布局（到期一行）、日程布局（开始、结束、全天、颜色行）
+- [ ] 新文件 `sheet/RemindDrawer.tsx`：预设、自定义、说明行、上限
+- [ ] `sheet/CreateSheet.tsx`、`TypeTabs`：五个页签
+- [ ] `shell/useSheets.tsx`、`shell/sheetStore.ts`：打开日程面板、从某一天打开
+- [ ] `assistant/Cards.tsx`、`assistant/format.ts`、`assistant/fake/*`、`assistant/demo/boards.ts`
+- [ ] 390×844 对照 `GlassSplitTodoNew`、`GlassSplitEventNew`、`GlassSplitRemind`、`GlassSplitRemindCustom` 截图
+- [ ] `check.sh frontend` 通过
+
+## 切片 9：首页、日历、统计、待办页（前端 Opus，依赖 7；可与切片 8 并行）
+
+测试组 K4。
+
+- [ ] 写 K4 组测试（先失败）
+- [ ] `home/TaskCard.tsx`、`home/TaskChips.tsx`、`home/Hero.tsx`、`home/TodayCard.tsx`、`home/TaskDetailDialog.tsx`
+- [ ] `calendar/DayList.tsx`、`calendar/source.ts`、`calendar/DayCell.tsx`、`calendar/DayPopover.tsx`、`calendar/calendar.css`、`calendar/useCalendar.ts`
+- [ ] `stats/source.ts`、`stats/describe.ts`、`stats/reports.tsx`
+- [ ] `todo/TodoPage.tsx`、`todo/form.ts`、`todo/PickRow.tsx`
+- [ ] 到下一个整分重读的定时
+- [ ] 390×844 对照 `GlassSplitHome`、`GlassSplitCalendar` 截图
+- [ ] `check.sh frontend` 通过
+
+## 切片 10：收尾（主导会话）
+
+测试组 L。
+
+- [ ] 各分支并到一起后 `check.sh full` 通过
+- [ ] 画板没画的状态逐个截图交用户过目
+- [ ] 模拟器验收（用之前先报告，由主会话安排）
+- [ ] 真实模型验收（密钥由用户自己填）
+- [ ] 把最后定下的 `remind_times`、默认提醒、09:00 基准告诉 020 的会话，由它改 020 的 spec
+- [ ] `proposal.md` 和 `openspec/README.md` 的状态改成已完成；`docs/dev-log.md`、`docs/architecture.md`、`README.md` 由主会话统一更新
+
+## 实施记录
+
+（实施时逐片填写：提交、门禁结果、与 spec 不一致的地方、代定的事项、截图位置。）
+
+### 切片 0
+
+- 2026-12-29：四件套和测试用例清单初稿。只读了代码和文档，没有跑任何门禁、构建或测试。
+- 自己读代码核实过的：domain 的 `Schedule` 和 `Todo`、storage 的迁移写法和 `todo_repo` 的查询、core 的 `schedule.rs`、`todo_view.rs`、`context_service.rs`、`stats.rs`、`sync_merge.rs`、`todo_service.rs` 的函数清单、`repeat.rs`、`special_day.rs`、助手的动作清单、命令行的 `todo_cmd.rs` 和 `coverage.rs`。
+- 前端现状来自一次只读梳理（Opus），design 里的前端文件清单按它写，没有逐个文件自己复核。
+- 另派了一次后端只读梳理（Codex），写初稿时还没有交回；交回后要对照它核一遍 design 的各层落位和测试文件位置。
