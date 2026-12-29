@@ -1,4 +1,5 @@
-import type { Schedule, TodoRepeat } from "../api/types";
+import type { Schedule } from "../api/types";
+import type { RepeatRule } from "./repeat";
 
 export interface TaskTag {
   id: string;
@@ -16,7 +17,7 @@ export interface TaskItem {
   /** 实际生效的时间安排；start 与 end 都为 null = 没有日期 */
   schedule: Schedule;
   /** 不重复时没有 */
-  repeat?: TodoRepeat;
+  repeat?: RepeatRule;
   /** 完成那天的逻辑日；没完成，或刚勾选还没重新读取时为 null */
   completedDay: string | null;
   tag: TaskTag | null;

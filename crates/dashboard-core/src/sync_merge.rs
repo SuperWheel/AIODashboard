@@ -247,7 +247,9 @@ fn occurrence_field(
 
 fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResult<()> {
     match key {
-        "repeat" if v.is_string() => t.repeat = decode(v)?,
+        "repeat" => t.set_repeat(
+            dashboard_domain::RepeatSpec::from_sync(v).ok_or_else(|| invalid_field("repeat"))?,
+        ),
         "title" => t.title = todo_title(&decode::<String>(v)?)?,
         "notes" => t.notes = decode(v)?,
         "schedule" => {
@@ -384,6 +386,8 @@ fn merge_fields(
             let t = next.todo.get_or_insert_with(|| {
                 todo_repo::TodoRow(Todo {
                     repeat: Default::default(),
+                    repeat_interval: 1,
+                    repeat_weekdays: vec![],
                     id: id.clone(),
                     title: String::new(),
                     notes: String::new(),

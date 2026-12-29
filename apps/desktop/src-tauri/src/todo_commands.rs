@@ -294,6 +294,20 @@ mod tests {
     }
 
     #[test]
+    fn repeat_params_and_response() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        storage::migrate(&c).unwrap();
+        let items:Vec<CreateTodoInput>=from_value(json!([{"title":"例会","schedule":{"start":{"day":"2099-01-04"}},"repeat":"weekly","repeatInterval":2,"repeatWeekdays":[7,3]}])).unwrap();
+        let t = todo::create_batch(&c, &items, actor()).unwrap().remove(0);
+        assert_eq!(json!(t)["repeat_interval"], 2);
+        assert_eq!(json!(t)["repeat_weekdays"], json!([3, 7]));
+        let patch = from_value(json!({"repeatInterval":3,"repeatWeekdays":[1,5]})).unwrap();
+        let t = todo::edit(&c, &t.id, &patch, None, actor()).unwrap();
+        assert_eq!(json!(t)["repeat_interval"], 3);
+        assert_eq!(json!(t)["repeat_weekdays"], json!([1, 5]));
+    }
+
+    #[test]
     fn day_counts_response_matches_typescript() {
         let counts = DayCounts {
             day: "2026-12-24".into(),

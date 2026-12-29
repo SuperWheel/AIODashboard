@@ -1,5 +1,6 @@
 import type { TodoSource } from "../api/source";
 import type { TodoDetail } from "../api/types";
+import { repeatOf } from "../model/repeat";
 import type { TodoFormValue } from "../sheet/types";
 import { toCreateParams, todoChanges } from "../sheet/value";
 
@@ -13,7 +14,7 @@ export function toTodoForm(todo: TodoDetail, previews: ReadonlyMap<string, strin
     notes: todo.notes,
     // 编辑的是自己填的时间，不是跟随父任务之后生效的
     schedule: todo.schedule,
-    repeat: todo.repeat ?? "none",
+    repeat: repeatOf(todo),
     remind_minutes: todo.remind_minutes,
     location: todo.location,
     tag_id: todo.tag_id,

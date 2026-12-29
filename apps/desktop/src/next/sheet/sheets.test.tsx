@@ -4,6 +4,7 @@ import { CreateSheet } from "./CreateSheet";
 import { DaySheet } from "./DaySheet";
 import { SAMPLE_BOARDS, SAMPLE_NOW, SAMPLE_TAGS } from "./samples";
 import { TodoSheet } from "./TodoSheet";
+import type { RepeatRule } from "./types";
 
 // 静态渲染不执行浏览器布局副作用。
 vi.mock("react", async (original) => {
@@ -12,6 +13,7 @@ vi.mock("react", async (original) => {
 });
 
 const noop = () => {};
+const daily: RepeatRule = { unit: "daily", interval: 1, weekdays: [] };
 const base = { onSave: noop, onClose: noop, now: SAMPLE_NOW };
 
 function board(name: string, extra: object = {}) {
@@ -24,6 +26,14 @@ function board(name: string, extra: object = {}) {
     ),
   );
 }
+const EVENT = {
+  title: "和导师开会",
+  schedule: {
+    start: { day: "2026-12-27", time: "15:00", period: null },
+    end: { day: "2026-12-27", time: "16:00" },
+    all_day: false,
+  },
+};
 const saveDisabled = (html: string) => /<button[^>]*aria-label="保存"[^>]* disabled=""/.test(html);
 
 describe("待办和日程面板", () => {
@@ -61,7 +71,7 @@ describe("待办和日程面板", () => {
     expect(saveDisabled(html)).toBe(true);
   });
   it("预填了重复但没有日期的，开始是今天", () => {
-    const html = board("GlassTodoNew", { initial: { title: "跑步", repeat: "daily" } });
+    const html = board("GlassTodoNew", { initial: { title: "跑步", repeat: daily } });
     expect(html).toContain("开始日期：今天");
     expect(saveDisabled(html)).toBe(false);
   });
@@ -79,7 +89,7 @@ describe("待办和日程面板", () => {
     const html = board("GlassTodoNew", {
       initial: {
         title: "值夜班",
-        repeat: "daily",
+        repeat: daily,
         schedule: {
           start: { day: "2026-12-27", time: "23:00", period: null },
           end: { day: "2026-12-28", time: "07:00" },
@@ -89,6 +99,44 @@ describe("待办和日程面板", () => {
     });
     expect(html).toContain("每天重复的安排不能跨到第二天");
     expect(saveDisabled(html)).toBe(true);
+  });
+});
+
+describe("重复的两页", () => {
+  const open = (repeat: RepeatRule, extra: object = {}) =>
+    board("GlassTodoNewDate", { initial: { ...EVENT, repeat }, initialPanel: "repeat", ...extra });
+  const checked = (html: string) => [...html.matchAll(/<label[^>]*><input type="radio" name="repeat"([^>]*)>.*?<span[^>]*>([^<]*)</g)]
+    .filter((m) => m[1].includes("checked")).map((m) => m[2]);
+  const weekly = (interval: number, weekdays: number[]): RepeatRule => ({ unit: "weekly", interval, weekdays });
+
+  it("预设停在列表，选中的只有一项，右边写含义", () => {
+    const html = open(weekly(1, []));
+    expect(html).toContain('role="radiogroup" aria-label="重复"');
+    expect(checked(html)).toEqual(["每周"]);
+    for (const text of ["周一至周五", ">周日<", ">27 日<", ">12月27日<", "间隔、星期"]) expect(html).toContain(text);
+    expect(html).not.toContain("回到预设");
+    expect(checked(open(weekly(1, [1, 2, 3, 4, 5])))).toEqual(["工作日"]);
+  });
+
+  it("自定义的规则直接停在自定义页", () => {
+    const html = open(weekly(2, [3, 7]));
+    expect(html).toContain("每 2 周 · 周三、周日</span>");
+    expect(html).toContain('aria-label="回到预设"');
+    expect(html.match(/aria-pressed="true"[^>]*>[三日]</g)).toHaveLength(2);
+    expect(html).toContain("每 2 周的周三、周日重复，第一次是 12月27日");
+    expect(html).not.toContain('aria-label="重复"');
+  });
+
+  it("按周才选周几，间隔到头的按钮不可用", () => {
+    const html = open({ unit: "monthly", interval: 99, weekdays: [] });
+    expect(html).not.toContain("在周几");
+    expect(html).toMatch(/aria-label="间隔加一"[^>]* disabled=""/);
+    expect(html).not.toMatch(/aria-label="间隔减一"[^>]* disabled=""/);
+  });
+
+  it("开始日期不在选中的周几里，收起时也写第一次是哪天", () => {
+    expect(open(weekly(1, [1, 2, 3, 4, 5]), { initialPanel: undefined })).toContain("第一次是 12月28日 周一");
+    expect(open(weekly(1, []), { initialPanel: undefined })).not.toContain("第一次是");
   });
 });
 

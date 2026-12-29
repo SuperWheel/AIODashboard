@@ -165,8 +165,8 @@ fn t12_every_write_parameter_has_a_sample_and_field() {
         query(&c, &mut r, "stats.completed", json!({"day":TODAY}))["rows"][0]["code"].clone();
     let sp = query(&c, &mut r, "special_day.upcoming", json!({}))["rows"][0]["code"].clone();
     let samples = json!({
- "todo.create":[{"title":"甲","schedule":Schedule::on(TODAY),"repeat":"daily","tag":"新","notes":"备","location":"楼","remind_minutes":1,"children":["步骤"],"links":["https://example.org"]},{"title":"子","parent":"t1"}],
- "todo.update":[{"target":"t1","title":"改","schedule":Schedule::on(&day(1)),"repeat":"weekly","tag":"新","notes":"备","location":"楼","remind_minutes":1,"add_links":["https://example.org"]}],
+ "todo.create":[{"title":"甲","schedule":Schedule::on(TODAY),"repeat":"daily","tag":"新","notes":"备","location":"楼","remind_minutes":1,"children":["步骤"],"links":["https://example.org"]},{"title":"子","parent":"t1"},{"title":"例会","schedule":Schedule::on(TODAY),"repeat":"weekly","repeat_interval":2,"repeat_weekdays":[3,7]}],
+ "todo.update":[{"target":"t1","title":"改","schedule":Schedule::on(&day(1)),"repeat":"weekly","tag":"新","notes":"备","location":"楼","remind_minutes":1,"add_links":["https://example.org"]},{"target":"t1","repeat":"weekly","repeat_interval":2,"repeat_weekdays":[3,7]}],
  "todo.complete":[{"target":"t1"}],"todo.reopen":[{"target":done,"day":TODAY}],
  "special_day.create":[{"kind":"birthday","name":"生","day":TODAY,"repeat":"yearly","reminders":[],"color":"暖金","notes":"备"}],
  "special_day.update":[{"target":sp,"name":"改","day":TODAY,"repeat":"none","reminders":null,"color":"藤紫","notes":"备","home":false}],
@@ -182,10 +182,17 @@ fn t12_every_write_parameter_has_a_sample_and_field() {
                 .find(|e| e.get(k).is_some())
                 .unwrap_or_else(|| panic!("请补 {}.{k} 样例", a.name));
             let (p, _, _) = actions::prepare(&c, &r, one(&a.name, args.clone())).unwrap();
-            let key = if k == "add_links" {
-                "links"
-            } else {
-                k.as_str()
+            let key = match k.as_str() {
+                "add_links" => "links",
+                "repeat_interval" | "repeat_weekdays" => {
+                    assert_eq!(p.items()[0].args[k], args[k]);
+                    assert!(p.items()[0]
+                        .fields
+                        .iter()
+                        .any(|f| f.key == "repeat" && f.text == "每 2 周 · 周三、周日"));
+                    "repeat"
+                }
+                key => key,
             };
             assert!(
                 k == "target" || p.items()[0].fields.iter().any(|f| f.key == key),

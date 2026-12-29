@@ -61,6 +61,8 @@ fn item(id: &str, planned: &str, done: Option<&str>, order: f64) -> Todo {
     let time = DateTime::UNIX_EPOCH;
     Todo {
         repeat: Default::default(),
+        repeat_interval: 1,
+        repeat_weekdays: vec![],
         id: id.into(),
         title: id.into(),
         notes: String::new(),

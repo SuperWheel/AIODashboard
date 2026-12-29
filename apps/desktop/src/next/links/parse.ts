@@ -4,6 +4,7 @@ import type { PageKey } from "../shell/pages";
 import type { DayPeriod, Schedule, TodoRepeat } from "../api/types";
 import { normalizeHex } from "../sheet/color";
 import type { DayRemind } from "../sheet/types";
+import type { RepeatRule } from "../model/repeat";
 import type { StatsScope } from "../stats/types";
 
 /**
@@ -18,7 +19,7 @@ export type LinkTarget =
   | { to: "settings"; row?: RowKey }
   | { to: "todo_detail"; id: string }
   | { to: "special_day"; id: string }
-  | ({ to: "new_todo"; title: string; schedule: Schedule | null; repeat?: TodoRepeat; tag?: string } & TodoExtras)
+  | ({ to: "new_todo"; title: string; schedule: Schedule | null; repeat?: RepeatRule; tag?: string } & TodoExtras)
   | ({ to: "new_day"; kind: SpecialDay["kind"]; name: string; day: string | null; repeat: SpecialDay["repeat"] | null } & DayExtras);
 
 /** 021：地址里写了才有，没写的用面板自己的默认值 */
@@ -113,6 +114,19 @@ function readDayExtras(query: URLSearchParams): DayExtras {
   return { ...(remind !== undefined && { remind }), ...(color && { color }), ...(notes && { notes }) };
 }
 
+/** 规则认得，间隔或周几写错时按默认的算 */
+function readRepeat(query: URLSearchParams): RepeatRule | null {
+  const unit = REPEATS.find((r) => r === query.get("repeat"));
+  if (!unit) return null;
+  const interval = query.get("repeat_interval") ?? "";
+  const days = query.get("repeat_weekdays") ?? "";
+  return {
+    unit,
+    interval: unit !== "none" && /^[1-9]\d?$/.test(interval) ? Number(interval) : 1,
+    weekdays: unit === "weekly" && /^[1-7](,[1-7])*$/.test(days) ? [...new Set(days.split(",").map(Number))].sort() : [],
+  };
+}
+
 /** 认不出是哪个页面时返回 null；页面认得、后面写错的，回到那个页面。 */
 export function parseLink(url: string): LinkTarget | null {
   // 各内核对自定义协议的 URL 解析不一致，这里自己拆
@@ -149,7 +163,7 @@ export function parseLink(url: string): LinkTarget | null {
     }
     case "new":
       if (rest === "todo") {
-        const repeat = REPEATS.find((r) => r === query.get("repeat"));
+        const repeat = readRepeat(query);
         const tag = query.get("tag");
         return {
           to: "new_todo",

@@ -645,3 +645,39 @@ fn h6_repeat_completion_and_time_sync() {
         Some("10:00")
     );
 }
+
+#[test]
+fn e3_custom_repeat_two_clients() {
+    two_clients!(a, b, sync_agenda);
+    let mut input = planned("隔周课");
+    input.schedule = Schedule::on("2099-01-04");
+    input.repeat = dashboard_domain::TodoRepeat::Weekly;
+    input.repeat_interval = 2;
+    input.repeat_weekdays = vec![3, 7];
+    let id = create(&a, &input, Actor::User).unwrap().id;
+    assert_eq!(
+        sync_agenda("2099-01-04").planned[0].todo.repeat_weekdays,
+        [3, 7]
+    );
+    assert!(sync_agenda("2099-01-07").planned.is_empty());
+    assert_eq!(
+        set_done(&b, &id, true, None, Actor::User)
+            .unwrap()
+            .next_day
+            .as_deref(),
+        Some("2099-01-14")
+    );
+    assert_eq!(sync_agenda("2099-01-04").done_count, 1);
+    edit(
+        &b,
+        &id,
+        &EditTodo {
+            repeat_interval: Some(1),
+            ..Default::default()
+        },
+        None,
+        Actor::User,
+    )
+    .unwrap();
+    assert_eq!(sync_agenda("2099-01-14").planned[0].todo.repeat_interval, 1);
+}

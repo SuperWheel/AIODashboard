@@ -137,12 +137,12 @@ pub(super) fn present(tx: &Connection, row: TodoRow) -> CoreResult<Todo> {
         )?
         .todo;
         if series.root.id == row.id {
-            t.repeat = row.repeat;
+            t.set_repeat(series.rule.spec());
         }
         t
     } else {
         let mut t = row.0;
-        t.repeat = TodoRepeat::None;
+        t.set_repeat(TodoRepeat::None.into());
         t
     };
     display_tag(tx, todo)
@@ -371,7 +371,7 @@ fn save_change(
             for key in fields.keys() {
                 before[key] = match key.as_str() {
                     "schedule" => json!(row.schedule),
-                    "repeat" => json!(row.repeat),
+                    "repeat" => row.repeat_spec().sync_value(),
                     "completion" => completion(row.completed_at.zip(row.completed_day.as_deref()))
                         ["completion"]
                         .take(),
@@ -415,11 +415,7 @@ pub(super) fn edit(
         return Err(invalid_day());
     }
     let day = series.as_ref().map(|r| r.selected(tx, key)).transpose()?;
-    let repeat = input.repeat.unwrap_or(row.repeat);
-    if input.repeat.is_some() && repeat != TodoRepeat::None && row.parent_id.is_some() {
-        return Err(CoreError::Validation("子任务不能设置重复".into()));
-    }
-    if input.schedule.is_none() && input.repeat.is_none() {
+    if input.schedule.is_none() && !input.edits_repeat() {
         return Ok((save_fields(tx, row, patch, actor, action)?, undo));
     }
     let shown = match (&series, day) {
@@ -432,18 +428,24 @@ pub(super) fn edit(
         .map(Option::unwrap_or_default)
         .unwrap_or_else(|| shown.clone());
     let child = row.parent_id.is_some();
-    schedule::validate(&submitted, child)?;
+    // 合并后实际显示的周几可能包含起点，单改钟点不能把这天移走。
+    let existing = match &series {
+        Some(r) if !child => r.rule.spec(),
+        _ => row.repeat_spec(),
+    };
+    let (spec, submitted) = repeat::normalize(input.repeat_spec(&existing)?, submitted, child)?;
+    let unchanged = spec == existing;
     let anchor = match (&series, day) {
         (Some(r), Some(d)) if child => repeat::at(&submitted, d, r.rule.start)?,
-        (Some(r), Some(d)) => r.rule.origin(d, &submitted, repeat)?,
+        (Some(r), Some(d)) => r.rule.origin(d, &submitted, spec.clone())?,
         _ => submitted.clone(),
     };
-    let new = Rule::new(repeat, &anchor, child)?;
+    let new = Rule::new(spec.clone(), &anchor, child)?;
     if anchor != row.schedule {
         patch["schedule"] = json!(anchor);
     }
-    if repeat != row.repeat {
-        patch["repeat"] = json!(repeat);
+    if !unchanged {
+        patch["repeat"] = spec.sync_value();
     }
     if series.is_none() && new.is_none() {
         return Ok((save_fields(tx, row, patch, actor, action)?, undo));
@@ -451,7 +453,7 @@ pub(super) fn edit(
     let start = new.map(|r| r.start);
     if child
         || (schedule::dates(&submitted).map(|p| p.0) == schedule::dates(&shown).map(|p| p.0)
-            && repeat == row.repeat)
+            && unchanged)
     {
         let next = save_change(tx, &row, patch, actor, action, &mut undo)?;
         check_limit(tx, &next)?;
@@ -470,7 +472,7 @@ pub(super) fn edit(
         }
     }
     patch["schedule"] = json!(anchor);
-    patch["repeat"] = json!(repeat);
+    patch["repeat"] = spec.sync_value();
     let before = current_view(tx, &row.id)?;
     if let Some(r) = &series {
         preserve_legacy(tx, &row, r.rule, &mut patch)?;

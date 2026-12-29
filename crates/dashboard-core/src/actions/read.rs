@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 
 pub(super) struct Results {
     card: ResultCard,
-    ids: Vec<String>,
+    targets: Vec<(String, Option<dashboard_domain::RepeatSpec>)>,
     stats: Option<StatsReport>,
     extra: Value,
     child_ids: Vec<String>,
@@ -42,14 +42,21 @@ impl Results {
                 more: 0,
                 url: Some(url),
             },
-            ids: vec![],
+            targets: vec![],
             stats: None,
             extra: json!({}),
             child_ids: vec![],
             row_details: vec![],
         }
     }
-    fn push(&mut self, path: &str, id: String, title: String, text: String) {
+    fn push(
+        &mut self,
+        path: &str,
+        id: String,
+        title: String,
+        text: String,
+        repeat: Option<dashboard_domain::RepeatSpec>,
+    ) {
         if self.card.rows.len() >= 20 {
             self.card.more += 1;
             return;
@@ -60,15 +67,17 @@ impl Results {
             text: Some(text),
             url: Some(detail(path, &id)),
         });
-        self.ids.push(id);
+        self.targets.push((id, repeat));
     }
     fn todo(&mut self, v: TodoView) {
         if v.todo.status == TodoStatus::Open {
+            let spec = v.todo.repeat_spec();
             self.push(
                 "todo",
                 v.todo.id,
                 v.todo.title,
                 schedule_text(&v.effective, false),
+                Some(spec),
             );
         }
     }
@@ -78,6 +87,7 @@ impl Results {
             v.special_day.id,
             v.special_day.name,
             v.occurrence.day,
+            None,
         );
     }
     pub(super) fn card(mut self, name: &str) -> ResultCard {
@@ -123,7 +133,10 @@ impl Results {
                             v[k] = value.clone();
                         }
                     }
-                    if let Some(id) = self.ids.get(i) {
+                    if let Some((id, spec)) = self.targets.get(i) {
+                        if let Some(spec) = spec {
+                            super::write::repeat_args(&mut v, spec);
+                        }
                         v["code"] = json!(refs.register(id));
                     }
                     v
@@ -334,13 +347,14 @@ pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Resu
     });
     out.card.more = total.saturating_sub(offset).saturating_sub(30);
     for (v, tag) in views.into_iter().skip(offset).take(30) {
+        let spec = v.todo.repeat_spec();
         out.card.rows.push(ResultRow {
             title: v.todo.title,
             text: Some(schedule_text(&v.effective, false)),
             tag: tag.map(|t| t.name.clone()),
             url: Some(detail("todo", &v.todo.id)),
         });
-        out.ids.push(v.todo.id);
+        out.targets.push((v.todo.id, Some(spec)));
     }
     Ok(out)
 }
@@ -385,11 +399,13 @@ pub(super) fn agenda(c: &Connection, today: &str, a: &Value) -> CoreResult<Resul
             } else {
                 "未完成"
             };
+            let spec = v.todo.repeat_spec();
             out.push(
                 "todo",
                 v.todo.id,
                 v.todo.title,
                 format!("{d} · {} · {status}", schedule_text(&v.effective, false)),
+                Some(spec),
             );
         }
         for v in crate::special_day::occurring_on(&special, &d, today)? {

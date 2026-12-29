@@ -40,7 +40,8 @@ pub(in crate::actions) fn todo_show(c: &Connection, _: &str, a: &Value) -> CoreR
         "提醒",
         crate::actions::write::reminder(&json!(t.remind_minutes), &v.effective),
     );
-    out.info("重复", crate::actions::write::repeat_text(t.repeat));
+    let spec = t.repeat_spec();
+    out.info("重复", crate::repeat::text(&spec));
     out.info("地点", &t.location);
     out.info("备注", &comments);
     out.info("标签", tag.as_deref().unwrap_or("没有标签"));
@@ -73,7 +74,8 @@ pub(in crate::actions) fn todo_show(c: &Connection, _: &str, a: &Value) -> CoreR
             links.push(json!({"title":link.meta.title,"url":url}));
         }
     }
-    out.extra = json!({"status":t.status,"schedule":v.effective,"repeat":t.repeat,"remind_minutes":t.remind_minutes,"remind_at":v.remind_at,"notes":comments,"location":t.location,"tag":tag,"parent":parent,"children":children,"links":links,"image_count":v.image_count});
+    out.extra = json!({"status":t.status,"schedule":v.effective,"remind_minutes":t.remind_minutes,"remind_at":v.remind_at,"notes":comments,"location":t.location,"tag":tag,"parent":parent,"children":children,"links":links,"image_count":v.image_count});
+    crate::actions::write::repeat_args(&mut out.extra, &spec);
     Ok(out)
 }
 pub(in crate::actions) fn special_show(c: &Connection, _: &str, a: &Value) -> CoreResult<Results> {
@@ -123,6 +125,7 @@ pub(in crate::actions) fn completed(c: &Connection, today: &str, a: &Value) -> C
             row.id,
             row.title,
             format!("{} {}{planned}", row.completed_day, row.completed_time),
+            None,
         );
     }
     Ok(out)

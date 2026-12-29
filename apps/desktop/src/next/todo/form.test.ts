@@ -43,7 +43,7 @@ describe("编辑面板和待办来源之间", () => {
     const { source, id, form } = await cpa();
     const edit = vi.spyOn(source, "edit");
     const detail = { ...(await source.show(id)), repeat: "weekly" as const, occurrence: { day: today, state: "current" as const } };
-    expect(toTodoForm(detail, none).repeat).toBe("weekly");
+    expect(toTodoForm(detail, none).repeat).toEqual({ unit: "weekly", interval: 1, weekdays: [] });
     await saveTodo(source, id, form, { ...form, notes: "改了" }, today);
     expect(edit).toHaveBeenCalledWith(id, { notes: "改了" }, today);
   });

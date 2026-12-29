@@ -56,6 +56,8 @@ dashboard todo add "交报告" --end 2026-12-29T17:00
 dashboard todo add "研讨会" --start 2026-12-30 --end 2026-12-31 --all-day
 # 重复待办每次单独完成，完成后给出下一次的日期（daily | weekly | monthly | yearly | none）
 dashboard todo add "组会" --start 2026-12-28T09:00 --repeat weekly
+# 每 2 周的周三、周日；工作日是 --repeat weekly --repeat-weekdays 1,2,3,4,5
+dashboard todo add "跑步" --start 2026-12-27T07:00 --repeat weekly --repeat-interval 2 --repeat-weekdays 3,7
 
 dashboard special-day add "小林生日" --kind birthday --day 2000-12-30 --remind 1@09:00 --json
 dashboard special-day home --json

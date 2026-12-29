@@ -266,6 +266,10 @@ fn i3_prompt_includes_weekly_todo() {
         .0;
     let items: serde_json::Value = serde_json::from_str(data).unwrap();
     assert_eq!(items[0]["repeat"], "weekly");
+    assert_eq!(items[0]["repeat_interval"], 1);
+    assert_eq!(items[0]["repeat_weekdays"], json!([]));
+    assert!(prompt.contains("repeat_weekdays=[1,2,3,4,5]"));
+    assert!(prompt.contains("repeat_interval=2"));
     assert_eq!(items[0]["title"], "组会");
     assert!(prompt.split_once("<今天>").unwrap().0.contains("weekly"));
 }

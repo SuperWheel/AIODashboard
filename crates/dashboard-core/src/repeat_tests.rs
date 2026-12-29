@@ -1172,3 +1172,6 @@ fn j3_single_change() {
     assert_eq!((merged.clocks.len(), merged.occurrences.len()), (1, 1));
     assert!(snap(&c, ID, "2020-01-01").is_some());
 }
+
+#[path = "repeat_rules_tests.rs"]
+mod rules;

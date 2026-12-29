@@ -34,6 +34,8 @@ fn open(id: &str, s: Schedule) -> Todo {
         .and_utc();
     Todo {
         repeat: Default::default(),
+        repeat_interval: 1,
+        repeat_weekdays: vec![],
         id: format!("tdo_{id}"),
         title: id.into(),
         schedule: s,

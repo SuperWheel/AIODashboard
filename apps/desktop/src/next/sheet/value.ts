@@ -1,5 +1,7 @@
+import type { TodoRepeat } from "../api/types";
+import { NO_REPEAT, sameRepeat, type RepeatRule } from "../model/repeat";
 import { EMPTY_SCHEDULE } from "./schedule";
-import type { RepeatRule, Schedule, SheetImage, TodoFormValue } from "./types";
+import type { Schedule, SheetImage, TodoFormValue } from "./types";
 
 export const LOCATION_MAX = 200;
 export const TAG_NAME_MAX = 20;
@@ -8,7 +10,7 @@ export const EMPTY_TODO: TodoFormValue = {
   title: "",
   notes: "",
   schedule: EMPTY_SCHEDULE,
-  repeat: "none",
+  repeat: NO_REPEAT,
   remind_minutes: null,
   location: "",
   tag_id: null,
@@ -43,12 +45,26 @@ export function linkText(url: string, title: string | null): string {
   }
 }
 
+interface RepeatParams {
+  repeat?: TodoRepeat;
+  repeatInterval?: number;
+  repeatWeekdays?: number[];
+}
+
+/** 给了 repeat 后端就整个替换规则，默认的间隔和周几不用传。 */
+function repeatParams({ unit, interval, weekdays }: RepeatRule): RepeatParams {
+  return {
+    repeat: unit,
+    ...(interval > 1 && { repeatInterval: interval }),
+    ...(weekdays.length > 0 && { repeatWeekdays: [...weekdays] }),
+  };
+}
+
 /** 012 的 `todo_create` 参数（图片要等待办建好后再逐张上传）。 */
-export interface TodoCreateParams {
+export interface TodoCreateParams extends RepeatParams {
   title: string;
   notes?: string;
   schedule?: Schedule;
-  repeat?: RepeatRule;
   location?: string;
   remindMinutes?: number;
   tagId?: string;
@@ -62,7 +78,7 @@ export function toCreateParams(value: TodoFormValue): TodoCreateParams {
     title: value.title,
     ...(value.notes && { notes: value.notes }),
     ...((schedule.start || schedule.end) && { schedule }),
-    ...(value.repeat !== "none" && { repeat: value.repeat }),
+    ...(value.repeat.unit !== "none" && repeatParams(value.repeat)),
     ...(value.location && { location: value.location }),
     ...(value.remind_minutes !== null && { remindMinutes: value.remind_minutes }),
     ...(value.tag_id && { tagId: value.tag_id }),
@@ -72,11 +88,10 @@ export function toCreateParams(value: TodoFormValue): TodoCreateParams {
 }
 
 /** 012 的 `todo_edit` 的 patch：缺键 = 不改，null = 清除。 */
-export interface TodoPatch {
+export interface TodoPatch extends RepeatParams {
   title?: string;
   notes?: string;
   schedule?: Schedule;
-  repeat?: RepeatRule;
   location?: string;
   remindMinutes?: number | null;
   tagId?: string | null;
@@ -98,7 +113,7 @@ export function todoChanges(before: TodoFormValue, after: TodoFormValue): TodoCh
   if (after.notes !== before.notes) patch.notes = after.notes;
   if (JSON.stringify(plain(after.schedule)) !== JSON.stringify(plain(before.schedule)))
     patch.schedule = after.schedule;
-  if (after.repeat !== before.repeat) patch.repeat = after.repeat;
+  if (!sameRepeat(after.repeat, before.repeat)) Object.assign(patch, repeatParams(after.repeat));
   if (after.location !== before.location) patch.location = after.location;
   if (after.remind_minutes !== before.remind_minutes) patch.remindMinutes = after.remind_minutes;
   if (after.tag_id !== before.tag_id) patch.tagId = after.tag_id;

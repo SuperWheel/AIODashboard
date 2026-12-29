@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension, Result, Row};
 
 const COLS: &str = "id,title,notes,parent_id,status,completed_at,completed_day,sort_order,
     created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,
-    location,remind_minutes,tag_id,repeat";
+    location,remind_minutes,tag_id,repeat,repeat_interval,repeat_weekdays";
 
 /// 数据库中的起点行，不能直接作为列表中某一次返回。
 #[derive(Debug, Clone, PartialEq)]
@@ -138,6 +138,8 @@ pub(super) fn map(r: &Row) -> Result<TodoRow> {
         location: r.get(17)?,
         remind_minutes: r.get(18)?,
         tag_id: r.get(19)?,
+        repeat_interval: r.get(21)?,
+        repeat_weekdays: weekdays(r.get(22)?),
         repeat: match r.get::<_, String>(20)?.as_str() {
             "none" => TodoRepeat::None,
             "daily" => TodoRepeat::Daily,
@@ -149,6 +151,66 @@ pub(super) fn map(r: &Row) -> Result<TodoRow> {
     }))
 }
 
+fn repeat_name(repeat: TodoRepeat) -> &'static str {
+    match repeat {
+        TodoRepeat::None => "none",
+        TodoRepeat::Daily => "daily",
+        TodoRepeat::Weekly => "weekly",
+        TodoRepeat::Monthly => "monthly",
+        TodoRepeat::Yearly => "yearly",
+    }
+}
+
+fn weekdays(mask: u8) -> Vec<u8> {
+    (1..=7).filter(|d| mask & (1 << (d - 1)) != 0).collect()
+}
+
+fn weekday_mask(days: &[u8]) -> Result<u8> {
+    days.iter().try_fold(0, |mask, d| {
+        if !(1..=7).contains(d) {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        Ok(mask | (1 << (d - 1)))
+    })
+}
+
+pub(super) fn backfill_repeat(c: &Connection) -> Result<()> {
+    let mut query = c.prepare(
+        "SELECT o.entity_id,o.hlc,o.patch FROM sync_ops o
+        JOIN todos t ON t.id=o.entity_id
+        LEFT JOIN sync_field_clock f ON f.entity_id=o.entity_id AND f.field='repeat'
+        WHERE o.entity_type='todo' AND (f.hlc IS NULL OR o.hlc>f.hlc)
+          AND CASE WHEN json_valid(o.patch) THEN json_type(o.patch,'$.repeat') IS NOT NULL END
+        ORDER BY o.entity_id,o.hlc DESC",
+    )?;
+    let mut rows = query.query([])?;
+    let mut saved = None;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        if saved.as_ref() == Some(&id) {
+            continue;
+        }
+        let Ok(patch) = serde_json::from_str::<serde_json::Value>(&row.get::<_, String>(2)?) else {
+            continue;
+        };
+        let Some(spec) = dashboard_domain::RepeatSpec::from_sync(&patch["repeat"]) else {
+            continue;
+        };
+        c.execute(
+            "UPDATE todos SET repeat=?2,repeat_interval=?3,repeat_weekdays=?4 WHERE id=?1",
+            params![
+                id,
+                repeat_name(spec.repeat),
+                spec.interval,
+                weekday_mask(&spec.weekdays)?
+            ],
+        )?;
+        crate::sync_repo::set_clock(c, &id, "repeat", &dashboard_domain::Hlc(row.get(1)?))?;
+        saved = Some(id);
+    }
+    Ok(())
+}
+
 pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
     let status = match t.status {
         TodoStatus::Open => "open",
@@ -157,13 +219,14 @@ pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
     let s = t.schedule.start.as_ref();
     let e = t.schedule.end.as_ref();
     let sql=format!("INSERT INTO todos ({COLS},planned_day,day_inherited)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,1)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,1)
         ON CONFLICT(id) DO UPDATE SET title=excluded.title,notes=excluded.notes,parent_id=excluded.parent_id,
         status=excluded.status,completed_at=excluded.completed_at,completed_day=excluded.completed_day,
         sort_order=excluded.sort_order,created_at=excluded.created_at,updated_at=excluded.updated_at,
         deleted_at=excluded.deleted_at,start_day=excluded.start_day,start_time=excluded.start_time,
         start_period=excluded.start_period,end_day=excluded.end_day,end_time=excluded.end_time,
-        all_day=excluded.all_day,location=excluded.location,remind_minutes=excluded.remind_minutes,tag_id=excluded.tag_id,repeat=excluded.repeat");
+        all_day=excluded.all_day,location=excluded.location,remind_minutes=excluded.remind_minutes,tag_id=excluded.tag_id,repeat=excluded.repeat,
+        repeat_interval=excluded.repeat_interval,repeat_weekdays=excluded.repeat_weekdays");
     c.execute(
         &sql,
         params![
@@ -187,13 +250,9 @@ pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
             t.location,
             t.remind_minutes,
             t.tag_id,
-            match t.repeat {
-                TodoRepeat::None => "none",
-                TodoRepeat::Daily => "daily",
-                TodoRepeat::Weekly => "weekly",
-                TodoRepeat::Monthly => "monthly",
-                TodoRepeat::Yearly => "yearly",
-            },
+            repeat_name(t.repeat),
+            t.repeat_interval,
+            weekday_mask(&t.repeat_weekdays)?,
             t.created_at.date_naive().to_string(),
         ],
     )?;
