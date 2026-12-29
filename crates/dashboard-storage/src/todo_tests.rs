@@ -57,7 +57,7 @@ fn explicit_directory_and_version_ceiling() -> rusqlite::Result<()> {
     assert!(migrate(&c).is_err());
     drop(c);
     let msg = open_in_dir(&dir).unwrap_err().to_string();
-    assert!(msg.contains("18") && msg.contains("19"), "{msg}");
+    assert!(msg.contains("19") && msg.contains("20"), "{msg}");
     std::fs::remove_dir_all(dir).unwrap();
     Ok(())
 }
@@ -220,7 +220,7 @@ fn a3_v11_rollback_and_retry() -> rusqlite::Result<()> {
 }
 
 fn old_todo(c: &Connection) -> rusqlite::Result<Option<todo_repo::TodoRow>> {
-    c.query_row("SELECT id,title,notes,parent_id,status,completed_at,completed_day,sort_order,created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,location,remind_minutes,tag_id,'none',1,0 FROM todos WHERE id='tdo_old'",[],todo_repo::map).map(Some)
+    c.query_row("SELECT id,title,notes,parent_id,status,completed_at,completed_day,sort_order,created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,location,remind_minutes,tag_id,'none',1,0,'todo',NULL,'[]' FROM todos WHERE id='tdo_old'",[],todo_repo::map).map(Some)
 }
 
 #[test]
@@ -317,7 +317,7 @@ fn repeat_a1_a2_upgrade_and_rollback() -> rusqlite::Result<()> {
     assert_eq!(checked_version(&c)?, MAX_VERSION);
     assert_eq!(
         c.query_row(
-            "SELECT count(*) FROM (SELECT *, 'none',1,0 FROM old EXCEPT SELECT * FROM todos)",
+            "SELECT count(*) FROM (SELECT *, 'none',1,0,'todo',NULL,'[]' FROM old EXCEPT SELECT * FROM todos)",
             [],
             |r| r.get::<_, usize>(0)
         )?,
@@ -441,7 +441,7 @@ fn d9_v17_preserves_v16_rows_and_process() -> rusqlite::Result<()> {
     let before = rows()?;
     migrate(&c)?;
     migrate(&c)?;
-    assert_eq!(checked_version(&c)?, 18);
+    assert_eq!(checked_version(&c)?, MAX_VERSION);
     assert_eq!(rows()?, before);
     Ok(())
 }
@@ -458,10 +458,10 @@ fn a1_v18_defaults_preserve_every_column() -> rusqlite::Result<()> {
     }
     c.execute_batch("PRAGMA user_version=17; CREATE TEMP TABLE old AS SELECT * FROM todos")?;
     migrate(&c)?;
-    assert_eq!(checked_version(&c)?, 18);
+    assert_eq!(checked_version(&c)?, MAX_VERSION);
     assert_eq!(
         c.query_row(
-            "SELECT count(*) FROM (SELECT *,1,0 FROM old EXCEPT SELECT * FROM todos)",
+            "SELECT count(*) FROM (SELECT *,1,0,'todo',NULL,'[]' FROM old EXCEPT SELECT * FROM todos)",
             [],
             |r| r.get::<_, usize>(0)
         )?,
@@ -479,6 +479,309 @@ fn a1_v18_defaults_preserve_every_column() -> rusqlite::Result<()> {
             |r| r.get::<_, u8>(0)
         )?,
         68
+    );
+    Ok(())
+}
+#[path = "../tests/support/kind.rs"]
+mod kind_fixture;
+
+fn v18() -> rusqlite::Result<Connection> {
+    let c = Connection::open_in_memory()?;
+    for schema in [
+        SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8,
+        SCHEMA_V9, SCHEMA_V10, SCHEMA_V11, SCHEMA_V12, SCHEMA_V13, SCHEMA_V14, SCHEMA_V15,
+        SCHEMA_V16, SCHEMA_V17, SCHEMA_V18,
+    ] {
+        c.execute_batch(schema)?;
+    }
+    c.pragma_update(None, "user_version", 18)?;
+    Ok(c)
+}
+
+fn unchanged(c: &Connection, old: &str, table: &str) -> rusqlite::Result<()> {
+    let columns = c
+        .prepare(&format!("SELECT * FROM {old}"))?
+        .column_names()
+        .join(",");
+    for (a, b) in [(old, table), (table, old)] {
+        let sql = format!(
+            "SELECT count(*) FROM (SELECT {columns} FROM {a} EXCEPT SELECT {columns} FROM {b})"
+        );
+        assert_eq!(
+            c.query_row(&sql, [], |r| r.get::<_, usize>(0))?,
+            0,
+            "{a} 对 {b}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn kind_a1_v18_preserves_m1_to_m21() -> rusqlite::Result<()> {
+    let c = v18()?;
+    kind_fixture::seed_v18(&c)?;
+    c.execute_batch(
+        "CREATE TEMP TABLE old AS SELECT * FROM todos;
+        CREATE TEMP TABLE old_records AS SELECT * FROM todo_occurrences;",
+    )?;
+    migrate(&c)?;
+    unchanged(&c, "old", "todos")?;
+    unchanged(&c, "old_records", "todo_occurrences")?;
+    for n in 1..=21 {
+        let id = format!("M{n}");
+        let actual = c.query_row(
+            "SELECT kind,color,reminders FROM todos WHERE id=?1",
+            [&id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
+        )?;
+        let kind = if matches!(n, 8..=12 | 18 | 20) {
+            "event"
+        } else {
+            "todo"
+        };
+        let reminders = match n {
+            15 => "[15]",
+            16 => "[0]",
+            _ => "[]",
+        };
+        assert_eq!(actual, (kind.into(), None, reminders.into()), "{id}");
+    }
+    Ok(())
+}
+
+#[test]
+fn kind_a2_no_log_changes() -> rusqlite::Result<()> {
+    let c = v18()?;
+    kind_fixture::seed_v18(&c)?;
+    c.execute_batch("INSERT INTO activity_log VALUES('a','2026-12-01T00:00:00Z','cli','create','todo','M8','{}');
+      INSERT INTO sync_ops VALUES('op','dev','0000000000001:00000:dev','todo','M8','{\"title\":\"旧条目8\"}','local',NULL,'2026-12-01T00:00:00Z');
+      INSERT INTO sync_field_clock VALUES('M8','title','0000000000001:00000:dev')")?;
+    let tables = ["sync_ops", "sync_field_clock", "activity_log"];
+    for t in tables {
+        c.execute_batch(&format!("CREATE TEMP TABLE old_{t} AS SELECT * FROM {t}"))?;
+    }
+    migrate(&c)?;
+    assert_eq!(checked_version(&c)?, 19);
+    for t in tables {
+        unchanged(&c, &format!("old_{t}"), t)?;
+    }
+    Ok(())
+}
+
+fn skipped(c: &Connection, id: &str, n: u32, patch: serde_json::Value) -> rusqlite::Result<()> {
+    c.execute("INSERT INTO sync_ops VALUES(?1,'dev',?1,'todo',?2,?3,'remote',NULL,'2026-12-01T00:00:00Z')",
+     [format!("{n:013}:00000:dev"),id.into(),patch.to_string()])?;
+    Ok(())
+}
+
+#[test]
+fn kind_a3_atomic_retry_and_ceiling() -> rusqlite::Result<()> {
+    let c = v18()?;
+    kind_fixture::seed_v18(&c)?;
+    skipped(&c, "M8", 1, serde_json::json!({"kind":"todo"}))?;
+    c.execute_batch(
+        "CREATE TEMP TRIGGER reject_clock BEFORE INSERT ON sync_field_clock
+      BEGIN SELECT RAISE(ABORT,'拒绝补读'); END;",
+    )?;
+    assert!(migrate(&c).is_err());
+    assert_eq!(checked_version(&c)?, 18);
+    for col in ["kind", "color", "reminders"] {
+        assert!(c.prepare(&format!("SELECT {col} FROM todos")).is_err());
+    }
+    c.execute_batch("DROP TRIGGER reject_clock")?;
+    migrate(&c)?;
+    assert_eq!(checked_version(&c)?, 19);
+    let changes = c.total_changes();
+    migrate(&c)?;
+    assert_eq!(changes, c.total_changes());
+    c.pragma_update(None, "user_version", 20)?;
+    assert!(migrate(&c).is_err());
+    Ok(())
+}
+
+#[test]
+fn kind_a4_latest_valid_per_field() -> rusqlite::Result<()> {
+    use serde_json::json;
+    let c = v18()?;
+    kind_fixture::seed_v18(&c)?;
+    for (n, p) in [
+        (
+            3,
+            json!({"kind":"event","color":"#AEDC12","reminders":[0,15,527040]}),
+        ),
+        (1, json!({"kind":"todo","color":"#000000","reminders":[1]})),
+        (4, json!({"kind":"note","color":"blue","reminders":[-1]})),
+        (5, json!({"reminders":[1,2,3,4,5,6]})),
+        (6, json!({"reminders":[15,0]})),
+        (7, json!({"reminders":[1,1]})),
+        (8, json!({"reminders":[527041]})),
+        (9, json!({"reminders":[1.5]})),
+        (10, json!({"reminders":null})),
+    ] {
+        skipped(&c, "M1", n, p)?;
+    }
+    skipped(
+        &c,
+        "M2",
+        11,
+        json!({"color":"#FFFFFF","reminders":[5],"kind":"event"}),
+    )?;
+    skipped(&c, "M2", 12, json!({"color":null,"reminders":[]}))?;
+    c.execute_batch("INSERT INTO sync_field_clock VALUES('M2','kind','0000000000013:00000:dev')")?;
+    let log = sync_repo::list(&c)?;
+    migrate(&c)?;
+    assert_eq!(sync_repo::list(&c)?, log);
+    let clocks = sync_repo::clocks(&c, "M1")?;
+    for key in ["kind", "color", "reminders"] {
+        assert_eq!(clocks[key].0, "0000000000003:00000:dev");
+    }
+    let clocks = sync_repo::clocks(&c, "M2")?;
+    assert_eq!(clocks["kind"].0, "0000000000013:00000:dev");
+    for key in ["color", "reminders"] {
+        assert_eq!(clocks[key].0, "0000000000012:00000:dev");
+    }
+    let fields = |id: &str| {
+        c.query_row(
+            "SELECT kind,color,reminders FROM todos WHERE id=?1",
+            [id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            },
+        )
+    };
+    assert_eq!(
+        fields("M1")?,
+        (
+            "event".into(),
+            Some("#AEDC12".into()),
+            "[0,15,527040]".into()
+        )
+    );
+    assert_eq!(fields("M2")?, ("todo".into(), None, "[]".into()));
+    Ok(())
+}
+
+#[test]
+fn kind_a5_explicit_todo_wins_over_dates() -> rusqlite::Result<()> {
+    let c = v18()?;
+    kind_fixture::seed_v18(&c)?;
+    skipped(&c, "M8", 1, serde_json::json!({"kind":"todo"}))?;
+    migrate(&c)?;
+    assert_eq!(
+        c.query_row("SELECT kind FROM todos WHERE id='M8'", [], |r| r
+            .get::<_, String>(0))?,
+        "todo"
+    );
+    assert!(sync_repo::clocks(&c, "M8")?.contains_key("kind"));
+    Ok(())
+}
+
+#[test]
+fn kind_a7_defaults_and_check() -> rusqlite::Result<()> {
+    let c = v18()?;
+    migrate(&c)?;
+    c.execute_batch(
+        "INSERT INTO todos(id,title,notes,planned_day,status,sort_order,created_at,updated_at)
+      VALUES('a','标题','','','open',1,'2026-12-01T00:00:00Z','2026-12-01T00:00:00Z')",
+    )?;
+    assert!(c.query_row(
+        "SELECT kind='todo' AND color IS NULL AND reminders='[]' FROM todos",
+        [],
+        |r| r.get::<_, bool>(0)
+    )?);
+    assert_eq!(
+        c.execute("UPDATE todos SET kind='note'", [])
+            .unwrap_err()
+            .sqlite_error_code(),
+        Some(rusqlite::ErrorCode::ConstraintViolation)
+    );
+    Ok(())
+}
+
+// 只回放 023 的三个存储字段。在线合并由切片 3 接入。
+#[test]
+fn kind_a6_upgrade_matches_field_replay() -> rusqlite::Result<()> {
+    use dashboard_domain::TodoKindField;
+    use serde_json::json;
+    let old = v18()?;
+    let fresh = Connection::open_in_memory()?;
+    migrate(&fresh)?;
+    for c in [&old, &fresh] {
+        c.execute_batch(
+            "INSERT INTO todos(id,title,notes,planned_day,status,sort_order,created_at,updated_at)
+           VALUES('a','标题','','','open',1,'2026-12-01T00:00:00Z','2026-12-01T00:00:00Z'),
+           ('b','标题二','','','open',2,'2026-12-01T00:00:00Z','2026-12-01T00:00:00Z')",
+        )?;
+    }
+    skipped(
+        &old,
+        "a",
+        3,
+        json!({"kind":"event","color":"#123ABC","reminders":[0,60]}),
+    )?;
+    skipped(
+        &old,
+        "a",
+        2,
+        json!({"kind":"todo","color":null,"reminders":[1]}),
+    )?;
+    skipped(&old, "b", 4, json!({"kind":"todo","reminders":[30]}))?;
+    skipped(&old, "b", 5, json!({"color":"#FFFFFF","reminders":[30,30]}))?;
+    migrate(&old)?;
+    for op in sync_repo::list(&old)? {
+        sync_repo::append(&fresh, &op, "remote")?;
+        let id = &op.entity_id;
+        let mut row = todo_repo::get(&fresh, id)?.unwrap();
+        let clocks = sync_repo::clocks(&fresh, id)?;
+        for (field, v) in op.patch.as_object().unwrap() {
+            if clocks.get(field).is_some_and(|h| h >= &op.hlc) {
+                continue;
+            }
+            let Some(value) = TodoKindField::from_sync(field, v) else {
+                continue;
+            };
+            match value {
+                TodoKindField::Kind(k) => row.kind = k,
+                TodoKindField::Color(c) => row.color = c,
+                TodoKindField::Reminders(r) => row.reminders = r,
+            }
+            sync_repo::set_clock(&fresh, id, field, &op.hlc)?;
+        }
+        todo_repo::save(&fresh, &row)?;
+    }
+    for id in ["a", "b"] {
+        let row = todo_repo::get(&old, id)?.unwrap();
+        assert_eq!(todo_repo::get(&fresh, id)?.as_ref(), Some(&row));
+        assert_eq!(sync_repo::clocks(&old, id)?, sync_repo::clocks(&fresh, id)?);
+        let mut copy = row.clone();
+        copy.id = format!("{id}_copy");
+        todo_repo::save(&fresh, &copy)?;
+        assert_eq!(todo_repo::get(&fresh, &copy.id)?.as_ref(), Some(&copy));
+    }
+    Ok(())
+}
+
+#[test]
+fn kind_a8_sql_events() -> rusqlite::Result<()> {
+    let c = Connection::open_in_memory()?;
+    migrate(&c)?;
+    kind_fixture::as_v18(&c)?;
+    kind_fixture::seed_v18(&c)?;
+    kind_fixture::add_deleted_child_case(&c)?;
+    migrate(&c)?;
+    assert_eq!(
+        kind_fixture::sql_events(&c, todo_repo::EFFECTIVE_EVENT_SQL)?,
+        ["M8", "M9", "M10", "M11", "M18", "M20", "M22"]
     );
     Ok(())
 }

@@ -20,14 +20,15 @@
 
 测试组 A、B、C。完成后没有入口能写出日程，现有行为不变。
 
-- [ ] 在内存库上试跑 V19 的 SQL，确认 `json_array`、`CHECK`、加列默认值在 bundled SQLite 上可用
-- [ ] 写 A 组测试（先失败）
-- [ ] domain：`TodoKind`；`Todo` 增 `kind`、`color`、`reminders`（`remind_minutes` 这一片先留着）
-- [ ] storage：`SCHEMA_V19`、`MAX_VERSION = 19`、`todo_repo::backfill_kind_fields`、三列的读写（`COLS`、`map` 的序号、`upsert` 三处一起改）、「生效类型」的 SQL 写法
-- [ ] 写 B、C 组测试（先失败）
-- [ ] core：新文件 `kind.rs`（生效类型和时间、按类型校验、换类型换算、日程状态、逾期、提醒整理、提醒时刻、颜色）
-- [ ] core：`context_service::local_now`，`local_today` 从它取；测试里的固定办法
-- [ ] `check.sh rust` 通过；核对 diff 里没有改 V1–V18
+- [x] 在内存库上试跑 V19 的 SQL，确认 `json_array`、`CHECK`、加列默认值在 bundled SQLite 上可用
+- [x] 写 A 组测试（先失败）
+- [x] domain：`TodoKind`；`Todo` 增 `kind`、`color`、`reminders`（`remind_minutes` 这一片先留着）
+- [x] storage：`SCHEMA_V19`、`MAX_VERSION = 19`、`todo_repo::backfill_kind_fields`、三列的读写（`COLS`、`map` 的序号、`upsert` 三处一起改）、「生效类型」的 SQL 写法
+- [x] 写 B、C 组测试（先失败）
+- [x] core：新文件 `kind.rs`（生效类型和时间、按类型校验、换类型换算、日程状态、逾期、提醒整理、提醒时刻、颜色）
+- [x] core：`context_service::local_now`，`local_today` 从它取；测试里的固定办法
+- [x] 核对 diff 里没有改 V1–V18
+- [ ] `check.sh rust` 通过——fmt、clippy、build 通过，测试 653 过、2 不过（两项覆盖检查，等切片 3、5、6 接入后才会过，见实施记录）
 
 ## 切片 2：读取（后端 Codex，依赖 1）
 
@@ -150,6 +151,22 @@
 ## 实施记录
 
 （实施时逐片填写：提交、门禁结果、与 spec 不一致的地方、代定的事项、截图位置。）
+
+### 覆盖门禁在切片 6 之前是红的（2026-12-29）
+
+前端表单 `TodoFormValue`（切片 7，`a666a5c`）已经有 `kind`、`color`、`reminders`，命令行和助手还没接，所以 `coverage::real_coverage`、`coverage::broken_coverage` 两项不过。这是自检门禁该拦的情况，没有加例外去绕开。它们随切片 3（`CreateTodoInput`、`EditTodo`）、5（命令行）、6（助手）逐步接入，到切片 6 做完才会全绿。在那之前，每个后端切片的门禁按「fmt、clippy、build 通过，测试除这两项外全部通过」核对。
+
+### 切片 1（存储和规则，Codex gpt-6.3-astra·high）
+
+- 门禁（主导会话核对 diff 后复跑，2026-12-29）：`cargo fmt --check` 通过；`cargo clippy --workspace --all-targets -- -D warnings` 通过；`cargo test --workspace` 653 过、2 不过、6 忽略，不过的就是上面两项覆盖检查；`cargo build --workspace` 通过。实现的会话在不含切片 7 的隔离副本上跑出 655 过、0 不过。
+- 测试先行：V19 的 SQL 先在内存库（bundled SQLite 3.46.0）上试跑通过；A 组先失败 6 项，B、C 组先因缺类型和函数编译不过。
+- 新增 `crates/dashboard-core/src/kind.rs`、`kind_tests.rs`、`crates/dashboard-storage/tests/support/kind.rs`（M1–M21 样本）；迁移与 design 的草案一致，V1–V18 没有改。
+- **和 spec 不一样、切片 2 要收回的**：`Todo` 的 `kind`、`color`、`reminders` 暂时加了 `skip_serializing`，JSON 里不输出（协议仍是 17）。切片 2 升协议 18 时去掉。在那之前，如果有代码把整条 `Todo` 转成 JSON 再写回，这三个字段会丢；实现的会话查过同步合并、本地写入、助手确认和撤销，没有这样的路径，并加了回归测试 `v19_fields_survive_v17_edit_replay_confirm_and_undo`。
+- A6（升级与从头回放一致）目前是测试代码调用共用的解析函数来回放；`sync_merge` 还不认这三个字段，完整回放的等价性在切片 3 之后补验（H 组）。
+- spec 自己的出入，已按 ADDED-9 定：`remind_times` 和 `reminders` 一一对应（所以时刻是从晚到早），测试清单 B8 原来写的「按时间先后排」已改。
+- 同步来的 `reminders` 必须已经是升序、不重复，否则整个字段跳过（spec ADDED-14 原文就是这样要求的）；本地写入才会帮着排序去重。
+- 补读到旧版本跳过的字段时会补写该字段的时间戳，不产生新的同步操作。
+- `fixed_day` 固定在当天 00:00；要固定到分钟用 `fixed_now(day, minute)`。
 
 ### 切片 7（前端数据层，Opus）
 

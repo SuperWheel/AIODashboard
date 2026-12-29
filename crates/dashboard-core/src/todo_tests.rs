@@ -69,6 +69,9 @@ fn item(id: &str, planned: &str, done: Option<&str>, order: f64) -> Todo {
         schedule: Schedule::on(planned),
         location: String::new(),
         remind_minutes: None,
+        kind: Default::default(),
+        color: None,
+        reminders: vec![],
         tag_id: None,
         parent_id: None,
         status: if done.is_some() {

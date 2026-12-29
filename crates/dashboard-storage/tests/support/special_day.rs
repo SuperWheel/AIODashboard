@@ -23,10 +23,17 @@ pub fn old_rows(c: &Connection) -> Vec<Vec<Value>> {
             .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
             .unwrap();
         let n = stmt.column_count()
-            - ["repeat", "repeat_interval", "repeat_weekdays"]
-                .iter()
-                .filter(|name| table == "todos" && stmt.column_names().contains(name))
-                .count();
+            - [
+                "repeat",
+                "repeat_interval",
+                "repeat_weekdays",
+                "kind",
+                "color",
+                "reminders",
+            ]
+            .iter()
+            .filter(|name| table == "todos" && stmt.column_names().contains(name))
+            .count();
         let data = stmt
             .query_map([], |r| {
                 (0..n)

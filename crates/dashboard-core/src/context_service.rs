@@ -2,7 +2,7 @@
 //!
 //! AI 协作体验的核心：一次调用即可了解用户当前状态。
 
-use chrono::{DateTime, Duration, Local, TimeZone, Utc};
+use chrono::{DateTime, Duration, Local, TimeZone, Timelike, Utc};
 use dashboard_domain::{Note, TaskStatus};
 use rusqlite::Connection;
 use serde::Serialize;
@@ -61,33 +61,60 @@ pub fn local_today_range(now: DateTime<Utc>) -> (DateTime<Utc>, DateTime<Utc>) {
     (start, end)
 }
 
-#[cfg(test)]
-thread_local! {
-    static TEST_DAY: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+/// 同一时刻的本地日期和自午夜起的分钟，秒数舍去。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalNow {
+    pub day: String,
+    pub minute: u32,
+}
+
+pub fn local_now_at<T: TimeZone>(at: DateTime<T>) -> LocalNow {
+    LocalNow {
+        day: crate::logical_day::fmt_day(at.date_naive()),
+        minute: at.hour() * 60 + at.minute(),
+    }
 }
 
 #[cfg(test)]
-pub(crate) struct FixedDay(Option<&'static str>);
+thread_local! {
+    static TEST_NOW: std::cell::Cell<Option<(&'static str,u32)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) struct FixedDay(Option<(&'static str, u32)>);
 
 #[cfg(test)]
 impl Drop for FixedDay {
     fn drop(&mut self) {
-        TEST_DAY.set(self.0);
+        TEST_NOW.set(self.0);
     }
 }
 
 #[cfg(test)]
 pub(crate) fn fixed_day(day: &'static str) -> FixedDay {
-    FixedDay(TEST_DAY.replace(Some(day)))
+    fixed_now(day, 0)
+}
+
+#[cfg(test)]
+pub(crate) fn fixed_now(day: &'static str, minute: u32) -> FixedDay {
+    assert!(minute < 1440);
+    FixedDay(TEST_NOW.replace(Some((day, minute))))
+}
+
+pub fn local_now() -> LocalNow {
+    #[cfg(test)]
+    if let Some((day, minute)) = TEST_NOW.get() {
+        return LocalNow {
+            day: day.into(),
+            minute,
+        };
+    }
+    local_now_at(Local::now())
 }
 
 /// 本地时区的今天（逻辑日，YYYY-MM-DD）。打卡体系的「今天」唯一入口。
 pub fn local_today() -> String {
-    #[cfg(test)]
-    if let Some(day) = TEST_DAY.get() {
-        return day.into();
-    }
-    Local::now().date_naive().format("%Y-%m-%d").to_string()
+    local_now().day
 }
 
 /// 今日任务视图列表：今天在册（活动区间覆盖今天，含今天刚归档）且今天适用的任务，
@@ -292,6 +319,31 @@ mod tests {
             s_local.time(),
             chrono::NaiveTime::from_hms_opt(0, 0, 0).unwrap()
         );
+    }
+
+    #[test]
+    fn c1_fixed_local_now_across_midnight() {
+        let _before = fixed_now("2026-12-29", 1439);
+        assert_eq!(
+            local_now(),
+            LocalNow {
+                day: "2026-12-29".into(),
+                minute: 1439
+            }
+        );
+        assert_eq!(local_today(), local_now().day);
+        {
+            let _after = fixed_now("2026-12-30", 0);
+            assert_eq!(
+                local_now(),
+                LocalNow {
+                    day: "2026-12-30".into(),
+                    minute: 0
+                }
+            );
+            assert_eq!(local_today(), local_now().day);
+        }
+        assert_eq!(local_now().minute, 1439);
     }
 
     #[test]

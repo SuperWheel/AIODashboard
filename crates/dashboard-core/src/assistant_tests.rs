@@ -1561,3 +1561,71 @@ mod repeat;
 
 #[path = "assistant_detail_tests.rs"]
 mod detail;
+
+#[test]
+fn v19_fields_survive_v17_edit_replay_confirm_and_undo() {
+    use dashboard_domain::TodoKind;
+    let _today = crate::context_service::fixed_day("2026-12-29");
+    let c = db();
+    let id = add(&c, "原题", 0, None).id;
+    // 模拟 V19 补读完成后的原始行，旧入口尚不能设置这三个字段。
+    let mut row = todo_repo::get(&c, &id).unwrap().unwrap();
+    row.kind = TodoKind::Event;
+    row.color = Some("#123ABC".into());
+    row.reminders = vec![0, 15, 1440];
+    row.schedule = serde_json::from_value(json!({
+        "start":{"day":day(0),"time":"10:00"}, "end":{"day":day(0),"time":"11:00"}
+    }))
+    .unwrap();
+    todo_repo::save(&c, &row).unwrap();
+    let fields = ["kind", "color", "reminders"];
+    let clock = sync_repo::max_hlc(&c).unwrap().unwrap();
+    for field in fields {
+        sync_repo::set_clock(&c, &id, field, &clock).unwrap();
+    }
+    let check = || {
+        let current = todo_repo::get(&c, &id).unwrap().unwrap();
+        let clocks = sync_repo::field_clocks(&c, &id, &fields).unwrap();
+        assert_eq!(current.kind, row.kind);
+        assert_eq!(current.color, row.color);
+        assert_eq!(current.reminders, row.reminders);
+        for field in fields {
+            assert_eq!(clocks[field], clock);
+        }
+        current
+    };
+    rename(&c, &id, "本地编辑");
+    assert_eq!(check().title, "本地编辑");
+    let mut op = sync_repo::list(&c).unwrap().pop().unwrap();
+    op.op_id = "op_other".into();
+    op.device_id = "dev_other".into();
+    op.hlc = sync_merge::next_hlc(0, Some(&op.hlc), &op.device_id).unwrap();
+    op.patch = json!({"notes":"远端备注"});
+    assert_eq!(sync_merge::apply_remote_ops(&c, &[op]).unwrap(), 1);
+    assert_eq!(check().notes, "远端备注");
+
+    let d = propose(
+        &c,
+        None,
+        one(
+            "todo.update",
+            json!({
+                "target":"t1","location":"教室","notes":"助手备注","remind_minutes":30,
+                "schedule": Schedule::on(&day(1))
+            }),
+        ),
+    );
+    let commit_id = commit(&c, &d);
+    let edited = check();
+    assert_eq!(edited.notes, "助手备注");
+    assert_eq!(edited.remind_minutes, Some(30));
+    assert_eq!(edited.schedule, Schedule::on(&day(1)));
+    assert!(undo(&c, &commit_id).unwrap().kept.is_empty());
+    let restored = check();
+    assert_eq!(restored.notes, "远端备注");
+    assert_eq!(restored.remind_minutes, None);
+    assert_eq!(restored.schedule, row.schedule);
+    for op in sync_repo::list(&c).unwrap() {
+        assert!(fields.iter().all(|key| op.patch.get(key).is_none()));
+    }
+}

@@ -1,6 +1,56 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TodoKind {
+    #[default]
+    Todo,
+    Event,
+}
+
+/// 同步字段的规范格式。迁移补读与在线合并共用，非法值不推进时钟。
+pub enum TodoKindField {
+    Kind(TodoKind),
+    Color(Option<String>),
+    Reminders(Vec<i64>),
+}
+
+impl TodoKindField {
+    pub const MAX_MINUTES: i64 = 366 * 1440;
+    pub const MAX_REMINDERS: usize = 5;
+
+    pub fn parse_color(text: &str) -> Option<String> {
+        let rgb = text.strip_prefix('#')?;
+        (rgb.len() == 6 && rgb.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| text.to_ascii_uppercase())
+    }
+
+    pub fn from_sync(field: &str, value: &serde_json::Value) -> Option<Self> {
+        match field {
+            "kind" if value.is_string() => {
+                serde_json::from_value(value.clone()).ok().map(Self::Kind)
+            }
+            "color" if value.is_null() => Some(Self::Color(None)),
+            "color" => Some(Self::Color(Some(Self::parse_color(value.as_str()?)?))),
+            "reminders" => {
+                let items = value.as_array()?;
+                if items.len() > Self::MAX_REMINDERS {
+                    return None;
+                }
+                let minutes = items
+                    .iter()
+                    .map(|item| item.as_i64())
+                    .collect::<Option<Vec<_>>>()?;
+                (minutes.iter().all(|m| (0..=Self::MAX_MINUTES).contains(m))
+                    && minutes.windows(2).all(|pair| pair[0] < pair[1]))
+                .then_some(Self::Reminders(minutes))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TodoStatus {
@@ -146,6 +196,13 @@ pub struct Todo {
     pub repeat_weekdays: Vec<u8>,
     pub location: String,
     pub remind_minutes: Option<i64>,
+    // 协议 17 只返回旧字段。023 切片 2 升协议后再输出三个生效值。
+    #[serde(default, skip_serializing)]
+    pub kind: TodoKind,
+    #[serde(default, skip_serializing)]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub reminders: Vec<i64>,
     pub tag_id: Option<String>,
     pub parent_id: Option<String>,
     pub status: TodoStatus,
