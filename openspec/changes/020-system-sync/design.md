@@ -155,7 +155,7 @@
 - **选择**：第 1 片用单独的类型 `SystemEvent` 显示系统日程，不进待办表，也不和 023 的日程混在一起。第 2 片起按 023 的类型字段换算。
 - **理由**：划分影响首页、统计、助手和多设备同步，由 023 统一改。023 用同一张表加类型字段，所以关联表的 `entity_type` 不用加「日程」。
 - **后果**：本包各片都排在 023 之后。日程没有完成动作，决策 15 只用在待办上。
-- **后果**：第 4 片把系统日程转进 AIOlist 时，可以转成日程，也可以转成待办，默认转成哪种和 R6 一起确认。
+- **后果**：第 4 片只做「转成待办」。转过来以后要变成日程，用 023 的换类型。
 
 ### 决策 18：删除原有日程只能由用户当场确认触发
 
@@ -251,7 +251,7 @@ CREATE TABLE system_sync_conflicts (
 
 ## 接口约定（第 1 片和提醒片）
 
-三层都按这一节写。**没有任何写入、修改、删除系统日历的方法、参数、权限或开关**，第 2 片再加。JSON 字段一律 snake_case。
+三层都按这一节写。JSON 字段一律 snake_case。第 1 片只有读取；写入的方法在后面「写入侧」一节，和读取分成两个 trait，读取那一侧拿不到写入能力。
 
 ### core：`connectors/`
 
@@ -303,6 +303,39 @@ pub trait SystemBridge: Send + Sync {
 - 所有业务变更都会调 `snapshot::refresh`（红线 4），在那里留一个回调，安卓启动时登记。
 - 回调只发信号，后台线程等 700 毫秒没有新变更后，用自己的连接重算整份清单。这样不在事务里调用系统，连续修改也只算一次。
 - 启动和回到前台时也各算一次。
+
+### 写入侧（第 2 片起）
+
+```rust
+pub struct SystemEntry { event_id, calendar_id, title, location, begin, end, duration, all_day, timezone,
+    rrule, rdate, exdate, exrule, cancelled, deleted, marker, has_guests,
+    original_id, original_begin, reminders: Vec<SystemReminder>, alarm }          // alarm：null 是这台手机没有
+pub struct SystemReminder { id, minutes, alert }                                  // alert：方式是不是 METHOD_ALERT
+pub struct EntryWrite { title, location, begin, end, duration, all_day, timezone, rrule }
+pub enum Proof { Marker(String), Seen { title, begin, end } }                     // Seen 只用于用户原有的日程
+pub struct Guard { event_id, calendar_id, account_type, account_name, calendar_name, proof }
+pub trait SystemCalendarWriter: SystemBridge {
+    fn entries(&self, calendar_id, ids) -> CoreResult<EntryBatch>;     // {calendar: 有没有这本, live_count, entries}
+    fn marked(&self, calendar_id) -> CoreResult<Vec<SystemEntry>>;     // 带 AIOlist 标记的
+    fn insert(&self, calendar: &Guard 的日历部分, marker, &EntryWrite) -> CoreResult<String>;
+    fn update(&self, &Guard, &EntryWrite) -> CoreResult<usize>;
+    fn delete(&self, &Guard) -> CoreResult<usize>;
+    fn delete_once(&self, &Guard, original_begin) -> CoreResult<usize>;
+    fn set_reminders(&self, &Guard, add: &[i64], remove: &[提醒编号]) -> CoreResult<usize>;
+    fn occurrence(&self, &Guard, original_begin) -> CoreResult<String>; // 给某一次建例外，返回例外的编号
+    fn set_alarm(&self, &Guard, on: bool) -> CoreResult<bool>;          // 返回读回的值
+}
+```
+
+- 标记是 `aiolist://system/<关联编号>?item=<待办或特殊日编号>`，写进 `CUSTOM_APP_URI`；`CUSTOM_APP_PACKAGE` 写应用包名。
+- 每个改和删，Kotlin 先按 `Guard` 重新读一遍，日历、账号、证明都对上才动，对不上返回 0。
+- `has_guests`：除了组织者和自己以外还有参与人。为真时 Kotlin 拒绝 `update`、`set_reminders`、`occurrence`；`delete` 只接受 `Seen`。
+- 日历写入不带同步适配器参数，只有 `set_alarm` 一处例外（决策 13）。
+- 权限：`WRITE_CALENDAR` 到第 2 片加进清单，打开「写进系统日历」时才申请。
+
+### 什么时候重算提醒的补充
+
+第 2 片起，写好并读回一致的条目，它的提醒从 AIOlist 的清单里去掉（决策 14）。
 
 ## 红线核对
 
