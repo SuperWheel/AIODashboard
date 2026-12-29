@@ -64,6 +64,49 @@ fn assert_kept(f: &Fixture, d: &AssistantDraft, answer: &str) {
 }
 
 #[test]
+fn card_outcomes_reach_resumed_and_rebuilt_prompts() {
+    for rebuild in [false, true] {
+        let f = fixture(None);
+        let d = start(&f, &["去西站"]);
+        let item = &d.payload.items()[0].item_id;
+        let batch = svc::confirm(&f.c, &d.draft_id, std::slice::from_ref(item)).unwrap();
+        if rebuild {
+            svc::set_include_todos(&f.c, false).unwrap();
+        }
+        f.chat(Some(&d.session_id));
+        let (session, prompt) = f.last();
+        assert_eq!(session.resume, !rebuild);
+        assert!(prompt.contains("已确认") && prompt.contains("去西站"));
+        assert!(prompt.contains("不要重复新建"));
+
+        svc::undo(&f.c, &batch.commit_id).unwrap();
+        if rebuild {
+            svc::set_include_todos(&f.c, true).unwrap();
+        }
+        f.fake.push(vec![card(&["工作日早会"], "请确认早会")]);
+        send(&f, follow(&d, "每个工作日早上 9 点开早会"));
+        let (session, prompt) = f.last();
+        assert_eq!(session.resume, !rebuild);
+        assert!(prompt.contains("已撤销") && prompt.contains("去西站"));
+        assert!(prompt.contains("明确要求恢复"));
+        assert!(!prompt.contains("<当前草稿>"));
+        for id in [&d.draft_id, &batch.commit_id, item] {
+            assert!(!prompt.contains(id));
+        }
+    }
+}
+
+#[test]
+fn explicit_restore_can_propose_the_same_item_after_undo() {
+    let f = fixture(None);
+    let d = start(&f, &["去西站"]);
+    let batch = svc::confirm(&f.c, &d.draft_id, &[d.payload.items()[0].item_id.clone()]).unwrap();
+    svc::undo(&f.c, &batch.commit_id).unwrap();
+    f.fake.push(vec![card(&["去西站"], "请确认恢复")]);
+    assert_eq!(send(&f, follow(&d, "恢复去西站")).1, 1);
+}
+
+#[test]
 fn unrelated_file_answer_keeps_original_confirmable_after_reload() {
     let f = fixture(None);
     f.app.models.attachment_consent().unwrap();

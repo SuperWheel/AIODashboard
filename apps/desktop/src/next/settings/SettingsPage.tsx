@@ -266,6 +266,7 @@ export default function SettingsPage({
     <>
       <main
         ref={page}
+        data-keyboard-scroll
         className="nx-scroll absolute inset-0 box-border flex flex-col gap-[18px] overflow-y-auto overscroll-contain scroll-pt-[calc(var(--nx-top)+48px)] px-[22px] pb-[calc(var(--nx-nav-h)+24px)]"
       >
         <PinHeader className={`${PIN_BLEED} gap-[18px]`}>

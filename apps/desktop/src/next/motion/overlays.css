@@ -94,6 +94,8 @@
     pointer-events: none;
   }
 
+  /* 带渐变磨砂的抽屉一直留着自己的图层。升到位才撤层要重画，整张抽屉会消失一帧。 */
+  .mo-sheet-mist ~ .mo-sheet,
   .mo-sheet.mo-dragging {
     will-change: transform;
   }

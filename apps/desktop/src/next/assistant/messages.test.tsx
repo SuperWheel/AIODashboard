@@ -36,6 +36,15 @@ it("自己发的和助手的回复能长按，卡片和还在想的不能", () =
   expect(thinking.match(/data-part/g)).toHaveLength(2);
 });
 
+it("长对话只让末尾九条参与入场，渐隐蒙版包住滚动视口", () => {
+  const html = render(Array.from({ length: 32 }, (_, i) => ({ ...asked, id: String(i) })));
+  expect(html.match(/as-rise/g)).toHaveLength(9);
+  expect(html.match(/as-msg/g)).toHaveLength(32);
+  // 入场期间留着各自的层，等全部浮现完再撤
+  expect(html.match(/as-keep/g)).toHaveLength(9);
+  expect(html).toMatch(/as-log-clip[^>]*mask-image:[^>]*><div role="log"/);
+});
+
 it("复制的是界面上看到的那几句", () => {
   expect(messageText(asked, NOW)).toBe("找一下跟体检有关的");
   expect(messageText(reply(), NOW)).toBe("找到 2 条。");

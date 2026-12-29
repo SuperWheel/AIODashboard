@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import "../../styles.css";
 import { Assistant } from "./Assistant";
+import { GlassScene } from "./GlassVeil";
 import type { CardItem, SpeechErrorCode } from "./client";
 import { createAssistantController, type AssistantController } from "./controller";
 import { ATTACH_BOARDS, openAttachBoard, type AttachBoard } from "./demo/attachments";
@@ -21,12 +22,15 @@ function Phone({ controller, now, onNewTodo }: { controller: AssistantController
   return (
     // 抽屉和菜单挂在 MotionRoot 上，和正式外壳一样
     <MotionRoot className="relative h-full w-full overflow-hidden bg-[#F5F6F8]" data-phone>
-      <div
-        className="absolute inset-0 [&_.d]:font-['Manrope','PingFang_SC'] [&_.d]:tabular-nums [&_.sc]:overflow-hidden!"
-        style={{ fontFamily: '"PingFang SC", "Noto Sans SC", system-ui, sans-serif', color: "#141821" }}
-        dangerouslySetInnerHTML={{ __html: backdrop }}
-      />
-      <Assistant controller={controller} now={now} onNewTodo={onNewTodo} />
+      <GlassScene background={
+        <div
+          className="absolute inset-0 [&_.d]:font-['Manrope','PingFang_SC'] [&_.d]:tabular-nums [&_.sc]:overflow-hidden!"
+          style={{ fontFamily: '"PingFang SC", "Noto Sans SC", system-ui, sans-serif', color: "#141821" }}
+          dangerouslySetInnerHTML={{ __html: backdrop }}
+        />
+      }>
+        <Assistant controller={controller} now={now} onNewTodo={onNewTodo} />
+      </GlassScene>
     </MotionRoot>
   );
 }

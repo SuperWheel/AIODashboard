@@ -114,12 +114,13 @@ export function Assistant({
   }
 
   return (
-    <div ref={root} className="as-root pointer-events-none absolute inset-0 overflow-hidden">
+    <div ref={root} data-keyboard-lift className="as-root pointer-events-none absolute inset-0 overflow-hidden">
       <GlassVeil view={veilView(state)} />
       {open && (
-        <div className="pointer-events-auto absolute inset-0">
-          {/* 点空白处收起；键盘用 Esc */}
-          <div aria-hidden="true" className="absolute inset-0" onClick={controller.close} />
+        <div
+          className="pointer-events-auto absolute inset-0"
+          onClick={(e) => e.target === e.currentTarget && controller.close()}
+        >
           {/* 让开系统导航条，和小球用同一个高度 */}
           <div
             ref={layer}

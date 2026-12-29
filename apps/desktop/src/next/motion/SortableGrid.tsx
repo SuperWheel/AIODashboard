@@ -161,7 +161,10 @@ export function SortableGrid<T extends string | number>({
       function measureEdges() {
         const rect = scroller === document.scrollingElement ? null : scroller.getBoundingClientRect();
         top = Math.max(0, rect?.top ?? 0);
-        bottom = Math.min(innerHeight, rect?.bottom ?? innerHeight);
+        const edge = el.closest("[data-next-shell]")?.getBoundingClientRect().bottom ?? innerHeight;
+        // 键盘弹着时滚动区仍铺到屏幕底边，被盖住的一段写在 scroll-padding 里
+        const covered = parseFloat(getComputedStyle(scroller).scrollPaddingBottom) || 0;
+        bottom = Math.min(edge, (rect?.bottom ?? edge) - covered);
       }
 
       function update() {
@@ -211,6 +214,7 @@ export function SortableGrid<T extends string | number>({
         last = performance.now();
         measureEdges();
         window.addEventListener("resize", measureEdges, options);
+        window.addEventListener("aiokeyboard", measureEdges, options);
         navigator.vibrate?.(10);
         latest.current.onLift?.(latest.current.ids[from]);
         latest.current.onHover?.(from);
