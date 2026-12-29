@@ -50,3 +50,4 @@ openspec/
 | [017-assistant-process-stream](changes/017-assistant-process-stream/proposal.md) | 助手过程的流式显示：思考、工具、回答与用时 | 已完成（0.0.3.1），官方模型和真机未测 | — |
 | [018-assistant-attachments](changes/018-assistant-attachments/proposal.md) | 给助手发图片和文件：加号菜单、看图能力 | 提案（留到下一版） | — |
 | [019-assistant-coverage](changes/019-assistant-coverage/proposal.md) | 助手能做的事覆盖到全部功能：审查对照表、待办归类 | 归类已完成，其余缺口待确认 | — |
+| [020-system-sync](changes/020-system-sync/proposal.md) | 和手机的日历、闹钟、待办同步：连接器底座、系统日历双向（取代 011 切片 7） | 提案，等用户确认 | — |
