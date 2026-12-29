@@ -36,6 +36,7 @@ pub mod stats;
 pub mod stats_service;
 pub mod sync_merge;
 pub mod sync_service;
+pub mod system_sync;
 pub mod tag_service;
 pub mod task_service;
 pub mod todo_service;
