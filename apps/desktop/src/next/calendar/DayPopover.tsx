@@ -1,12 +1,14 @@
 import { KindIcon } from "../days/icons";
 import { distance, rowText } from "../days/text";
 import type { DayView } from "../days/types";
+import EventIcon from "../home/EventIcon";
+import { openOnTap } from "../home/eventTap";
 import { ProgressBadge } from "../home/GroupCard";
 import { useLongPress } from "../home/useLongPress";
 import { formatWeekday } from "../model/day";
 import { withRepeat } from "../model/repeat";
 import { scheduleText } from "../model/schedule";
-import { summarize } from "../model/tasks";
+import { eventStateText, isOver, lateText, summarize } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import { CheckDraw, DoneFade, Popup } from "../motion";
 import { dayTitle } from "./dates";
@@ -18,40 +20,47 @@ const rowLook = "flex flex-none items-center gap-2 rounded-[14px] bg-white p-[10
 const titleLook = "block truncate text-[13.5px] font-semibold leading-[1.35]";
 const timeLook = "nx-num mt-[3px] block text-[11px] leading-[1.2] text-[var(--nx-ink-3)]";
 
-function PopoverTask({ task, day, today, onToggleDone, onOpenDetail }: {
+function PopoverTask({ task, day, today, onToggleDone, onOpenDetail, onOpenEvent }: {
   task: TaskItem;
   day: string;
   today: string;
   onToggleDone: RowActions["onToggleDone"];
   onOpenDetail: RowActions["onOpenDetail"];
+  onOpenEvent: RowActions["onOpenEvent"];
 }) {
   const open = () => onOpenDetail(task);
   const press = useLongPress(open);
-  const late = task.overdueDays > 0;
-  const time = withRepeat(scheduleText(task.schedule, today, { hideDay: day }), task.repeat);
+  const tap = openOnTap(task, onOpenEvent);
+  const over = isOver(task);
+  const late = lateText(task);
+  const when = [scheduleText(task.schedule, today, { hideDay: day }), eventStateText(task)];
+  const time = withRepeat(when.filter(Boolean).join(" · "), task.repeat);
   return (
     <li className="flex flex-none">
-      <DoneFade done={task.done}
+      <DoneFade done={over}
         {...press}
+        onClick={tap}
         className={`${rowLook} min-w-0 flex-1! select-none [-webkit-touch-callout:none]`}
         // DoneFade 的完成色没有放进 @layer，工具类压不过它
-        style={{ color: "var(--nx-ink)", opacity: task.done ? 0.6 : undefined }}
+        style={{ color: "var(--nx-ink)", opacity: over ? 0.6 : undefined }}
       >
-        <button
-          type="button"
-          role="checkbox"
-          data-press="icon"
-          aria-checked={task.done}
-          aria-label={`${task.done ? "取消完成" : "完成"}：${task.title}`}
-          onClick={() => onToggleDone(task.id, !task.done)}
-          className="-m-[10px] flex flex-none border-0 bg-transparent p-[10px] -outline-offset-2!"
-        >
-          <CheckDraw checked={task.done} className="[&_svg]:size-3 [&_svg]:stroke-current [&_svg]:stroke-[3.4]" style={{
-            width: 18, height: 18, borderRadius: 6, color: "var(--aci)",
-            backgroundColor: task.done ? "color-mix(in srgb, var(--ac) 30%, #fff)" : "transparent",
-            borderWidth: task.done ? 0 : 1.8, borderColor: late ? "var(--nx-late-box)" : "#9AA1AD",
-          }} />
-        </button>
+        {task.event ? <EventIcon event={task.event} size={18} /> : (
+          <button
+            type="button"
+            role="checkbox"
+            data-press="icon"
+            aria-checked={task.done}
+            aria-label={`${task.done ? "取消完成" : "完成"}：${task.title}`}
+            onClick={() => onToggleDone(task.id, !task.done)}
+            className="-m-[10px] flex flex-none border-0 bg-transparent p-[10px] -outline-offset-2!"
+          >
+            <CheckDraw checked={task.done} className="[&_svg]:size-3 [&_svg]:stroke-current [&_svg]:stroke-[3.4]" style={{
+              width: 18, height: 18, borderRadius: 6, color: "var(--aci)",
+              backgroundColor: task.done ? "color-mix(in srgb, var(--ac) 30%, #fff)" : "transparent",
+              borderWidth: task.done ? 0 : 1.8, borderColor: late ? "var(--nx-late-box)" : "#9AA1AD",
+            }} />
+          </button>
+        )}
         <div
           role="button"
           data-press="row"
@@ -60,16 +69,16 @@ function PopoverTask({ task, day, today, onToggleDone, onOpenDetail }: {
           onKeyDown={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
             event.preventDefault();
-            if (!event.repeat) open();
+            if (!event.repeat) (tap ?? open)();
           }}
           onClick={(event) => {
-            // 读屏器的激活没有指针手势
-            if (event.detail === 0) open();
+            // 读屏器的激活没有指针手势。点日程由整行处理
+            if (!tap && event.detail === 0) open();
           }}
         >
           <span className={titleLook}>{task.title}</span>
           {late
-            ? <span className={`${timeLook} text-[var(--nx-late)]!`}>延期 {task.overdueDays} 天</span>
+            ? <span className={`${timeLook} text-[var(--nx-late)]!`}>{late}</span>
             : time && <span className={timeLook}>{time}</span>}
         </div>
       </DoneFade>
@@ -79,7 +88,7 @@ function PopoverTask({ task, day, today, onToggleDone, onOpenDetail }: {
 
 /** 整月展开时点某一天弹出的小卡片。点卡片外或按 Esc 收起。 */
 export default function DayPopover({
-  anchor, day, today, state, specials, box, onClose, onToggleDone, onOpenDetail, onOpenSpecial,
+  anchor, day, today, state, specials, box, onClose, onToggleDone, onOpenDetail, onOpenSpecial, onOpenEvent,
 }: {
   day: string;
   today: string;
@@ -91,6 +100,7 @@ export default function DayPopover({
   onToggleDone: RowActions["onToggleDone"];
   onOpenDetail: RowActions["onOpenDetail"];
   onOpenSpecial: RowActions["onOpenSpecial"];
+  onOpenEvent: RowActions["onOpenEvent"];
 }) {
   const { plan, failed } = state;
   const { done, total } = summarize(plan?.tasks ?? []);
@@ -144,6 +154,7 @@ export default function DayPopover({
             today={today}
             onToggleDone={onToggleDone}
             onOpenDetail={onOpenDetail}
+            onOpenEvent={onOpenEvent}
           />
         ))}
         {(failed || (plan && !plan.tasks.length && !specials.length)) && (

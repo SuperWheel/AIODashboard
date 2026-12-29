@@ -1,3 +1,5 @@
+import type { TodoKind } from "../api/types";
+
 /**
  * 统计页的数据接口。字段用 snake_case，和 Rust serde 的输出习惯一致；
  * 「按时」「活跃」「连续」「时段」这些口径由后端决定，前端只负责画。
@@ -18,8 +20,12 @@ export type DayBand = "early" | "morning" | "afternoon" | "evening";
 
 export interface DayStat {
   day: string;
+  /** 按时 + 顺延 + event_count */
   done_count: number;
   on_time_count: number;
+  late_count: number;
+  /** 这一天结束的日程，不算按时也不算顺延 */
+  event_count: number;
 }
 
 export interface MonthStat {
@@ -27,13 +33,20 @@ export interface MonthStat {
   month: string;
   done_count: number;
   on_time_count: number;
+  late_count: number;
+  event_count: number;
+  /** 百分数，只看待办；没做完过待办时为 null */
+  on_time_rate: number | null;
 }
 
 export interface DoneItem {
   id: string;
+  /** 示例数据不给，按待办算 */
+  kind?: TodoKind;
   title: string;
+  /** 日程是结束那天 */
   completed_day: string;
-  /** 本地时间 HH:MM */
+  /** 本地时间 HH:MM；全天的日程为空字符串 */
   completed_time: string;
 }
 
@@ -72,8 +85,14 @@ export interface WordStat {
 }
 
 export interface StatsReport {
+  /** 按时 + 顺延 + event_count */
   done_count: number;
   on_time_count: number;
+  late_count: number;
+  /** 已结束的日程 */
+  event_count: number;
+  /** 百分数，只看待办；没做完过待办时为 null */
+  on_time_rate: number | null;
   /** 这段时间里计划了、到现在还没完成的件数 */
   open_count: number;
   active_days: number;

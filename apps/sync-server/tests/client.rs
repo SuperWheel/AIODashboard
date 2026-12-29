@@ -3,7 +3,7 @@ mod common;
 use chrono::{DateTime, TimeDelta, Utc};
 use common::Server;
 use dashboard_core::{blob_store, sync_service::*, todo_service::*, CoreError};
-use dashboard_domain::{Actor, Schedule, TodoStatus};
+use dashboard_domain::{Actor, Schedule, TodoKind, TodoStatus};
 use dashboard_storage::{open_in_dir, sync_repo};
 use rusqlite::Connection;
 use std::{
@@ -77,7 +77,7 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
     let done = get_todo(&a, id).unwrap();
     assert_eq!(done, get_todo(&b, id).unwrap());
     assert_eq!(done.status, TodoStatus::Done);
-    assert_eq!(done.schedule, Schedule::on("2027-01-02"));
+    assert_eq!(done.schedule, Schedule::due_on("2027-01-02"));
 
     server.stop();
     let edited = edit(
@@ -96,7 +96,9 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
         run_once(&a, left.path()),
         Err(CoreError::Unavailable(_))
     ));
-    assert_eq!(get_todo(&a, id).unwrap(), edited);
+    assert_eq!(edited.schedule, Schedule::due_on("2027-01-02"));
+    let expected = edited;
+    assert_eq!(get_todo(&a, id).unwrap(), expected);
     assert_eq!(before, sync_repo::list(&a).unwrap());
     let failed = status(&a).unwrap();
     assert_eq!((failed.cursor, failed.pending_count), (5, 1));
@@ -106,7 +108,7 @@ fn two_clients_merge_offline_edits_and_resume_after_outage() {
     assert!(resumed.last_error.is_none());
     assert!(resumed.last_success_at.is_some());
     assert_eq!(sync_b().cursor, 6);
-    assert_eq!(get_todo(&b, id).unwrap(), edited);
+    assert_eq!(get_todo(&b, id).unwrap(), expected);
     sync_a();
     sync_b();
     assert_eq!(sync_repo::list(&a).unwrap().len(), 6);
@@ -596,7 +598,7 @@ fn timed_and_inherited_children_sync_full_agenda() {
         .iter()
         .find(|c| c.todo.id == timed.id)
         .unwrap();
-    assert_eq!(own.todo.schedule, schedule(Some("09:30"), None));
+    assert_eq!(own.todo.schedule, schedule(None, Some("09:30")));
     assert_eq!(own.effective, own.todo.schedule);
     assert_eq!(own.effective_from, "self");
     let follow = root
@@ -649,16 +651,16 @@ fn concurrent_parent_and_child_moves_clamp_only_the_displayed_day() {
     let day = sync_agenda(earlier);
     let root = &day.planned[0];
     assert_eq!(root.todo.id, parent.id);
-    assert_eq!(root.todo.schedule, Schedule::on(earlier));
+    assert_eq!(root.todo.schedule, Schedule::due_on(earlier));
     assert_eq!(root.children.len(), 1);
     let displayed = &root.children[0].todo;
     assert_eq!(displayed.id, sub.id);
-    assert_eq!(displayed.schedule, Schedule::on(PLAN_DAY));
-    assert_eq!(root.children[0].effective, Schedule::on(earlier));
+    assert_eq!(displayed.schedule, Schedule::due_on(PLAN_DAY));
+    assert_eq!(root.children[0].effective, Schedule::due_on(earlier));
     for db in [&a, &b] {
         assert_eq!(
             get_todo(db, &sub.id).unwrap().schedule,
-            Schedule::on(PLAN_DAY)
+            Schedule::due_on(PLAN_DAY)
         );
     }
 }
@@ -777,26 +779,57 @@ fn h7_tagged_interval_and_concurrent_completion_converge() {
     let t = create(&a, &input, Actor::Cli).unwrap();
     sync_agenda(PLAN_DAY);
     assert_eq!(tag_service::list(&b).unwrap(), [tag]);
-    assert_eq!(show(&b, &t.id).unwrap().view.todo, t);
+    assert_eq!(show(&b, &t.id).unwrap().view.todo.kind, TodoKind::Event);
+    assert_eq!(
+        show(&a, &t.id).unwrap().view.todo,
+        show(&b, &t.id).unwrap().view.todo
+    );
     let later = schedule(Some("14:00"), Some("15:00"));
     edit(
         &b,
         &t.id,
         &EditTodo {
-            schedule: Some(Some(later.clone())),
+            schedule: Some(Some(later)),
             ..Default::default()
         },
         None,
         Actor::Cli,
     )
     .unwrap();
-    set_done(&a, &t.id, true, None, Actor::Cli).unwrap();
+    assert!(matches!(
+        set_done(&a, &t.id, true, None, Actor::Cli),
+        Err(CoreError::Validation(_))
+    ));
     let day = sync_agenda(PLAN_DAY);
-    assert_eq!((day.done_count, day.total_count), (1, 1));
+    assert_eq!(day.total_count, 1);
     let result = &day.planned[0].todo;
-    assert_eq!(result.schedule, later);
+    assert_eq!(result.schedule, schedule(Some("14:00"), Some("15:00")));
     assert_eq!(result.tag_id, t.tag_id);
-    assert_eq!(result.status, TodoStatus::Done);
+    assert_eq!(result.kind, TodoKind::Event);
+    assert_eq!(result.status, TodoStatus::Open);
+}
+
+#[test]
+fn h8_event_and_todo_exchange_then_convert() {
+    two_clients!(a, b, sync_agenda);
+    let event = serde_json::from_value(serde_json::json!({
+        "title": "会议", "schedule": schedule(Some("11:00"), Some("12:00")),
+        "color": "#123abc", "reminders": [60, 0]
+    }))
+    .unwrap();
+    let e = create(&a, &event, Actor::Cli).unwrap();
+    let t = create(&b, &planned("任务"), Actor::Cli).unwrap();
+    sync_agenda(PLAN_DAY);
+    assert_eq!(get_todo(&a, &t.id).unwrap(), t);
+    assert_eq!(get_todo(&b, &e.id).unwrap(), e);
+    assert_eq!(e.color.as_deref(), Some("#123ABC"));
+    assert_eq!(e.reminders, [0, 60]);
+    assert_eq!(t.reminders, [0]);
+    let patch = serde_json::from_value(serde_json::json!({"kind":"todo"})).unwrap();
+    let changed = edit(&a, &e.id, &patch, None, Actor::Cli).unwrap();
+    sync_agenda(PLAN_DAY);
+    assert_eq!(changed.kind, TodoKind::Todo);
+    assert_eq!(get_todo(&b, &e.id).unwrap(), changed);
 }
 
 #[test]
@@ -864,19 +897,11 @@ fn h6_repeat_completion_and_time_sync() {
     .unwrap();
     let day = sync_agenda(d);
     assert_eq!(day.done_count, 1);
-    assert_eq!(day.planned[0].todo.schedule, Schedule::on(d));
+    assert_eq!(day.planned[0].todo.schedule, Schedule::due_on(d));
     let next = sync_agenda("2100-01-04");
-    assert_eq!(
-        next.planned[0]
-            .todo
-            .schedule
-            .start
-            .as_ref()
-            .unwrap()
-            .time
-            .as_deref(),
-        Some("10:00")
-    );
+    let mut due = Schedule::due_on("2100-01-04");
+    due.end.as_mut().unwrap().time = Some("10:00".into());
+    assert_eq!(next.planned[0].todo.schedule, due);
 }
 
 #[test]

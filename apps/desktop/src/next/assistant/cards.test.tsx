@@ -17,14 +17,14 @@ const item = (over: Partial<CardItem>): CardItem =>
   ({ item_id: "a", action: "todo.create", object: "待办", verb: "新建", title: "", target_id: null, fields: [], ...over });
 const report = item({
   item_id: "a", title: "改完开题报告",
-  fields: [field({ type: "schedule", value: { start: null, end: { day: "2026-12-30", time: "15:00" }, all_day: false }, text: "明天 15:00 前" })],
+  fields: [field({ type: "schedule", value: { start: null, end: { day: "2026-12-30", time: "15:00" }, all_day: false }, text: "明天 15:00 到期" })],
 });
 const exam = item({
   item_id: "b", title: "去体检", verb: "修改", target_id: "t1",
   fields: [field({ key: "schedule", label: "时间", type: "schedule", text: "周六上午", before_text: "周五上午" })],
 });
 const meeting = item({
-  item_id: "c", title: "和导师开会",
+  item_id: "c", object: "日程", title: "和导师开会",
   fields: [field({
     type: "schedule", text: "明天 15:00–16:00",
     value: { start: { day: "2026-12-30", time: "15:00", period: null }, end: { day: "2026-12-30", time: "16:00" }, all_day: false },
@@ -60,11 +60,11 @@ function button(html: string, name: string) {
 }
 
 describe("清单卡", () => {
-  it("按对象分面板，日程和待办在一起，修改写着原来的时间", () => {
+  it("按对象分面板，日程和待办分开，修改写着原来的时间", () => {
     const html = card();
     expect(html).toContain('aria-label="等你确认的内容"');
     expect(html.match(/aria-checked="true"/g)).toHaveLength(4);
-    expect(html).toMatch(/>待办<.*改完开题报告.*明天 15:00 前.*去体检.*>修改<.*周六上午.*原来.*周五上午.*和导师开会.*1 小时.*开始.*明天 15:00.*结束.*明天 16:00.*>特殊日<.*妈妈生日.*>生日<.*12月31日/);
+    expect(html).toMatch(/>待办<.*改完开题报告.*明天 15:00 到期.*去体检.*>修改<.*周六上午.*原来.*周五上午.*>日程<.*和导师开会.*1 小时.*开始.*明天 15:00.*结束.*明天 16:00.*>特殊日<.*妈妈生日.*>生日<.*12月31日/);
     expect(html).toMatch(/共 <span[^>]*>4<\/span> 项.*新建 3 · 修改 1/);
     expect(button(html, "确认加入")).not.toContain("disabled");
   });
@@ -149,6 +149,68 @@ describe("单项卡", () => {
   });
 });
 
+describe("K3.4 待办和日程的卡片", () => {
+  const one = (over: Partial<CardItem>) => card({ draft: { ...draft, template: "single", items: [item(over)] } });
+  const due = (day: string, time: string | null) => ({ start: null, end: { day, time }, all_day: false });
+  const span = { start: { day: "2026-12-30", time: "15:00" }, end: { day: "2026-12-30", time: "16:00" }, all_day: false };
+  const text = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+
+  it("新建日程：开始、结束和时长、颜色、提醒；类型已经在标题里", () => {
+    const html = one({
+      object: "日程", title: "评审会", url: "aiolist://new/event?title=x",
+      fields: [
+        field({ key: "title", text: "评审会", value: "评审会" }),
+        field({ key: "kind", label: "类型", type: "choice", value: "event", text: "日程" }),
+        field({ key: "schedule", label: "时间", type: "schedule", value: span, text: "2026-12-30 15:00 至 2026-12-30 16:00" }),
+        field({ key: "color", label: "颜色", type: "color", value: "#4C97D8", text: "湖蓝" }),
+        field({ key: "reminders", label: "提醒", type: "choice", value: [0], text: "准时" }),
+      ],
+    });
+    expect(text(html)).toMatch(/新建日程.*打开面板.*标题\|评审会\|时间\|1 小时\|开始\|明天 15:00\|结束\|明天 16:00\|颜色\|湖蓝\|提醒\|准时\|/);
+    expect(html).toContain("background:#4C97D8");
+    expect(text(html)).not.toContain("类型");
+    button(html, "确认新建");
+  });
+
+  it("待办的时间一行叫「到期」，不写「前」「截止」", () => {
+    const html = one({ title: "交报告", fields: [
+      field({ key: "title", text: "交报告" }),
+      field({ key: "schedule", label: "时间", type: "schedule", value: due("2026-12-30", "15:00"), text: "2026-12-30 15:00 到期" }),
+      field({ key: "reminders", label: "提醒", type: "choice", value: [0, 15, 1440], text: "准时、提前 15 分钟、提前 1 天" }),
+    ] });
+    expect(text(html)).toMatch(/\|到期\|明天 15:00\|提醒\|准时、提前 15 分钟、提前 1 天\|/);
+    expect(text(html)).not.toMatch(/时间|截止| 前/);
+  });
+
+  it("换类型：写明「待办 → 日程」，时间写改前和改后", () => {
+    const fields = [
+      field({ key: "kind", label: "类型", type: "choice", value: "event", text: "日程", before: "todo", before_text: "待办" }),
+      field({ key: "schedule", label: "时间", type: "schedule", value: span, text: "x", before: due("2026-12-30", "15:00"), before_text: "y" }),
+    ];
+    const change: Partial<CardItem> = { action: "todo.update", object: "待办", verb: "修改", title: "交报告", target_id: "t", fields };
+    const single = one(change);
+    expect(single).toMatch(/类型.*待办.*aria-label="改成".*日程.*时间.*明天 15:00 到期.*aria-label="改成".*明天 15:00–16:00/);
+    const list = card({ draft: { ...draft, items: [item(change), birthday] } });
+    expect(list).toMatch(/交报告.*1 小时.*开始.*明天 15:00.*结束.*明天 16:00.*原来.*明天 15:00 到期.*类型.*待办.*aria-label="改成".*日程/);
+  });
+
+  it("改提醒：逐个写出改前和改后", () => {
+    const html = one({ action: "todo.update", verb: "修改", title: "交报告", target_id: "t", fields: [
+      field({ key: "reminders", label: "提醒", type: "choice", value: [15, 1440], text: "提前 15 分钟、提前 1 天", before: [0], before_text: "准时" }),
+    ] });
+    expect(text(html)).toMatch(/修改待办\|.*待办\|交报告\|提醒\|准时\|提前 15 分钟、提前 1 天\|/);
+  });
+
+  it("旧卡片：单个提醒和时段照样显示", () => {
+    const html = one({ title: "散步", fields: [
+      field({ key: "title", text: "散步" }),
+      field({ key: "schedule", label: "时间", type: "schedule", value: { start: { day: "2026-12-30", time: null, period: "evening" }, end: null, all_day: false }, text: "2026-12-30 晚上" }),
+      field({ key: "remind_minutes", label: "提醒", type: "choice", value: 15, text: "提前 15 分钟" }),
+    ] });
+    expect(text(html)).toMatch(/时间\|明天晚上\|提醒\|提前 15 分钟/);
+  });
+});
+
 describe("标签", () => {
   const study = { id: "tag_1", name: "学习", color: "#4C97D8", is_new: false };
   const life = { id: null, name: "生活", color: "#C7772B", is_new: true };
@@ -192,7 +254,7 @@ describe("写入之后", () => {
   const commit = { commit_id: "c", item_ids: ["b", "c", "d"], message: "加好了。" };
   it("收成一行摘要，只列写入的；撤销失败时写出原因", () => {
     const html = card({ phase: "committed", excluded: ["a"], commit });
-    expect(html).toContain("已加入 1 条待办、1 个特殊日，已修改 1 条待办");
+    expect(html).toContain("已加入 1 条日程、1 个特殊日，已修改 1 条待办");
     expect(html).toContain("去体检 · 和导师开会 · 妈妈生日");
     expect(html).not.toContain("改完开题报告");
     expect(button(html, "撤销")).not.toContain("disabled");

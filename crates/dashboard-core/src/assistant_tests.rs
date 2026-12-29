@@ -125,7 +125,11 @@ fn created(c: &Connection) -> Vec<Todo> {
     sync_repo::list(c)
         .unwrap()
         .into_iter()
-        .filter(|op| op.patch.get("completion").is_some() && op.patch.get("title").is_some())
+        .filter(|op| {
+            op.entity_type == "todo"
+                && op.patch.get("deleted") == Some(&Value::Bool(false))
+                && op.patch.get("title").is_some()
+        })
         .map(|op| todo_repo::get(c, &op.entity_id).unwrap().unwrap().0)
         .collect()
 }
@@ -196,7 +200,6 @@ fn a3_schedule_roundtrip() {
         json!({}),
         json!({"start":{"day":start}}),
         json!({"start":{"day":start,"time":"09:00"}}),
-        json!({"start":{"day":start,"period":"morning"}}),
         json!({"end":{"day":start,"time":"10:00"}}),
         json!({"start":{"day":start,"time":"14:00"},"end":{"day":start,"time":"15:00"}}),
         json!({"start":{"day":start},"end":{"day":"2026-12-29"},"all_day":true}),
@@ -215,7 +218,10 @@ fn a3_schedule_roundtrip() {
     let todos = created(&c);
     assert_eq!(todos.len(), schedules.len());
     for (t, s) in todos.iter().zip(schedules) {
-        assert_eq!(t.schedule, serde_json::from_value::<Schedule>(s).unwrap());
+        assert_eq!(
+            t.schedule,
+            crate::kind::effective_schedule(t.kind, &serde_json::from_value(s).unwrap())
+        );
     }
     // 没提到时间时，模型常常直接省略 schedule。
     for row in [
@@ -231,7 +237,7 @@ fn a3_schedule_roundtrip() {
     let tags = list_sessions(&c, 10).unwrap().remove(0).tags;
     assert_eq!(
         tags.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(),
-        ["待办 5", "日程 2"]
+        ["待办 4", "日程 2"]
     );
 }
 
@@ -554,7 +560,7 @@ fn c2_per_field_local_reverted_and_remote() {
         assert_eq!(undo(&c, &id).unwrap().kept.len(), 1);
         let current = todo::get_todo(&c, &t.id).unwrap();
         assert_eq!(current.title, expected);
-        assert_eq!(current.schedule, t.schedule);
+        assert_eq!(current.schedule, Schedule::due_on(&day(0)));
         assert!(confirm(&c, &d.draft_id, &ids(&d)).is_err());
     }
 }
@@ -828,7 +834,7 @@ fn d2_only_in_range_open_and_redacted() {
     for (i, title) in ["边界", "继承", "末尾"].iter().enumerate() {
         assert_eq!(
             data[i],
-            json!({"code":format!("t{}",i+1),"title":title,"repeat":"none","repeat_interval":1,"repeat_weekdays":[],"effective":Schedule::on(&day(if i==2{14}else{-7}))})
+            json!({"code":format!("t{}",i+1),"title":title,"kind":"todo","event_state":null,"repeat":"none","repeat_interval":1,"repeat_weekdays":[],"effective":Schedule::due_on(&day(if i==2{14}else{-7}))})
         );
     }
     for secret in ["tdo_", "隐藏", "example.org", "att_"] {
@@ -905,7 +911,7 @@ fn d5_revision_filters_and_remaps() {
         r.draft["actions"],
         json!([action(
             "todo.create",
-            json!({"title":"新建","schedule":Schedule::default()})
+            json!({"title":"新建","kind":"todo","reminders":[],"schedule":Schedule::default()})
         )])
     );
     assert_eq!(r.omitted.len(), 1);
@@ -1028,7 +1034,7 @@ fn b7_check_effective_time_and_preserve_unrelated_fields() {
     let id = commit(&c, &d);
     let t = todo::get_todo(&c, &child.id).unwrap();
     assert_eq!(t.title, "手动改名");
-    assert_eq!(t.schedule, Schedule::on(&day(0)));
+    assert_eq!(t.schedule, Schedule::due_on(&day(0)));
     assert_eq!(list_sessions(&c, 1).unwrap()[0].tags[0].label, "已改期");
     assert!(undo(&c, &id).unwrap().kept.is_empty());
     assert_eq!(todo::get_todo(&c, &child.id).unwrap().title, "手动改名");
@@ -1353,9 +1359,9 @@ fn g9_routes() {
     assert_eq!(
         link(
             "open.new",
-            json!({"type":"todo","title":"甲","schedule":{"start":{"day":"2026-12-31","period":"morning"}}})
+            json!({"type":"todo","title":"甲","schedule":{"start":{"day":"2026-12-31"}}})
         )["url"],
-        "aiolist://new/todo?title=%E7%94%B2&start=2026-12-31&period=morning"
+        "aiolist://new/todo?title=%E7%94%B2&due=2026-12-31"
     );
     assert_eq!(
         link(
@@ -1433,7 +1439,7 @@ fn g12_fields() {
         &c,
         None,
         json!({"actions":[
-            action("todo.create",json!({"title":"甲","schedule":{"start":{"day":"2026-12-31"},"all_day":true}})),
+            action("todo.create",json!({"title":"甲","kind":"event","schedule":{"start":{"day":"2026-12-31"},"all_day":true}})),
             action("todo.update",json!({"target":"t1","title":"改","schedule":null})),
             special("birthday"),
             action("settings.update",json!({"accent":"blue"}))
@@ -1444,7 +1450,7 @@ fn g12_fields() {
     let i = &j["items"];
     assert_eq!(
         i[0]["url"],
-        "aiolist://new/todo?title=%E7%94%B2&start=2026-12-31&all_day=1"
+        "aiolist://new/event?title=%E7%94%B2&start=2026-12-31&end=2026-12-31&all_day=1&color=%234C97D8&remind=0"
     );
     assert_eq!(i[0]["fields"][0]["before"], Value::Null);
     assert_eq!(i[1]["url"], format!("aiolist://todo/{}", t.id));
@@ -1602,3 +1608,96 @@ mod repeat;
 
 #[path = "assistant_detail_tests.rs"]
 mod detail;
+
+#[test]
+fn v19_fields_survive_v17_edit_replay_confirm_and_undo() {
+    use dashboard_domain::TodoKind;
+    let _today = crate::context_service::fixed_day("2026-12-29");
+    let c = db();
+    let id = add(&c, "原题", 0, None).id;
+    // 模拟 V19 补读完成后的原始行。
+    let mut row = todo_repo::get(&c, &id).unwrap().unwrap();
+    row.kind = TodoKind::Event;
+    row.color = Some("#123ABC".into());
+    row.reminders = vec![0, 15, 1440];
+    row.schedule = serde_json::from_value(json!({
+        "start":{"day":day(0),"time":"10:00"}, "end":{"day":day(0),"time":"11:00"}
+    }))
+    .unwrap();
+    todo_repo::save(&c, &row).unwrap();
+    let fields = ["kind", "color", "reminders"];
+    let clock = sync_repo::max_hlc(&c).unwrap().unwrap();
+    for field in fields {
+        sync_repo::set_clock(&c, &id, field, &clock).unwrap();
+    }
+    let check = || {
+        let current = todo_repo::get(&c, &id).unwrap().unwrap();
+        let clocks = sync_repo::field_clocks(&c, &id, &fields).unwrap();
+        assert_eq!(current.kind, row.kind);
+        assert_eq!(current.color, row.color);
+        assert_eq!(current.reminders, row.reminders);
+        for field in fields {
+            assert_eq!(clocks[field], clock);
+        }
+        current
+    };
+    rename(&c, &id, "本地编辑");
+    assert_eq!(check().title, "本地编辑");
+    let mut op = sync_repo::list(&c).unwrap().pop().unwrap();
+    op.op_id = "op_other".into();
+    op.device_id = "dev_other".into();
+    op.hlc = sync_merge::next_hlc(0, Some(&op.hlc), &op.device_id).unwrap();
+    op.patch = json!({"notes":"远端备注"});
+    assert_eq!(sync_merge::apply_remote_ops(&c, &[op]).unwrap(), 1);
+    assert_eq!(check().notes, "远端备注");
+
+    let d = propose(
+        &c,
+        None,
+        one(
+            "todo.update",
+            json!({
+                "target":"t1","location":"教室","notes":"助手备注"
+            }),
+        ),
+    );
+    let commit_id = commit(&c, &d);
+    let edited = check();
+    assert_eq!(edited.notes, "助手备注");
+    assert_eq!(edited.schedule, row.schedule);
+    assert!(undo(&c, &commit_id).unwrap().kept.is_empty());
+    let restored = check();
+    assert_eq!(restored.notes, "远端备注");
+    assert_eq!(restored.schedule, row.schedule);
+    for op in sync_repo::list(&c).unwrap().into_iter().skip(1) {
+        assert!(fields.iter().all(|key| op.patch.get(key).is_none()));
+    }
+
+    // 只设一个提醒，不得把原来的多个提醒截断后再还原。
+    let moved = json!({"start":{"day":day(1),"time":"10:00"},"end":{"day":day(1),"time":"11:00"}});
+    let d = propose(
+        &c,
+        None,
+        one(
+            "todo.update",
+            json!({"target":"t1","schedule":moved,"reminders":[30]}),
+        ),
+    );
+    let commit_id = commit(&c, &d);
+    let edited = todo::get_todo(&c, &id).unwrap();
+    assert_eq!(edited.reminders, [30]);
+    assert_eq!(
+        edited.schedule,
+        serde_json::from_value::<Schedule>(moved).unwrap()
+    );
+    assert!(undo(&c, &commit_id).unwrap().kept.is_empty());
+    let restored = todo::get_todo(&c, &id).unwrap();
+    assert_eq!(restored.schedule, row.schedule);
+    assert_eq!(restored.reminders, row.reminders);
+    assert_eq!(restored.color, row.color);
+    for op in sync_repo::list(&c).unwrap() {
+        if op.patch.get("schedule").is_some() {
+            assert!(op.patch.get("kind").is_some());
+        }
+    }
+}

@@ -69,17 +69,22 @@ export function useLinks(source: TodoSource, shell: Shell) {
       case "special_day":
         if (!openDay(target.id)) showNotice("没找到这个特殊日，可能已经删了");
         break;
-      case "new_todo": {
-        const { title, schedule, repeat, tag, remind, location, notes, links, children } = target;
+      case "new_todo":
+      case "new_event": {
+        const { title, schedule, repeat, tag, reminders, location, notes, links } = target;
+        const isEvent = target.to === "new_event";
+        // 日程的地址里没写时间时，面板会填今天下一个整点起一小时
         const initial: Partial<TodoFormValue> = {
+          kind: isEvent ? "event" : "todo",
           title,
           ...(schedule && { schedule }),
+          ...(isEvent && target.color && { color: target.color }),
           ...(repeat && { repeat }),
-          ...(remind !== undefined && { remind_minutes: remind }),
+          ...(reminders && { reminders }),
           ...(location && { location }),
           ...(notes && { notes }),
           ...(links && { links: links.map((url) => ({ id: null, url, title: null })) }),
-          ...(children && { children: children.map((child) => ({ id: null, title: child })) }),
+          ...(!isEvent && target.children && { children: target.children.map((child) => ({ id: null, title: child })) }),
         };
         if (!tag) {
           fillTodo(initial);

@@ -104,12 +104,15 @@ const HIT = "relative after:absolute after:-inset-[4px]";
 const CHIP_ON =
   "bg-[color-mix(in_srgb,var(--ac)_11%,#fff)] font-bold text-[var(--aci)] shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ac)_30%,#fff),inset_0_1px_0_rgb(255_255_255/0.9)]";
 const CHIP_OFF = "bg-[#EEF1F4] font-medium text-[#2E3542]";
+const CHIP_DISABLED = "bg-[#F1F3F6] font-medium text-[#A9AFBA]";
 
 export interface ChipOption<T> {
   value: T;
   text: string;
   /** 自己加的选项：带一个叉，点了就取消选中 */
   removable?: boolean;
+  /** 现在不能选 */
+  disabled?: boolean;
 }
 
 export type ChipGridProps<T> = {
@@ -118,7 +121,7 @@ export type ChipGridProps<T> = {
   options: readonly ChipOption<T>[];
 } & (
   | { multiple?: false; /** null 是一个都没选 */ value: T | null; onChange(value: T): void }
-  | { multiple: true; value: readonly T[]; onChange(value: T[]): void }
+  | { multiple: true; value: readonly T[]; /** picked 是刚点的那一个 */ onChange(value: T[], picked: T): void }
 );
 
 /** 等宽的胶囊网格。单选是一组 radio；multiple 是一组 checkbox，按 options 的顺序交回选中的几个。 */
@@ -128,7 +131,7 @@ export function ChipGrid<T extends string | number>(props: ChipGridProps<T>) {
   const isOn = (value: T) => (props.multiple ? props.value.includes(value) : props.value === value);
   const pick = (value: T) => {
     if (props.multiple)
-      props.onChange(options.map((o) => o.value).filter((v) => (v === value ? !isOn(v) : isOn(v))));
+      props.onChange(options.map((o) => o.value).filter((v) => (v === value ? !isOn(v) : isOn(v))), value);
     else props.onChange(value);
   };
   return (
@@ -138,18 +141,19 @@ export function ChipGrid<T extends string | number>(props: ChipGridProps<T>) {
       className="grid flex-none gap-[8px] px-[16px] pb-[14px]"
       style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
     >
-      {options.map(({ value, text, removable }) => {
+      {options.map(({ value, text, removable, disabled }) => {
         const on = isOn(value);
         return (
           <label
             key={value}
-            data-press="button"
-            className={`nx-num flex h-[36px] min-w-0 cursor-pointer items-center justify-center rounded-[18px] px-[4px] text-[14px] leading-none whitespace-nowrap ${HIT} ${FOCUS} ${on ? CHIP_ON : CHIP_OFF}`}
+            data-press={disabled ? "none" : "button"}
+            className={`nx-num flex h-[36px] min-w-0 items-center justify-center rounded-[18px] px-[4px] text-[14px] leading-none whitespace-nowrap ${HIT} ${FOCUS} ${on ? CHIP_ON : disabled ? CHIP_DISABLED : CHIP_OFF} ${disabled ? "" : "cursor-pointer"}`}
           >
             <input
               type={props.multiple ? "checkbox" : "radio"}
               name={name}
               checked={on}
+              disabled={disabled}
               onChange={() => pick(value)}
               className="sr-only"
             />
@@ -248,6 +252,26 @@ export function Segments<T extends string>({ label, options, value, onChange }: 
         );
       })}
     </GlideThumb>
+  );
+}
+
+/** 主题色的圆形加号。 */
+export function AddButton({ label, disabled, onClick }: { label: string; disabled?: boolean; onClick(): void }) {
+  return (
+    <button
+      type="button"
+      data-press="icon"
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex size-[36px] flex-none items-center justify-center rounded-full ${HIT} ${
+        disabled
+          ? "cursor-default bg-[#EEF1F4] text-[#A9AFBA]"
+          : "bg-[var(--ac)] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.35),0_3px_8px_color-mix(in_srgb,var(--ac)_30%,transparent)]"
+      }`}
+    >
+      <MoreIcon size={18} />
+    </button>
   );
 }
 

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import type { TodoAttachment, TodoDetail } from "../api/types";
 import { formatCreatedDay } from "../model/day";
-import { linkHost, whenLabel } from "../model/tasks";
+import { eventStateText, lateText, linkHost, whenLabel } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import { Popup } from "../motion";
 import Checkbox from "./Checkbox";
+import EventIcon from "./EventIcon";
 import { ChevronRight, Clock, Close, ImageIcon, Link, Pencil } from "./icons";
 
 interface TaskDetailDialogProps {
@@ -17,6 +18,8 @@ interface TaskDetailDialogProps {
   onEdit?: (id: string) => void;
   onClose: () => void;
 }
+
+const chipLook = "nx-soft-chip inline-flex h-[32px] items-center rounded-[16px] text-[13px] leading-none font-semibold";
 
 function AttachmentHeading({ label, count }: { label: string; count: number }) {
   return (
@@ -193,6 +196,8 @@ export default function TaskDetailDialog({
   task, today, loadDetail, loadImage, onToggleDone, onEdit, onClose,
 }: TaskDetailDialogProps) {
   const when = task && whenLabel(task, today);
+  const state = task && eventStateText(task);
+  const place = task?.event && task.location;
   const created = task && formatCreatedDay(task.createdAt);
 
   return (
@@ -232,33 +237,49 @@ export default function TaskDetailDialog({
           <div key={task.id} className="nx-scroll min-h-0 overflow-y-auto overscroll-contain">
             <div className="flex flex-col gap-[16px] px-[16px] pt-[16px] pb-[18px]">
               <div className="-ml-[10px] flex items-start gap-[2px]">
-                <Checkbox
-                  size="detail"
-                  done={task.done}
-                  late={task.overdueDays > 0}
-                  label={task.title}
-                  onToggle={(done) => onToggleDone(task.id, done)}
-                />
+                {task.event ? (
+                  <span className="-mt-[7px] flex size-[44px] flex-none items-center justify-center">
+                    <EventIcon event={task.event} size={24} />
+                  </span>
+                ) : (
+                  <Checkbox
+                    size="detail"
+                    done={task.done}
+                    late={lateText(task) !== ""}
+                    label={task.title}
+                    onToggle={(done) => onToggleDone(task.id, done)}
+                  />
+                )}
                 <h2 className="m-0 min-w-0 flex-1 text-[21px] leading-[1.4] font-bold [overflow-wrap:anywhere]">
                   {task.title}
                 </h2>
               </div>
-              {(when || task.tag) && (
+              {(when || task.tag || place) && (
                 <div className="flex flex-wrap gap-[8px]">
                   {when && (
-                    <span className="nx-soft-chip inline-flex h-[32px] items-center gap-[6px] rounded-[16px] pr-[12px] pl-[10px] text-[13px] leading-none font-semibold text-[var(--nx-ink-body)]">
+                    <span className={`${chipLook} gap-[6px] pr-[12px] pl-[10px] text-[var(--nx-ink-body)]`}>
                       <Clock size={15} />
                       <span className="nx-num">{when}</span>
                     </span>
                   )}
+                  {state && (
+                    <span className={`${chipLook} px-[12px] ${task.event?.state === "ongoing" ? "text-[var(--aci)]" : "text-[var(--nx-ink-3)]"}`}>
+                      {state}
+                    </span>
+                  )}
                   {task.tag && (
-                    <span className="nx-soft-chip inline-flex h-[32px] items-center gap-[7px] rounded-[16px] pr-[12px] pl-[11px] text-[13px] leading-none font-semibold text-[var(--nx-ink-body)]">
+                    <span className={`${chipLook} gap-[7px] pr-[12px] pl-[11px] text-[var(--nx-ink-body)]`}>
                       <span
                         aria-hidden="true"
                         className="size-[8px] rounded-full"
                         style={{ background: task.tag.color }}
                       />
                       {task.tag.name}
+                    </span>
+                  )}
+                  {place && (
+                    <span className={`${chipLook} max-w-full px-[12px] text-[var(--nx-ink-body)]`}>
+                      <span className="truncate leading-[1.3]">{place}</span>
                     </span>
                   )}
                 </div>

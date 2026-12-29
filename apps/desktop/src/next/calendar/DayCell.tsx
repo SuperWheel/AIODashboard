@@ -2,6 +2,7 @@ import { memo, type CSSProperties } from "react";
 import { Presence } from "../motion";
 import { dayTitle } from "./dates";
 import { LINE_ICON, numberLift, overflowsLine, specialLineWidth, visibleLines, workLevel } from "./layout";
+import { coverColor } from "../days/color";
 import { KindIcon } from "../days/icons";
 import { KIND_LABEL } from "../days/text";
 import type { DayView } from "../days/types";
@@ -29,9 +30,9 @@ function describe(
 ): string {
   const parts = [dayTitle(day)];
   if (isToday) parts.push("今天");
-  const done = info ? info.total - info.open : 0;
-  if (done > 0) parts.push(`完成 ${done} 件`);
+  if (info?.done) parts.push(`做完 ${info.done} 件`);
   if (info?.open) parts.push(`还有 ${info.open} 件没做`);
+  if (info?.events) parts.push(`${info.events} 个日程`);
   for (const s of specials) parts.push(`${KIND_LABEL[s.day.kind]}：${s.day.name}`);
   if (parts.length === (isToday ? 2 : 1)) parts.push("没有安排");
   return parts.join("，");
@@ -68,8 +69,9 @@ export default memo(function DayCell({
       : inMonth ? "var(--nx-ink-2)" : "var(--nx-ink-done)";
 
   const lines = fullRow ? [
-    ...specials.map(({ day: s }) => ({ id: s.id, label: s.name, kind: "special", special: s })),
-    ...(info?.entries ?? []).map((e) => ({ ...e, special: undefined })),
+    ...specials.map(({ day: s }) => ({ id: s.id, label: s.name, kind: "special", color: s.color, special: s })),
+    // 色块上是白字，自选的颜色太浅时压深一点
+    ...(info?.entries ?? []).map((e) => ({ ...e, color: e.color && coverColor(e.color), special: undefined })),
   ] : [];
   const { shown, more } = visibleLines(lines.length, fullRow ?? 0);
   const open = (info?.open ?? 0) > 0;
@@ -117,7 +119,7 @@ export default memo(function DayCell({
               <span
                 key={line.id}
                 className={`cal-line cal-line-${line.kind}`}
-                style={line.special ? ({ "--c": line.special.color } as CSSProperties) : undefined}
+                style={line.color ? ({ "--c": line.color } as CSSProperties) : undefined}
               >
                 {line.special && (
                   <span className="flex flex-none" style={{ color: line.special.color }}>

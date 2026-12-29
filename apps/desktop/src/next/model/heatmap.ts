@@ -20,17 +20,17 @@ export function heatLevel(count: number): HeatLevel {
   return 0;
 }
 
+/** 连续天数用后端给的：逐日件数里含日程，自己数会把只有日程的日子也算进去。 */
 export function buildHeatmap(
-  counts: { day: string; done_count: number }[],
+  { days, streak_days }: { days: { day: string; done_count: number }[]; streak_days: number },
   today: string,
   weeks = HEATMAP_WEEKS,
   weekStart: WeekStart = 0,
 ): HeatmapModel {
   const { from } = heatmapRange(today, weeks, weekStart);
-  const byDay = new Map(counts.map(({ day, done_count }) => [day, done_count]));
+  const byDay = new Map(days.map(({ day, done_count }) => [day, done_count]));
   const cells: HeatCell[] = [];
   let total = 0;
-  let streak = 0;
   for (let i = 0; i < weeks * 7; i++) {
     const day = addDays(from, i);
     const isToday = day === today;
@@ -38,9 +38,6 @@ export function buildHeatmap(
     const count = isFuture ? 0 : (byDay.get(day) ?? 0);
     cells.push({ day, count, level: heatLevel(count), isToday, isFuture });
     total += count;
-    // 今天尚未结束，只有过去的空白日才会中断连续记录。
-    if (count > 0) streak++;
-    else if (!isToday && !isFuture) streak = 0;
   }
-  return { cells, total, streak };
+  return { cells, total, streak: streak_days };
 }

@@ -3,10 +3,10 @@ use super::*;
 fn t13_reminder_round_trip_and_prompt() {
     let f = fixture(None);
     f.service();
-    let events=f.turn(None,vec![Tool("propose".into(),json!({"actions":[{"action":"todo.create","args":{"title":"早课","schedule":{"start":{"day":"2026-12-31","time":"09:00"}},"remind_minutes":60}}]}))]);
+    let events=f.turn(None,vec![Tool("propose".into(),json!({"actions":[{"action":"todo.create","args":{"title":"早课","schedule":{"start":{"day":"2026-12-31","time":"09:00"}},"reminders":[60]}}]}))]);
     let prompt = f.last().1;
     for s in [
-        "remind_minutes",
+        "reminders",
         "几点",
         "通知",
         "children",
@@ -35,7 +35,84 @@ fn t13_reminder_round_trip_and_prompt() {
     )
     .unwrap();
     let read = || dashboard_core::todo_service::search(&f.c, "早课", None).unwrap();
-    assert_eq!(read()[0].todo.remind_minutes, Some(60));
+    assert_eq!(read()[0].todo.reminders, [60]);
     assert!(svc::undo(&f.c, &a.commit_id).unwrap().kept.is_empty());
     assert!(read().is_empty());
+}
+
+#[test]
+fn j10_prompt_and_action_contract() {
+    let f = fixture(None);
+    f.chat(None);
+    let prompt = f.last().1;
+    for phrase in [
+        "待办和日程怎么选",
+        "日程不用勾",
+        "只说了开始时间",
+        "schedule.end",
+        "reminders",
+    ] {
+        assert!(prompt.contains(phrase), "{phrase}");
+    }
+    let tools = dashboard_core::actions::tool_specs();
+    assert_eq!(
+        tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+        ["query", "propose"]
+    );
+    for old in ["period", "remind_minutes"] {
+        assert!(!prompt.contains(old));
+        assert!(!json!(tools).to_string().contains(old));
+        assert!(!json!(dashboard_core::actions::catalog())
+            .to_string()
+            .contains(old));
+    }
+}
+
+#[test]
+fn j11_fake_engine_event_and_due() {
+    let f = fixture(None);
+    let days = svc::date_table().unwrap();
+    let tomorrow = &days[1].day;
+    let friday = &days.iter().find(|d| d.weekday == "星期五").unwrap().day;
+    for (text, title, kind, schedule) in [
+        (
+            "明天三点到四点开会",
+            "开会",
+            "event",
+            json!({"start":{"day":tomorrow,"time":"15:00"},"end":{"day":tomorrow,"time":"16:00"}}),
+        ),
+        (
+            "周五前交报告",
+            "交报告",
+            "todo",
+            json!({"end":{"day":friday}}),
+        ),
+    ] {
+        f.fake.push(vec![Tool("propose".into(),json!({"actions":[{"action":"todo.create","args":{"title":title,"kind":kind,"schedule":schedule}}]}))]);
+        let mut draft = None;
+        f.app
+            .send(request(None, text), &mut |e| {
+                if let AssistantEvent::Draft { draft: d } = e {
+                    draft = Some(d)
+                }
+            })
+            .unwrap();
+        let d = draft.unwrap();
+        let read = || dashboard_core::todo_service::search(&f.c, title, None).unwrap();
+        assert!(read().is_empty());
+        svc::confirm(
+            &f.c,
+            &d.draft_id,
+            std::slice::from_ref(&d.payload.items()[0].item_id),
+        )
+        .unwrap();
+        let t = &read()[0].todo;
+        assert_eq!(json!(t.kind), kind);
+        assert_eq!(json!(t.schedule)["end"]["day"], schedule["end"]["day"]);
+        assert_eq!(
+            json!(t.schedule)["start"]["time"],
+            schedule["start"]["time"]
+        );
+        assert_eq!(json!(t.schedule)["end"]["time"], schedule["end"]["time"]);
+    }
 }

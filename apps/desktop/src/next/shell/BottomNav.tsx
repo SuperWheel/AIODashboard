@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { CalendarShape } from "../home/icons";
 import { NavIconMotion } from "../motion";
 import { PAGES, type PageKey } from "./pages";
 
@@ -18,16 +19,7 @@ const GLYPHS: Record<PageKey, ReactNode> = {
       d="M7 3.600h10a3.400 3.400 0 0 1 3.400 3.400v10a3.400 3.400 0 0 1-3.400 3.400H7a3.400 3.400 0 0 1-3.400-3.400V7A3.400 3.400 0 0 1 7 3.600zM6.600 12.400l1.500-1.500 2.500 2.500 4.900-5.200 1.500 1.400-6.300 6.800z"
     />
   ),
-  calendar: (
-    <>
-      <rect x="7.1" y="2.6" width="2.2" height="4.6" rx="1.1" />
-      <rect x="14.7" y="2.6" width="2.2" height="4.6" rx="1.1" />
-      <path
-        fillRule="evenodd"
-        d="M6.6 4.9h10.8A3.4 3.4 0 0 1 20.8 8.3v9.3a3.4 3.4 0 0 1-3.4 3.4H6.6a3.4 3.4 0 0 1-3.4-3.4V8.3a3.4 3.4 0 0 1 3.4-3.4zM6 10.2a.8.8 0 0 0 0 1.6h12a.8.8 0 0 0 0-1.6z"
-      />
-    </>
-  ),
+  calendar: <CalendarShape />,
   stats: (
     <>
       <rect x="3.6" y="12" width="4.6" height="8.6" rx="1.8" />

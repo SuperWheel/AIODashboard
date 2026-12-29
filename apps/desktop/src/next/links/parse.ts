@@ -1,8 +1,11 @@
 import type { SpecialDay } from "../days/types";
 import type { RowKey } from "../settings/catalog";
 import type { PageKey } from "../shell/pages";
-import type { DayPeriod, Schedule, TodoRepeat } from "../api/types";
+import type { Schedule, TodoRepeat } from "../api/types";
+import { dueAt } from "../model/schedule";
 import { normalizeHex } from "../sheet/color";
+import { MAX_REMIND_MINUTES, MAX_REMINDERS } from "../sheet/remind";
+import { convertSchedule, draftOf, setEndDay, toSchedule } from "../sheet/schedule";
 import type { DayRemind } from "../sheet/types";
 import type { RepeatRule } from "../model/repeat";
 import type { StatsScope } from "../stats/types";
@@ -19,17 +22,19 @@ export type LinkTarget =
   | { to: "settings"; row?: RowKey }
   | { to: "todo_detail"; id: string }
   | { to: "special_day"; id: string }
-  | ({ to: "new_todo"; title: string; schedule: Schedule | null; repeat?: RepeatRule; tag?: string } & TodoExtras)
+  | ({ to: "new_todo"; title: string; schedule: Schedule | null; children?: string[] } & TodoExtras)
+  | ({ to: "new_event"; title: string; schedule: Schedule | null; color?: string } & TodoExtras)
   | ({ to: "new_day"; kind: SpecialDay["kind"]; name: string; day: string | null; repeat: SpecialDay["repeat"] | null } & DayExtras);
 
 /** 021：地址里写了才有，没写的用面板自己的默认值 */
 export interface TodoExtras {
-  /** 提前几分钟，0 是到点 */
-  remind?: number;
+  repeat?: RepeatRule;
+  tag?: string;
+  /** 提前几分钟，0 是准时；升序、不重复 */
+  reminders?: number[];
   location?: string;
   notes?: string;
   links?: string[];
-  children?: string[];
 }
 export interface DayExtras {
   /** null 是写明了不提醒 */
@@ -46,7 +51,6 @@ const SETTING_ROWS = new Map<string, RowKey>([
   ["data", "version"],
 ]);
 const SCOPES: readonly StatsScope[] = ["week", "month", "year"];
-const PERIODS: readonly DayPeriod[] = ["morning", "afternoon", "evening"];
 const REPEATS: readonly TodoRepeat[] = ["none", "daily", "weekly", "monthly", "yearly"];
 const DAY_KINDS: readonly SpecialDay["kind"][] = ["birthday", "anniversary", "countdown"];
 
@@ -66,30 +70,73 @@ function readMoment(text: string | null): { day: string; time: string | null } |
   return day === null ? null : { day, time: /^([01]\d|2[0-3]):[0-5]\d$/.test(clock ?? "") ? clock : null };
 }
 
-function readSchedule(query: URLSearchParams): Schedule | null {
-  const start = readMoment(query.get("start"));
-  const end = readMoment(query.get("end"));
-  if (!start && !end) return null;
-  // 结束早于开始的，当作没给结束
-  const reversed = start && end && `${end.day}T${end.time ?? "24"}` < `${start.day}T${start.time ?? ""}`;
-  return {
-    // 有钟点就不看时段
-    start: start && { ...start, period: start.time ? null : PERIODS.find((p) => p === query.get("period")) ?? null },
-    end: reversed ? null : end,
-    all_day: query.get("all_day") === "1",
+/** 起止都给了的。只有开始时补上结束，和后端一致；没有开始就当没给时间。 */
+function readSpan(query: URLSearchParams): Schedule | null {
+  const allDay = query.get("all_day") === "1";
+  const read = (key: string) => {
+    const moment = readMoment(query.get(key));
+    return moment && allDay ? { ...moment, time: null } : moment;
   };
+  const start = read("start");
+  const end = read("end");
+  if (!start) return null;
+  // 结束不晚于开始的，当作没给结束
+  if (!end || `${end.day}T${end.time ?? "24"}` <= `${start.day}T${start.time ?? ""}`) {
+    return convertSchedule(dueAt(start.day, start.time), "event");
+  }
+  // 只有一头写了钟点时，另一头按面板的办法补上
+  return toSchedule(setEndDay(draftOf({ start, end, all_day: allDay }), end.day));
+}
+
+/** 到期时间。旧地址里只写了开始或结束的，也当作到期；时段不再认。 */
+function readDue(query: URLSearchParams): Schedule | null {
+  const due = ["due", "end", "start"].map((key) => readMoment(query.get(key))).find((moment) => moment !== null);
+  return due ? dueAt(due.day, due.time) : null;
+}
+
+/** 可以写几个，也可以逗号分隔。写错的、超过 366 天的、第 5 个以后的丢掉。 */
+function readReminders(query: URLSearchParams): number[] {
+  const minutes = query.getAll("remind")
+    .flatMap((text) => text.split(","))
+    .filter((text) => /^\d{1,6}$/.test(text) && Number(text) <= MAX_REMIND_MINUTES)
+    .map(Number);
+  return [...new Set(minutes)].slice(0, MAX_REMINDERS).sort((a, b) => a - b);
 }
 
 function readTodoExtras(query: URLSearchParams): TodoExtras {
-  const remind = query.get("remind") ?? "";
-  const [location, notes] = [query.get("location"), query.get("notes")];
-  const [links, children] = [query.getAll("link").filter(isWebUrl), query.getAll("child").filter((t) => t.trim())];
+  const repeat = readRepeat(query);
+  const reminders = readReminders(query);
+  const [tag, location, notes] = [query.get("tag"), query.get("location"), query.get("notes")];
+  const links = query.getAll("link").filter(isWebUrl);
   return {
-    ...(/^\d{1,6}$/.test(remind) && { remind: Number(remind) }),
+    ...(repeat && { repeat }),
+    ...(tag && /^tag_[\w-]+$/.test(tag) && { tag }),
+    ...(reminders.length > 0 && { reminders }),
     ...(location && { location }),
     ...(notes && { notes }),
     ...(links.length > 0 && { links }),
-    ...(children.length > 0 && { children }),
+  };
+}
+
+function readNewEvent(query: URLSearchParams): LinkTarget {
+  const color = normalizeHex(query.get("color") ?? "");
+  return {
+    to: "new_event", title: query.get("title") ?? "", schedule: readSpan(query), ...(color && { color }), ...readTodoExtras(query),
+  };
+}
+
+function readNewTodo(query: URLSearchParams): LinkTarget {
+  const children = query.getAll("child").filter((t) => t.trim());
+  const [start, end] = ["start", "end"].map((key) => readMoment(query.get(key)));
+  // 旧地址里起止都写的是日程；带子任务的只能是待办
+  if (!query.has("due") && children.length === 0 && start && end) {
+    const reversed = `${end.day}T${end.time ?? "24"}` < `${start.day}T${start.time ?? ""}`;
+    if (!reversed) return readNewEvent(query);
+    query.delete("end");
+  }
+  return {
+    to: "new_todo", title: query.get("title") ?? "", schedule: readDue(query),
+    ...(children.length > 0 && { children }), ...readTodoExtras(query),
   };
 }
 
@@ -162,18 +209,8 @@ export function parseLink(url: string): LinkTarget | null {
       return { to: "settings", ...(row && { row }) };
     }
     case "new":
-      if (rest === "todo") {
-        const repeat = readRepeat(query);
-        const tag = query.get("tag");
-        return {
-          to: "new_todo",
-          title: query.get("title") ?? "",
-          schedule: readSchedule(query),
-          ...(repeat && { repeat }),
-          ...(tag && /^tag_[\w-]+$/.test(tag) && { tag }),
-          ...readTodoExtras(query),
-        };
-      }
+      if (rest === "todo") return readNewTodo(query);
+      if (rest === "event") return readNewEvent(query);
       if (rest === "special-day") {
         return {
           to: "new_day",
@@ -199,6 +236,7 @@ export function pageOf(target: LinkTarget): PageKey | null {
       return "home";
     case "special_day":
     case "new_todo":
+    case "new_event":
     case "new_day":
       return null;
     default:

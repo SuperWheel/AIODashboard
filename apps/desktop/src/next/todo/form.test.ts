@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createDemoSource } from "../api/demo";
+import { dueAt } from "../model/schedule";
 import { EMPTY_TODO } from "../sheet/value";
 import { createTodo, saveTodo, toTodoForm } from "./form";
 
@@ -26,14 +27,14 @@ describe("编辑面板和待办来源之间", () => {
     const { source, id, form } = await cpa();
     const failed = await saveTodo(source, id, form, {
       ...form,
-      schedule: { start: { day: today, time: "21:00", period: null }, end: null, all_day: false },
+      schedule: dueAt(today, "21:00"),
       children: [{ id: null, title: "第 1–10 题" }],
       links: [],
       images: [form.images[0], { id: null, title: "新", file: new File(["x"], "新.png"), preview: null }],
     });
     const after = toTodoForm(await source.show(id), none);
     expect(failed).toBe(0);
-    expect(after.schedule.start?.time).toBe("21:00");
+    expect(after.schedule).toEqual(dueAt(today, "21:00"));
     expect(after.children.map((c) => c.title)).toEqual(["第 1–10 题"]);
     expect(after.links).toEqual([]);
     expect(after.images.map((i) => i.title)).toEqual(["习题 第 42 页", "新.png"]);

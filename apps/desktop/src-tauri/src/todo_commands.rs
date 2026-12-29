@@ -232,14 +232,15 @@ mod tests {
     #[test]
     fn todo_create_camel_case_and_snake_case_schedule() {
         let input: CreateTodoInput = from_value(json!({
-            "title":"备课","parentId":"tdo_p","tagId":"tag_x","remindMinutes":15,
+            "title":"备课","parentId":"tdo_p","tagId":"tag_x","reminders":[0,15],"kind":"todo",
             "links":["https://example.com"],"children":[{"title":"大纲"}],
             "location":"教室","schedule":{"start":{"day":"2026-12-28"},"all_day":true}
         }))
         .unwrap();
         assert_eq!(input.parent_id.as_deref(), Some("tdo_p"));
         assert_eq!(input.tag_id.as_deref(), Some("tag_x"));
-        assert_eq!(input.remind_minutes, Some(15));
+        assert_eq!(input.reminders, Some(Some(vec![0, 15])));
+        assert_eq!(input.kind, Some(dashboard_domain::TodoKind::Todo));
         assert_eq!(input.links.len(), 1);
         assert_eq!(input.children[0].title, "大纲");
         assert_eq!(input.location, "教室");
@@ -251,6 +252,8 @@ mod tests {
         for bad in [
             json!({"title":"x","plannedDay":"2026-12-28"}),
             json!({"title":"x","time":null}),
+            json!({"title":"x","remindMinutes":0}),
+            json!({"title":"x","remind_minutes":0}),
             json!({"title":"x","schedule":{"allDay":true}}),
             json!({"title":"x","schedule":{"start":{"period":"noon"}}}),
         ] {
@@ -269,19 +272,21 @@ mod tests {
             }
         );
         let clear: EditTodo = from_value(json!({
-            "notes":null,"schedule":null,"location":null,"remindMinutes":null,"tagId":null
+            "notes":null,"schedule":null,"location":null,"reminders":null,"tagId":null
         }))
         .unwrap();
         assert_eq!(clear.notes, Some(None));
         assert_eq!(clear.schedule, Some(None));
         assert_eq!(clear.location, Some(None));
-        assert_eq!(clear.remind_minutes, Some(None));
+        assert_eq!(clear.reminders, Some(None));
         assert_eq!(clear.tag_id, Some(None));
         let set: EditTodo = from_value(json!({
-            "schedule":{"end":{"day":"2026-12-28"}},"remindMinutes":0,"tagId":"tag_x","sortOrder":2
+            "schedule":{"end":{"day":"2026-12-28"}},"reminders":[0],"kind":"event","color":"#123ABC","tagId":"tag_x","sortOrder":2
         }))
         .unwrap();
-        assert_eq!(set.remind_minutes, Some(Some(0)));
+        assert_eq!(set.reminders, Some(Some(vec![0])));
+        assert_eq!(set.kind, Some(dashboard_domain::TodoKind::Event));
+        assert_eq!(set.color.as_deref(), Some("#123ABC"));
         assert_eq!(set.tag_id, Some(Some("tag_x".into())));
         assert_eq!(set.sort_order, Some(2.0));
         assert_eq!(
@@ -313,6 +318,8 @@ mod tests {
             day: "2026-12-24".into(),
             planned_count: 3,
             open_count: 1,
+            event_count: 2,
+            ended_event_count: 1,
             done_count: 2,
             carried_count: 4,
             total_count: 7,
@@ -323,7 +330,8 @@ mod tests {
         assert_eq!(
             json!(counts),
             json!({
-                "day":"2026-12-24", "planned_count":3, "open_count":1, "done_count":2,
+                "day":"2026-12-24", "planned_count":3, "open_count":1,
+                "event_count":2, "ended_event_count":1, "done_count":2,
                 "carried_count":4, "total_count":7, "level":4, "has_open":true, "special_days":[]
             })
         );

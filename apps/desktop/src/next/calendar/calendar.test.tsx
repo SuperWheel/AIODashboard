@@ -29,9 +29,9 @@ const specials = daysOn([{
   repeat: "yearly", note: null, color: "#C4588F", reminders: [],
 }], day, today);
 const info: CalendarDay = {
-  day, total: 4, open: 3,
+  day, total: 4, open: 2, done: 1, events: 1,
   entries: [
-    { id: "1", label: "和导师开会", kind: "timed" },
+    { id: "1", label: "和导师开会", kind: "event", color: "#4C97D8" },
     { id: "2", label: "改完开题报告", kind: "open" },
     { id: "3", label: "给奶奶打电话", kind: "late" },
     { id: "4", label: "整理衣柜", kind: "done" },
@@ -142,7 +142,7 @@ it("整月展开先列特殊日，五行和六行月份各自留出剩余条数"
     <DayCell {...cell} selected fullRow={fullGrid(rows, 638).row} />,
   );
   const five = render(5);
-  expect(five).toMatch(/cal-line-special.*>在一起<.*cal-line-timed.*>和导师开会<.*cal-line-open.*>改完开题报告<.*>\+2</);
+  expect(five).toMatch(/cal-line-special.*>在一起<.*cal-line-event.*>和导师开会<.*cal-line-open.*>改完开题报告<.*>\+2</);
   const six = render(6);
   expect(six).not.toContain("改完开题报告");
   expect(six).toContain(">+3<");
@@ -170,7 +170,7 @@ it("特殊日的色块前面是主题色的类型图标，普通条目没有", (
 
 it("特殊日独占一行且不能左滑，接下来有特殊日时保留区块", () => {
   const actions = {
-    onToggleDone: noop, onOpenDetail: noop, onOpenSpecial: noop, swipeOpenId: null,
+    onToggleDone: noop, onOpenDetail: noop, onOpenSpecial: noop, onOpenEvent: noop, swipeOpenId: null,
     swipe: { onOpenChange: noop, onRequestDelete: noop },
   };
   const props = { today, specials, actions };

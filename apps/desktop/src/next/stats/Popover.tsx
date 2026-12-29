@@ -153,6 +153,12 @@ export function PopoverMore({ count, indent = false }: { count: number; indent?:
   );
 }
 
+/** 待办写几点做完的；日程写几点结束，全天的没有钟点。 */
+function doneTime({ kind, completed_time }: DoneItem): string {
+  if (kind !== "event") return completed_time;
+  return completed_time ? `${completed_time} 结束` : "全天";
+}
+
 /** 最多列三件，其余写「还有 N 件」。 */
 export function DoneRows({ items, tall }: { items: DoneItem[]; tall?: boolean }) {
   return (
@@ -163,7 +169,7 @@ export function DoneRows({ items, tall }: { items: DoneItem[]; tall?: boolean })
           dot
           tall={tall}
           title={item.title}
-          note={item.completed_time}
+          note={doneTime(item)}
         />
       ))}
       <PopoverMore count={items.length - 3} indent />

@@ -6,7 +6,7 @@ fn t10_queries() {
     let t = run(
         &c,
         "todo.create",
-        json!({"title":"私密","notes":"密".repeat(5000),"remind_minutes":60,"location":"楼","tag":"标签甲","children":["小事"]}),
+        json!({"title":"私密","schedule":Schedule::due_on(TODAY),"notes":"密".repeat(5000),"reminders":[60],"location":"楼","tag":"标签甲","children":["小事"]}),
     );
     todo::attach_link(
         &c,
@@ -21,6 +21,7 @@ fn t10_queries() {
         "todo.create",
         json!({"title":"重复","repeat":"daily","schedule":Schedule::on(TODAY)}),
     );
+    run(&c, "todo.create", json!({"title":"没有日期"}));
     add(&c, "逾期", -2, None);
     run(
         &c,
@@ -33,7 +34,7 @@ fn t10_queries() {
     let code = list["rows"][0]["code"].clone();
     let show = query(&c, &mut r, "todo.show", json!({"target":code}));
     for s in [
-        "remind_minutes",
+        "reminders",
         "60",
         "notes",
         "截断",
@@ -165,8 +166,8 @@ fn t12_every_write_parameter_has_a_sample_and_field() {
         query(&c, &mut r, "stats.completed", json!({"day":TODAY}))["rows"][0]["code"].clone();
     let sp = query(&c, &mut r, "special_day.upcoming", json!({}))["rows"][0]["code"].clone();
     let samples = json!({
- "todo.create":[{"title":"甲","schedule":Schedule::on(TODAY),"repeat":"daily","tag":"新","notes":"备","location":"楼","remind_minutes":1,"children":["步骤"],"links":["https://example.org"]},{"title":"子","parent":"t1"},{"title":"例会","schedule":Schedule::on(TODAY),"repeat":"weekly","repeat_interval":2,"repeat_weekdays":[3,7]}],
- "todo.update":[{"target":"t1","title":"改","schedule":Schedule::on(&day(1)),"repeat":"weekly","tag":"新","notes":"备","location":"楼","remind_minutes":1,"add_links":["https://example.org"]},{"target":"t1","repeat":"weekly","repeat_interval":2,"repeat_weekdays":[3,7]}],
+ "todo.create":[{"title":"会","kind":"event","schedule":{"start":{"day":TODAY,"time":"15:00"}},"color":"青玉"},{"title":"甲","schedule":Schedule::on(TODAY),"repeat":"daily","tag":"新","notes":"备","location":"楼","reminders":[1],"children":["步骤"],"links":["https://example.org"]},{"title":"子","parent":"t1"},{"title":"例会","schedule":Schedule::on(TODAY),"repeat":"weekly","repeat_interval":2,"repeat_weekdays":[3,7]}],
+ "todo.update":[{"target":"t1","kind":"event","color":"青玉"},{"target":"t1","title":"改","schedule":Schedule::on(&day(1)),"repeat":"weekly","tag":"新","notes":"备","location":"楼","reminders":[1],"add_links":["https://example.org"]},{"target":"t1","repeat":"weekly","repeat_interval":2,"repeat_weekdays":[3,7]}],
  "todo.complete":[{"target":"t1"}],"todo.reopen":[{"target":done,"day":TODAY}],
  "special_day.create":[{"kind":"birthday","name":"生","day":TODAY,"repeat":"yearly","reminders":[],"color":"暖金","notes":"备"}],
  "special_day.update":[{"target":sp,"name":"改","day":TODAY,"repeat":"none","reminders":null,"color":"藤紫","notes":"备","home":false}],
@@ -211,7 +212,7 @@ fn panel_details_and_invalid_inputs() {
     let todo = run(
         &c,
         "open.new",
-        json!({"type":"todo","tag":"学习","remind_minutes":0,"notes":"书 & 笔","location":"一楼","links":["https://example.org/a?b=1&c=2","https://example.org/b"],"children":["甲","乙"]}),
+        json!({"type":"todo","tag":"学习","schedule":Schedule::due_on(TODAY),"reminders":[0],"notes":"书 & 笔","location":"一楼","links":["https://example.org/a?b=1&c=2","https://example.org/b"],"children":["甲","乙"]}),
     );
     let special = run(
         &c,

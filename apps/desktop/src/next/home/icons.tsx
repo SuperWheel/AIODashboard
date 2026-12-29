@@ -81,3 +81,26 @@ export const EditIcon = glyph(
   </>,
   2,
 );
+
+/** 日历的实心字形，path 与画板一致。底栏自己套 svg，别处用 CalendarIcon。 */
+export function CalendarShape() {
+  return (
+    <>
+      <rect x="7.1" y="2.6" width="2.2" height="4.6" rx="1.1" />
+      <rect x="14.7" y="2.6" width="2.2" height="4.6" rx="1.1" />
+      <path
+        fillRule="evenodd"
+        d="M6.6 4.9h10.8A3.4 3.4 0 0 1 20.8 8.3v9.3a3.4 3.4 0 0 1-3.4 3.4H6.6a3.4 3.4 0 0 1-3.4-3.4V8.3a3.4 3.4 0 0 1 3.4-3.4zM6 10.2a.8.8 0 0 0 0 1.6h12a.8.8 0 0 0 0-1.6z"
+      />
+    </>
+  );
+}
+
+/** 日程的标记，和底栏是同一枚；颜色取 currentColor。 */
+export function CalendarIcon({ size }: { size: number }) {
+  return (
+    <svg aria-hidden="true" className="flex-none" width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
+      <CalendarShape />
+    </svg>
+  );
+}

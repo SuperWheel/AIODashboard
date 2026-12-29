@@ -22,6 +22,16 @@ function Chip({ chip, done }: { chip: TaskChip; done: boolean }) {
       </span>
     );
   }
+  if (chip.kind === "ongoing") {
+    return (
+      <span
+        className={`${base} bg-[color-mix(in_srgb,var(--ac)_12%,#fff)] pl-[7px] font-bold text-[var(--aci)]`}
+      >
+        <span aria-hidden="true" className="size-[6px] rounded-full bg-[var(--ac)]" />
+        {chip.text}
+      </span>
+    );
+  }
   const look = {
     overdue: "bg-[color-mix(in_srgb,var(--nx-late-box)_13%,#fff)] font-bold text-[var(--nx-late)]",
     time: "bg-[rgb(20_24_33/0.065)] font-semibold text-[#3d4553]",

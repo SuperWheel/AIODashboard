@@ -27,7 +27,7 @@
   overflow: hidden;
 }
 .nx .cal-line-open { color: var(--aci); background: color-mix(in srgb, var(--ac) 14%, #fff); }
-.nx .cal-line-timed { color: #fff; background: color-mix(in srgb, var(--ac) 62%, #4a5a66); }
+.nx .cal-line-event { color: #fff; background: var(--c); }
 .nx .cal-line-late { color: var(--nx-late); background: color-mix(in srgb, var(--nx-late-box) 13%, #fff); }
 .nx .cal-line-done { color: var(--nx-ink-3); background: rgb(20 24 33 / 0.055); }
 .nx .cal-line-special {

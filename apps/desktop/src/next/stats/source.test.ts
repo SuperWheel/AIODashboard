@@ -8,13 +8,13 @@ vi.mock("@tauri-apps/api/core");
 const call = vi.mocked(invoke);
 const today = "2026-12-26";
 const point = (key: string, done_count: number, is_future = false) =>
-  ({ key, done_count, on_time_count: done_count, is_future });
-const done = (id: string, completed_day: string, completed_time: string, band: string, tag_id: string | null, on_time = true) =>
-  ({ id, title: id, completed_day, completed_time, band, tag_id, on_time });
+  ({ key, done_count, on_time_count: done_count, late_count: 0, event_count: 0, on_time_rate: done_count ? 100 : null, is_future });
+const done = (id: string, completed_day: string, completed_time: string, band: string | null, tag_id: string | null, on_time = true) =>
+  ({ id, kind: "todo", title: id, completed_day, completed_time, band, tag_id, on_time });
 
 const record = {
   from: "2026-12-21", to: "2026-12-27", today,
-  done_count: 3, on_time_count: 2, open_count: 1, active_days: 2, current_streak: null, longest_streak: 2,
+  done_count: 3, on_time_count: 2, late_count: 1, event_count: 0, on_time_rate: 67, open_count: 1, active_days: 2, current_streak: null, longest_streak: 2,
   series: [point("2026-12-25", 1), point(today, 2), point("2026-12-27", 0, true)],
   day_heatmap: [
     { day: "2026-12-25", done_count: 1, is_future: false }, { day: today, done_count: 2, is_future: false },
@@ -67,10 +67,22 @@ describe("统计来源", () => {
     call.mockImplementation(async (name) =>
       name === "stats_report" ? { ...record, series: [point("2026-12", 3)] } : items);
     const report = await source.report(periodsOf("year", today)[1]);
-    expect(report.months).toEqual([{ month: "2026-12", done_count: 3, on_time_count: 3 }]);
+    expect(report.months).toEqual([{ month: "2026-12", done_count: 3, on_time_count: 3, late_count: 0, event_count: 0, on_time_rate: 100 }]);
     expect(report.days).toEqual([
-      { day: "2026-12-25", done_count: 1, on_time_count: 0 }, { day: today, done_count: 2, on_time_count: 2 },
+      { day: "2026-12-25", done_count: 1, on_time_count: 0, late_count: 1, event_count: 0 },
+      { day: today, done_count: 2, on_time_count: 2, late_count: 0, event_count: 0 },
     ]);
     expect(report.bands).toEqual([]);
+  });
+
+  it("日程：全天的不进时段；全年逐日的按时件数不含日程，另给日程件数", async () => {
+    const event = (id: string, time: string, band: string | null) => ({ ...done(id, today, time, band, null), kind: "event" });
+    const more = [...items, event("会", "11:00", "morning"), event("校庆", "", null)];
+    call.mockImplementation(async (name) => (name === "stats_report" ? { ...record, event_count: 2 } : more));
+    const week = await source.report(periodsOf("week", today)[1]);
+    expect(week).toMatchObject({ event_count: 2, late_count: 1, on_time_rate: 67 });
+    expect(week.bands.flatMap((b) => b.items.map((i) => i.id))).toEqual(["c", "b", "会", "a"]);
+    const year = await source.report(periodsOf("year", today)[1]);
+    expect(year.days[1]).toMatchObject({ day: today, on_time_count: 2, event_count: 2 });
   });
 });

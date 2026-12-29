@@ -4,6 +4,9 @@ import type { DayView } from "./types";
 /** 新建时的六个预设：暖金、玫红、藤紫、湖蓝、青玉、石墨 */
 export const DAY_COLORS = ["#C08424", "#C4588F", "#6A4FBE", "#4C97D8", "#087F5B", "#5F6875"] as const;
 
+/** 日程没选过颜色时的湖蓝，与后端读出来的一致（023 ADDED-10） */
+export const DEFAULT_EVENT_COLOR = DAY_COLORS[3];
+
 /** 过了的倒数日褪成偏灰的本色 */
 const shade = ({ day, phase }: DayView, color = day.color) =>
   phase === "past" ? `color-mix(in srgb, ${color} 40%, #a3a9b5)` : color;

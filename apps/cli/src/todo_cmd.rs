@@ -4,14 +4,15 @@ use std::path::PathBuf;
 use clap::{Args, Subcommand};
 use dashboard_core::{
     blob_store,
-    context_service::local_today,
+    context_service::local_now,
+    kind::{event_state, EventState},
     tag_service,
     todo_service::{self as service, CreateChildInput, CreateTodoInput, EditTodo},
     todo_view::{self, DayAgenda, TodoView},
     CoreError, CoreResult,
 };
 use dashboard_domain::{
-    DayPeriod, Schedule, ScheduleEnd, ScheduleStart, Todo, TodoAttachment, TodoRepeat, TodoStatus,
+    Schedule, ScheduleEnd, ScheduleStart, Todo, TodoAttachment, TodoKind, TodoRepeat, TodoStatus,
 };
 use serde_json::json;
 
@@ -29,20 +30,37 @@ pub struct TodoFields {
     /// 每周选周几，周一为 1，周日为 7，工作日填 1,2,3,4,5
     #[arg(long, value_name = "1-7,逗号分隔", value_delimiter = ',')]
     repeat_weekdays: Option<Vec<u8>>,
-    /// 开始日期，可加 T15:00 或 /morning、/afternoon、/evening。子任务可只写时刻或时段
-    #[arg(long, value_name = "START", value_parser = parse_start)]
-    start: Option<ScheduleStart>,
-    /// 结束日期，可加 T16:00。只写 16:00 时沿用开始日
-    #[arg(long, value_name = "END")]
+    /// 类型。新建时由起止日期推断，编辑时可换类型
+    #[arg(long, value_name = "todo|event", value_parser = parse_kind)]
+    kind: Option<TodoKind>,
+    /// 待办到期时间，子任务可只写 HH:MM。与 --start、--end、--all-day 互斥
+    #[arg(long, value_name = "YYYY-MM-DD[THH:MM]", conflicts_with_all = ["start", "end", "all_day"])]
+    due: Option<String>,
+    /// 日程开始时间。兼容旧脚本，待办只给 --start 时按到期处理，不再支持 /morning 等时段
+    #[arg(long, value_name = "YYYY-MM-DD[THH:MM]")]
+    start: Option<String>,
+    /// 日程结束时间，只写 HH:MM 时沿用开始日。日程省略结束时默认一小时，全天默认同一天
+    #[arg(long, value_name = "YYYY-MM-DD[THH:MM]")]
     end: Option<String>,
-    /// 全天，日期不带时刻
+    /// 全天日程，日期不带钟点
     #[arg(long)]
     all_day: bool,
+    /// 日程颜色，可用暖金、玫红、藤紫、湖蓝、青玉、石墨或 '#RRGGBB'
+    #[arg(long, value_name = "名称或#RRGGBB")]
+    color: Option<String>,
     #[arg(long)]
     location: Option<String>,
-    /// 提前几分钟提醒，0 表示到点
-    #[arg(long, value_name = "MINUTES", allow_negative_numbers = true)]
-    remind: Option<i64>,
+    /// 提前 0–527040 分钟，0 表示准时。可重复传入或用逗号分隔，去重后最多 5 个
+    #[arg(
+        long,
+        value_name = "分钟,…",
+        value_delimiter = ',',
+        allow_negative_numbers = true
+    )]
+    remind: Option<Vec<i64>>,
+    /// 不提醒。新建时有日期的条目默认准时提醒，只有日期时按当天 09:00 起算
+    #[arg(long, conflicts_with = "remind")]
+    no_remind: bool,
     #[arg(long, value_name = "名称或ID")]
     tag: Option<String>,
 }
@@ -52,33 +70,43 @@ fn parse_repeat(s: &str) -> Result<TodoRepeat, &'static str> {
         .map_err(|_| "重复规则应为 none、daily、weekly、monthly 或 yearly")
 }
 
-fn parse_start(value: &str) -> Result<ScheduleStart, &'static str> {
-    let mut start = ScheduleStart::default();
-    if let Some((day, time)) = value.split_once('T') {
-        start.day = Some(day.into());
-        start.time = Some(time.into());
-    } else if value.contains('/') || matches!(value, "morning" | "afternoon" | "evening") {
-        let period = if let Some((day, period)) = value.split_once('/') {
-            start.day = Some(day.into());
-            period
-        } else {
-            value
-        };
-        start.period = Some(match period {
-            "morning" => DayPeriod::Morning,
-            "afternoon" => DayPeriod::Afternoon,
-            "evening" => DayPeriod::Evening,
-            _ => return Err("时段应为 morning、afternoon 或 evening"),
-        });
-    } else if value.contains(':') {
-        start.time = Some(value.into());
-    } else {
-        start.day = Some(value.into());
+fn parse_kind(s: &str) -> Result<TodoKind, &'static str> {
+    match s {
+        "todo" => Ok(TodoKind::Todo),
+        "event" => Ok(TodoKind::Event),
+        _ => Err("类型应为 todo 或 event"),
     }
-    Ok(start)
 }
 
-fn parse_end(value: &str, start_day: Option<&str>) -> ScheduleEnd {
+// 仅转换命令行的颜色别名，色值校验和大小写规范化由 core 负责。
+fn event_color(value: String) -> String {
+    match value.as_str() {
+        "暖金" => "#C08424",
+        "玫红" => "#C4588F",
+        "藤紫" => "#6A4FBE",
+        "湖蓝" => "#4C97D8",
+        "青玉" => "#087F5B",
+        "石墨" => "#5F6875",
+        _ => return value,
+    }
+    .into()
+}
+
+fn parse_start(value: &str) -> CoreResult<ScheduleStart> {
+    let point = parse_end(value, None)?;
+    Ok(ScheduleStart {
+        day: point.day,
+        time: point.time,
+        period: None,
+    })
+}
+
+fn parse_end(value: &str, start_day: Option<&str>) -> CoreResult<ScheduleEnd> {
+    if value.contains('/') || matches!(value, "morning" | "afternoon" | "evening") {
+        return Err(CoreError::Validation(
+            "时段已经去掉，请只填日期或写具体钟点，如 --due 2026-12-30T09:00 或 --kind event --start 2026-12-30T09:00".into(),
+        ));
+    }
     let (day, time) = if let Some((day, time)) = value.split_once('T') {
         (Some(day), Some(time))
     } else if value.contains(':') {
@@ -86,29 +114,66 @@ fn parse_end(value: &str, start_day: Option<&str>) -> ScheduleEnd {
     } else {
         (Some(value), None)
     };
-    ScheduleEnd {
+    Ok(ScheduleEnd {
         day: day.map(str::to_owned),
         time: time.map(str::to_owned),
-    }
+    })
 }
 
 impl TodoFields {
-    fn schedule(&self) -> Option<Schedule> {
-        if self.start.is_none() && self.end.is_none() && !self.all_day {
-            return None;
+    fn schedule(&self) -> CoreResult<Option<Schedule>> {
+        let start = self.start.as_deref().map(parse_start).transpose()?;
+        let day = start.as_ref().and_then(|s| s.day.as_deref());
+        let end = self
+            .due
+            .as_deref()
+            .or(self.end.as_deref())
+            .map(|v| parse_end(v, day))
+            .transpose()?;
+        if start.is_none() && end.is_none() && !self.all_day {
+            return Ok(None);
         }
-        let day = self.start.as_ref().and_then(|s| s.day.as_deref());
-        Some(Schedule {
-            start: self.start.clone(),
-            end: self.end.as_deref().map(|v| parse_end(v, day)),
+        Ok(Some(Schedule {
+            start,
+            end,
             all_day: self.all_day,
-        })
+        }))
     }
+
+    fn reminders(&mut self) -> Option<Option<Vec<i64>>> {
+        if self.no_remind {
+            Some(None)
+        } else {
+            self.remind.take().map(Some)
+        }
+    }
+}
+
+fn read_batch() -> CoreResult<Vec<CreateTodoInput>> {
+    let input = read_stdin_json()?;
+    for item in input.as_array().into_iter().flatten() {
+        if item.get("remind_minutes").is_some() {
+            return Err(CoreError::Validation(
+                "remind_minutes 已改为 reminders，请传分钟数组，如 [0,15]，不提醒传 []".into(),
+            ));
+        }
+        if item.get("period").is_some() || item.pointer("/schedule/start/period").is_some() {
+            return Err(CoreError::Validation(
+                "period 时段已经去掉，请只填 day 或用 time 填具体钟点，如 09:00".into(),
+            ));
+        }
+    }
+    let mut batch: Vec<CreateTodoInput> = serde_json::from_value(input)
+        .map_err(|e| CoreError::Validation(format!("待办和日程 JSON 数组无效: {e}")))?;
+    for item in &mut batch {
+        item.color = item.color.take().map(event_color);
+    }
+    Ok(batch)
 }
 
 #[derive(Subcommand)]
 pub enum TodoCmd {
-    /// 添加待办，默认没有日期。用 --stdin 批量创建
+    /// 添加待办或日程。省略 --kind 时，起止都有日期且无父子任务的为日程，其余为待办。用 --stdin 批量创建
     Add {
         #[arg(value_name="TITLE", conflicts_with_all=["title","stdin"])]
         positional: Option<String>,
@@ -126,17 +191,21 @@ pub enum TodoCmd {
         /// 子任务标题，可重复
         #[arg(long = "child", value_name = "标题", conflicts_with_all = ["stdin", "parent"])]
         children: Vec<String>,
-        /// 读取 JSON 数组，每项含 title，可选 schedule、repeat、repeat_interval、repeat_weekdays、location、remind_minutes、tag_id、parent_id、notes、links、children
+        /// 读取 JSON 数组，每项含 title，可选 kind、schedule、color、reminders（分钟数组）、repeat、repeat_interval、repeat_weekdays、location、tag_id、parent_id、notes、links、children
         #[arg(long, conflicts_with_all = ["title", "fields", "parent", "notes", "links"])]
         stdin: bool,
     },
-    /// 默认列出今天的待办，也可筛选逾期或计划日范围（含端点）
+    /// 默认列出今天的待办和日程，也可按日期范围筛选（含端点）
     List {
+        /// 只列指定类型，省略时两种都列
+        #[arg(long, value_name = "todo|event", value_parser = parse_kind)]
+        kind: Option<TodoKind>,
         /// 列出没有日期且未完成的顶层待办
         #[arg(long, conflicts_with_all = ["day", "from", "to", "overdue"])]
         undated: bool,
         #[arg(long,conflicts_with_all=["from","to","overdue"])]
         day: Option<String>,
+        /// 只列已逾期的待办，含今天过了到期钟点的
         #[arg(long,conflicts_with_all=["from","to"])]
         overdue: bool,
         #[arg(long)]
@@ -146,7 +215,7 @@ pub enum TodoCmd {
         #[arg(long, value_name = "名称或ID")]
         tag: Option<String>,
     },
-    /// 按日汇总待办，含起止日，最多 124 天
+    /// 按日汇总待办和日程，含起止日，最多 124 天
     Summary {
         #[arg(long, value_name = "YYYY-MM-DD")]
         from: String,
@@ -163,7 +232,7 @@ pub enum TodoCmd {
     },
     /// 查看详情及附件
     Show { id: String },
-    /// 按完成日统计待办和子任务
+    /// 按完成日统计待办和子任务，日程按结束日计入
     Heatmap {
         #[arg(long, default_value_t = 20)]
         weeks: u32,
@@ -193,8 +262,8 @@ pub enum TodoCmd {
         #[arg(long)]
         no_date: bool,
     },
-    /// 修改待办，任一时间参数都会替换整个时间安排。变更父任务请单独执行
-    #[command(group(clap::ArgGroup::new("reparent").args(["parent", "no_parent"]).conflicts_with_all(["fields","title","notes","sort_order","no_schedule","no_remind","no_tag","occurrence"])))]
+    /// 修改待办或日程，任一时间参数都会替换整个时间安排。变更父任务请单独执行
+    #[command(group(clap::ArgGroup::new("reparent").args(["parent", "no_parent"]).conflicts_with_all(["fields","title","notes","sort_order","no_schedule","no_tag","occurrence"])))]
     Edit {
         id: String,
         #[arg(long, value_name = "YYYY-MM-DD")]
@@ -207,11 +276,9 @@ pub enum TodoCmd {
         sort_order: Option<f64>,
         #[command(flatten)]
         fields: TodoFields,
-        /// 清除整个时间安排
-        #[arg(long, conflicts_with_all = ["start","end","all_day"])]
+        /// 清除待办的到期时间，日程不能清除
+        #[arg(long, conflicts_with_all = ["due","start","end","all_day"])]
         no_schedule: bool,
-        #[arg(long, conflicts_with = "remind")]
-        no_remind: bool,
         #[arg(long, conflicts_with = "tag")]
         no_tag: bool,
         #[arg(long, value_name = "ID")]
@@ -273,25 +340,58 @@ pub enum TodoCmd {
 
 use dashboard_core::schedule::schedule_text;
 
-fn line(t: &Todo, schedule: &Schedule, overdue: Option<i64>) -> String {
-    let mark = if t.status == TodoStatus::Done {
-        "x"
+fn line(t: &Todo, schedule: &Schedule, overdue: Option<i64>, state: Option<EventState>) -> String {
+    let mut text = if t.kind == TodoKind::Event {
+        // 删除回显或写后回读失败时没有 TodoView，仍由 core 判定日程状态。
+        let label = match state.or_else(|| event_state(t.kind, schedule, &local_now())) {
+            Some(EventState::Upcoming) => "未开始",
+            Some(EventState::Ongoing) => "进行中",
+            Some(EventState::Ended) => "已结束",
+            None => "状态未知",
+        };
+        format!("日程【{label}】{}", schedule_text(schedule, false))
     } else {
-        " "
+        let mark = if t.status == TodoStatus::Done {
+            "x"
+        } else {
+            " "
+        };
+        let due = match &schedule.end {
+            Some(end) => {
+                let point = [end.day.as_deref(), end.time.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("{point} 到期")
+            }
+            None => "没有日期".into(),
+        };
+        format!("[{mark}] {due}")
     };
-    let mut text = format!("[{mark}] {}", schedule_text(schedule, overdue.is_some()));
     if t.repeat != TodoRepeat::None {
         text.push_str("  ");
         text.push_str(&dashboard_core::repeat::text(&t.repeat_spec()));
     }
-    if let Some(days) = overdue {
-        text.push_str(&format!("（逾期 {days} 天）"));
+    if overdue == Some(0) {
+        text.push_str("（已逾期）");
+    } else if let Some(days) = overdue {
+        text.push_str(&format!("（延期 {days} 天）"));
     }
     if !t.location.is_empty() {
         text.push_str(&format!("  地点 {}", t.location));
     }
-    if let Some(minutes) = t.remind_minutes {
-        text.push_str(&format!("  提前 {minutes} 分钟提醒"));
+    if !t.reminders.is_empty() {
+        let labels = t
+            .reminders
+            .iter()
+            .map(|&minutes| match minutes {
+                0 => "准时".to_owned(),
+                n if n % 1440 == 0 => format!("提前 {} 天", n / 1440),
+                n => format!("提前 {n} 分钟"),
+            })
+            .collect::<Vec<_>>();
+        text.push_str(&format!("  提醒 {}", labels.join("、")));
     }
     if let Some(tag) = &t.tag_id {
         text.push_str(&format!("  标签 {tag}"));
@@ -304,6 +404,7 @@ pub(super) fn view_line(v: &TodoView) -> String {
         &v.todo,
         &v.effective,
         v.is_overdue.then_some(v.overdue_days),
+        v.event_state,
     )
 }
 
@@ -384,12 +485,12 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
             return String::new();
         }
         if t.deleted_at.is_some() {
-            return line(t, &t.schedule, None);
+            return line(t, &t.schedule, None, None);
         }
         // 写入已提交，回读失败时仍输出写入结果。
         service::show(&conn, &t.id)
             .map(|detail| view_text(&detail.view))
-            .unwrap_or_else(|_| line(t, &t.schedule, None))
+            .unwrap_or_else(|_| line(t, &t.schedule, None, None))
     };
     let todo = |t: Todo| Out {
         text: written_text(&t),
@@ -398,7 +499,7 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
     let set_done = |id: &str, done: bool, occurrence: Option<String>| -> CoreResult<Out> {
         let result = service::set_done(&conn, id, done, occurrence.as_deref(), actor.clone())?;
         let mut text = if result.occurrence_day.is_some() {
-            line(&result.todo, &result.todo.schedule, None)
+            line(&result.todo, &result.todo.schedule, None, None)
         } else {
             written_text(&result.todo)
         };
@@ -424,8 +525,7 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
     };
     Ok(match cmd {
         TodoCmd::Add { stdin: true, .. } => {
-            let batch: Vec<CreateTodoInput> = serde_json::from_value(read_stdin_json()?)
-                .map_err(|e| CoreError::Validation(format!("待办 JSON 数组无效: {e}")))?;
+            let batch = read_batch()?;
             let items = service::create_batch(&conn, &batch, actor)?;
             Out {
                 text: items
@@ -439,7 +539,7 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
         TodoCmd::Add {
             title,
             positional,
-            fields,
+            mut fields,
             parent,
             notes,
             links,
@@ -450,12 +550,14 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                 title: title
                     .or(positional)
                     .ok_or_else(|| CoreError::Validation("缺少标题或 --stdin".into()))?,
-                schedule: fields.schedule().unwrap_or_default(),
+                schedule: fields.schedule()?.unwrap_or_default(),
+                reminders: fields.reminders(),
+                kind: fields.kind,
+                color: fields.color.map(event_color),
                 repeat: fields.repeat.unwrap_or_default(),
                 repeat_interval: fields.repeat_interval.unwrap_or(1),
                 repeat_weekdays: fields.repeat_weekdays.unwrap_or_default(),
                 location: fields.location.unwrap_or_default(),
-                remind_minutes: fields.remind,
                 tag_id: tag_id(fields.tag)?,
                 children: children
                     .into_iter()
@@ -468,6 +570,7 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
             todo(service::create(&conn, &input, actor)?)
         }
         TodoCmd::List {
+            kind,
             day,
             overdue,
             undated,
@@ -480,10 +583,13 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                 let mut items = if undated {
                     service::undated(&conn)?
                 } else if overdue {
-                    service::day_agenda(&conn, &local_today())?.carried
+                    service::overdue(&conn)?
                 } else {
-                    service::list_range(&conn, from.as_deref(), to.as_deref())?
+                    service::list_range_kind(&conn, from.as_deref(), to.as_deref(), kind)?
                 };
+                if let Some(kind) = kind.filter(|_| undated || overdue) {
+                    todo_view::retain_kind(&mut items, kind);
+                }
                 if let Some(tag) = tag {
                     todo_view::retain_tag(&mut items, &tag);
                 }
@@ -492,10 +598,13 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                     data: json!(items),
                 }
             } else {
-                let today = local_today();
-                let mut agenda = service::day_agenda(&conn, day.as_deref().unwrap_or(&today))?;
+                let now = local_now();
+                let mut agenda = service::day_agenda(&conn, day.as_deref().unwrap_or(&now.day))?;
+                if let Some(kind) = kind {
+                    agenda.retain_kind(kind, &now);
+                }
                 if let Some(tag) = tag {
-                    agenda.retain_tag(&tag, &today);
+                    agenda.retain_tag(&tag, &now);
                 }
                 Out {
                     text: agenda_text(&agenda),
@@ -510,11 +619,13 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                     .iter()
                     .map(|d| {
                         format!(
-                            "{}  共 {} 件  计划内完成 {}/{}  顺延 {}  特殊日 {}",
+                            "{}  共 {} 件  待办完成 {}/{}  日程已结束 {}/{}  顺延 {}  特殊日 {}",
                             d.day,
                             d.total_count,
-                            d.done_count,
-                            d.planned_count,
+                            d.done_count - d.ended_event_count,
+                            d.planned_count - d.event_count,
+                            d.ended_event_count,
+                            d.event_count,
                             d.carried_count,
                             d.special_days.len()
                         )
@@ -552,7 +663,10 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                 map.from, map.to, map.total_done, map.streak_days
             );
             for day in map.days.iter().filter(|d| d.done_count > 0) {
-                text.push_str(&format!("\n{}  {}", day.day, day.done_count));
+                text.push_str(&format!(
+                    "\n{}  {}（含日程 {}）",
+                    day.day, day.done_count, day.event_count
+                ));
             }
             Out {
                 text,
@@ -570,9 +684,8 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
             title,
             notes,
             sort_order,
-            fields,
+            mut fields,
             no_schedule,
-            no_remind,
             no_tag,
             parent,
             no_parent,
@@ -593,16 +706,14 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                 schedule: if no_schedule {
                     Some(None)
                 } else {
-                    fields.schedule().map(Some)
+                    fields.schedule()?.map(Some)
                 },
+                reminders: fields.reminders(),
+                kind: fields.kind,
+                color: fields.color.map(event_color),
                 repeat_interval: fields.repeat_interval,
                 repeat_weekdays: fields.repeat_weekdays,
                 location: fields.location.map(Some),
-                remind_minutes: if no_remind {
-                    Some(None)
-                } else {
-                    fields.remind.map(Some)
-                },
                 tag_id: if no_tag {
                     Some(None)
                 } else {
@@ -680,39 +791,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_start_date_clock_and_period() {
+    fn i5_parse_start_rejects_period() {
         let day = "2026-12-28";
         assert_eq!(Some(parse_start(day).unwrap()), Schedule::on(day).start);
         let timed = parse_start("2026-12-28T15:00").unwrap();
         assert_eq!(timed.day.as_deref(), Some(day));
         assert_eq!(timed.time.as_deref(), Some("15:00"));
-        let period = parse_start("2026-12-28/evening").unwrap();
-        assert_eq!(period.day.as_deref(), Some(day));
-        assert_eq!(period.period, Some(DayPeriod::Evening));
+        assert!(parse_start("2026-12-28/evening").is_err());
         let clock = parse_start("09:00").unwrap();
         assert_eq!(clock.day, None);
         assert_eq!(clock.time.as_deref(), Some("09:00"));
-        assert_eq!(
-            parse_start("morning").unwrap().period,
-            Some(DayPeriod::Morning)
-        );
+        assert!(parse_start("morning").is_err());
         assert!(parse_start("2026-12-28/noon").is_err());
     }
 
     #[test]
     fn parse_end_only_clock_uses_start_day() {
         let day = Some("2026-12-28");
-        let end = parse_end("16:00", day);
+        let end = parse_end("16:00", day).unwrap();
         assert_eq!(end.day.as_deref(), day);
         assert_eq!(end.time.as_deref(), Some("16:00"));
-        assert_eq!(parse_end("16:00", None).day, None);
+        assert_eq!(parse_end("16:00", None).unwrap().day, None);
         assert_eq!(
-            parse_end("2026-12-29", day).day.as_deref(),
+            parse_end("2026-12-29", day).unwrap().day.as_deref(),
             Some("2026-12-29")
         );
         assert_eq!(
-            parse_end("2026-12-29T16:00", day),
-            parse_end("16:00", Some("2026-12-29"))
+            parse_end("2026-12-29T16:00", day).unwrap(),
+            parse_end("16:00", Some("2026-12-29")).unwrap()
         );
     }
 }

@@ -1,10 +1,12 @@
 import { memo, type ReactNode } from "react";
-import { childProgress, taskChips } from "../model/tasks";
+import { childProgress, isOver, lateText, taskChips } from "../model/tasks";
 import type { DayLabel, TaskItem } from "../model/types";
 import { ChevronTurn, Collapse, DoneFade, FlipList } from "../motion";
 import SwipeToDelete from "../todo/SwipeToDelete";
 import type { SwipeRows } from "../todo/useSwipeDelete";
 import Checkbox from "./Checkbox";
+import EventIcon from "./EventIcon";
+import { openOnTap } from "./eventTap";
 import TaskChips from "./TaskChips";
 import { useLongPress } from "./useLongPress";
 
@@ -22,6 +24,8 @@ interface TaskCardProps {
   onToggleExpand: (id: string) => void;
   onToggleDone: (id: string, done: boolean) => void;
   onOpenDetail: (task: TaskItem) => void;
+  /** 点一下日程行。不传就点了没有反应，和待办行一样只能长按看详情 */
+  onOpenEvent?: (id: string) => void;
   /** 不传就不能左滑 */
   swipe?: SwipeRows;
   swipeOpen?: boolean;
@@ -55,7 +59,7 @@ function Stack({ done }: { done: boolean }) {
   );
 }
 
-type RowProps = Pick<TaskCardProps, "task" | "onToggleDone" | "onOpenDetail"> & {
+type RowProps = Pick<TaskCardProps, "task" | "onToggleDone" | "onOpenDetail" | "onOpenEvent"> & {
   sub?: boolean;
   /** 标题下面的胶囊 */
   chips?: ReactNode;
@@ -63,29 +67,38 @@ type RowProps = Pick<TaskCardProps, "task" | "onToggleDone" | "onOpenDetail"> & 
   children?: ReactNode;
 };
 
-/** 卡片里的一行：父任务或子任务。外形由卡片画，这里只有内容。 */
-function TaskRow({ task, sub, chips, onToggleDone, onOpenDetail, children }: RowProps) {
+/** 卡片里的一行：父任务、子任务或日程。外形由卡片画，这里只有内容。 */
+function TaskRow({ task, sub, chips, onToggleDone, onOpenDetail, onOpenEvent, children }: RowProps) {
   const open = () => onOpenDetail(task);
   const press = useLongPress(open);
+  const tap = openOnTap(task, onOpenEvent);
+  const over = isOver(task);
   const size = sub
     ? "min-h-[46px] py-px pr-[14px] pl-[2px] text-[15px]"
     : `min-h-[66px] py-[9px] pl-[4px] text-[16px] ${children ? "pr-[4px]" : "pr-[14px]"}`;
 
   return (
     <DoneFade
-      done={task.done}
+      done={over}
       data-press={sub ? "row" : "card"}
       data-no-drag={sub || undefined}
       {...press}
+      onClick={tap}
       className={`flex items-center gap-[2px] select-none [-webkit-touch-callout:none] ${size}`}
     >
-      <Checkbox
-        done={task.done}
-        late={!sub && task.overdueDays > 0}
-        size={sub ? "sub" : "card"}
-        label={task.title}
-        onToggle={(done) => onToggleDone(task.id, done)}
-      />
+      {task.event ? (
+        <span className="flex size-[44px] flex-none items-center justify-center">
+          <EventIcon event={task.event} size={24} className={over ? "opacity-45" : ""} />
+        </span>
+      ) : (
+        <Checkbox
+          done={task.done}
+          late={!sub && lateText(task) !== ""}
+          size={sub ? "sub" : "card"}
+          label={task.title}
+          onToggle={(done) => onToggleDone(task.id, done)}
+        />
+      )}
       <div
         role="button"
         data-press={sub ? "row" : "card"}
@@ -94,15 +107,15 @@ function TaskRow({ task, sub, chips, onToggleDone, onOpenDetail, children }: Row
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
-            if (!event.repeat) open();
+            if (!event.repeat) (tap ?? open)();
           }
         }}
         onClick={(event) => {
-          // 读屏器的激活没有指针手势。
-          if (event.detail === 0) open();
+          // 读屏器的激活没有指针手势。点日程由整行处理。
+          if (!tap && event.detail === 0) open();
         }}
       >
-        <div className={`truncate leading-[1.35] ${task.done ? "text-[var(--nx-ink-done)]" : "text-[var(--nx-ink)]"}`}>
+        <div className={`truncate leading-[1.35] ${over ? "text-[var(--nx-ink-done)]" : "text-[var(--nx-ink)]"}`}>
           {task.title}
         </div>
         {chips}
@@ -113,26 +126,28 @@ function TaskRow({ task, sub, chips, onToggleDone, onOpenDetail, children }: Row
 }
 
 export default memo(function TaskCard({
-  task, today, dayLabel, onDay, hideTag, expanded, onToggleExpand, onToggleDone, onOpenDetail,
+  task, today, dayLabel, onDay, hideTag, expanded, onToggleExpand, onToggleDone, onOpenDetail, onOpenEvent,
   swipe, swipeOpen = false,
 }: TaskCardProps) {
   const { done, total } = childProgress(task);
+  const over = isOver(task);
   const stacked = total > 0 && !expanded;
-  const backgroundColor = !task.done ? "white" : stacked ? doneOpaque : "rgb(255 255 255 / 0.5)";
-  const border = task.done ? doneLine : line;
+  const backgroundColor = !over ? "white" : stacked ? doneOpaque : "rgb(255 255 255 / 0.5)";
+  const border = over ? doneLine : line;
   const frame = {
     className: "rounded-[14px]",
-    style: { backgroundColor, boxShadow: stacked && !task.done ? `${border}, 0 2px 5px rgb(20 24 33 / 0.06)` : border },
+    style: { backgroundColor, boxShadow: stacked && !over ? `${border}, 0 2px 5px rgb(20 24 33 / 0.06)` : border },
   };
-  const backdrop = stacked && <Stack done={task.done} />;
+  const backdrop = stacked && <Stack done={over} />;
 
   const content = (
     <>
       <TaskRow
         task={task}
-        chips={<TaskChips chips={taskChips(task, today, { dayLabel, onDay, hideTag })} done={task.done} />}
+        chips={<TaskChips chips={taskChips(task, today, { dayLabel, onDay, hideTag })} done={over} />}
         onToggleDone={onToggleDone}
         onOpenDetail={onOpenDetail}
+        onOpenEvent={onOpenEvent}
       >
         {total > 0 && (
           <button
@@ -140,14 +155,14 @@ export default memo(function TaskCard({
             data-press="icon"
             aria-expanded={expanded}
             aria-label={`${expanded ? "收起" : "展开"}子任务，已完成 ${done} 个，共 ${total} 个`}
-            className={`flex h-[44px] flex-none items-center gap-[3px] pr-[6px] pl-[8px] ${task.done ? "text-[var(--nx-ink-done-2)]" : "text-[var(--nx-ink-3)]"}`}
+            className={`flex h-[44px] flex-none items-center gap-[3px] pr-[6px] pl-[8px] ${over ? "text-[var(--nx-ink-done-2)]" : "text-[var(--nx-ink-3)]"}`}
             onClick={(event) => {
               event.stopPropagation();
               onToggleExpand(task.id);
             }}
           >
             <span className="nx-num text-[13px] leading-none font-bold">
-              <span className={task.done ? undefined : "text-[var(--aci)]"}>{done}</span>/{total}
+              <span className={over ? undefined : "text-[var(--aci)]"}>{done}</span>/{total}
             </span>
             <ChevronTurn open={expanded} />
           </button>

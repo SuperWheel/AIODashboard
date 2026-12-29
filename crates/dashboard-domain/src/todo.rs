@@ -1,6 +1,56 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TodoKind {
+    #[default]
+    Todo,
+    Event,
+}
+
+/// 同步字段的规范格式。迁移补读与在线合并共用，非法值不推进时钟。
+pub enum TodoKindField {
+    Kind(TodoKind),
+    Color(Option<String>),
+    Reminders(Vec<i64>),
+}
+
+impl TodoKindField {
+    pub const MAX_MINUTES: i64 = 366 * 1440;
+    pub const MAX_REMINDERS: usize = 5;
+
+    pub fn parse_color(text: &str) -> Option<String> {
+        let rgb = text.strip_prefix('#')?;
+        (rgb.len() == 6 && rgb.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then(|| text.to_ascii_uppercase())
+    }
+
+    pub fn from_sync(field: &str, value: &serde_json::Value) -> Option<Self> {
+        match field {
+            "kind" if value.is_string() => {
+                serde_json::from_value(value.clone()).ok().map(Self::Kind)
+            }
+            "color" if value.is_null() => Some(Self::Color(None)),
+            "color" => Some(Self::Color(Some(Self::parse_color(value.as_str()?)?))),
+            "reminders" => {
+                let items = value.as_array()?;
+                if items.len() > Self::MAX_REMINDERS {
+                    return None;
+                }
+                let minutes = items
+                    .iter()
+                    .map(|item| item.as_i64())
+                    .collect::<Option<Vec<_>>>()?;
+                (minutes.iter().all(|m| (0..=Self::MAX_MINUTES).contains(m))
+                    && minutes.windows(2).all(|pair| pair[0] < pair[1]))
+                .then_some(Self::Reminders(minutes))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TodoStatus {
@@ -21,6 +71,7 @@ pub enum DayPeriod {
 pub struct ScheduleStart {
     pub day: Option<String>,
     pub time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub period: Option<DayPeriod>,
 }
 
@@ -34,12 +85,57 @@ pub struct ScheduleEnd {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Schedule {
+    #[serde(deserialize_with = "public_start")]
     pub start: Option<ScheduleStart>,
     pub end: Option<ScheduleEnd>,
     pub all_day: bool,
 }
 
+// 协议 18 的开始、结束点都只接受 day 和 time，包括 period:null 也要拒绝。
+fn public_start<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ScheduleStart>, D::Error> {
+    Ok(
+        Option::<ScheduleEnd>::deserialize(d)?.map(|v| ScheduleStart {
+            day: v.day,
+            time: v.time,
+            period: None,
+        }),
+    )
+}
+
+/// 仅用于已持久化的快照、旧变更、草稿和撤销数据，保留 period 供旧格式回放。
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LegacySchedule {
+    start: Option<ScheduleStart>,
+    end: Option<ScheduleEnd>,
+    all_day: bool,
+}
+
+impl From<LegacySchedule> for Schedule {
+    fn from(v: LegacySchedule) -> Self {
+        Self {
+            start: v.start,
+            end: v.end,
+            all_day: v.all_day,
+        }
+    }
+}
+
+fn legacy_schedule<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Schedule, D::Error> {
+    LegacySchedule::deserialize(d).map(Into::into)
+}
+
 impl Schedule {
+    pub fn due_on(day: &str) -> Self {
+        Self {
+            end: Some(ScheduleEnd {
+                day: Some(day.into()),
+                time: None,
+            }),
+            ..Self::default()
+        }
+    }
+
     pub fn on(day: &str) -> Self {
         Self {
             start: Some(ScheduleStart {
@@ -129,6 +225,7 @@ impl RepeatSpec {
 pub struct TodoOccurrence {
     pub completed_at: DateTime<Utc>,
     pub completed_day: String,
+    #[serde(deserialize_with = "legacy_schedule")]
     pub schedule: Schedule,
 }
 
@@ -137,6 +234,7 @@ pub struct Todo {
     pub id: String,
     pub title: String,
     pub notes: String,
+    #[serde(deserialize_with = "legacy_schedule")]
     pub schedule: Schedule,
     #[serde(default)]
     pub repeat: TodoRepeat,
@@ -145,7 +243,12 @@ pub struct Todo {
     #[serde(default)]
     pub repeat_weekdays: Vec<u8>,
     pub location: String,
-    pub remind_minutes: Option<i64>,
+    #[serde(default)]
+    pub kind: TodoKind,
+    #[serde(default)]
+    pub color: Option<String>,
+    #[serde(default)]
+    pub reminders: Vec<i64>,
     pub tag_id: Option<String>,
     pub parent_id: Option<String>,
     pub status: TodoStatus,

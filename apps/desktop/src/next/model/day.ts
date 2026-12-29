@@ -68,6 +68,12 @@ export function formatCreatedDay(iso: string): string {
   return formatShortDay(localDay(instant));
 }
 
+/** 到下一个整分还有几毫秒。 */
 export function msToNextMinute(now: Date): number {
   return 60_000 - now.getSeconds() * 1_000 - now.getMilliseconds();
+}
+
+/** 第几分钟。变了就是过了一个整分，到点会变的状态要重读一次。 */
+export function minuteOf(now: Date): number {
+  return Math.floor(now.getTime() / 60_000);
 }

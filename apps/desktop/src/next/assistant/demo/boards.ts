@@ -1,7 +1,8 @@
 import type { SpeechRecognizer, Transcript } from "../client";
 import { createAssistantController } from "../controller";
+import { dueAt } from "../../model/schedule";
 import { createFakeClient } from "../fake/fakeClient";
-import { memoryStore, type FakeTodo } from "../fake/store";
+import { fakeTodo, memoryStore, type FakeTodo } from "../fake/store";
 import { DAILY, EVERYTHING } from "./markdown";
 import { STREAM_QUESTION, playStream } from "./stream";
 
@@ -20,6 +21,9 @@ export const BOARDS = {
   GlassAgentCardList: "清单卡",
   GlassAgentCardItem: "单项卡 · 新建",
   GlassAgentCardEdit: "单项卡 · 修改",
+  "card-event": "单项卡 · 新建日程",
+  "card-kind": "单项卡 · 换类型",
+  "card-remind": "单项卡 · 改提醒",
   GlassAgentCardJump: "跳转卡",
   GlassAgentCardResult: "结果卡",
   GlassAgentCardBlocked: "代办不了卡",
@@ -46,15 +50,18 @@ const SAID: Partial<Record<Board, string[]>> = {
   GlassAgentCardList: ["明天下午三点跟导师开会，体检改到周六上午，再记一下妈妈 31 号生日"],
   GlassAgentCardItem: ["妈妈 12 月 31 号生日，提前一天提醒我"],
   GlassAgentCardEdit: ["以后每周从周日开始，主题色换成湖蓝"],
+  "card-event": ["明天下午三点到四点开评审会"],
+  "card-kind": ["把开题报告改成日程"],
+  "card-remind": ["开题报告提前 15 分钟和 1 天提醒我"],
   GlassAgentCardJump: ["打开本月的统计", "带我去看开题报告那条", "我想自己填一个倒数日"],
   GlassAgentCardResult: ["这周我完成了多少", "找一下跟体检有关的"],
   GlassAgentCardBlocked: ["帮我把模型密钥换成新的"],
   offline: ["断网了吗"],
 };
 const TODOS: FakeTodo[] = [
-  { id: "report", title: "改完开题报告", schedule: { start: null, end: { day: "2026-12-27", time: "15:00" }, all_day: false } },
-  { id: "exam", title: "去体检", schedule: { start: { day: "2027-01-01", time: null, period: "morning" }, end: null, all_day: false } },
-  { id: "exam-report", title: "取体检报告", schedule: { start: { day: "2027-01-05", time: null, period: null }, end: null, all_day: false } },
+  fakeTodo("report", "改完开题报告", dueAt("2026-12-27", "15:00")),
+  fakeTodo("exam", "去体检", dueAt("2027-01-01")),
+  fakeTodo("exam-report", "取体检报告", dueAt("2027-01-05")),
 ];
 const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
 
@@ -123,7 +130,7 @@ export async function openBoard(board: Board) {
       await controller.confirm(id);
       // 确认之后又在别处改了这一条
       const draft = controller.getState().messages.flatMap((m) => (m.role === "assistant" && m.draft?.draft.kind === "items" ? m.draft.draft.items : []));
-      await store.write({ ...draft[0], fields: [] });
+      await store.write({ ...draft[0], title: "体检", fields: [] });
       await controller.undo(id);
       break;
     }

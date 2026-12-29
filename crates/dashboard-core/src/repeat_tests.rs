@@ -268,7 +268,14 @@ fn c2_c3_c6_overdue() {
         state(&agenda_on(&c, "2026-12-21", TODAY).unwrap().planned[0]),
         "missed"
     );
+    // 未写明类型的区间按日程读取，不进入延期清单。
     change(&c, ID, json!({"schedule":span("2026-12-21","2026-12-23")}));
+    assert!(agenda_on(&c, "2026-12-24", "2026-12-24")
+        .unwrap()
+        .carried
+        .is_empty());
+    // 显式待办收到旧区间后，按结束日判断延期。
+    change(&c, ID, json!({"kind":"todo"}));
     assert!(agenda_on(&c, "2026-12-23", "2026-12-23")
         .unwrap()
         .carried
@@ -384,12 +391,17 @@ fn e2_e7_calendar_matches_days() {
         assert_eq!(a.total_count, s.total_count);
         assert!(a.planned.iter().all(|v| day(v) >= "2026-01-01"));
     }
-    assert_eq!(days[2].planned.len(), 4);
+    // 带子任务的区间按到期日列一次，重复键仍取原起点。
+    assert_eq!(days[2].planned.len(), 3);
+    assert!(days[3]
+        .planned
+        .iter()
+        .any(|v| v.todo.id == ID && day(v) == "2026-01-31"));
     for (d, want) in [("2026-01-30", "2026-01-31"), ("2026-02-27", "2026-02-28")] {
         let v = &days.iter().find(|a| a.day == d).unwrap().child_due[0];
         assert_eq!(day(v), want);
         assert_eq!(day(&v.children[0]), want);
-        assert_eq!(v.children[0].todo.schedule, Schedule::on(d));
+        assert_eq!(v.children[0].todo.schedule, Schedule::due_on(d));
     }
 }
 
@@ -406,13 +418,13 @@ fn e5_e6_e7_current_only() {
     assert_eq!(rows[0].todo.status, TodoStatus::Done);
     assert_eq!(day(&rows[1]), next);
     assert_eq!(day(&show(&c, ID).unwrap().view), next);
-    assert_eq!(get_todo(&c, ID).unwrap().schedule, Schedule::on(&next));
+    assert_eq!(get_todo(&c, ID).unwrap().schedule, Schedule::due_on(&next));
     let hits = search(&c, "跑步", None).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(day(&hits[0]), next);
     let brief = assistant_service::todo_brief(&c).unwrap();
     assert_eq!(brief.items.len(), 1);
-    assert_eq!(brief.items[0].effective, Schedule::on(&next));
+    assert_eq!(brief.items[0].effective, Schedule::due_on(&next));
     assert_eq!(json!(brief.items[0])["repeat"], "daily");
     assert!(undated(&c).unwrap().is_empty());
     assert_eq!(
@@ -543,7 +555,15 @@ fn g1_g2_g3_reminders() {
             json!({"title":"服药","schedule":{"start":{"day":"2026-12-25","time":time}},"repeat":"daily","remind_minutes":minutes}),
         )
     };
-    let reminder = |d: &str| agenda_on(&c, d, TODAY).unwrap().planned.remove(0).remind_at;
+    let reminder = |d: &str| {
+        agenda_on(&c, d, TODAY)
+            .unwrap()
+            .planned
+            .remove(0)
+            .remind_times
+            .into_iter()
+            .next()
+    };
     set("08:00", 0);
     assert!(reminder("2026-12-27").is_none());
     assert_eq!(reminder(TODAY).as_deref(), Some("2026-12-28T08:00"));
@@ -641,7 +661,7 @@ fn h5_legacy_child_uses_parent_rule() {
     assert_eq!(state(&a.planned[0].children[0]), "current");
     assert_eq!(
         a.planned[0].children[0].todo.schedule,
-        Schedule::on("2026-12-27")
+        Schedule::due_on("2026-12-27")
     );
     let items = completed_on(&c, completed, completed, TODAY).unwrap();
     assert_eq!(items[0].occurrence_day.as_deref(), Some("2026-12-21"));
@@ -763,7 +783,7 @@ fn d1_create_batch_atomic() {
     });
     let items = create_batch(&c, &batch, USER).unwrap();
     assert_eq!(items.len(), 4);
-    assert_eq!(items[0].schedule, Schedule::on(TODAY));
+    assert_eq!(items[0].schedule, Schedule::due_on(TODAY));
     assert_eq!(show(&c, &items[0].id).unwrap().view.children.len(), 1);
     let before = sync_repo::list(&c).unwrap();
     batch[3].schedule = Schedule::default();
@@ -784,7 +804,7 @@ fn d2_d3_audit_idempotent() {
     let d = set_done(&c, &id, true, None, USER).unwrap();
     assert_eq!(d.occurrence_day.as_deref(), Some(TODAY));
     assert_eq!(d.next_day.as_deref(), Some("2026-12-29"));
-    assert_eq!(d.todo.schedule, Schedule::on(TODAY));
+    assert_eq!(d.todo.schedule, Schedule::due_on(TODAY));
     assert_eq!(d.todo.status, TodoStatus::Done);
     let after = raw(&c, &id);
     assert_eq!(after.schedule, before.schedule);
@@ -844,7 +864,7 @@ fn d6_d7_d8_children_and_cascade() {
     let id = add(&c, "2026-01-31", Monthly);
     let first = child(&c, &id, Some("2026-02-27"));
     let second = child(&c, &id, None);
-    assert_eq!(raw(&c, &first).schedule, Schedule::on("2026-01-30"));
+    assert_eq!(raw(&c, &first).schedule, Schedule::due_on("2026-01-30"));
     assert_eq!(day_agenda(&c, "2026-02-27").unwrap().child_due.len(), 1);
     set_done(&c, &first, true, None, USER).unwrap();
     crate::fixtures::observe_snapshots(&c);
@@ -860,7 +880,7 @@ fn d6_d7_d8_children_and_cascade() {
     assert_eq!(show(&c, &id).unwrap().view.child_done_count, 0);
     assert_eq!(
         get_todo(&c, &first).unwrap().schedule,
-        Schedule::on("2026-03-30")
+        Schedule::due_on("2026-03-30")
     );
     let later = child(&c, &id, None);
     assert_eq!(day_agenda(&c, d).unwrap().planned[0].children.len(), 2);
@@ -874,7 +894,7 @@ fn d6_d7_d8_children_and_cascade() {
 }
 
 fn clocked(d: &str, time: &str) -> Schedule {
-    serde_json::from_value(json!({"start":{"day":d,"time":time}})).unwrap()
+    serde_json::from_value(json!({"end":{"day":d,"time":time}})).unwrap()
 }
 fn timed(d: &str, time: &str) -> EditTodo {
     EditTodo {
@@ -912,7 +932,7 @@ fn d10_d11_move_and_rule() {
     move_todo(&c, &id, Some("2026-12-30"), USER).unwrap();
     assert_eq!(
         get_todo(&c, &k).unwrap().schedule,
-        Schedule::on("2026-12-29")
+        Schedule::due_on("2026-12-29")
     );
     assert!(snap(&c, &k, "2026-12-30").is_some() && snap(&c, &k, TODAY).is_none());
     set_rule(&c, &id, Monthly);
@@ -927,21 +947,22 @@ fn d10_d11_move_and_rule() {
 }
 
 #[test]
-fn d10_move_and_resize_keeps_child_offset() {
+fn d10_move_keeps_child_offset_and_rejects_interval() {
     let _date = context_service::fixed_day(TODAY);
     let c = db();
     let mut draft = input(TODAY, Weekly);
-    draft.schedule = span(TODAY, "2026-12-29");
+    draft.schedule = Schedule::due_on(TODAY);
     let id = create(&c, &draft, USER).unwrap().id;
     let k = child(&c, &id, Some("2026-12-27"));
     let patch = EditTodo {
         schedule: Some(Some(span("2026-12-30", "2027-01-01"))),
         ..Default::default()
     };
-    edit(&c, &id, &patch, Some(TODAY), USER).unwrap();
+    assert!(edit(&c, &id, &patch, Some(TODAY), USER).is_err());
+    move_todo(&c, &id, Some("2026-12-30"), USER).unwrap();
     assert_eq!(
         get_todo(&c, &k).unwrap().schedule,
-        Schedule::on("2026-12-29")
+        Schedule::due_on("2026-12-29")
     );
 }
 
@@ -1001,7 +1022,7 @@ fn d16_d17_promote_delete_restore() {
     let k = child(&c, &id, None);
     set_done(&c, &k, true, None, USER).unwrap();
     let t = set_parent(&c, &k, None, USER).unwrap();
-    assert_eq!(t.schedule, Schedule::on(TODAY));
+    assert_eq!(t.schedule, Schedule::due_on(TODAY));
     assert_eq!(t.status, TodoStatus::Done);
     assert_eq!(report(&c).done_count, 1);
     set_done(&c, &id, true, None, USER).unwrap();
@@ -1014,7 +1035,7 @@ fn d16_d17_promote_delete_restore() {
             } else {
                 set_deleted(&c, &id, deleted, USER).unwrap()
             };
-            assert_eq!(t.schedule, Schedule::on("2026-12-29"));
+            assert_eq!(t.schedule, Schedule::due_on("2026-12-29"));
             assert_eq!(report(&c).done_count, if deleted { 1 } else { 2 });
         }
     }
@@ -1032,11 +1053,8 @@ fn action_list_shows_current_once() {
     assert_eq!(out["total"], 1);
     assert_eq!(out["rows"][0]["title"], "跑步");
     let day = show(&c, ID).unwrap().view.todo.schedule;
-    assert_eq!(day, Schedule::on("2027-01-04"));
-    assert_eq!(
-        out["rows"][0]["text"],
-        crate::schedule::schedule_text(&day, false)
-    );
+    assert_eq!(day, Schedule::due_on("2027-01-04"));
+    assert_eq!(out["rows"][0]["text"], "待办 · 2027-01-04 到期 · 未完成");
 }
 
 #[test]
@@ -1087,10 +1105,19 @@ fn h1_concurrent_changes_both_orders() {
                 1 => assert_eq!(report(&c).done_count, 2),
                 2 => assert_eq!(state(&a.planned[0]), "current"),
                 3 => {
-                    assert_eq!(a.planned[0].todo.schedule, clocked(TODAY, "09:00"));
+                    assert_eq!(
+                        a.planned[0].todo.schedule,
+                        serde_json::from_value::<Schedule>(
+                            json!({"end":{"day":TODAY,"time":"09:00"}})
+                        )
+                        .unwrap()
+                    );
                     assert_eq!(
                         get_todo(&c, ID).unwrap().schedule,
-                        clocked("2026-12-29", "10:00")
+                        serde_json::from_value::<Schedule>(
+                            json!({"end":{"day":"2026-12-29","time":"10:00"}})
+                        )
+                        .unwrap()
                     );
                 }
                 4 => assert_eq!(day(&show(&c, ID).unwrap().view), "2026-12-30"),
@@ -1175,3 +1202,92 @@ fn j3_single_change() {
 
 #[path = "repeat_rules_tests.rs"]
 mod rules;
+
+fn event_db() -> Connection {
+    let c = db();
+    seed(&c, ID, TODAY, Daily);
+    let mut t = raw(&c, ID);
+    t.kind = dashboard_domain::TodoKind::Event;
+    t.schedule = serde_json::from_value(
+        json!({"start":{"day":TODAY,"time":"15:00"},"end":{"day":TODAY,"time":"16:00"}}),
+    )
+    .unwrap();
+    t.reminders = vec![15];
+    todo_repo::save(&c, &t).unwrap();
+    c
+}
+
+#[test]
+fn g1_event_occurrences_follow_time_only() {
+    let _clock = context_service::fixed_now("2026-12-29", 930);
+    let c = event_db();
+    occurrence_repo::save(&c, ID, "2026-12-29", &record("2026-12-29", TODAY)).unwrap();
+    let rows = calendar(&c, TODAY, "2026-12-30").unwrap();
+    for (a, s) in rows.iter().zip(["done", "current", "upcoming"]) {
+        assert_eq!(a.planned.len(), 1);
+        assert_eq!(state(&a.planned[0]), s);
+        assert_eq!(a.planned[0].todo.status, TodoStatus::Open);
+    }
+}
+
+#[test]
+fn g2_current_advances_at_end_without_writes() {
+    let c = event_db();
+    let before = c.total_changes();
+    for (minute, d) in [(959, TODAY), (960, "2026-12-29")] {
+        let _clock = context_service::fixed_now(TODAY, minute);
+        let v = show(&c, ID).unwrap().view;
+        assert_eq!(day(&v), d);
+        assert_eq!(state(&v), "current");
+        assert_eq!(day(&search(&c, "跑步", None).unwrap()[0]), d);
+    }
+    assert_eq!(before, c.total_changes());
+}
+
+#[test]
+fn g3_current_todo_late_then_missed_tomorrow() {
+    let c = db();
+    seed(&c, ID, TODAY, Daily);
+    let mut row = raw(&c, ID);
+    row.schedule.start.as_mut().unwrap().time = Some("09:00".into());
+    todo_repo::save(&c, &row).unwrap();
+    let _clock = context_service::fixed_now(TODAY, 541);
+    let v = show(&c, ID).unwrap().view;
+    assert_eq!(state(&v), "current");
+    assert!(v.is_overdue && v.overdue_days == 0);
+    let _next = context_service::fixed_now("2026-12-29", 0);
+    assert_eq!(state(&day_agenda(&c, TODAY).unwrap().planned[0]), "missed");
+}
+
+#[test]
+fn g4_event_reanchor_or_rule_change_drops_history() {
+    let _clock = context_service::fixed_now("2026-12-31", 0);
+    for reanchor in [true, false] {
+        let c = event_db();
+        let old = "2026-12-29";
+        occurrence_repo::save(&c, ID, old, &record(old, old)).unwrap();
+        assert_eq!(day_agenda(&c, old).unwrap().planned.len(), 1);
+        let mut t = raw(&c, ID);
+        if reanchor {
+            t.schedule = schedule::shifted(&t.schedule, 2).unwrap()
+        } else {
+            t.repeat = Weekly
+        }
+        todo_repo::save(&c, &t).unwrap();
+        assert!(day_agenda(&c, old).unwrap().planned.is_empty());
+        assert!(list_range(&c, Some(old), Some(old)).unwrap().is_empty());
+        assert!(completion_counts(&c, old).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn g6_event_reminders_use_each_start() {
+    let _clock = context_service::fixed_now(TODAY, 0);
+    let rows = calendar(&event_db(), TODAY, "2026-12-29").unwrap();
+    for a in rows {
+        assert_eq!(
+            json!(a.planned[0])["remind_times"],
+            json!([format!("{}T14:45", a.day)])
+        );
+    }
+}

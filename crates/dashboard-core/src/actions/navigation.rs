@@ -1,8 +1,7 @@
 use super::{invalid, Refs};
 use crate::{
-    schedule, special_day, special_day_service,
-    sync_merge::{decode_schedule, todo_title},
-    todo_service, CoreError, CoreResult,
+    schedule, special_day, special_day_service, sync_merge::todo_title, todo_service, CoreError,
+    CoreResult,
 };
 use dashboard_domain::{DraftPayload, Schedule};
 use rusqlite::Connection;
@@ -87,7 +86,7 @@ pub(super) fn page(c: &Connection, refs: Option<&Refs>, a: &Value) -> CoreResult
                 Ok(link(
                     detail(page, &v.todo.id),
                     &v.todo.title,
-                    Some(schedule::schedule_text(&v.effective, false)),
+                    Some(super::write::time_text(&v.effective)),
                 ))
             }
             "days" => {
@@ -143,21 +142,17 @@ pub(super) fn new_todo(
     };
     let start = s.start.as_ref().and_then(|p| point(&p.day, &p.time));
     let end = s.end.as_ref().and_then(|p| point(&p.day, &p.time));
-    let period = s.start.as_ref().and_then(|p| p.period).map(|p| match p {
-        dashboard_domain::DayPeriod::Morning => "morning",
-        dashboard_domain::DayPeriod::Afternoon => "afternoon",
-        dashboard_domain::DayPeriod::Evening => "evening",
-    });
+    let event = args["kind"] == "event";
     let repeat = serde_json::json!(spec.repeat);
     let interval = (spec.interval != 1).then(|| spec.interval.to_string());
     let mut address = url(
-        "new/todo",
+        if event { "new/event" } else { "new/todo" },
         &[
             ("title", title),
             ("start", start.as_deref()),
-            ("end", end.as_deref()),
-            ("period", period),
+            (if event { "end" } else { "due" }, end.as_deref()),
             ("all_day", s.all_day.then_some("1")),
+            ("color", args["color"].as_str()),
             ("tag", tag),
             ("repeat", repeat.as_str().filter(|r| *r != "none")),
             ("repeat_interval", interval.as_deref()),
@@ -175,8 +170,15 @@ pub(super) fn new_todo(
         );
     }
     let mut extra = Serializer::new(String::new());
-    if let Some(n) = args["remind_minutes"].as_i64() {
-        extra.append_pair("remind", &n.to_string());
+    if let Some(values) = args["reminders"].as_array().filter(|v| !v.is_empty()) {
+        extra.append_pair(
+            "remind",
+            &values
+                .iter()
+                .map(Value::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+        );
     }
     for (key, param) in [("links", "link"), ("children", "child")] {
         for v in args[key]
@@ -235,7 +237,13 @@ pub(super) fn new_special(a: &Value) -> String {
 pub(super) fn new_panel(c: &Connection, _: Option<&Refs>, a: &Value) -> CoreResult<DraftPayload> {
     let mut args = a.clone();
     let a = &mut args;
-    if a["type"] == "todo" {
+    if a["type"] == "todo" || a["type"] == "event" {
+        if a["type"] == "event" {
+            if a.get("kind").is_some() && a["kind"] != "event" {
+                return Err(invalid("日程面板的 kind 只能是 event"));
+            }
+            a["kind"] = serde_json::json!("event");
+        }
         super::write::normalize_todo(a)?;
         only(
             a,
@@ -248,18 +256,16 @@ pub(super) fn new_panel(c: &Connection, _: Option<&Refs>, a: &Value) -> CoreResu
                 "repeat_weekdays",
                 "location",
                 "notes",
-                "remind_minutes",
+                "kind",
+                "color",
+                "reminders",
                 "children",
                 "links",
                 "tag",
             ],
         )?;
         let title = a["title"].as_str().map(todo_title).transpose()?;
-        let s = if a["schedule"].is_null() {
-            Schedule::default()
-        } else {
-            decode_schedule(&a["schedule"])?
-        };
+        let s = super::write::create_schedule(a, true)?;
         let mut spec = super::write::new_rule(a)?;
         let (spec, s) = if s == Schedule::default() {
             // 空面板尚无起点，保留单选的周几，待保存时再定位。
@@ -282,8 +288,12 @@ pub(super) fn new_panel(c: &Connection, _: Option<&Refs>, a: &Value) -> CoreResu
             .transpose()?;
         Ok(link(
             new_todo(title.as_deref(), &s, tag.as_deref(), a, &spec),
-            title.as_deref().unwrap_or("新建待办"),
-            (s != Schedule::default()).then(|| schedule::schedule_text(&s, false)),
+            title.as_deref().unwrap_or(if a["kind"] == "event" {
+                "新建日程"
+            } else {
+                "新建待办"
+            }),
+            (s != Schedule::default()).then(|| super::write::time_text(&s)),
         ))
     } else {
         only(
@@ -299,6 +309,9 @@ pub(super) fn new_panel(c: &Connection, _: Option<&Refs>, a: &Value) -> CoreResu
                 "notes",
             ],
         )?;
+        if matches!(a["kind"].as_str(), Some("todo" | "event")) {
+            return Err(invalid("请选择特殊日类型"));
+        }
         super::write::normalize_special(a)?;
         if !matches!(a["repeat"].as_str(), None | Some("yearly" | "none")) {
             return Err(invalid("特殊日只能选择每年重复或不重复"));

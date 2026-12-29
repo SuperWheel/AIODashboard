@@ -35,7 +35,8 @@ export function Card({
 
 export interface Figure {
   label: string;
-  value: number;
+  /** null = 没有数据，写成「–」 */
+  value: number | null;
   unit: string;
 }
 
@@ -46,10 +47,14 @@ export function FiguresCard({ figures }: { figures: Figure[] }) {
         <div key={label} className="flex min-w-0 flex-1 flex-col items-center gap-[8px]">
           <span className="text-[13px] leading-none text-[var(--nx-ink-3)]">{label}</span>
           <span className="nx-num text-[30px] leading-none font-bold tracking-[-0.6px]">
-            <StatNumber value={value} />
-            <span className="ml-[2px] text-[13px] font-semibold tracking-normal text-[var(--nx-ink-2)]">
-              {unit}
-            </span>
+            {value === null ? <span aria-label="没有数据">–</span> : (
+              <>
+                <StatNumber value={value} />
+                <span className="ml-[2px] text-[13px] font-semibold tracking-normal text-[var(--nx-ink-2)]">
+                  {unit}
+                </span>
+              </>
+            )}
           </span>
         </div>
       ))}

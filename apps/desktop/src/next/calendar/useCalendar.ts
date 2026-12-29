@@ -16,7 +16,7 @@ function useLoaded<T>(
   key: string | null,
   load: (key: string) => Promise<T>,
   version: number,
-  refreshKey: number,
+  refresh: string,
 ) {
   const [state, setState] = useState<Loaded<T> | null>(null);
   useEffect(() => {
@@ -31,7 +31,7 @@ function useLoaded<T>(
     return () => {
       live = false;
     };
-  }, [key, load, version, refreshKey]);
+  }, [key, load, version, refresh]);
   return state && state.key === key ? state : null;
 }
 
@@ -66,12 +66,15 @@ export interface CalendarQuery {
   /** 「接下来」的起止「from/to」，null = 现在不显示 */
   upcoming: string | null;
   refreshKey: number;
+  /** 现在是第几分钟（minuteOf）。过一个整分就重读：到点后日程的状态和逾期由后端算，这里不比钟点 */
+  minute: number;
 }
 
 export function useCalendar(
   source: CalendarSource,
-  { from, to, selected, opened, upcoming: upcomingRange, refreshKey }: CalendarQuery,
+  { from, to, selected, opened, upcoming: upcomingRange, refreshKey, minute }: CalendarQuery,
 ) {
+  const refresh = `${refreshKey}/${minute}`;
   const [version, setVersion] = useState(0);
   const counter = useRef(0);
   const reload = useCallback(() => {
@@ -98,16 +101,16 @@ export function useCalendar(
     return () => {
       live = false;
     };
-  }, [source, from, to, version, refreshKey]);
+  }, [source, from, to, version, refresh]);
 
   const loadPlan = useCallback((day: string) => source.plan(day), [source]);
   const loadUpcoming = useCallback((range: string) => {
     const [start, end] = range.split("/");
     return source.upcoming(start, end);
   }, [source]);
-  const main = useLoaded(selected, loadPlan, version, refreshKey);
-  const popup = useLoaded(opened, loadPlan, version, refreshKey);
-  const next = useLoaded<TaskItem[]>(upcomingRange, loadUpcoming, version, refreshKey);
+  const main = useLoaded(selected, loadPlan, version, refresh);
+  const popup = useLoaded(opened, loadPlan, version, refresh);
+  const next = useLoaded<TaskItem[]>(upcomingRange, loadUpcoming, version, refresh);
 
   const toPlan = (state: Loaded<DayPlan> | null): PlanState => ({
     plan: state?.data

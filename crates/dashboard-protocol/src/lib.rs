@@ -42,12 +42,31 @@
 //! - "16"：助手动作补齐待办、特殊日、标签的明细与查询；action run special_day.create 未给 reminders 时带默认提醒；新增 settings、assistant model、todo move-attachment/export-image、todo list --tag、todo add --child；remind_minutes 上限由 10080 放宽到 527040；已有字段未变（021）
 //! - "17"：更多重复规则（变更包 022），数据库 V18。仅新增 repeat_interval、repeat_weekdays，
 //!   五种 repeat 取值不变，隔周和工作日需结合新字段读取。
+//! - "18"：待办与日程分开（变更包 023），数据库 V19。下表为完整迁移目标，写入、统计分片接入。
+//!
+//! | 协议 17 | 协议 18 | 按 17 写的调用方会怎样 |
+//! |---|---|---|
+//! | 没有类型 | `kind: "todo" \| "event"` | 不看 `kind` 的会把日程当成起止都填的待办 |
+//! | `schedule` 四种写法 | 待办只用 `end`；日程 `start`、`end` 都有 | 「只填开始」的旧条目现在读出来在 `end` 里，`start` 是 null |
+//! | `schedule.start.period` | 去掉 | 读不到这个键；写入带它返回校验错误（退出码 2） |
+//! | `remind_minutes: number \| null` | 去掉，改为 `reminders: number[]` | 读不到；写入带它返回校验错误 |
+//! | `remind_at: string \| null` | 去掉，改为 `remind_times: string[]` | 读不到 |
+//! | 只填日期不提醒 | 按当天 09:00 提醒 | — |
+//! | 新建不给提醒 = 不提醒 | 有日期的带一个「准时」；不要提醒传 `[]` | 用旧写法新建的会多出一个提醒 |
+//! | 过了钟点不算逾期 | 当天过了到期钟点 `is_overdue = true`、`overdue_days = 0` | 只看 `overdue_days > 0` 的会漏掉当天逾期的 |
+//! | `overdue_todo_count` 是顺延的条数 | 是 `is_overdue` 的条数 | 数字可能变大 |
+//! | 起止都填的可以 `todo done` | 日程不能打勾，返回校验错误（退出码 2） | — |
+//! | 日程的 `status` 会变成 `done` | 恒为 `open`，看 `event_state` | 按 `status` 数完成的会漏掉日程 |
+//! | `effective_from` 有 `children` | 没有 | — |
+//! | 统计 `done_count = on_time_count + late_count` | 还要加 `event_count` | 自己算按时率的要改分母 |
+//! | `CompletedItem.band` 必有 | 全天日程为 null | — |
+//! | 没有 | `color`、`event_state`、`event_count`、`ended_event_count` | — |
 
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "17";
+pub const SCHEMA_VERSION: &str = "18";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

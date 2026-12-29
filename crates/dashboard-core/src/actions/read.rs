@@ -5,9 +5,10 @@ use super::{
     QueryOutcome, Refs,
 };
 use crate::{
+    kind::EventState,
     logical_day, preferences,
     repeat::Window,
-    schedule::{self, schedule_text},
+    schedule,
     special_day::SpecialDayView,
     special_day_service,
     stats::DayBand,
@@ -16,11 +17,36 @@ use crate::{
     todo_view::{self, TodoView},
     CoreResult,
 };
-use dashboard_domain::{id_prefix, new_id, ResultCard, ResultHeadline, ResultRow, TodoStatus};
+use dashboard_domain::{
+    id_prefix, new_id, ResultCard, ResultHeadline, ResultRow, TodoKind, TodoStatus,
+};
 pub(super) use extended::*;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
+use super::write::{kind_name, time_text};
+
+fn status(v: &TodoView) -> &'static str {
+    match v.event_state {
+        Some(EventState::Upcoming) => "未开始",
+        Some(EventState::Ongoing) => "进行中",
+        Some(EventState::Ended) => "已结束",
+        None if v.todo.status == TodoStatus::Done => "已完成",
+        None if v.is_overdue => "已逾期",
+        None => "未完成",
+    }
+}
+fn summary(v: &TodoView) -> String {
+    format!(
+        "{} · {} · {}",
+        kind_name(v.todo.kind),
+        time_text(&v.effective),
+        status(v)
+    )
+}
+fn todo_data(v: &TodoView) -> Value {
+    json!({"kind":v.todo.kind,"color":v.todo.color,"reminders":v.todo.reminders,"remind_times":v.remind_times,"event_state":v.event_state,"is_overdue":v.is_overdue})
+}
 pub(super) struct Results {
     card: ResultCard,
     targets: Vec<(String, Option<dashboard_domain::RepeatSpec>)>,
@@ -72,13 +98,16 @@ impl Results {
     fn todo(&mut self, v: TodoView) {
         if v.todo.status == TodoStatus::Open {
             let spec = v.todo.repeat_spec();
-            self.push(
-                "todo",
-                v.todo.id,
-                v.todo.title,
-                schedule_text(&v.effective, false),
-                Some(spec),
-            );
+            let text = summary(&v);
+            self.add_details(&v);
+            self.push("todo", v.todo.id, v.todo.title, text, Some(spec));
+        }
+    }
+    fn add_details(&mut self, v: &TodoView) {
+        if self.card.rows.len() < 20 {
+            // 安排中可能穿插特殊日，按卡片行号对齐模型数据。
+            self.row_details.resize(self.card.rows.len(), Value::Null);
+            self.row_details.push(todo_data(v));
         }
     }
     fn special(&mut self, v: SpecialDayView) {
@@ -190,6 +219,8 @@ fn add_stats(out: &mut Value, report: &StatsReport, enabled: bool) -> CoreResult
         if max > 0 && p.done_count == max {
             busiest.push(row.clone());
         }
+        let mut row = row;
+        row["event_count"] = json!(p.event_count);
         series.push(row);
     }
     out[if year { "by_month" } else { "by_day" }] = Value::Array(series);
@@ -198,6 +229,7 @@ fn add_stats(out: &mut Value, report: &StatsReport, enabled: bool) -> CoreResult
     } else {
         Value::Array(busiest)
     };
+    out["event_count"] = json!(report.event_count);
     out["average"] = json!(report.average_done);
     out["average_unit"] = json!(if year { "月均" } else { "日均" });
     out["busiest_band"] = json!(report.busiest_band.map(|b| match b {
@@ -273,14 +305,26 @@ pub(super) fn stats(c: &Connection, today: &str, a: &Value) -> CoreResult<Result
             url: None,
         });
     }
+    if report.event_count > 0 {
+        out.info("已结束日程", format!("{} 件", report.event_count));
+    }
     out.stats = Some(report);
     Ok(out)
 }
 pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Results> {
+    let kind = args
+        .get("kind")
+        .map(decode)
+        .transpose()?
+        .unwrap_or(TodoKind::Todo);
     let filter = args["tag"].as_str().map(str::trim);
     let scope = args["scope"]
         .as_str()
-        .unwrap_or(if filter.is_some() { "all" } else { "untagged" });
+        .unwrap_or(if filter.is_some() || kind == TodoKind::Event {
+            "all"
+        } else {
+            "untagged"
+        });
     if scope == "untagged" && filter.is_some() {
         return Err(super::invalid("按标签查询请去掉 untagged"));
     }
@@ -294,7 +338,7 @@ pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Resu
     let rows = dashboard_storage::todo_repo::open_roots(c)?;
     let mut views = Vec::new();
     for node in todo_service::family_nodes(c, rows, Window::Current, today)? {
-        if node.todo.status != TodoStatus::Open {
+        if node.todo.status != TodoStatus::Open || node.todo.kind != kind {
             continue;
         }
         let tag = node
@@ -306,6 +350,9 @@ pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Resu
             continue;
         }
         let v = todo_view::project(&node, today)?;
+        if v.event_state == Some(EventState::Ended) {
+            continue;
+        }
         if match scope {
             "undated" => schedule::dates(&v.todo.schedule).is_none(),
             "overdue" => v.is_overdue,
@@ -334,11 +381,18 @@ pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Resu
         "undated" => "没有日期的待办",
         _ => title,
     };
+    let title = if kind == TodoKind::Event {
+        "未结束日程"
+    } else {
+        title
+    };
     let mut out = Results::new(title.into(), url("todo", &[]));
     out.card.total = Some(total);
     out.card.headline = Some(ResultHeadline {
         value: total.to_string(),
-        unit: if all {
+        unit: if kind == TodoKind::Event {
+            "件未结束"
+        } else if all {
             "件未完成"
         } else {
             "件还没有标签"
@@ -348,9 +402,11 @@ pub(super) fn list(c: &Connection, today: &str, args: &Value) -> CoreResult<Resu
     out.card.more = total.saturating_sub(offset).saturating_sub(30);
     for (v, tag) in views.into_iter().skip(offset).take(30) {
         let spec = v.todo.repeat_spec();
+        out.row_details.push(todo_data(&v));
+        let text = summary(&v);
         out.card.rows.push(ResultRow {
             title: v.todo.title,
-            text: Some(schedule_text(&v.effective, false)),
+            text: Some(text),
             tag: tag.map(|t| t.name.clone()),
             url: Some(detail("todo", &v.todo.id)),
         });
@@ -394,17 +450,14 @@ pub(super) fn agenda(c: &Connection, today: &str, a: &Value) -> CoreResult<Resul
             .chain(agenda.carried)
             .chain(agenda.child_due)
         {
-            let status = if v.todo.status == TodoStatus::Done {
-                "已完成"
-            } else {
-                "未完成"
-            };
+            out.add_details(&v);
+            let text = summary(&v);
             let spec = v.todo.repeat_spec();
             out.push(
                 "todo",
                 v.todo.id,
                 v.todo.title,
-                format!("{d} · {} · {status}", schedule_text(&v.effective, false)),
+                format!("{d} · {text}"),
                 Some(spec),
             );
         }

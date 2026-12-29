@@ -55,9 +55,12 @@ const GLYPHS: Record<PageKey, ReactNode> = {
 };
 
 const order = PAGES.map(p => p.key);
-const heatmap = buildHeatmap(Array.from({ length: 139 }, (_, i) => ({
-  day: addDays("2026-12-26", -i), done_count: (i * i * 39 + i * 7 + 5) % 17 % 9,
-})), "2026-12-26");
+const heatmap = buildHeatmap({
+  days: Array.from({ length: 139 }, (_, i) => ({
+    day: addDays("2026-12-26", -i), done_count: (i * i * 39 + i * 7 + 5) % 17 % 9,
+  })),
+  streak_days: 6,
+}, "2026-12-26");
 const scroll = "nx-scroll absolute inset-0 flex flex-col gap-[18px] overflow-y-auto overscroll-contain px-[22px] pt-5 pb-[calc(var(--nx-nav-h)+24px)]";
 const title = "text-[32px] leading-[46px] font-bold tracking-[-0.3px]";
 const dates = [

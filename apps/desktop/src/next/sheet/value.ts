@@ -1,17 +1,19 @@
-import type { TodoRepeat } from "../api/types";
+import type { TodoKind, TodoRepeat } from "../api/types";
 import { NO_REPEAT, sameRepeat, type RepeatRule } from "../model/repeat";
-import { EMPTY_SCHEDULE } from "./schedule";
+import { canRemind, EMPTY_SCHEDULE } from "./schedule";
 import type { Schedule, SheetImage, TodoFormValue } from "./types";
 
 export const LOCATION_MAX = 200;
 export const TAG_NAME_MAX = 20;
 
 export const EMPTY_TODO: TodoFormValue = {
+  kind: "todo",
   title: "",
   notes: "",
   schedule: EMPTY_SCHEDULE,
   repeat: NO_REPEAT,
-  remind_minutes: null,
+  color: null,
+  reminders: [],
   location: "",
   tag_id: null,
   children: [],
@@ -60,40 +62,47 @@ function repeatParams({ unit, interval, weekdays }: RepeatRule): RepeatParams {
   };
 }
 
-/** 012 的 `todo_create` 参数（图片要等待办建好后再逐张上传）。 */
+/** `todo_create` 的参数（图片要等待办建好后再逐张上传）。 */
 export interface TodoCreateParams extends RepeatParams {
   title: string;
+  kind: TodoKind;
+  color?: string;
   notes?: string;
   schedule?: Schedule;
   location?: string;
-  remindMinutes?: number;
+  reminders?: number[];
   tagId?: string;
   links?: string[];
   children?: { title: string }[];
 }
 
 export function toCreateParams(value: TodoFormValue): TodoCreateParams {
-  const { schedule } = value;
+  const { schedule, reminders } = value;
   return {
     title: value.title,
+    kind: value.kind,
+    ...(value.kind === "event" && value.color && { color: value.color }),
     ...(value.notes && { notes: value.notes }),
     ...((schedule.start || schedule.end) && { schedule }),
     ...(value.repeat.unit !== "none" && repeatParams(value.repeat)),
     ...(value.location && { location: value.location }),
-    ...(value.remind_minutes !== null && { remindMinutes: value.remind_minutes }),
+    // 有日期又没给提醒时，后端会补一个「准时」，所以不提醒也要写明
+    ...((reminders.length > 0 || canRemind(schedule)) && { reminders }),
     ...(value.tag_id && { tagId: value.tag_id }),
     ...(value.links.length > 0 && { links: value.links.map((l) => l.url) }),
     ...(value.children.length > 0 && { children: value.children.map(({ title }) => ({ title })) }),
   };
 }
 
-/** 012 的 `todo_edit` 的 patch：缺键 = 不改，null = 清除。 */
+/** `todo_edit` 的 patch：缺键 = 不改，null = 清除。 */
 export interface TodoPatch extends RepeatParams {
   title?: string;
+  kind?: TodoKind;
+  color?: string;
   notes?: string;
   schedule?: Schedule;
   location?: string;
-  remindMinutes?: number | null;
+  reminders?: number[];
   tagId?: string | null;
 }
 
@@ -109,13 +118,17 @@ const removedIds = (before: { id: string | null }[], after: { id: string | null 
 
 export function todoChanges(before: TodoFormValue, after: TodoFormValue): TodoChanges {
   const patch: TodoPatch = {};
+  const switched = after.kind !== before.kind;
+  if (switched) patch.kind = after.kind;
+  // 换成日程时没选过颜色就不传，后端会用这条以前的颜色
+  if (after.kind === "event" && after.color && after.color !== before.color) patch.color = after.color;
   if (after.title !== before.title) patch.title = after.title;
   if (after.notes !== before.notes) patch.notes = after.notes;
-  if (JSON.stringify(plain(after.schedule)) !== JSON.stringify(plain(before.schedule)))
+  if (switched || JSON.stringify(plain(after.schedule)) !== JSON.stringify(plain(before.schedule)))
     patch.schedule = after.schedule;
   if (!sameRepeat(after.repeat, before.repeat)) Object.assign(patch, repeatParams(after.repeat));
   if (after.location !== before.location) patch.location = after.location;
-  if (after.remind_minutes !== before.remind_minutes) patch.remindMinutes = after.remind_minutes;
+  if (String(after.reminders) !== String(before.reminders)) patch.reminders = after.reminders;
   if (after.tag_id !== before.tag_id) patch.tagId = after.tag_id;
   return {
     patch,
@@ -137,7 +150,7 @@ export function todoChanges(before: TodoFormValue, after: TodoFormValue): TodoCh
 /** 键的顺序和缺省值统一后再比 */
 function plain({ start, end, all_day }: Schedule) {
   return [
-    start && [start.day ?? null, start.time ?? null, start.period ?? null],
+    start && [start.day ?? null, start.time ?? null],
     end && [end.day ?? null, end.time ?? null],
     all_day,
   ];

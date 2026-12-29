@@ -116,7 +116,7 @@ fn b6_b7_normalize_and_shortest_gap() {
     assert!(rule.weekdays.is_empty());
     assert_eq!(
         json!(moved)["start"],
-        json!({"day":"2026-12-30","time":"10:00","period":null})
+        json!({"day":"2026-12-30","time":"10:00"})
     );
     assert_eq!(
         json!(moved)["end"],
@@ -231,9 +231,9 @@ fn d1_d2_create_batch_and_replace() {
         USER,
     )
     .unwrap();
-    assert_eq!(all[0].schedule, Schedule::on(TODAY));
+    assert_eq!(all[0].schedule, Schedule::due_on(TODAY));
     assert_eq!(all[1].repeat_weekdays, [3, 7]);
-    assert_eq!(all[1].schedule, Schedule::on("2026-12-30"));
+    assert_eq!(all[1].schedule, Schedule::due_on("2026-12-30"));
     let mut old = json!(all[2]);
     for key in ["repeat_interval", "repeat_weekdays"] {
         old.as_object_mut().unwrap().remove(key);
@@ -306,14 +306,14 @@ fn d3_d4_edit_second_weekday_and_move() {
     patch(
         json!({"schedule":{"start":{"day":"2027-01-03","time":"10:00"}},"repeat":"weekly","repeat_interval":2,"repeat_weekdays":[7,3]}),
     );
-    assert_eq!(json!(raw(&c, &id).schedule)["start"]["day"], "2026-12-30");
+    assert_eq!(json!(raw(&c, &id).schedule)["end"]["day"], "2026-12-30");
     patch(json!({"repeat_interval":3}));
-    assert_eq!(json!(raw(&c, &id).schedule)["start"]["day"], "2027-01-03");
+    assert_eq!(json!(raw(&c, &id).schedule)["end"]["day"], "2027-01-03");
     patch(json!({"repeat_weekdays":[1,3]}));
-    assert_eq!(json!(raw(&c, &id).schedule)["start"]["day"], "2027-01-04");
+    assert_eq!(json!(raw(&c, &id).schedule)["end"]["day"], "2027-01-04");
     move_todo(&c, &id, Some("2027-01-05"), USER).unwrap();
-    assert_eq!(json!(raw(&c, &id).schedule)["start"]["day"], "2027-01-06");
-    assert_eq!(raw(&c, &kid).schedule, Schedule::on("2027-01-05"));
+    assert_eq!(json!(raw(&c, &id).schedule)["end"]["day"], "2027-01-06");
+    assert_eq!(raw(&c, &kid).schedule, Schedule::due_on("2027-01-05"));
     assert_eq!(report(&c).done_count, count);
 }
 
@@ -441,7 +441,7 @@ fn b6_union_keeps_anchor_on_clock_only_edit() {
     let t = get_todo(&c, ID).unwrap();
     assert_eq!(t.repeat_weekdays, [1, 3, 7]);
     let mut submitted = t.schedule;
-    submitted.start.as_mut().unwrap().time = Some("11:00".into());
+    submitted.end.as_mut().unwrap().time = Some("11:00".into());
     let patch = EditTodo {
         schedule: Some(Some(submitted.clone())),
         ..Default::default()

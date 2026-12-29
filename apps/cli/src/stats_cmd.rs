@@ -5,6 +5,7 @@ use dashboard_core::{
     stats_service::{self as service, StatsReport, StatsScope, WeekStart},
     CoreResult,
 };
+use dashboard_domain::TodoKind;
 use serde_json::json;
 
 #[derive(Subcommand)]
@@ -51,8 +52,8 @@ fn parse_week_start(value: &str) -> Result<WeekStart, &'static str> {
 
 fn report_text(r: &StatsReport) -> String {
     let mut text = format!(
-        "{} 至 {}\n完成 {}  按时 {}  顺延 {}  未完成 {}",
-        r.from, r.to, r.done_count, r.on_time_count, r.late_count, r.open_count
+        "{} 至 {}\n完成 {}  按时 {}  顺延 {}  日程 {}  未完成 {}",
+        r.from, r.to, r.done_count, r.on_time_count, r.late_count, r.event_count, r.open_count
     );
     if let Some(days) = r.current_streak {
         text.push_str(&format!("\n当前连续 {days} 天  "));
@@ -113,7 +114,9 @@ pub(super) fn run(cmd: StatsCmd) -> CoreResult<Out> {
                 text: items
                     .iter()
                     .map(|item| {
-                        let status = if item.on_time {
+                        let status = if item.kind == TodoKind::Event {
+                            "日程".into()
+                        } else if item.on_time {
                             "按时".into()
                         } else {
                             format!("顺延 {} 天", item.late_days)

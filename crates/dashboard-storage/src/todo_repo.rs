@@ -1,12 +1,18 @@
 use crate::timeutil::{read_time, read_time_opt, write_time};
 use dashboard_domain::{
-    DayPeriod, Schedule, ScheduleEnd, ScheduleStart, Todo, TodoRepeat, TodoStatus,
+    DayPeriod, Schedule, ScheduleEnd, ScheduleStart, Todo, TodoKind, TodoKindField, TodoRepeat,
+    TodoStatus,
 };
 use rusqlite::{params, Connection, OptionalExtension, Result, Row};
 
 const COLS: &str = "id,title,notes,parent_id,status,completed_at,completed_day,sort_order,
     created_at,updated_at,deleted_at,start_day,start_time,start_period,end_day,end_time,all_day,
-    location,remind_minutes,tag_id,repeat,repeat_interval,repeat_weekdays";
+    location,tag_id,repeat,repeat_interval,repeat_weekdays,kind,color,reminders";
+
+/// 外层表须为 todos t。只判断生效类型，是否显示已删除条目由调用方决定。
+pub const EFFECTIVE_EVENT_SQL: &str = "(t.kind='event' AND t.parent_id IS NULL
+    AND t.start_day IS NOT NULL AND t.end_day IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM todos child WHERE child.parent_id=t.id AND child.deleted_at IS NULL))";
 
 /// 数据库中的起点行，不能直接作为列表中某一次返回。
 #[derive(Debug, Clone, PartialEq)]
@@ -54,11 +60,12 @@ pub enum LegacyTime {
 pub struct LegacyFields {
     pub day: Option<String>,
     pub time: Option<LegacyTime>,
+    pub remind_minutes: Option<i64>,
 }
 
 pub fn legacy(c: &Connection, id: &str) -> Result<Option<LegacyFields>> {
     c.query_row(
-        "SELECT planned_day,day_inherited,time_kind,time_value FROM todos WHERE id=?1",
+        "SELECT planned_day,day_inherited,time_kind,time_value,remind_minutes FROM todos WHERE id=?1",
         [id],
         |r| {
             let day = if r.get::<_, bool>(1)? {
@@ -76,7 +83,7 @@ pub fn legacy(c: &Connection, id: &str) -> Result<Option<LegacyFields>> {
                 (Some("period"), Some(v)) => Some(LegacyTime::Period(period(&v)?)),
                 _ => return Err(rusqlite::Error::InvalidQuery),
             };
-            Ok(LegacyFields { day, time })
+            Ok(LegacyFields { day, time, remind_minutes:r.get(4)? })
         },
     )
     .optional()
@@ -94,8 +101,8 @@ pub fn save_legacy(c: &Connection, t: &TodoRow, old: &LegacyFields) -> Result<()
         .clone()
         .unwrap_or_else(|| t.created_at.date_naive().to_string());
     c.execute(
-        "UPDATE todos SET planned_day=?2,day_inherited=?3,time_kind=?4,time_value=?5 WHERE id=?1",
-        params![t.id, day, old.day.is_none(), kind, value],
+        "UPDATE todos SET planned_day=?2,day_inherited=?3,time_kind=?4,time_value=?5,remind_minutes=?6 WHERE id=?1",
+        params![t.id, day, old.day.is_none(), kind, value,old.remind_minutes],
     )?;
     Ok(())
 }
@@ -136,11 +143,19 @@ pub(super) fn map(r: &Row) -> Result<TodoRow> {
             all_day: r.get(16)?,
         },
         location: r.get(17)?,
-        remind_minutes: r.get(18)?,
-        tag_id: r.get(19)?,
-        repeat_interval: r.get(21)?,
-        repeat_weekdays: weekdays(r.get(22)?),
-        repeat: match r.get::<_, String>(20)?.as_str() {
+        tag_id: r.get(18)?,
+        repeat_interval: r.get(20)?,
+        repeat_weekdays: weekdays(r.get(21)?),
+        kind: match r.get::<_, String>(22)?.as_str() {
+            "todo" => TodoKind::Todo,
+            "event" => TodoKind::Event,
+            _ => return Err(rusqlite::Error::InvalidQuery),
+        },
+        color: r.get(23)?,
+        reminders: serde_json::from_str(&r.get::<_, String>(24)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(24, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        repeat: match r.get::<_, String>(19)?.as_str() {
             "none" => TodoRepeat::None,
             "daily" => TodoRepeat::Daily,
             "weekly" => TodoRepeat::Weekly,
@@ -211,6 +226,64 @@ pub(super) fn backfill_repeat(c: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn kind_name(kind: TodoKind) -> &'static str {
+    match kind {
+        TodoKind::Todo => "todo",
+        TodoKind::Event => "event",
+    }
+}
+
+fn reminders_json(minutes: &[i64]) -> Result<String> {
+    serde_json::to_string(minutes).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
+}
+
+pub(super) fn backfill_kind_fields(c: &Connection) -> Result<()> {
+    let mut query = c.prepare(
+        "SELECT o.entity_id,o.hlc,e.key,o.patch FROM sync_ops o
+         JOIN todos t ON t.id=o.entity_id
+         JOIN json_each(CASE WHEN json_valid(o.patch) THEN o.patch ELSE '{}' END) e
+         LEFT JOIN sync_field_clock f ON f.entity_id=o.entity_id AND f.field=e.key
+         WHERE o.entity_type='todo' AND e.key IN ('kind','color','reminders')
+           AND (f.hlc IS NULL OR o.hlc>f.hlc)
+         ORDER BY o.entity_id,e.key,o.hlc DESC",
+    )?;
+    let mut rows = query.query([])?;
+    // 每条记录的三个字段分别取最新合法值。只更新新列，避免重写旧时间和完成记录。
+    let mut saved = None;
+    while let Some(row) = rows.next()? {
+        let key = (row.get::<_, String>(0)?, row.get::<_, String>(2)?);
+        if saved.as_ref() == Some(&key) {
+            continue;
+        }
+        let Ok(patch) = serde_json::from_str::<serde_json::Value>(&row.get::<_, String>(3)?) else {
+            continue;
+        };
+        let (id, field) = &key;
+        let Some(value) = patch
+            .get(field)
+            .and_then(|v| TodoKindField::from_sync(field, v))
+        else {
+            continue;
+        };
+        match value {
+            TodoKindField::Kind(k) => c.execute(
+                "UPDATE todos SET kind=?2 WHERE id=?1",
+                params![id, kind_name(k)],
+            )?,
+            TodoKindField::Color(color) => {
+                c.execute("UPDATE todos SET color=?2 WHERE id=?1", params![id, color])?
+            }
+            TodoKindField::Reminders(minutes) => c.execute(
+                "UPDATE todos SET reminders=?2 WHERE id=?1",
+                params![id, reminders_json(&minutes)?],
+            )?,
+        };
+        crate::sync_repo::set_clock(c, id, field, &dashboard_domain::Hlc(row.get(1)?))?;
+        saved = Some(key);
+    }
+    Ok(())
+}
+
 pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
     let status = match t.status {
         TodoStatus::Open => "open",
@@ -219,14 +292,15 @@ pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
     let s = t.schedule.start.as_ref();
     let e = t.schedule.end.as_ref();
     let sql=format!("INSERT INTO todos ({COLS},planned_day,day_inherited)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,1)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,1)
         ON CONFLICT(id) DO UPDATE SET title=excluded.title,notes=excluded.notes,parent_id=excluded.parent_id,
         status=excluded.status,completed_at=excluded.completed_at,completed_day=excluded.completed_day,
         sort_order=excluded.sort_order,created_at=excluded.created_at,updated_at=excluded.updated_at,
         deleted_at=excluded.deleted_at,start_day=excluded.start_day,start_time=excluded.start_time,
         start_period=excluded.start_period,end_day=excluded.end_day,end_time=excluded.end_time,
-        all_day=excluded.all_day,location=excluded.location,remind_minutes=excluded.remind_minutes,tag_id=excluded.tag_id,repeat=excluded.repeat,
-        repeat_interval=excluded.repeat_interval,repeat_weekdays=excluded.repeat_weekdays");
+        all_day=excluded.all_day,location=excluded.location,tag_id=excluded.tag_id,repeat=excluded.repeat,
+        repeat_interval=excluded.repeat_interval,repeat_weekdays=excluded.repeat_weekdays,
+        kind=excluded.kind,color=excluded.color,reminders=excluded.reminders");
     c.execute(
         &sql,
         params![
@@ -248,11 +322,13 @@ pub fn save(c: &Connection, t: &TodoRow) -> Result<()> {
             e.and_then(|v| v.time.as_ref()),
             t.schedule.all_day,
             t.location,
-            t.remind_minutes,
             t.tag_id,
             repeat_name(t.repeat),
             t.repeat_interval,
             weekday_mask(&t.repeat_weekdays)?,
+            kind_name(t.kind),
+            t.color,
+            reminders_json(&t.reminders)?,
             t.created_at.date_naive().to_string(),
         ],
     )?;
@@ -307,8 +383,8 @@ pub fn children(c: &Connection, parent_id: &str) -> Result<Vec<TodoRow>> {
 /// 普通完成可直接聚合；可能与某一次重复的旧版完成由 core 按规则核对。
 pub fn legacy_completions_through(c: &Connection, to: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
-        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND title!=''
-        AND status='done' AND completed_day<=?1 AND (repeat!='none' OR parent_id IN
+        "SELECT {COLS} FROM todos t WHERE deleted_at IS NULL AND title!=''
+        AND NOT {EFFECTIVE_EVENT_SQL} AND status='done' AND completed_day<=?1 AND (repeat!='none' OR parent_id IN
           (SELECT id FROM todos WHERE parent_id IS NULL AND repeat!='none'))"
     ))?;
     let rows = stmt.query_map([to], map)?;
@@ -318,8 +394,8 @@ pub fn legacy_completions_through(c: &Connection, to: &str) -> Result<Vec<TodoRo
 /// 只按完成日拉取，计划日期不限制完成记录。
 pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
-        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND status='done'
-         AND completed_day BETWEEN ?1 AND ?2"
+        "SELECT {COLS} FROM todos t WHERE deleted_at IS NULL AND status='done'
+         AND NOT {EFFECTIVE_EVENT_SQL} AND completed_day BETWEEN ?1 AND ?2"
     ))?;
     let rows = stmt.query_map([from, to], map)?;
     rows.collect()
@@ -328,7 +404,7 @@ pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Vec<Tod
 pub fn open_roots(c: &Connection) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
         "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND parent_id IS NULL
-         AND (repeat!='none' OR status='open')"
+         AND (repeat!='none' OR status='open' OR kind='event')"
     ))?;
     let rows = stmt.query_map([], map)?;
     rows.collect()
@@ -336,9 +412,20 @@ pub fn open_roots(c: &Connection) -> Result<Vec<TodoRow>> {
 
 pub fn open_through(c: &Connection, to: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
-        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND (repeat!='none' OR (status='open' AND COALESCE(start_day,end_day)<=?1))"
+        "SELECT {COLS} FROM todos t WHERE deleted_at IS NULL AND NOT {EFFECTIVE_EVENT_SQL}
+         AND (repeat!='none' OR (status='open' AND COALESCE(start_day,end_day)<=?1))"
     ))?;
     let rows = stmt.query_map([to], map)?;
+    rows.collect()
+}
+
+/// 只取生效的日程。重复日程的结束日期由 core 展开。
+pub fn events_between(c: &Connection, from: &str, to: &str) -> Result<Vec<TodoRow>> {
+    let mut stmt = c.prepare(&format!(
+        "SELECT {COLS} FROM todos t WHERE deleted_at IS NULL AND title!='' AND {EFFECTIVE_EVENT_SQL}
+         AND (repeat!='none' OR end_day BETWEEN ?1 AND ?2)"
+    ))?;
+    let rows = stmt.query_map([from, to], map)?;
     rows.collect()
 }
 
@@ -346,10 +433,10 @@ pub fn ordinary_counts_through(
     c: &Connection,
     to: &str,
 ) -> Result<std::collections::BTreeMap<String, usize>> {
-    let mut stmt=c.prepare("SELECT t.completed_day,COUNT(*) FROM todos t WHERE t.deleted_at IS NULL
-         AND t.status='done' AND t.completed_day<=?1 AND t.title!='' AND t.repeat='none'
+    let mut stmt=c.prepare(&format!("SELECT t.completed_day,COUNT(*) FROM todos t WHERE t.deleted_at IS NULL
+         AND t.status='done' AND t.completed_day<=?1 AND t.title!='' AND t.repeat='none' AND NOT {EFFECTIVE_EVENT_SQL}
          AND NOT EXISTS (SELECT 1 FROM todos p WHERE p.id=t.parent_id AND p.parent_id IS NULL
-         AND (p.deleted_at IS NOT NULL OR p.title='' OR p.repeat!='none')) GROUP BY t.completed_day")?;
+         AND (p.deleted_at IS NOT NULL OR p.title='' OR p.repeat!='none')) GROUP BY t.completed_day"))?;
     let rows = stmt.query_map([to], |r| Ok((r.get(0)?, r.get(1)?)))?;
     rows.collect()
 }
