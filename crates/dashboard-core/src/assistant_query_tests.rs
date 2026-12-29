@@ -116,7 +116,7 @@ fn t10_queries() {
         assert!(!out.contains("example.org") && !out.contains("test-token"));
         if name == "capabilities.list" {
             for a in actions::catalog() {
-                assert!(out.contains(&a.name), "{}", a.name);
+                assert!(out.contains(a.label), "{}", a.name);
             }
             use actions::exceptions::{exceptions, Layer};
             for e in exceptions().iter().filter(|e| e.layer == Layer::Assistant) {
@@ -127,6 +127,9 @@ fn t10_queries() {
                 );
             }
             assert!(out.contains("只保存提醒设置"));
+        }
+        if name == "settings.get" {
+            assert!(out.contains("主题色") && !out.contains("assistant_host"));
         }
     }
 }

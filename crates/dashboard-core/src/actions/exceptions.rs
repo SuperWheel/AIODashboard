@@ -65,7 +65,7 @@ const SECRETS: &[&str] = &[
     "assistant_key_hint",
 ];
 const MODEL: &[&str] = &["assistant_model_set", "assistant_thinking_set"];
-const DELETE: &str = "删除和恢复的确认卡片还在等设计稿，请先在应用里操作。";
+const DELETE: &str = "删除的确认卡片还没做好，请先在应用里操作。";
 pub fn exceptions() -> &'static [Exception] {
     &[
         entry!(

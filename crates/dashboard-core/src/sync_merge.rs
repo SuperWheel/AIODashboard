@@ -264,8 +264,11 @@ fn todo_field(t: &mut Todo, key: &str, v: &Value, ts: DateTime<Utc>) -> CoreResu
         }
         "remind_minutes" => {
             let minutes: Option<i64> = decode(v)?;
-            if minutes.is_some_and(|n| !(0..=10080).contains(&n)) {
-                return Err(CoreError::Validation("提醒须提前 0–10080 分钟".into()));
+            if minutes.is_some_and(|n| !(0..=schedule::REMIND_MAX).contains(&n)) {
+                return Err(CoreError::Validation(format!(
+                    "提醒须提前 0–{} 分钟",
+                    schedule::REMIND_MAX
+                )));
             }
             t.remind_minutes = minutes;
         }

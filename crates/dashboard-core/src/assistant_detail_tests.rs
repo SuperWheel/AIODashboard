@@ -136,7 +136,7 @@ fn t3_reminder_validation() {
     let c = db();
     for v in [
         json!(-1),
-        json!(10081),
+        json!(crate::schedule::REMIND_MAX + 1),
         json!(0.5),
         json!("1"),
         json!(false),
@@ -145,6 +145,18 @@ fn t3_reminder_validation() {
             &c,
             one("todo.create", json!({"title":"x","remind_minutes":v}))
         ));
+    }
+    for (v, text) in [
+        (7, "提前 7 分钟"),
+        (95, "提前 95 分钟"),
+        (20_160, "提前 14 天"),
+    ] {
+        let d = propose(
+            &c,
+            None,
+            one("todo.create", json!({"title":"x","remind_minutes":v})),
+        );
+        assert!(field(&d, "remind_minutes").text.starts_with(text));
     }
     let d = propose(
         &c,

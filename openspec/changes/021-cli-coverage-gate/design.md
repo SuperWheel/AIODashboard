@@ -44,7 +44,7 @@
 ### 决策 5：撤销记录只加可缺省字段
 
 - **选择**：`UndoItem` 增加 `created_ids`（本次建的附件和子任务），缺省为空，为空时不写出。旧记录没有新字段的时钟，也就不会去还原这些字段。
-- **后果**：旧撤销记录照常可用，不需要数据库迁移。**本包不加 V18。**
+- **后果**：旧撤销记录照常可用，不需要数据库迁移。**本包不加迁移**，V18 留给 022。
 
 ### 决策 6：新建特殊日的默认提醒在提议时填好
 
@@ -74,11 +74,12 @@
 | `meta.schema_version` | `"15"` → `"16"` |
 | `action list` | 动作由 15 个增加到 26 个；`todo.create`、`todo.update`、`special_day.create`、`settings.update`、`open.new`、`todo.list`、`day.agenda`、`special_day.upcoming`、`stats.summary` 增加可选参数 |
 | `action run special_day.create` | **没给 `reminders` 时带默认提醒**，以前没有。不要提醒就传 `"reminders":[]` |
+| 提醒上限 | `remind_minutes` 由 0–10080 放宽到 0–527040，任意整数 |
 | 新命令 | `settings get/set`、`assistant model`、`todo move-attachment`、`todo export-image` |
 | 新参数 | `todo list --tag`、`todo add --child` |
 
 - 旧撤销记录、旧卡片：照常确认和撤销。
-- 旧客户端：同步的数据没有变化。
+- 旧客户端：同步的数据结构没有变化。提醒超过 10080 分钟（7 天）的值，旧客户端会跳过这一个字段，其余照常同步。
 
 ## 测试清单（先于实现写定）
 

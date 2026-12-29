@@ -328,6 +328,9 @@ pub(crate) fn moved(s: &Schedule, day: Option<&str>, child: bool) -> CoreResult<
     Ok(result)
 }
 
+/// 最多提前 366 天。只挡住明显填错的数，不限定档位。
+pub(crate) const REMIND_MAX: i64 = 366 * 1440;
+
 pub fn remind_at(t: &Todo, effective: &Schedule) -> Option<String> {
     if t.status == TodoStatus::Done || t.deleted_at.is_some() || effective.all_day {
         return None;

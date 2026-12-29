@@ -129,18 +129,13 @@ pub(in crate::actions) fn tags(c: &Connection, _: &str, _: &Value) -> CoreResult
 }
 pub(in crate::actions) fn settings(c: &Connection, _: &str, _: &Value) -> CoreResult<Results> {
     let mut out = Results::new("当前设置".into(), url("settings", &[]));
-    let current = preferences::current(c)?;
-    if let Some(map) = current.as_object() {
+    let mut current = preferences::current(c)?;
+    if let Some(map) = current.as_object_mut() {
+        // 助手目前只在本机运行，存着的取值不起作用，说出来会误导。
+        map.remove("assistant_host");
         for (k, v) in map {
-            if k == "assistant_host" {
-                out.info(
-                    "助手运行位置",
-                    if v == "device" { "本机" } else { "服务器" },
-                );
-            } else {
-                let f = crate::actions::write::preference_field(k, v);
-                out.info(f.label, f.text);
-            }
+            let f = crate::actions::write::preference_field(k, v);
+            out.info(f.label, f.text);
         }
     }
     out.extra = json!({"settings":current});
@@ -179,18 +174,19 @@ pub(in crate::actions) fn capabilities(_: &Connection, _: &str, _: &Value) -> Co
             catalog()
                 .iter()
                 .filter(|a| a.category == category)
-                .map(|a| format!("{}（{}）", a.label, a.name))
+                .map(|a| a.label)
                 .collect::<Vec<_>>()
                 .join("、"),
         );
     }
-    let reasons = exceptions()
-        .iter()
-        .filter(|e| e.layer == Layer::Assistant)
-        .map(|e| format!("{}：{}", e.title, e.reason))
-        .collect::<Vec<_>>();
-    for group in reasons.chunks(2) {
-        out.info("做不了，原因", group.join("\n"));
+    // 要让用户一次看全，不受结果卡 20 行的限制。
+    for e in exceptions().iter().filter(|e| e.layer == Layer::Assistant) {
+        out.card.rows.push(ResultRow {
+            title: format!("做不了：{}", e.title),
+            text: Some(e.reason.into()),
+            tag: None,
+            url: None,
+        });
     }
     Ok(out)
 }
