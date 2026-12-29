@@ -227,11 +227,7 @@ export default function NextApp({
   );
 
   return (
-    <MotionRoot
-      data-next-shell
-      className="nx relative mx-auto w-full max-w-[480px] overflow-hidden"
-      style={{ height: "calc(100dvh - var(--aio-keyboard, 0px))" }}
-    >
+    <MotionRoot data-next-shell className="nx relative mx-auto h-dvh w-full max-w-[480px] overflow-hidden">
       <GlassScene background={pages} themed>
         <DayCardDialog
           view={cardView ?? null}

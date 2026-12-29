@@ -6,15 +6,6 @@ html:has([data-next-shell]) {
   overscroll-behavior: none;
 }
 
-/* 键盘动画中，外壳下方短暂露出的区域也用同一底色。 */
-.nx,
-html[data-aio-keyboard]:has([data-next-shell]) body {
-  --nx-bg: #f5f6f8;
-}
-html[data-aio-keyboard]:has([data-next-shell]) body {
-  background: var(--nx-bg);
-}
-
 .nx {
   --ac: #059669;
   --aci: #04704e;
@@ -28,6 +19,7 @@ html[data-aio-keyboard]:has([data-next-shell]) body {
   --nx-box: #b9bfca;
   --nx-late: #b23a22;
   --nx-late-box: #d2553b;
+  --nx-bg: #f5f6f8;
   --nx-bg-top: #dcf0ea;
   --nx-line: rgb(20 24 33 / 0.07);
   --nx-heat-0: rgb(255 255 255 / 0.72);
@@ -59,7 +51,32 @@ html[data-aio-keyboard]:has([data-next-shell]) body {
   cursor: pointer;
 }
 
-/* 安卓弹出键盘时外壳变矮，底栏和小球先让开。标记由安卓外壳写入 */
+/*
+ * 弹出键盘时外壳、页面和玻璃都不变矮，键盘后面一直是画好的画面，收起时不会露出空白。只有两种让法：
+ * - 弹层和 data-keyboard-lift 整个让到键盘上方；
+ * - data-keyboard-scroll 的滚动区只在末尾垫一段，里面有它的弹层不动。
+ * --aio-keyboard 和标记由 shell/keyboard.ts 写入。
+ */
+[data-aio-keyboard] :is([data-keyboard-lift], .mo-overlay:not(:has([data-keyboard-scroll]))) {
+  --nx-safe-b: env(safe-area-inset-bottom, 0px);
+  --nx-nav-h: max(86px, calc(62px + var(--nx-safe-b)));
+  margin-bottom: var(--aio-keyboard);
+}
+/* 面板的延长段和遮罩要一直铺到键盘后面 */
+[data-aio-keyboard] .mo-overlay:not(:has([data-keyboard-scroll])) {
+  overflow-clip-margin: var(--aio-keyboard);
+}
+[data-aio-keyboard] .mo-overlay:not(:has([data-keyboard-scroll])) > .mo-scrim {
+  bottom: calc(-1 * var(--aio-keyboard));
+}
+[data-aio-keyboard] [data-keyboard-scroll] {
+  scroll-padding-bottom: var(--aio-keyboard);
+}
+[data-aio-keyboard] [data-keyboard-scroll]::after {
+  content: "";
+  flex: none;
+  height: var(--aio-keyboard);
+}
 [data-aio-keyboard] .nx [data-hide-on-keyboard] {
   display: none;
 }

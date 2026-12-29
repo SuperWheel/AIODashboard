@@ -28,6 +28,7 @@ export default function Notice() {
   return (
     <div
       role="status"
+      data-keyboard-lift
       className="pointer-events-none absolute inset-x-[22px] bottom-[calc(var(--nx-nav-h)+16px)] z-50 flex justify-center"
     >
       <Presence

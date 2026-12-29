@@ -162,7 +162,9 @@ export function SortableGrid<T extends string | number>({
         const rect = scroller === document.scrollingElement ? null : scroller.getBoundingClientRect();
         top = Math.max(0, rect?.top ?? 0);
         const edge = el.closest("[data-next-shell]")?.getBoundingClientRect().bottom ?? innerHeight;
-        bottom = Math.min(edge, rect?.bottom ?? edge);
+        // 键盘弹着时滚动区仍铺到屏幕底边，被盖住的一段写在 scroll-padding 里
+        const covered = parseFloat(getComputedStyle(scroller).scrollPaddingBottom) || 0;
+        bottom = Math.min(edge, (rect?.bottom ?? edge) - covered);
       }
 
       function update() {
