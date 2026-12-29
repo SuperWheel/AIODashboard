@@ -1,7 +1,9 @@
 use crate::assistant_host::Host;
 use dashboard_assistant::*;
-use dashboard_core::{assistant_service as svc, preferences};
-use dashboard_domain::{Actor, CommitResult, SessionSummary, StoredSession, UndoResult};
+use dashboard_core::{assistant_attachments as files, assistant_service as svc, preferences};
+use dashboard_domain::{
+    Actor, AssistantAttachment, CommitResult, SessionSummary, StoredSession, UndoResult,
+};
 use serde_json::Value;
 use std::sync::Arc;
 use tauri::{async_runtime::spawn_blocking, ipc::Channel, State};
@@ -40,6 +42,27 @@ macro_rules! command {
         }
     };
 }
+command!(assistant_attachment_capability() -> AttachmentCapability, |h|
+    Ok(h.assistant.models.attachment_capability()?));
+command!(assistant_attachment_probe() -> ProbeResult, |h| {
+    h.assistant.models.attachment_probe().map_err(AssistantError::image_probe)
+});
+command!(assistant_attachment_consent() -> (), |h| Ok(h.assistant.models.attachment_consent()?));
+command!(assistant_attachment_add_image(bytes: Vec<u8>, name: String) -> AssistantAttachment, |h| {
+    #[cfg(target_os = "android")]
+    h.image_processed(&name);
+    Ok(files::add_image(&h.assistant.connection()?, &bytes, &name)?)
+});
+command!(assistant_attachment_add_text(text: String, name: String) -> AssistantAttachment, |h|
+    Ok(files::add_text(&h.assistant.connection()?, &text, &name)?));
+command!(assistant_attachment_remove(attachment_id: String) -> (), |h|
+    Ok(files::remove(&h.assistant.connection()?, &attachment_id)?));
+command!(assistant_attachment_read(attachment_id: String) -> Vec<u8>, |h|
+    Ok(files::read(&h.assistant.connection()?, &attachment_id)?));
+#[cfg(target_os = "android")]
+command!(assistant_attachment_recent_photos(limit: u32) -> Value, |h| h.recent_photos(limit));
+#[cfg(target_os = "android")]
+command!(assistant_attachment_read_photo(photo_id: String) -> Value, |h| h.read_photo(&photo_id));
 command!(assistant_cancel() -> (), |h| {
     h.assistant.cancel();
     Ok(())
@@ -116,8 +139,26 @@ macro_rules! model_command {
     };
 }
 model_command!(assistant_settings_get(), ());
-model_command!(assistant_provider_use(service_id: String, accept_notice: bool),
-    (&service_id, accept_notice));
+// 旧版启用说明未涵盖附件。仅显示过新版说明时可同时记录两项同意。
+#[tauri::command]
+pub(crate) async fn assistant_provider_use(
+    state: State<'_, Arc<Host>>,
+    service_id: String,
+    accept_notice: bool,
+    accept_attachments: Option<bool>,
+) -> ProviderResult<ModelSettings> {
+    let host = state.inner().clone();
+    spawn_blocking(move || {
+        let models = &host.assistant.models;
+        if accept_attachments == Some(true) {
+            models.use_with_attachment_notice(&service_id, accept_notice)
+        } else {
+            models.assistant_provider_use(&service_id, accept_notice)
+        }
+    })
+    .await
+    .map_err(|_| ErrorCode::Unknown)?
+}
 model_command!(assistant_model_set(service_id: String, model_id: String), (&service_id, &model_id));
 model_command!(assistant_thinking_set(level: ThinkingLevel), (level));
 model_command!(assistant_key_set(service_id: String, key: String), (&service_id, &key));

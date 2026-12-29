@@ -2,7 +2,12 @@ package com.aiolist.mobile
 
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
 import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
@@ -19,10 +24,14 @@ class AioMobilePlugin(private val host: Activity) : Plugin(host) {
     private companion object {
         // Shared across Activity recreation so secret operations cannot race one another.
         val worker = Executors.newSingleThreadExecutor()
+        val photoWorker = Executors.newSingleThreadExecutor()
     }
 
-    private fun dispatch(invoke: Invoke, failure: String, action: () -> JSObject) {
-        worker.execute {
+    private fun dispatch(
+        invoke: Invoke, failure: String, executor: java.util.concurrent.Executor = worker,
+        action: () -> JSObject
+    ) {
+        executor.execute {
             val result = try {
                 action()
             } catch (_: MissingRuntime) {
@@ -63,6 +72,77 @@ class AioMobilePlugin(private val host: Activity) : Plugin(host) {
             .put("libDir", File(runtime, "lib").absolutePath)
             .put("engineDir", File(runtime, "engine").absolutePath)
             .put("stateDir", state.absolutePath)
+    }
+
+    @Command
+    fun imageProcessed(invoke: Invoke) = dispatch(invoke, "临时照片清理失败") {
+        CameraFiles.processed(invoke.getArgs().stringArg("name"))
+        JSObject()
+    }
+
+    private val permissions = photoPermissions(Build.VERSION.SDK_INT)
+    private fun canReadPhotos() = permissions.any {
+        host.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+    }
+    private val photos by lazy { RecentPhotos(host.contentResolver, ::canReadPhotos) }
+    private val permission by lazy {
+        val prefs = host.getSharedPreferences("recent-photos", Activity.MODE_PRIVATE)
+        PhotoPermission({ prefs.getBoolean("asked", false) }, {
+            prefs.edit().putBoolean("asked", true).apply()
+        })
+    }
+    // 主线程只维护一次系统请求。快速关闭、重开菜单的调用一起等结果。
+    private val waiting = mutableListOf<Invoke>()
+    private var launcher: ActivityResultLauncher<Array<String>>? = null
+
+    private fun listPhotos(invoke: Invoke) = dispatch(invoke, "读取最近的照片失败", photoWorker) {
+        photos.list(invoke.getArgs().getInt("limit"))
+    }
+
+    private fun finishPermission(failed: Boolean) {
+        val pending = waiting.toList()
+        waiting.clear()
+        for (invoke in pending) {
+            if (failed) invoke.reject("无法请求照片权限") else listPhotos(invoke)
+        }
+    }
+
+    @Command
+    fun recentPhotos(invoke: Invoke) {
+        host.runOnUiThread {
+            if (host.isFinishing || host.isDestroyed) {
+                invoke.reject("无法读取最近的照片")
+                return@runOnUiThread
+            }
+            if (waiting.isNotEmpty()) {
+                waiting.add(invoke)
+                return@runOnUiThread
+            }
+            if (!permission.shouldAsk(canReadPhotos())) {
+                listPhotos(invoke)
+                return@runOnUiThread
+            }
+            waiting.add(invoke)
+            try {
+                launcher = (host as AppCompatActivity).activityResultRegistry.register(
+                    "aio-recent-photos", ActivityResultContracts.RequestMultiplePermissions()
+                ) { finishPermission(false) }
+                launcher?.launch(permissions.toTypedArray())
+            } catch (_: Exception) {
+                finishPermission(true)
+            }
+        }
+    }
+
+    override fun onDestroy(activity: AppCompatActivity) {
+        launcher?.unregister()
+        finishPermission(true)
+        super.onDestroy(activity)
+    }
+
+    @Command
+    fun readPhoto(invoke: Invoke) = dispatch(invoke, "照片已不可用，请重新选择。", photoWorker) {
+        photos.read(invoke.getArgs().stringArg("photoId"))
     }
 
     private fun JSONObject.stringArg(key: String) = requireNotNull(opt(key) as? String)

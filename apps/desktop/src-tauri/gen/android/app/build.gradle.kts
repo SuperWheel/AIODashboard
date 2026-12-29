@@ -42,6 +42,13 @@ tasks.configureEach {
     }
 }
 
+// aio 脚本随 Rust 动态库内嵌，运行时释放到 engine/aio。engine.zip 只放 node_modules。
+val assistantEngine = file("../../../../../../crates/dashboard-assistant/engine")
+tasks.withType<BuildTask>().configureEach {
+    inputs.files(listOf("compat.mjs", "guard.mjs", "aio.mjs", "attachment.mjs", "official.yml", "third.yml")
+        .map { assistantEngine.resolve(it) })
+}
+
 android {
     packaging {
         // Node 以独立进程运行，要由系统解到可执行目录，也不能再剥符号

@@ -746,6 +746,17 @@ pub fn run() {
         });
     builder
         .invoke_handler(tauri::generate_handler![
+            assistant_commands::assistant_attachment_capability,
+            assistant_commands::assistant_attachment_probe,
+            assistant_commands::assistant_attachment_consent,
+            assistant_commands::assistant_attachment_add_image,
+            assistant_commands::assistant_attachment_add_text,
+            assistant_commands::assistant_attachment_remove,
+            assistant_commands::assistant_attachment_read,
+            #[cfg(target_os = "android")]
+            assistant_commands::assistant_attachment_recent_photos,
+            #[cfg(target_os = "android")]
+            assistant_commands::assistant_attachment_read_photo,
             assistant_commands::assistant_send,
             assistant_commands::assistant_cancel,
             assistant_commands::assistant_warm,

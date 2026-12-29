@@ -19,6 +19,13 @@ fn h13_registered_commands_and_shapes() {
         })
         .manage(host)
         .invoke_handler(tauri::generate_handler![
+            assistant_attachment_capability,
+            assistant_attachment_probe,
+            assistant_attachment_consent,
+            assistant_attachment_add_image,
+            assistant_attachment_add_text,
+            assistant_attachment_remove,
+            assistant_attachment_read,
             assistant_send,
             assistant_cancel,
             assistant_warm,
@@ -92,6 +99,51 @@ fn h13_registered_commands_and_shapes() {
         json!({"serviceId":"official","key":KEY}),
     );
     assert!(ok("assistant_key_hint", service.clone()).is_string());
+    let capability = || ok("assistant_attachment_capability", json!({}));
+    assert_eq!(capability()["images"], "yes");
+    assert_eq!(capability()["consented"], false);
+    assert_eq!(capability()["max_files"], 4);
+    assert_eq!(
+        call("assistant_attachment_probe", json!({})).unwrap_err()["code"],
+        "attachments_need_consent"
+    );
+    nothing("assistant_attachment_consent", json!({}));
+    assert_eq!(capability()["consented"], true);
+    assert_eq!(
+        call("assistant_attachment_probe", json!({})).unwrap_err()["code"],
+        "unreachable"
+    );
+    let bytes = include_bytes!("../../../../crates/dashboard-assistant/tests/white.jpg").as_slice();
+    let image = ok(
+        "assistant_attachment_add_image",
+        json!({"bytes":bytes,"name":"a.jpg"}),
+    );
+    let file = ok(
+        "assistant_attachment_add_text",
+        json!({"text":"私有文本","name":"b.txt"}),
+    );
+    assert_eq!(
+        ok(
+            "assistant_attachment_read",
+            json!({"attachmentId":image["attachment_id"]})
+        ),
+        json!(bytes)
+    );
+    for attachment in [&image, &file] {
+        assert!(attachment.get("content").is_none());
+        nothing(
+            "assistant_attachment_remove",
+            json!({"attachmentId":attachment["attachment_id"]}),
+        );
+    }
+    assert_eq!(
+        call(
+            "assistant_attachment_read",
+            json!({"attachmentId":image["attachment_id"]})
+        )
+        .unwrap_err()["code"],
+        "attachment_invalid"
+    );
     settings(
         "assistant_provider_use",
         json!({"serviceId":"official","acceptNotice":false}),
@@ -127,6 +179,11 @@ fn h13_registered_commands_and_shapes() {
         .unwrap_err(),
         "notice_required"
     );
+    settings(
+        "assistant_provider_use",
+        json!({"serviceId":id,"acceptNotice":true,"acceptAttachments":true}),
+    );
+    assert_eq!(capability()["consented"], true);
     settings("assistant_provider_delete", json!({"serviceId":id}));
     settings("assistant_key_clear", service.clone());
     assert_eq!(ok("assistant_key_hint", service), Value::Null);

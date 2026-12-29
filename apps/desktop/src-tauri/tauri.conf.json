@@ -28,7 +28,7 @@
   "bundle": {
     "active": true,
     "android": { "minSdkVersion": 30,
-      "versionCode": 3001 },
+      "versionCode": 3002 },
     "targets": [
       "app",
       "dmg"

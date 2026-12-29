@@ -17,6 +17,31 @@ pub(crate) struct Host {
     platform: Arc<platform::Platform>,
 }
 impl Host {
+    #[cfg(target_os = "android")]
+    pub fn image_processed(&self, name: &str) {
+        self.platform.image_processed(name)
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn recent_photos(&self, limit: u32) -> Result<serde_json::Value, AssistantError> {
+        self.platform
+            .call("recentPhotos", serde_json::json!({"limit": limit.min(40)}))
+            .map_err(|_| AssistantError {
+                code: ErrorCode::Unknown,
+                message: "无法读取最近的照片，请稍后再试。".into(),
+            })
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn read_photo(&self, photo_id: &str) -> Result<serde_json::Value, AssistantError> {
+        self.platform
+            .call("readPhoto", serde_json::json!({"photoId": photo_id}))
+            .map_err(|_| AssistantError {
+                code: ErrorCode::AttachmentInvalid,
+                message: "照片已不可用，请重新选择。".into(),
+            })
+    }
+
     pub fn open_external(&self, url: &str) -> Result<(), AssistantError> {
         let url = tauri::Url::parse(url).map_err(|_| ErrorCode::Invalid)?;
         if url.scheme() != "https"
@@ -37,7 +62,11 @@ pub(crate) fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     use tauri::Manager;
     tauri::plugin::Builder::<tauri::Wry>::new("aio-mobile")
         .setup(|app, api| {
-            app.manage(init(platform::install(api)?));
+            let host = init(platform::install(api)?);
+            host.assistant
+                .connection()
+                .and_then(|c| dashboard_core::assistant_attachments::cleanup(&c))?;
+            app.manage(host);
             Ok(())
         })
         .on_event(|app, event| {
@@ -199,10 +228,13 @@ mod platform {
         value: Option<String>,
     }
     impl Platform {
-        fn call<T: DeserializeOwned>(&self, method: &str, args: Value) -> CoreResult<T> {
+        pub(super) fn call<T: DeserializeOwned>(&self, method: &str, args: Value) -> CoreResult<T> {
             self.0
                 .run_mobile_plugin(method, args)
                 .map_err(|_| unavailable())
+        }
+        pub fn image_processed(&self, name: &str) {
+            let _ = self.call::<Value>("imageProcessed", json!({"name":name}));
         }
         pub fn paths(&self) -> Result<RuntimePaths, EngineError> {
             let i: Info = self
@@ -316,6 +348,7 @@ mod demo {
             session_id: None,
             text: "演示过程，查看统计".into(),
             source: dashboard_domain::AssistantSource::Typed,
+            attachments: None,
             revises: None,
         };
         let mut events = Vec::new();

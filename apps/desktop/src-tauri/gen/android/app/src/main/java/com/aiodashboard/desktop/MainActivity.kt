@@ -7,6 +7,8 @@ import android.graphics.Color
 import android.graphics.Insets
 import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
+import com.aiolist.mobile.CameraFiles
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -29,7 +31,31 @@ class MainActivity : TauriActivity() {
         val light = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = light, navigationBarStyle = light)
         super.onCreate(savedInstanceState)
+        CameraFiles.sweep(this)
         onBackPressedDispatcher.addCallback(this, backCallback)
+    }
+
+    // wry 通过 ActivityResultLauncher 启动相机。只跟踪它交给本应用 FileProvider 的原图。
+    private val captures = mutableMapOf<Int, String>()
+
+    @Suppress("DEPRECATION")
+    @Deprecated("ActivityResultLauncher still dispatches through this callback")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        if (intent.action == MediaStore.ACTION_IMAGE_CAPTURE) {
+            val output = intent.getParcelableExtra<Uri>(MediaStore.EXTRA_OUTPUT)
+            if (output?.authority == "$packageName.fileprovider") {
+                output.lastPathSegment?.let { captures[requestCode] = it }
+            }
+        }
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+    @Deprecated("ActivityResultLauncher still dispatches through this callback")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        captures.remove(requestCode)?.let {
+            CameraFiles.returned(this, it, resultCode == RESULT_OK)
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     private val backCallback = object : OnBackPressedCallback(true) {
