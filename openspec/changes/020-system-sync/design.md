@@ -356,7 +356,7 @@ pub trait SystemCalendarWriter: SystemBridge {
 | `system_calendar_detail` | `event_id`、`calendar_id`、`begin` | `{token, title, day, time, calendar_name, writable, has_guests, repeating, series, can_delete}`。`series` 为假时只能选「只这一次」 |
 | `system_calendar_convert` | `token`、`scope`：`once`、`series` | `{id}`，新待办的编号 |
 | `system_calendar_delete` | `token`、`scope` | `{deleted, reason}` |
-| `system_calendar_confirm_delete` | `items` | `ExportStatus`。处理 `ExportStatus.deletes` 里用户勾选的 |
+| `system_calendar_confirm_delete` | `items` | `ExportStatus`。处理 `ExportStatus.deletes` 里用户勾选的。带参与人或只读的不在清单里，传进来就报错 |
 | `system_calendar_keep_original` | `items` | `ExportStatus`。同一批里用户选「保留原日程」的：只解除关联，之后不再问 |
 
 `ExportStatus`：
@@ -368,7 +368,7 @@ pub trait SystemCalendarWriter: SystemBridge {
 | `calendar` | 写到哪个日历，没开启为 `null` |
 | `linked`、`waiting`、`failed` | 已写好、还在排队、写入失败的条数 |
 | `missing` | 一次不见了 3 条以上，等用户决定的 `Item[]` |
-| `deletes` | 在别的设备上删了、原有日程等本机确认的 `Item[]` |
+| `deletes` | AIOlist 里已经删了、原有日程等本机确认的 `Item[]`。带参与人或在只读日历里的不列：直接解除关联，系统里的不动 |
 | `conflicts` | `[{id, item, field, ours, system, created_at}]`，后两个是能直接显示的文字 |
 | `notes` | `[{item, note}]`，`note` 是关联表里的固定代码 |
 
@@ -376,8 +376,10 @@ pub trait SystemCalendarWriter: SystemBridge {
 - 新建条目时前端用空的 `id` 调 `system_export_item` 查 `alarm_supported`，照常返回。
 - 在应用里改了条目后，由后端自己触发写入，前端不用调 `system_export_sync`。
 - 不重复的日程，转换和删除传 `scope: series`。
-- `token` 只在内存里，对应当时看到的内容；应用重启或内容变了就失效，要重新取。清单和待删内容从不由前端传回。
+- `token` 只在内存里，对应当时看到的内容。只能用一次，10 分钟过期，最多留 64 个；应用重启或内容变了就失效，要重新取。清单和待删内容从不由前端传回。
 - 日历页不再显示已经和 AIOlist 关联的、或带 AIOlist 标记且对应条目还在的日程，免得出现两份。
+
+- 助手的三个写入动作用同一套凭据，都先出确认卡片。`system_calendar.export` 不能代替首次开启时的清单确认。系统日程的内容不进会话记录，重开应用后卡片失效，要重新查询。
 
 ### 执行器要守住的几条
 
@@ -388,7 +390,8 @@ pub trait SystemCalendarWriter: SystemBridge {
 5. 关闭期间在 AIOlist 删掉的，重新开启时列进清单的 `remove`，用户确认后删掉系统里写出的那条。
 6. 重复日程被删过某一次之后，其余修改照常同步。
 7. 关闭期间在系统里删掉的，重新开启时不跟着删 AIOlist，按还没写过处理，列进清单。
-8. 合并键 `calendar_owner:<日历散列>` 的值是 `{device, link, takeover}`。系统条目的标记里有关联编号，和 `link` 对上就知道它的先后。
+8. 断网时，已经写出的条目照常改和删，只有新建要等联网登记。没有等着新建的，就不发起网络同步；联网期间不挡住界面上的操作。
+9. 合并键 `calendar_owner:<日历散列>` 的值是 `{device, link, takeover}`。系统条目的标记里有关联编号，和 `link` 对上就知道它的先后。
 
 ### 什么时候重算提醒的补充
 
@@ -412,6 +415,8 @@ pub trait SystemCalendarWriter: SystemBridge {
 
 - 新增命令 `connector list`、`connector show`（第 2 片加 `connector links`），新增命令 `reminder upcoming`，新增动作 `connector.list`、`system_calendar.agenda`、`reminder.upcoming`，偏好增加 `reminder_show_title`。
 - 第 2 片：待办增加 `remind_alarm`，`todo add`、`todo edit` 增加 `--remind-alarm`。
+- 新增动作 `system_calendar.export`、`system_calendar.to_todo`、`system_calendar.delete`，只能在手机上由用户在卡片上确认，`action run` 会被拒。
+- 同步增加合并键 `calendar_owner:<日历散列>`，用于待办和特殊日。旧版本遇到会跳过，不报错。
 - 已有命令、字段、退出码都不变。
 - 第 1 片单独发布就升一次；后面的片同一版发布时不再升，跨版发布时各升一次。
 
