@@ -1,6 +1,6 @@
 # Change Proposal 020: 和手机的日历、闹钟、待办同步
 
-> 状态：代码做完，模拟器走查过，等真机验收和用户复核 · 提出日期：2026-12-29
+> 状态：已完成（2026-12-30）。已合并进 `claude/loving-spence-81f148`（`81524ba`），完整门禁通过，模拟器走查过；系统待办还不支持，真机验收和用户复核待做 · 提出日期：2026-12-29
 > 调研依据：[docs/research/2026-12-29-android-system-sync.md](../../../docs/research/2026-12-29-android-system-sync.md)
 > 关联：[011](../011-assistant-harness/proposal.md)（本包取代它的切片 7，见 [spec.md](spec.md) MODIFIED）、[021](../021-cli-coverage-gate/proposal.md)（自检门禁）、[022](../022-repeat-rules/proposal.md)（重复规则，本包按它的规则换算）
 > 用户已经决定的见「已定」一节；还没定的见「需要用户拍板」。

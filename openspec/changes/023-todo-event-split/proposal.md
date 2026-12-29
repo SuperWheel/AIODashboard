@@ -1,6 +1,6 @@
 # Change Proposal 023: 待办和日程重新区分
 
-> 状态：实现完成（2026-12-30），十个切片已提交，完整门禁通过，等主会话合并和用户验收（模拟器、真实模型还没验）。U4 用户已确认；D1–D14 是代定的，待用户复核 · 提出日期：2026-12-29
+> 状态：已完成（2026-12-30）。十个切片已合并进 `claude/loving-spence-81f148`（`295176f`），完整门禁通过，主会话在安卓模拟器上用真实模型验过主要路径；真机和用户验收待做。
 > 关联：[012](../012-todo-schedule-unified/proposal.md)（当时把待办和日程统一成一种，本包推翻其中这一部分）、[016](../016-todo-repeat/proposal.md) 和 [022](../022-repeat-rules/proposal.md)（重复，规则不变）、[021](../021-cli-coverage-gate/proposal.md)（自检门禁，新字段要过它）、[020](../020-system-sync/proposal.md)（系统日历同步，排在本包之后，本包给它输入）
 > 编号：数据库 V19、协议 18。020 之后用 V20、协议 19。
 > 设计稿：画布「手机重设计 · 液态玻璃」页 y=7000 一行六张：`GlassSplitTodoNew`、`GlassSplitRemind`、`GlassSplitRemindCustom`、`GlassSplitEventNew`、`GlassSplitHome`、`GlassSplitCalendar`。说明见 `docs/design/0.0.4/mobile-glass/README.md`「待办和日程分开」「提醒和重复改成小抽屉」两节。
