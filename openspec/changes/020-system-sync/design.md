@@ -97,13 +97,12 @@
 ### 决策 10：三个开关分开
 
 - 显示系统日程、写进系统日历、让助手看系统日程，各自独立，默认都关。
-- 设置存 `app_settings`，只在本机，不同步。两台手机各自决定（A12）。
-- 另一台已在写的判断：目标日历里有带标记、本机没有关联的条目，且对应的待办本机也有。
+- 设置存 `app_settings`，只在本机，不同步。两台手机各自打开，打开后互相配合（决策 19）。
 
 ### 决策 11：两台手机时，靠标记避免显示两份
 
 - B 手机从云端日历读到 A 手机写的条目，标记里有待办编号。B 本机有这条待办时只显示待办；还没同步到时先按系统日程显示，**不新建待办**。
-- 标记丢了时，标题和起止完全相同的只合并显示，不改任何数据。
+- 标记丢了时，标题和起止完全相同且只有一条的，认领它（决策 19）；有多条的只合并显示，不改数据。
 
 ### 决策 12：重复日程的写法
 
@@ -131,7 +130,7 @@
 - **选择**：AIOlist 不登记定时器、不发通知。
 - **理由**：用户指定。系统日历不受 AIOlist 被省电清理的影响，也不用再要通知和准时闹钟两个权限，不会弹两次。
 - **后果**：没连接系统日历就没有提醒，所以面板必须写明（ADDED-16）。
-- **后果**：生日、纪念日不写进系统（A14），它们的提醒暂时没有人弹，界面同样要写明。
+- **后果**：生日、纪念日的提醒在第 5 片之前没有人弹，倒数日的一直没有，界面同样要写明。
 - **后果**：两台手机登同一个账号时，两台都会弹（A17）。
 
 ### 决策 15：提前勾掉的那次，只去掉那次的提醒
@@ -153,7 +152,7 @@
 
 - **选择**：第 1 片只显示系统日程，用单独的类型 `SystemEvent`，和待办没有任何共用字段。第 2 片等 R1–R6 定了再开工。
 - **理由**：划分会改 012 的数据模型，影响首页、统计、助手和多设备同步，应单独立一个变更包。
-- **后果**：关联表的 `todo_id` 到时可能要能指向日程，开工前再核对。
+- **后果**：关联表的 `entity_type` 到时可能要加「日程」，开工前再核对。
 
 ### 决策 18：删除原有日程只能由用户当场确认触发
 
@@ -161,6 +160,23 @@
 - **理由**：用户要求不管谁写的都跟着删。系统日历没有回收站，删除会传到同账号的其他设备，所以自动流程一律不能碰，只有当场点的才执行。
 - **后果**：在别的设备上删的，本机显示「待确认删除」，点了才删。
 - **后果**：只删一次用状态为「已取消」的例外，删整个系列才删主条目。
+
+### 决策 19：两台手机共写，用同步服务器的顺序定谁新建
+
+- **选择**：待办和特殊日各加一种按日历区分的合并键 `calendar_owner:<日历散列>`，值是设备编号，写法和现有的 `occurrence:<日期>` 一样。要新建的手机先写这条登记并同步，再看 `sync_ops` 里这个键 `server_seq` 最小的是谁，是自己才新建。
+- **理由**：两台手机的时钟不可靠，`server_seq` 是服务器给的唯一先后顺序，两台看到的结果一定相同。修改和删除不用分工，两台算出来的内容一样，重复写没有影响。
+- **否决：只让一台写**。用户要求两台都能同步。
+- **否决：靠标记查重**。账号同步要几分钟到几小时，这段时间里另一台看不到，会再建一条。
+- **后果**：连着同步服务时，新建要先同步一次；离线时排队，联网后再写。没有配置同步服务的直接写。
+- **后果**：24 小时没写成时，另一台写一条新登记接手，取接手登记里 `server_seq` 最小的。
+- **后果**：旧内容迟到会被误认成用户修改，所以基准旁边保留最近 10 个写过的值，10 分钟内读到其中之一就忽略。
+- **后果**：日历散列会到同步服务器，不含账号名。不同品牌手机对同一账号的命名可能不同，散列就对不上，会各写一条，再由「出现两条留一条」收尾。
+
+### 决策 20：生日的提醒可以写成负的提前量
+
+- **选择**：全天日程的提醒从当天 0 点往前算。「提前 3 天 09:00」写 3780 分钟，「当天 09:00」写 −540 分钟。
+- **理由**：安卓源码按「开始时间减去分钟数」计算，负数能得到当天 0 点以后的时刻。−1 有「用默认值」的特殊含义，要避开，写成 0。
+- **后果**：文档没有写明可以用负数，小米日历是否认要看 T-0。不认时，生日改写成当天 09:00 的 30 分钟日程，所有提醒从 09:00 往前算。
 
 ## 数据模型
 
@@ -173,26 +189,30 @@ ALTER TABLE todos ADD COLUMN remind_alarm INTEGER NOT NULL DEFAULT 0 CHECK(remin
 
 CREATE TABLE system_calendar_links (
   id            TEXT PRIMARY KEY,                       -- scl_…
-  todo_id       TEXT NOT NULL,
+  entity_type   TEXT NOT NULL CHECK(entity_type IN ('todo','special_day')),
+  entity_id     TEXT NOT NULL,
   origin        TEXT NOT NULL CHECK(origin IN ('aiolist','system')),  -- 谁先有的；system 的要用户在本机确认后才删
   calendar_id   INTEGER NOT NULL,
   calendar_key  TEXT NOT NULL,                          -- 账号类型 + 账号名 + 日历名的散列，核对用
   event_id      INTEGER,                                -- creating 时为空
   baseline      TEXT,                                   -- 上次一致的内容，JSON
+  recent        TEXT,                                   -- 最近写过的 10 个值和时间，JSON
   state         TEXT NOT NULL CHECK(state IN
                 ('creating','linked','suspect_missing','needs_check','delete_pending','archived')),
   note          TEXT,                                   -- 规则不同、缺 2 月等，固定代码，不含内容
   updated_at    TEXT NOT NULL
 );
-CREATE UNIQUE INDEX idx_scl_todo  ON system_calendar_links(todo_id);
+CREATE UNIQUE INDEX idx_scl_item  ON system_calendar_links(entity_type, entity_id);
 CREATE UNIQUE INDEX idx_scl_event ON system_calendar_links(calendar_id, event_id) WHERE event_id IS NOT NULL;
 
 CREATE TABLE system_sync_queue (
-  todo_id      TEXT PRIMARY KEY,
+  entity_type  TEXT NOT NULL CHECK(entity_type IN ('todo','special_day')),
+  entity_id    TEXT NOT NULL,
   generation   INTEGER NOT NULL DEFAULT 1,
   attempts     INTEGER NOT NULL DEFAULT 0,
   next_try_at  TEXT,
-  last_error   TEXT                                     -- 固定代码
+  last_error   TEXT,                                    -- 固定代码
+  PRIMARY KEY(entity_type, entity_id)
 );
 
 CREATE TABLE system_sync_conflicts (
@@ -263,7 +283,7 @@ CREATE TABLE system_sync_conflicts (
 |---|---|
 | 误删用户的日程 | 自动流程只删 `origin = aiolist` 且三样对得上的；原有日程只在用户当场确认后删（决策 18）；Kotlin 再核对一遍 |
 | 手机返回空数据，待办成批丢失 | 决策 9：读不到不算删，3 条以上先问；跟着删的待办都能恢复 |
-| 重复条目 | 决策 6；首次清单查重；同一日历只让一台写 |
+| 重复条目 | 决策 6、决策 19；首次清单查重；出现两条留一条 |
 | 用户以为设了闹钟，结果没响 | 写完读回核对；没写进去、没连接、没权限都在待办上写明；只在测过的系统上显示开关 |
 | 来回触发 | 决策 5 的读回基准；测试直接数写入次数 |
 | 写进工作账号被同事看到 | 首次确认页写明日历名和账号名，用户确认才写 |

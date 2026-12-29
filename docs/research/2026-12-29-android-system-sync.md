@@ -93,6 +93,8 @@
 - `IS_PRIMARY` 表示某个账号的主日历，登几个账号就可能有几个；没有统一接口能查「用户设的默认日历」。【源码；后半句是没查到】
 - 重复日程可以只改一次，系统会把提醒一起复制到那一次，可以单独删。【源码：`CalendarProvider2.handleInsertException`】
 
+- 全天日程要在当天 9 点提醒，可以把提前量写成 −540 分钟。系统按「开始时间减去分钟数」算，没有拦负数，但文档没写可以这样用。【源码：Android 17 `CalendarAlarmManager`；小米未验证】
+
 ### 2.7 日程的「闹钟提醒」
 
 - 小米日历的开关存在日程的扩展属性里：名称 `agenda_info`，值 `{"need_alarm":true}`；同时要有一条提醒，并把 `HAS_EXTENDED_PROPERTIES` 设为 1。只设 `HAS_ALARM` 没有用。
