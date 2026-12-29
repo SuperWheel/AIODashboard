@@ -307,6 +307,52 @@ describe("同步回来以后", () => {
     expect(t.changed).toHaveBeenCalledTimes(2);
   });
 
+  it("同步成功但缺图：报错出现、换内容、消失各通知一次，不变时不通知", async () => {
+    const t = harness();
+    t.server.status = status({ cursor: 5 });
+    t.sync.setForeground(true);
+    await flush();
+    expect(t.changed).not.toHaveBeenCalled();
+    const errors = ["部分图片尚未上传，请稍后重试", "还差一张图片", null];
+    for (const [i, last_error] of errors.entries()) {
+      t.server.status = status({ cursor: 5, last_error });
+      await pass(TICK_MS);
+      expect(t.changed).toHaveBeenCalledTimes(i + 1);
+      await pass(TICK_MS * 3);
+      expect(t.changed).toHaveBeenCalledTimes(i + 1);
+    }
+  });
+
+  it("启动前就缺图：第一次同步还缺就不通知，补齐了才通知", async () => {
+    const missing = status({ cursor: 5, last_error: "部分图片尚未上传，请稍后重试" });
+    const still = harness();
+    still.server.status = missing;
+    still.sync.setForeground(true);
+    await flush();
+    expect(still.runs()).toBe(1);
+    expect(still.changed).not.toHaveBeenCalled();
+
+    const filled = harness();
+    filled.server.status = missing;
+    filled.backend.syncNow.mockImplementation(async () => (filled.server.status = status({ cursor: 5 })));
+    filled.sync.setForeground(true);
+    await flush();
+    expect(filled.changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("连续失败且报错相同，只在第一次通知", async () => {
+    const t = harness();
+    t.sync.setForeground(true);
+    await flush();
+    t.server.offline = true;
+    t.server.status = status({ last_error: "无法连接同步服务或发生重定向" });
+    await pass(TICK_MS);
+    expect(t.changed).toHaveBeenCalledTimes(1);
+    await pass(60_000);
+    expect(t.runs()).toBe(3);
+    expect(t.changed).toHaveBeenCalledTimes(1);
+  });
+
   it("每次结束都报告状态，失败也报告", async () => {
     const t = harness();
     t.sync.setForeground(true);

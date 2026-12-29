@@ -40,8 +40,8 @@ export function createAutoSync(backend: SyncBackend): AutoSync {
   let active = 0;
   let failures = 0;
   let retryAt = 0;
-  /** 页面已经读到哪里。别的进程（命令行）拉过，也会和它对不上 */
-  let cursor: number | null = null;
+  /** 页面上次读数据时的游标和报错。别的进程（命令行）拉过，也会和它对不上 */
+  let seen: Pick<SyncStatus, "cursor" | "last_error"> | null = null;
 
   function enqueue<T>(job: () => Promise<T>): Promise<T> {
     active++;
@@ -52,15 +52,15 @@ export function createAutoSync(backend: SyncBackend): AutoSync {
 
   function report(status: SyncStatus, recovered: boolean) {
     // 自己刚传上去的也会让游标前进，多读一次无妨。
-    // 上次失败可能只差图片，补齐时游标不动，所以恢复后也要通知
-    const moved = status.cursor !== cursor;
-    cursor = status.cursor;
+    // 缺图不算同步失败，只写在 last_error 里。图片补齐时游标不动，所以报错变了也要通知
+    const moved = status.cursor !== seen?.cursor || status.last_error !== seen.last_error;
+    seen = status;
     statuses.forEach((listener) => listener(status));
     if (moved || recovered) changed.forEach((listener) => listener());
   }
 
   async function attempt(): Promise<SyncStatus> {
-    cursor ??= (await backend.syncStatus()).cursor;
+    seen ??= await backend.syncStatus();
     const status = await backend.syncNow();
     const recovered = failures > 0;
     failures = 0;
@@ -139,7 +139,7 @@ export function createAutoSync(backend: SyncBackend): AutoSync {
     noteWrite,
     configChanged() {
       void enqueue(async () => {
-        cursor = null;
+        seen = null;
         failures = 0;
         retryAt = 0;
       }).then(auto);
