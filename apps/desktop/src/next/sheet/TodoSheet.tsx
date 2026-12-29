@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { holdBytes } from "../api/fileBytes";
 import { localDay, localTime } from "../model/day";
-import { repeatText, sameRepeat } from "../model/repeat";
+import { sameRepeat } from "../model/repeat";
 import { firstDay } from "../model/schedule";
 import { FlipList, Presence } from "../motion";
 import { nextHour } from "./dates";
@@ -9,7 +9,7 @@ import { PlusIcon, TrashIcon } from "./icons";
 import { NewTagFields, useNewTag } from "./NewTag";
 import { DatePanel, TimeWheels } from "./pickers";
 import * as repeats from "./repeat";
-import { RepeatPicker } from "./RepeatPicker";
+import { RepeatRow } from "./RepeatDrawer";
 import * as when from "./schedule";
 import type {
   SheetCarry, SheetChild, SheetImage, SheetKind, SheetTag, TodoFormValue, TodoSheetMode,
@@ -100,10 +100,9 @@ export function TodoForm(props: TodoSheetProps & { title: string }) {
   const { repeat: oldRepeat, schedule: oldSchedule } = props.initial ?? {};
   const movesAll = mode === "edit" && !subtask && value.repeat.unit !== "none"
     && !!oldRepeat && sameRepeat(value.repeat, oldRepeat) && !!oldSchedule && firstDay(oldSchedule) !== firstDay(schedule);
-  // 展开时面板里已经写了第一次是哪天
   const note = [
     movesAll && "以后每一次都会改",
-    panel !== "repeat" && repeats.movedText(value.repeat, repeats.repeatDay(draft), today),
+    repeats.movedText(value.repeat, repeats.repeatDay(draft), today),
   ].filter(Boolean).join("，");
 
   const addLink = (): TodoFormValue["links"] | null => {
@@ -298,18 +297,16 @@ export function TodoForm(props: TodoSheetProps & { title: string }) {
       <Card>
         {!subtask && (
           <>
-            <ValueRow label="重复" value={repeatText(value.repeat)} open={panel === "repeat"} onClick={() => toggle("repeat")} />
-            <Reveal open={panel === "repeat"} first>
-              <RepeatPicker
-                value={value.repeat}
-                day={repeats.repeatDay(draft)}
-                today={today}
-                onChange={(repeat) => {
-                  patch({ repeat });
-                  setDraft(repeats.pickRepeat(draft, repeat, today));
-                }}
-              />
-            </Reveal>
+            <RepeatRow
+              value={value.repeat}
+              schedule={draft}
+              today={today}
+              autoOpen={props.initialPanel === "repeat"}
+              onChange={(repeat) => {
+                patch({ repeat });
+                setDraft(repeats.pickRepeat(draft, repeat, today));
+              }}
+            />
             {tooLong ? (
               <p role="alert" className="m-0 px-[18px] pb-[12px] text-right text-[13px] leading-[1.3] text-[var(--nx-late)]">
                 {tooLong}

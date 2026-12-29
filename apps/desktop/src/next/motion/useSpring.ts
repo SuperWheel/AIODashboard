@@ -76,7 +76,7 @@ export function useSpringValue(initial: number, onChange: Change): SpringValue {
   return instance.api;
 }
 
-type Track = [Element | null, (value: number) => Keyframe];
+export type Track = [Element | null, (value: number) => Keyframe];
 
 // animateTo 不暴露 currentTime。各层在同一任务中启动，用主动画的时间接续位置和速度。
 export function createSpringAnimation(initial: number) {

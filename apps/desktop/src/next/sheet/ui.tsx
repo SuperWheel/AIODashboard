@@ -1,6 +1,6 @@
 import {
   Children, createContext, startTransition, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
-  type ReactNode, type RefObject, type SetStateAction,
+  type MouseEvent, type ReactNode, type RefObject, type SetStateAction,
 } from "react";
 import { BottomSheet, ChevronTurn, Collapse, SwitchKnob, useReducedMotion } from "../motion";
 import "./sheet.css";
@@ -70,7 +70,8 @@ export function Sheet({ open = true, title, onClose, children, deferBody = true 
       zIndex={45}
       className="nxs-panel box-border flex flex-col overflow-hidden px-[14px] pt-[8px] text-[var(--nx-ink)]"
       style={{ top: "max(54px, calc(env(safe-area-inset-top) + 10px))" }}
-      onChangeCapture={markEdited}
+      // 小抽屉也在这棵组件树里，它的选项确定前不算改动
+      onChangeCapture={(e) => e.currentTarget.contains(e.target as Node) && markEdited()}
     >
       <MarkEdited.Provider value={markEdited}>
         <SheetEntrance defer={deferBody}>{children}</SheetEntrance>
@@ -184,29 +185,32 @@ export function Row({ label, tall, children }: { label: string; tall?: boolean; 
   );
 }
 
-/** 整行可点、右边写取值和箭头的行；展开时箭头朝下。 */
+/** 整行可点、右边写取值和箭头的行；展开时箭头朝下。popup 是弹出小抽屉的行，箭头不转。 */
 export function ValueRow({
-  label, value, open, tall, onClick,
+  label, value, open, tall, popup, onClick,
 }: {
   label: string;
   value: string;
   open: boolean;
   tall?: boolean;
-  onClick(): void;
+  popup?: boolean;
+  onClick(event: MouseEvent<HTMLButtonElement>): void;
 }) {
+  const turned = open && !popup;
   return (
     <button
       type="button"
       data-press="row"
+      aria-haspopup={popup ? "dialog" : undefined}
       aria-expanded={open}
       onClick={onClick}
       className={`box-border flex w-full flex-none items-center gap-[8px] pr-[14px] pl-[18px] text-left -outline-offset-2! ${tall ? "min-h-[56px]" : "min-h-[52px]"}`}
     >
       <span className="flex-1 text-[16px] leading-[1.3] font-semibold whitespace-nowrap">{label}</span>
-      <span className={`nx-num min-w-0 truncate text-[15px] leading-[1.3] ${open ? "font-semibold text-[var(--aci)]" : "text-[var(--nx-ink-2)]"}`}>
+      <span className={`nx-num min-w-0 truncate text-[15px] leading-[1.3] ${turned ? "font-semibold text-[var(--aci)]" : "text-[var(--nx-ink-2)]"}`}>
         {value}
       </span>
-      <ChevronTurn open={open} style={{ rotate: open ? "90deg" : undefined }} className="-mr-[2px] text-[var(--nx-ink-3)]">
+      <ChevronTurn open={turned} style={{ rotate: turned ? "90deg" : undefined }} className="-mr-[2px] text-[var(--nx-ink-3)]">
         <NextIcon size={18} />
       </ChevronTurn>
     </button>
@@ -291,10 +295,8 @@ export function Switch({ label, checked, onChange }: { label: string; checked: b
   );
 }
 
-export function Reveal({ open, first, last, children }: {
+export function Reveal({ open, last, children }: {
   open: boolean;
-  /** 上面不画分隔线：内容和这一行是一体的 */
-  first?: boolean;
   /** 下面不画分隔线 */
   last?: boolean;
   children: ReactNode;
@@ -316,7 +318,7 @@ export function Reveal({ open, first, last, children }: {
   return (
     <Collapse open={open} className="flex-none">
       <div ref={box} className="scroll-my-[16px]">
-        {!first && <Divider />}
+        <Divider />
         {children}
         {!last && <Divider />}
       </div>

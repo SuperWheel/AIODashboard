@@ -36,7 +36,7 @@ export function presetOf({ unit, interval, weekdays }: RepeatRule): RepeatPreset
   return isWorkdays(weekdays) ? "workdays" : null;
 }
 
-/** 列表里每一项右边的灰字。 */
+/** 预设的具体含义。 */
 export function presetHint(preset: RepeatPreset, day: string | null): string {
   if (preset === "workdays") return weekdaysText(WORKDAYS);
   if (!day) return "";
@@ -44,6 +44,11 @@ export function presetHint(preset: RepeatPreset, day: string | null): string {
   if (preset === "monthly") return `${Number(day.slice(8))} 日`;
   return preset === "yearly" ? formatShortDay(day) : "";
 }
+
+export const presetRule = (preset: RepeatPreset): RepeatRule => PRESETS.find((p) => p.key === preset)!.rule;
+
+/** 展开自定义时的规则：「不重复」没有间隔可调，先定为每周。 */
+export const customStart = (rule: RepeatRule): RepeatRule => (rule.unit === "none" ? every("weekly") : rule);
 
 const weekdayOf = (day: string) => weekdayIndex(day) + 1;
 
@@ -84,7 +89,7 @@ export function movedText(rule: RepeatRule, day: string | null, today: string): 
   return first === day ? null : `第一次是 ${dayText(first, today)} ${formatWeekday(first)}`;
 }
 
-/** 自定义页最下面的一句说明。 */
+/** 写明第一次是哪天的一句说明。 */
 export function repeatSentence(rule: RepeatRule, day: string, today: string): string {
   const on = {
     none: "",
@@ -94,6 +99,17 @@ export function repeatSentence(rule: RepeatRule, day: string, today: string): st
     yearly: `的 ${formatShortDay(day)}`,
   }[rule.unit];
   return `${everyText(rule)}${on}重复，第一次是 ${dayText(firstRepeatDay(rule, day), today)}`;
+}
+
+/** 抽屉最下面的一句说明。每周、每月、每年跟着日期走，其余写明第一次是哪天。 */
+export function repeatNote(rule: RepeatRule, d: ScheduleDraft, today: string): string {
+  if (rule.unit === "none") return "只有这一次，不重复";
+  const day = repeatDay(d);
+  const preset = presetOf(rule);
+  if (preset !== "weekly" && preset !== "monthly" && preset !== "yearly") return repeatSentence(rule, day ?? today, today);
+  const hint = presetHint(preset, day ?? today);
+  const text = preset === "weekly" ? `每${hint}` : `${everyText(rule)} ${hint}`;
+  return `${text}重复，${day ? `跟着${d.startDay ? "开始" : "结束"}日期走` : "开始日期会填成今天"}`;
 }
 
 /** 各次都从日期推算，没有日期时补成今天。 */

@@ -43,6 +43,7 @@ cd apps/desktop && npx vite --port 1438
 | 进入 / 返回子页面（全部特殊日） | `PageStack` | `demo/SpecialDays.tsx` |
 | 任何按钮、卡片按下 | `MotionRoot` 自动处理，`data-press` 调力度 | `demo/Press.tsx` |
 | 新建 / 编辑待办、日程面板 | `BottomSheet` | `demo/Sheet.tsx` |
+| 面板里某一行再弹一层小抽屉（重复） | `BottomSheet mist`，成品是 `sheet/Drawer.tsx` | `sheet/demo.html?board=GlassRepeat` |
 | 点日期、时间、颜色，行下面展开选择器 | `Collapse` | `demo/Sheet.tsx` |
 | 任务详情、删除确认、批量删除确认 | `Popup variant="dialog"` | `demo/Swipe.tsx`、`demo/Popups.tsx` |
 | 更多菜单、特殊日「+」菜单 | `Popup variant="menu"` | `demo/Popups.tsx` |
@@ -122,9 +123,10 @@ cd apps/desktop && npx vite --port 1438
 
 ### 弹层
 
-**`BottomSheet`** `open` `onClose` `label` `dismissible?` `scrimClassName?` `initialFocusRef?` `zIndex?`
+**`BottomSheet`** `open` `onClose` `label` `dismissible?` `scrimClassName?` `mist?` `initialFocusRef?` `zIndex?`
 高度跟内容走，往下拖或点遮罩关闭；里面有滚动区时，滚到顶再往下拉才会拖动面板。有没保存的内容时传 `dismissible={false}`，自己决定何时关。
 开合交给浏览器合成线程播放，开始动以后主线程再忙也不影响。背景模糊只画面板上方露出来的那一段，并且等面板快到位才出现；所以面板底色要接近不透明，不要给它加 `backdrop-filter`。
+`mist` 用于叠在另一个面板上的小抽屉：背后不压暗，换成三层越靠近抽屉越糊的磨砂。三层从挂载到卸下模糊值都不变，只改各自的透明度；抽屉变高时外层跟着平移。
 
 **`Popup`** `open` `onClose` `label` `variant` `anchor?` `placement?` `scrim?` `halo?` `liner?` `zIndex?`
 

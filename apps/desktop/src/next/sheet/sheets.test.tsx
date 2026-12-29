@@ -102,42 +102,11 @@ describe("待办和日程面板", () => {
   });
 });
 
-describe("重复的两页", () => {
-  const open = (repeat: RepeatRule, extra: object = {}) =>
-    board("GlassTodoNewDate", { initial: { ...EVENT, repeat }, initialPanel: "repeat", ...extra });
-  const checked = (html: string) => [...html.matchAll(/<label[^>]*><input type="radio" name="repeat"([^>]*)>.*?<span[^>]*>([^<]*)</g)]
-    .filter((m) => m[1].includes("checked")).map((m) => m[2]);
-  const weekly = (interval: number, weekdays: number[]): RepeatRule => ({ unit: "weekly", interval, weekdays });
-
-  it("预设停在列表，选中的只有一项，右边写含义", () => {
-    const html = open(weekly(1, []));
-    expect(html).toContain('role="radiogroup" aria-label="重复"');
-    expect(checked(html)).toEqual(["每周"]);
-    for (const text of ["周一至周五", ">周日<", ">27 日<", ">12月27日<", "间隔、星期"]) expect(html).toContain(text);
-    expect(html).not.toContain("回到预设");
-    expect(checked(open(weekly(1, [1, 2, 3, 4, 5])))).toEqual(["工作日"]);
-  });
-
-  it("自定义的规则直接停在自定义页", () => {
-    const html = open(weekly(2, [3, 7]));
-    expect(html).toContain("每 2 周 · 周三、周日</span>");
-    expect(html).toContain('aria-label="回到预设"');
-    expect(html.match(/aria-pressed="true"[^>]*>[三日]</g)).toHaveLength(2);
-    expect(html).toContain("每 2 周的周三、周日重复，第一次是 12月27日");
-    expect(html).not.toContain('aria-label="重复"');
-  });
-
-  it("按周才选周几，间隔到头的按钮不可用", () => {
-    const html = open({ unit: "monthly", interval: 99, weekdays: [] });
-    expect(html).not.toContain("在周几");
-    expect(html).toMatch(/aria-label="间隔加一"[^>]* disabled=""/);
-    expect(html).not.toMatch(/aria-label="间隔减一"[^>]* disabled=""/);
-  });
-
-  it("开始日期不在选中的周几里，收起时也写第一次是哪天", () => {
-    expect(open(weekly(1, [1, 2, 3, 4, 5]), { initialPanel: undefined })).toContain("第一次是 12月28日 周一");
-    expect(open(weekly(1, []), { initialPanel: undefined })).not.toContain("第一次是");
-  });
+it("开始日期不在选中的周几里，「重复」下面写第一次是哪天", () => {
+  const weekly = (weekdays: number[]) =>
+    board("GlassTodoNewDate", { initial: { ...EVENT, repeat: { unit: "weekly", interval: 1, weekdays } } });
+  expect(weekly([1, 2, 3, 4, 5])).toContain("第一次是 12月28日 周一");
+  expect(weekly([])).not.toContain("第一次是");
 });
 
 describe("特殊日面板", () => {
