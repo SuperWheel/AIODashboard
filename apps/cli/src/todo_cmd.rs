@@ -3,10 +3,11 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
 use dashboard_core::{
+    blob_store,
     context_service::local_today,
     tag_service,
-    todo_service::{self as service, CreateTodoInput, EditTodo},
-    todo_view::{DayAgenda, TodoView},
+    todo_service::{self as service, CreateChildInput, CreateTodoInput, EditTodo},
+    todo_view::{self, DayAgenda, TodoView},
     CoreError, CoreResult,
 };
 use dashboard_domain::{
@@ -116,6 +117,9 @@ pub enum TodoCmd {
         /// http/https 链接，可重复
         #[arg(long = "link")]
         links: Vec<String>,
+        /// 子任务标题，可重复
+        #[arg(long = "child", value_name = "标题", conflicts_with_all = ["stdin", "parent"])]
+        children: Vec<String>,
         /// 读取 JSON 数组，每项含 title，可选 schedule、repeat、location、remind_minutes、tag_id、parent_id、notes、links、children
         #[arg(long, conflicts_with_all = ["title", "fields", "parent", "notes", "links"])]
         stdin: bool,
@@ -133,6 +137,8 @@ pub enum TodoCmd {
         from: Option<String>,
         #[arg(long)]
         to: Option<String>,
+        #[arg(long, value_name = "名称或ID")]
+        tag: Option<String>,
     },
     /// 按日汇总待办，含起止日，最多 124 天
     Summary {
@@ -237,6 +243,18 @@ pub enum TodoCmd {
         file: PathBuf,
         #[arg(long)]
         title: Option<String>,
+    },
+    /// 调整附件顺序（传附件 ID 或唯一后缀）
+    MoveAttachment {
+        attachment_id: String,
+        #[arg(long, allow_negative_numbers = true)]
+        sort_order: f64,
+    },
+    /// 将图片附件导出为新文件（传附件 ID 或唯一后缀）
+    ExportImage {
+        attachment_id: String,
+        #[arg(long)]
+        out: PathBuf,
     },
     /// 移除指定附件（传附件 ID 或唯一后缀）
     Detach { attachment_id: String },
@@ -422,6 +440,7 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
             parent,
             notes,
             links,
+            children,
             ..
         } => {
             let input = CreateTodoInput {
@@ -433,7 +452,10 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
                 location: fields.location.unwrap_or_default(),
                 remind_minutes: fields.remind,
                 tag_id: tag_id(fields.tag)?,
-                children: Vec::new(),
+                children: children
+                    .into_iter()
+                    .map(|title| CreateChildInput { title })
+                    .collect(),
                 parent_id: parent,
                 notes: notes.unwrap_or_default(),
                 links,
@@ -446,21 +468,30 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
             undated,
             from,
             to,
+            tag,
         } => {
+            let tag = tag_id(tag)?;
             if undated || overdue || from.is_some() || to.is_some() {
-                let items = if undated {
+                let mut items = if undated {
                     service::undated(&conn)?
                 } else if overdue {
                     service::day_agenda(&conn, &local_today())?.carried
                 } else {
                     service::list_range(&conn, from.as_deref(), to.as_deref())?
                 };
+                if let Some(tag) = tag {
+                    todo_view::retain_tag(&mut items, &tag);
+                }
                 Out {
                     text: rows(&items),
                     data: json!(items),
                 }
             } else {
-                let agenda = service::day_agenda(&conn, &day.unwrap_or_else(local_today))?;
+                let today = local_today();
+                let mut agenda = service::day_agenda(&conn, day.as_deref().unwrap_or(&today))?;
+                if let Some(tag) = tag {
+                    agenda.retain_tag(&tag, &today);
+                }
                 Out {
                     text: agenda_text(&agenda),
                     data: json!(agenda),
@@ -598,6 +629,27 @@ pub(super) fn run(cmd: TodoCmd, json_mode: bool) -> CoreResult<Out> {
             title.as_deref(),
             actor,
         )?),
+        TodoCmd::MoveAttachment {
+            attachment_id,
+            sort_order,
+        } => attachment(service::reorder_attachment(
+            &conn,
+            &attachment_id,
+            sort_order,
+            actor,
+        )?),
+        TodoCmd::ExportImage { attachment_id, out } => {
+            let (bytes, sha256) = blob_store::export_image(
+                &conn,
+                &dashboard_storage::default_data_dir(),
+                &attachment_id,
+                &out,
+            )?;
+            Out {
+                text: format!("{}  {bytes} B  {sha256}", out.display()),
+                data: json!({"path":out.to_string_lossy(),"bytes":bytes,"sha256":sha256}),
+            }
+        }
         TodoCmd::Detach { attachment_id } => {
             attachment(service::detach(&conn, &attachment_id, actor)?)
         }

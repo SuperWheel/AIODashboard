@@ -18,6 +18,7 @@ dashboard-domain = { workspace = true }
 dashboard-storage = { workspace = true }
 dashboard-core = { workspace = true }
 dashboard-protocol = { workspace = true }
+dashboard-assistant = { path = "../../crates/dashboard-assistant" }
 
 [dev-dependencies]
 zip = { version = "8.6", default-features = false, features = ["deflate"] }

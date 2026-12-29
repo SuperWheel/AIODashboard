@@ -6,7 +6,10 @@ use std::{
 };
 
 use crate::{CoreError, CoreResult};
+use dashboard_domain::AttachmentKind;
+use dashboard_storage::{attachment_repo, with_snapshot};
 use imagesize::ImageType;
+use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 
 pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
@@ -87,6 +90,45 @@ pub fn read(dir: &Path, hash: &str) -> CoreResult<Vec<u8>> {
         return Err(CoreError::Unavailable("图片大小或哈希校验失败".into()));
     }
     Ok(bytes)
+}
+
+/// 先确认附件和所属待办可见，再校验图片内容，最后独占创建目标文件。
+pub fn export_image(
+    conn: &Connection,
+    dir: &Path,
+    id: &str,
+    out: &Path,
+) -> CoreResult<(usize, String)> {
+    let hash = with_snapshot(conn, |tx| {
+        let missing = || CoreError::NotFound(format!("attachment {id}"));
+        let attachment = match attachment_repo::get(tx, id)? {
+            Some(a) => a,
+            None => match attachment_repo::suffix_ids(tx, id)?.as_slice() {
+                [] => return Err(missing()),
+                [full] => attachment_repo::get(tx, full)?.ok_or_else(missing)?,
+                _ => {
+                    return Err(CoreError::Validation(format!(
+                        "ID 后缀 {id} 不唯一，请输入更长的后缀"
+                    )))
+                }
+            },
+        };
+        if attachment.deleted_at.is_some() {
+            return Err(missing());
+        }
+        crate::todo_service::get_todo(tx, &attachment.meta.todo_id)?;
+        if attachment.meta.kind != AttachmentKind::Image {
+            return Err(CoreError::Validation("该附件不是图片".into()));
+        }
+        attachment.meta.blob_sha256.ok_or_else(missing)
+    })?;
+    let bytes = read(dir, &hash)?;
+    let mut file = fs::File::create_new(out).map_err(|e| match e.kind() {
+        io::ErrorKind::AlreadyExists => CoreError::Conflict("目标文件已存在".into()),
+        _ => unavailable(e),
+    })?;
+    file.write_all(&bytes).map_err(unavailable)?;
+    Ok((bytes.len(), hash))
 }
 
 pub fn put(dir: &Path, file: &Path) -> CoreResult<ImageInfo> {

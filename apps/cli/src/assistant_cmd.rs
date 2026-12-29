@@ -6,6 +6,8 @@ use serde_json::json;
 
 #[derive(Subcommand)]
 pub enum AssistantCmd {
+    /// 查看当前服务、模型和思考强度
+    Model,
     /// 按最近更新时间列出会话
     Sessions {
         #[arg(long, default_value_t = 20, value_name = "N")]
@@ -16,9 +18,19 @@ pub enum AssistantCmd {
 }
 
 pub(super) fn run(cmd: AssistantCmd) -> CoreResult<Out> {
-    let c = util::open_conn()?;
     match cmd {
+        AssistantCmd::Model => {
+            let settings = dashboard_assistant::FileSettings::new(
+                dashboard_storage::default_data_dir().join("assistant"),
+            );
+            let data = settings.current_model()?;
+            Ok(Out {
+                text: format!("{data:#}"),
+                data,
+            })
+        }
         AssistantCmd::Sessions { limit } => {
+            let c = util::open_conn()?;
             let sessions = assistant_service::list_sessions(&c, limit)?;
             let text = sessions
                 .iter()
@@ -45,6 +57,7 @@ pub(super) fn run(cmd: AssistantCmd) -> CoreResult<Out> {
             })
         }
         AssistantCmd::Show { id } => {
+            let c = util::open_conn()?;
             let s = assistant_service::session_metadata(&c, &id)?;
             let mut lines = vec![format!("{}  {}", s.session_id, s.title)];
             for m in &s.messages {

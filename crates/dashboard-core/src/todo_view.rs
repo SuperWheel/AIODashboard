@@ -274,12 +274,43 @@ fn child_due_done(v: &TodoView, day: &str, today: &str) -> Option<bool> {
     Some(due.all(is_done))
 }
 
+/// 只按投影后的顶层待办筛选。子任务保留原有标签和顺序，不单独匹配或移出父任务。
+pub fn retain_tag(items: &mut Vec<TodoView>, tag_id: &str) {
+    items.retain(|v| v.todo.tag_id.as_deref() == Some(tag_id));
+}
+
+impl DayAgenda {
+    pub fn retain_tag(&mut self, tag_id: &str, today: &str) {
+        retain_tag(&mut self.planned, tag_id);
+        retain_tag(&mut self.carried, tag_id);
+        retain_tag(&mut self.completed_earlier, tag_id);
+        retain_tag(&mut self.child_due, tag_id);
+        let done = self
+            .child_due
+            .iter()
+            .filter(|v| child_due_done(v, &self.day, today) == Some(true))
+            .count();
+        self.update_counts(done);
+    }
+
+    fn update_counts(&mut self, due_done: usize) {
+        self.done_count = due_done
+            + self.planned.iter().filter(|v| is_done(v)).count()
+            + self.completed_earlier.len();
+        self.total_count = self.planned.len()
+            + self.carried.len()
+            + self.completed_earlier.len()
+            + self.child_due.len();
+    }
+}
+
 pub fn day_agenda(rows: &[TodoNode], day: &str, today: &str) -> CoreResult<DayAgenda> {
     validate_day(day)?;
     let mut result = DayAgenda {
         day: day.into(),
         ..Default::default()
     };
+    let mut due_done = 0;
     for node in rows.iter().filter(|n| n.todo.deleted_at.is_none()) {
         let t = &node.todo;
         let range = placement(t);
@@ -293,7 +324,7 @@ pub fn day_agenda(rows: &[TodoNode], day: &str, today: &str) -> CoreResult<DayAg
             }
             let v = project(node, today)?;
             if let Some(done) = child_due_done(&v, day, today) {
-                result.done_count += usize::from(done);
+                due_done += usize::from(done);
                 result.child_due.push(v);
             }
         } else if day == today && t.status == TodoStatus::Open && node.current() {
@@ -308,12 +339,7 @@ pub fn day_agenda(rows: &[TodoNode], day: &str, today: &str) -> CoreResult<DayAg
         .sort_by(|a, b| order(a, b, Some(day)));
     by_day(&mut result.carried);
     by_day(&mut result.child_due);
-    result.done_count +=
-        result.planned.iter().filter(|v| is_done(v)).count() + result.completed_earlier.len();
-    result.total_count = result.planned.len()
-        + result.carried.len()
-        + result.completed_earlier.len()
-        + result.child_due.len();
+    result.update_counts(due_done);
     Ok(result)
 }
 
