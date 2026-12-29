@@ -250,6 +250,7 @@ it("命令名和参数与接口约定一致", async () => {
   await s.convertEvent("d1", "series");
   await s.deleteEvent("d1", "once");
   await s.confirmDeletes([item]);
+  await s.keepOriginals([item]);
   const items = [{ kind: "todo", id: "tdo_1" }];
   expect(call.mock.calls).toEqual([
     ["connector_list"],
@@ -281,5 +282,6 @@ it("命令名和参数与接口约定一致", async () => {
     ["system_calendar_convert", { token: "d1", scope: "series" }],
     ["system_calendar_delete", { token: "d1", scope: "once" }],
     ["system_calendar_confirm_delete", { items }],
+    ["system_calendar_keep_original", { items }],
   ]);
 });

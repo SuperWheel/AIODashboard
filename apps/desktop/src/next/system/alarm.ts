@@ -3,7 +3,7 @@ import type { ExportItemInfo } from "./exportTypes";
 import { noteRefused } from "./permission";
 import type { Access, SystemSource } from "./types";
 
-/** 「提醒」抽屉和面板要知道的：这台手机响不响得了、现在由谁提醒。 */
+/** 「提醒」抽屉和面板要知道的：这台手机能不能按闹钟提醒、现在由谁提醒。 */
 export interface AlarmInfo {
   /** 这台手机有闹钟提醒 */
   supported: boolean;
@@ -32,6 +32,7 @@ export async function readAlarm(source: Asked, id?: string): Promise<AlarmInfo> 
   };
 }
 
+const BY_CALENDAR = "交给系统日历按闹钟方式提醒";
 const PLAIN_ONLY = "只有普通提醒";
 /** 打开了闹钟，读回来却没有 */
 const lostAlarm = ({ item }: AlarmInfo) =>
@@ -48,10 +49,11 @@ export function alarmRow({ on, saved, reminders, info }: {
 }): { toggle: boolean; disabled: boolean; note: string } | null {
   if (!info.supported) return on ? { toggle: false, disabled: true, note: "这台手机只有普通提醒" } : null;
   if (reminders === 0) return { toggle: true, disabled: true, note: "先选一个提醒" };
-  const note = !on ? "到时间会响铃"
-    : !info.connected ? "连接系统日历后才会响铃，现在只弹通知"
+  // 响不响由系统日历决定，没在真机上确认过，不能写「会响铃」
+  const note = !on ? BY_CALENDAR
+    : !info.connected ? "连接系统日历后才按闹钟方式提醒，现在只弹通知"
       : saved && lostAlarm(info) ? `系统日历没有存下闹钟，现在${PLAIN_ONLY}`
-        : reminders > 1 ? "只有最晚的那个会响铃" : "到时间会响铃";
+        : reminders > 1 ? "只有最晚的那个按闹钟方式提醒" : BY_CALENDAR;
   return { toggle: true, disabled: false, note };
 }
 

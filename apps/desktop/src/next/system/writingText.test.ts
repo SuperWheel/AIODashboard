@@ -84,8 +84,10 @@ describe("等决定的事只提示一次", () => {
     const exporting = createExporting(createSampleSystemSource("on", "missing"), notice);
     const open = vi.fn();
     exporting.setOpenPage(open);
-    await exporting.sync();
-    await exporting.sync();
+    exporting.sync();
+    await new Promise((done) => setTimeout(done));
+    exporting.sync();
+    await new Promise((done) => setTimeout(done));
     expect(notice).toHaveBeenCalledTimes(1);
     expect(notice.mock.calls[0][0]).toBe("有 4 条在系统日历里不见了，要你决定");
     notice.mock.calls[0][1].run();
@@ -103,8 +105,16 @@ describe("闹钟提醒", () => {
   it("没有提醒时不能开", () => expect(row({ reminders: 0 })).toMatchObject({ toggle: true, disabled: true }));
   it("没接系统日历能开，写明现在只弹通知", () => {
     expect(row({ info: { ...ready, connected: false } })).toEqual({
-      toggle: true, disabled: false, note: "连接系统日历后才会响铃，现在只弹通知",
+      toggle: true, disabled: false, note: "连接系统日历后才按闹钟方式提醒，现在只弹通知",
     });
+  });
+  it("写由系统日历按闹钟方式提醒，哪种情况都不保证会响", () => {
+    expect(row({})?.note).toBe("交给系统日历按闹钟方式提醒");
+    expect(row({ on: false })?.note).toBe("交给系统日历按闹钟方式提醒");
+    expect(row({ reminders: 2 })?.note).toBe("只有最晚的那个按闹钟方式提醒");
+    for (const on of [true, false]) for (const connected of [true, false]) for (const reminders of [0, 1, 2]) {
+      expect(row({ on, reminders, info: { ...ready, connected } })?.note).not.toContain("响");
+    }
   });
   it("编辑时：没存下闹钟写「只有普通提醒」，没人提醒写「现在不会提醒」并能开启", () => {
     const warn = (patch: Partial<AlarmInfo>, more = {}) =>

@@ -29,7 +29,7 @@ export interface Todo {
   color: string | null;
   /** 提前的分钟数，0 = 准时；升序、不重复、最多 5 个，空的 = 不提醒 */
   reminders: number[];
-  /** 闹钟提醒：最靠近到期或开始的那个会响铃。后端总会给，测试可以不写 */
+  /** 闹钟提醒：最靠近到期或开始的那个按闹钟方式提醒。后端总会给，测试可以不写 */
   remind_alarm?: boolean;
   tag_id: string | null;
   parent_id: string | null;

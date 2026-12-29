@@ -99,7 +99,7 @@ export interface ExportSource {
   confirmExport(token: string, include: ItemRef[]): Promise<ExportStatus>;
   disableExport(mode: "keep" | "clear"): Promise<ExportStatus>;
   /** 没开启时什么都不做 */
-  syncExport(): Promise<{ deleted: ExportItem[]; status: ExportStatus }>;
+  syncExport(): Promise<{ deleted: ExportItem[]; changed: boolean; status: ExportStatus }>;
   decideMissing(items: ItemRef[], choice: "delete" | "rewrite"): Promise<ExportStatus>;
   rewriteExport(): Promise<ExportStatus>;
   restoreDeleted(items: ItemRef[]): Promise<ExportStatus>;
@@ -109,6 +109,8 @@ export interface ExportSource {
   convertEvent(token: string, scope: EventScope): Promise<{ id: string }>;
   deleteEvent(token: string, scope: EventScope): Promise<{ deleted: boolean; reason: string | null }>;
   confirmDeletes(items: ItemRef[]): Promise<ExportStatus>;
+  /** 同一批里选「保留原日程」的：只解除关联，之后不再问 */
+  keepOriginals(items: ItemRef[]): Promise<ExportStatus>;
 }
 
 export const itemKey = ({ kind, id }: ItemRef) => `${kind}:${id}`;

@@ -151,11 +151,12 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
   const sync = singleFlight(async () => {
     try {
       const seen = writes;
-      const { deleted, status } = await source.syncExport();
+      const { deleted, changed, status } = await source.syncExport();
       // 没开启、电脑上：什么都不用做
       if (seen === writes) accept(status);
       if (status.state === "off" || status.state === "mobile_only") return;
-      dataChanged();
+      // 系统日程那份自己听着日历变化，这里只管 AIOlist 的条目有没有变
+      if (changed || deleted.length > 0) dataChanged();
       if (deleted.length > 0) {
         return notice(deletedText(deleted.length), { label: "恢复", run: () => void restore(deleted) });
       }
@@ -277,12 +278,18 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
       if (step?.kind !== "deletes") return;
       set({ step: { ...step, picked: step.picked.includes(key) ? step.picked.filter((k) => k !== key) : [...step.picked, key] } });
     },
-    confirmDeletes() {
+    /** 勾上的从系统日历里删掉；keep 是保留原日程，只解除关联 */
+    settleDeletes(keep: boolean) {
       const { step, status } = view;
       if (step?.kind !== "deletes" || !status) return Promise.resolve();
-      const items = status.deletes.filter((item) => step.picked.includes(itemKey(item)));
+      const items = status.deletes.filter((item) => step.picked.includes(itemKey(item))).map(itemRef);
       if (items.length === 0) return Promise.resolve();
-      return resolve("没有删成，再试一次", () => source.confirmDeletes(items.map(itemRef)));
+      return busy(keep ? "没有处理成，再试一次" : "没有删成，再试一次", async () => {
+        settle(await (keep ? source.keepOriginals(items) : source.confirmDeletes(items)));
+        // 还有没处理的，抽屉留着，接着选
+        if (view.step?.kind === "deletes") set({ step: { kind: "deletes", picked: [] } });
+        dataChanged();
+      });
     },
     /** 换回系统那边的值。还有别的冲突时抽屉留着 */
     revert(id: string) {

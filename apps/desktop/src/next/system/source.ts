@@ -36,4 +36,6 @@ export const tauriSystemSource: SystemSource = {
   deleteEvent: (token, scope) => invoke("system_calendar_delete", { token, scope }),
   confirmDeletes: (items) =>
     invoke("system_calendar_confirm_delete", { items: items.map(itemRef) }),
+  keepOriginals: (items) =>
+    invoke("system_calendar_keep_original", { items: items.map(itemRef) }),
 };

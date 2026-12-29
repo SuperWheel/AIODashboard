@@ -114,6 +114,7 @@ export function createSampleExport(
     };
   };
 
+  const settleDeletes = (list: ItemRef[]) => patch({ deletes: status.deletes.filter((item) => !list.some(same(item))) });
   /** 由系统日程转来的待办 */
   const converted = new Set<string>();
   let detail: { event: SystemEvent; token: string } | null = null;
@@ -143,7 +144,7 @@ export function createSampleExport(
     async syncExport() {
       const deleted = fresh ? items.slice(0, 2) : [];
       fresh = false;
-      return { deleted, status: patch({ linked: status.linked + status.waiting, waiting: 0 }) };
+      return { deleted, changed: deleted.length > 0, status: patch({ linked: status.linked + status.waiting, waiting: 0 }) };
     },
     decideMissing: async () => patch({ missing: [] }),
     rewriteExport: async () => patch({ state: "on", paused: null, linked: 0, waiting: items.length }),
@@ -180,6 +181,7 @@ export function createSampleExport(
       gone(seen(token).event_id);
       return { deleted: true, reason: null };
     },
-    confirmDeletes: async (list) => patch({ deletes: status.deletes.filter((item) => !list.some(same(item))) }),
+    confirmDeletes: async (list) => settleDeletes(list),
+    keepOriginals: async (list) => settleDeletes(list),
   };
 }

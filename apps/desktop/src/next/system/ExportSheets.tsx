@@ -240,25 +240,41 @@ function Preview({ exporting, busy, today, step }: PartProps & { step: StepOf<"p
   );
 }
 
+/** 抽屉底部的二选一：左边删，右边留。都不选就点左上角的叉。 */
+function DeleteOrKeep({ remove, keep, disabled, onRemove, onKeep }: {
+  remove: string;
+  keep: string;
+  disabled: boolean;
+  onRemove: () => void;
+  onKeep: () => void;
+}) {
+  return (
+    <div className="flex gap-[10px]">
+      <button
+        type="button" disabled={disabled} onClick={onRemove}
+        className="h-[48px] flex-1 rounded-[24px] bg-white text-[16px] font-semibold text-[#c2412d] disabled:cursor-default disabled:opacity-45"
+      >
+        {remove}
+      </button>
+      <button
+        type="button" disabled={disabled} onClick={onKeep}
+        className="nx-btn-primary h-[48px] flex-[1.6] rounded-[24px] text-[16px] font-semibold disabled:cursor-default disabled:opacity-45"
+      >
+        {keep}
+      </button>
+    </div>
+  );
+}
+
 function Missing({ exporting, busy, today, status }: PartProps & { status: ExportStatus }) {
   const { missing } = status;
   return (
     <DrawerPanel
       footer={
-        <div className="flex gap-[10px]">
-          <button
-            type="button" disabled={busy} onClick={() => void exporting.decide("delete")}
-            className="h-[48px] flex-1 rounded-[24px] bg-white text-[16px] font-semibold text-[#c2412d] disabled:cursor-default disabled:opacity-45"
-          >
-            都删掉
-          </button>
-          <button
-            type="button" disabled={busy} onClick={() => void exporting.decide("rewrite")}
-            className="nx-btn-primary h-[48px] flex-[1.6] rounded-[24px] text-[16px] font-semibold disabled:cursor-default disabled:opacity-45"
-          >
-            保留并重新写入
-          </button>
-        </div>
+        <DeleteOrKeep
+          remove="都删掉" keep="保留并重新写入" disabled={busy}
+          onRemove={() => void exporting.decide("delete")} onKeep={() => void exporting.decide("rewrite")}
+        />
       }
     >
       <p className={`${TEXT} px-[18px]`}>
@@ -277,15 +293,17 @@ function Deletes({ exporting, busy, today, status, step }: PartProps & { status:
   return (
     <DrawerPanel
       footer={
-        <DialogButtons
-          confirm={picked > 0 ? `删掉 ${picked} 条` : "删掉"} disabled={busy || picked === 0}
-          onConfirm={() => void exporting.confirmDeletes()} onClose={exporting.cancel}
+        <DeleteOrKeep
+          remove={picked > 0 ? `删掉 ${picked} 条` : "删掉"} keep="保留原日程" disabled={busy || picked === 0}
+          onRemove={() => void exporting.settleDeletes(false)} onKeep={() => void exporting.settleDeletes(true)}
         />
       }
     >
-      <p className={`${TEXT} px-[18px]`}>
-        AIOlist 里已经删了，系统日历里原来的日程还在。勾上的会从系统日历里删掉，找不回来，登了同一账号的其他设备也会删。
-      </p>
+      <div className="flex flex-col gap-[4px] px-[18px]">
+        <p className={TEXT}>AIOlist 里已经删了，系统日历里原来的日程还在。勾选后决定：</p>
+        <p className={TEXT}>删掉：系统日历里也会删掉，找不回来，登了同一账号的其他设备也会删。</p>
+        <p className={TEXT}>保留原日程：系统日历里的不动，和 AIOlist 不再关联，之后不再问。</p>
+      </div>
       <Card>
         <span aria-hidden="true" className="h-[6px]" />
         {status.deletes.map((item) => (

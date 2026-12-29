@@ -80,7 +80,7 @@ async function page(scenario: ExportScenario, patch: Partial<SystemSource> = {})
   const source = { ...createSampleSystemSource("on", scenario), ...patch };
   for (const key of [
     "requestExport", "previewExport", "confirmExport", "disableExport", "decideMissing", "rewriteExport",
-    "restoreDeleted", "revertConflict", "confirmDeletes",
+    "restoreDeleted", "revertConflict", "confirmDeletes", "keepOriginals",
   ] as const) vi.spyOn(source, key);
   const notice = vi.fn<(text: string, action?: NoticeAction) => void>();
   const controller = createSystemController(source, noop);
@@ -224,10 +224,27 @@ describe("等用户决定的", () => {
     const first = t.render();
     expect(first.text).toContain("找不回来");
     await expect(first.click("删掉")).rejects.toThrow("不能点");
+    await expect(first.click("保留原日程")).rejects.toThrow("不能点");
     await first.pick("checkbox", 1);
     await t.render().click("删掉 1 条");
     expect(t.source.confirmDeletes).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ id: "y" })]);
-    expect(t.exporting.getSnapshot().status?.deletes.map((item) => item.id)).toEqual(["x"]);
+    expect(t.source.keepOriginals).not.toHaveBeenCalled();
+    // 还剩一条，抽屉留着，勾选清空
+    expect(t.exporting.getSnapshot()).toMatchObject({ step: { kind: "deletes", picked: [] }, status: { deletes: [{ id: "x" }] } });
+  });
+
+  it("保留原日程：只交勾上的，不删系统里的，都处理完就关上", async () => {
+    const t = await page("deletes");
+    t.exporting.show("deletes");
+    const first = t.render();
+    expect(first.text).toContain("保留原日程：系统日历里的不动，和 AIOlist 不再关联，之后不再问");
+    await first.pick("checkbox", 0);
+    await t.render().click("保留原日程");
+    expect(t.source.keepOriginals).toHaveBeenCalledExactlyOnceWith([{ kind: "todo", id: "x" }]);
+    await t.render().pick("checkbox", 0);
+    await t.render().click("保留原日程");
+    expect(t.source.confirmDeletes).not.toHaveBeenCalled();
+    expect(t.exporting.getSnapshot()).toMatchObject({ step: null, status: { deletes: [] } });
   });
 
   it("冲突显示两边的值，换回一条只动那一条，都处理完就关上", async () => {
@@ -247,7 +264,8 @@ describe("等用户决定的", () => {
 describe("比对", () => {
   it("系统里删了的，提示条数并能恢复", async () => {
     const t = await page("deleted");
-    await t.exporting.sync();
+    t.exporting.sync();
+    await settle();
     const call = t.notice.mock.calls.find(([text]) => text === "系统日历里删了 2 条，这里也删了")!;
     expect(call[1]?.label).toBe("恢复");
     expect(textOf(renderToStaticMarkup(<NoticeBody text={call[0]} action={call[1]} onDone={noop} />))).toContain("恢复");
@@ -262,15 +280,31 @@ describe("比对", () => {
     const t = await page("missing");
     const leave = t.exporting.enterPage();
     t.exporting.show("missing");
-    await t.exporting.sync();
+    t.exporting.sync();
+    await settle();
     expect(t.notice).not.toHaveBeenCalled();
     leave();
     expect(t.exporting.getSnapshot().step).toBeNull();
   });
 
+  it("没改到条目时只换状态，各页不重读；改到了才重读", async () => {
+    const t = await page("on");
+    const status = { ...(await t.source.exportStatus()), linked: 99 };
+    const sync = vi.spyOn(t.source, "syncExport").mockResolvedValue({ deleted: [], changed: false, status });
+    t.exporting.sync();
+    await settle();
+    expect(t.exporting.getSnapshot().status?.linked).toBe(99);
+    expect(t.changed).not.toHaveBeenCalled();
+    sync.mockResolvedValue({ deleted: [], changed: true, status });
+    t.exporting.sync();
+    await settle();
+    expect(t.changed).toHaveBeenCalledTimes(1);
+  });
+
   it("没开启时各页不重读，也不提示", async () => {
     const t = await page("off");
-    await t.exporting.sync();
+    t.exporting.sync();
+    await settle();
     expect(t.changed).not.toHaveBeenCalled();
     expect(t.notice).not.toHaveBeenCalled();
   });
