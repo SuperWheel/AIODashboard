@@ -137,6 +137,7 @@ pub struct DayCounts {
 pub struct DayDone {
     pub day: String,
     pub done_count: usize,
+    pub event_count: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -453,6 +454,7 @@ pub fn heatmap(
         .into_iter()
         .map(|day| DayDone {
             done_count: count(&day),
+            event_count: 0,
             day,
         })
         .collect();

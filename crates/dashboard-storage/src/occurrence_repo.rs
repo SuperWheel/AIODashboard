@@ -55,7 +55,12 @@ fn query(c: &Connection, condition: &str, from: &str, to: &str) -> Result<Record
 }
 
 pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Records> {
-    query(c, "completed_day BETWEEN ?1 AND ?2", from, to)
+    let condition = format!(
+        "completed_day BETWEEN ?1 AND ?2 AND NOT EXISTS (
+            SELECT 1 FROM todos t WHERE t.id=todo_occurrences.todo_id AND {})",
+        crate::todo_repo::EFFECTIVE_EVENT_SQL
+    );
+    query(c, &condition, from, to)
 }
 
 /// 子任务可能早于记录键（父任务首日），跨天和改期前的安排按快照取。

@@ -578,10 +578,53 @@ pub(crate) fn heatmap_on(
     now: impl Into<LocalNow>,
 ) -> CoreResult<TodoHeatmap> {
     let now = now.into();
-    let done = with_snapshot(conn, |conn| completion_counts(conn, &now.day))?;
-    todo_view::heatmap(&done, weeks, &now)
+    with_snapshot(conn, |conn| {
+        let todos = completion_counts(conn, &now.day)?;
+        let mut map = todo_view::heatmap(&todos, weeks, &now)?;
+        // 连续天数已经按待办算好，日程只需展开到可见窗口。
+        let mut events = HashMap::new();
+        for node in ended_events(conn, &map.from, &map.to, &now)? {
+            if let Some((_, end)) = schedule::dates(&node.todo.schedule) {
+                *events.entry(end.to_owned()).or_insert(0) += 1;
+            }
+        }
+        for cell in &mut map.days {
+            cell.event_count = events.get(&cell.day).copied().unwrap_or(0);
+            cell.done_count += cell.event_count;
+            map.total_done += cell.event_count;
+        }
+        Ok(map)
+    })
 }
 
+/// 与统计共用。按日历窗口展开以覆盖窗口前开始的跨天日程，只保留结束日在窗口内的各次。
+pub(crate) fn ended_events(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+    now: &LocalNow,
+) -> CoreResult<Vec<TodoNode>> {
+    let to = to.min(&now.day);
+    let today = parse_day(&now.day)?;
+    let mut ended = vec![];
+    for root in todo_repo::events_between(conn, from, to)? {
+        let family = Family {
+            root,
+            children: vec![],
+        };
+        for node in family.events(Window::Calendar(from, to), now, today)? {
+            let t = &node.todo;
+            if schedule::dates(&t.schedule).is_some_and(|(_, end)| from <= end && end <= to)
+                && kind::event_state(t.kind, &t.schedule, now) == Some(kind::EventState::Ended)
+            {
+                ended.push(node);
+            }
+        }
+    }
+    Ok(ended)
+}
+
+/// 待办完成记录，包括窗口之前的历史，用于向前追溯连续天数。
 pub(crate) fn completion_counts(
     conn: &Connection,
     to: &str,
@@ -591,11 +634,6 @@ pub(crate) fn completion_counts(
         *done.entry(day).or_default() += count;
     }
     for row in todo_repo::legacy_completions_through(conn, to)? {
-        if kind::effective_kind(&row, false) == TodoKind::Event
-            && todo_repo::children(conn, &row.id)?.is_empty()
-        {
-            continue;
-        }
         let parent = match &row.parent_id {
             Some(id) => todo_repo::get(conn, id)?.filter(|p| todo_view::is_child_of(&row, p)),
             None => None,

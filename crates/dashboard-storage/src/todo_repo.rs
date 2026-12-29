@@ -383,8 +383,8 @@ pub fn children(c: &Connection, parent_id: &str) -> Result<Vec<TodoRow>> {
 /// 普通完成可直接聚合；可能与某一次重复的旧版完成由 core 按规则核对。
 pub fn legacy_completions_through(c: &Connection, to: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
-        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND title!=''
-        AND status='done' AND completed_day<=?1 AND (repeat!='none' OR parent_id IN
+        "SELECT {COLS} FROM todos t WHERE deleted_at IS NULL AND title!=''
+        AND NOT {EFFECTIVE_EVENT_SQL} AND status='done' AND completed_day<=?1 AND (repeat!='none' OR parent_id IN
           (SELECT id FROM todos WHERE parent_id IS NULL AND repeat!='none'))"
     ))?;
     let rows = stmt.query_map([to], map)?;
@@ -394,8 +394,8 @@ pub fn legacy_completions_through(c: &Connection, to: &str) -> Result<Vec<TodoRo
 /// 只按完成日拉取，计划日期不限制完成记录。
 pub fn completed_between(c: &Connection, from: &str, to: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
-        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND status='done'
-         AND completed_day BETWEEN ?1 AND ?2"
+        "SELECT {COLS} FROM todos t WHERE deleted_at IS NULL AND status='done'
+         AND NOT {EFFECTIVE_EVENT_SQL} AND completed_day BETWEEN ?1 AND ?2"
     ))?;
     let rows = stmt.query_map([from, to], map)?;
     rows.collect()
@@ -412,16 +412,17 @@ pub fn open_roots(c: &Connection) -> Result<Vec<TodoRow>> {
 
 pub fn open_through(c: &Connection, to: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
-        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND (repeat!='none' OR ((status='open' OR kind='event') AND COALESCE(start_day,end_day)<=?1))"
+        "SELECT {COLS} FROM todos t WHERE deleted_at IS NULL AND NOT {EFFECTIVE_EVENT_SQL}
+         AND (repeat!='none' OR (status='open' AND COALESCE(start_day,end_day)<=?1))"
     ))?;
     let rows = stmt.query_map([to], map)?;
     rows.collect()
 }
 
-/// 统计候选。重复日程的结束日期由 core 展开，带子任务的原始行也由 core 判定。
+/// 只取生效的日程。重复日程的结束日期由 core 展开。
 pub fn events_between(c: &Connection, from: &str, to: &str) -> Result<Vec<TodoRow>> {
     let mut stmt = c.prepare(&format!(
-        "SELECT {COLS} FROM todos WHERE deleted_at IS NULL AND kind='event'
+        "SELECT {COLS} FROM todos t WHERE deleted_at IS NULL AND title!='' AND {EFFECTIVE_EVENT_SQL}
          AND (repeat!='none' OR end_day BETWEEN ?1 AND ?2)"
     ))?;
     let rows = stmt.query_map([from, to], map)?;
