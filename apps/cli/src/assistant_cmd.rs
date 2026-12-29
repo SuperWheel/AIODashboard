@@ -45,7 +45,7 @@ pub(super) fn run(cmd: AssistantCmd) -> CoreResult<Out> {
             })
         }
         AssistantCmd::Show { id } => {
-            let s = assistant_service::load_session(&c, &id)?;
+            let s = assistant_service::session_metadata(&c, &id)?;
             let mut lines = vec![format!("{}  {}", s.session_id, s.title)];
             for m in &s.messages {
                 let role = match m.role {
@@ -62,6 +62,9 @@ pub(super) fn run(cmd: AssistantCmd) -> CoreResult<Out> {
                     &m.text
                 };
                 lines.push(format!("{role}  {text}"));
+                for a in &m.attachments {
+                    lines.push(format!("  {}  {} B", a.name, a.size_bytes));
+                }
                 for result in &m.results {
                     lines.push(format!("  {}", result.title));
                     if let Some(h) = &result.headline {
