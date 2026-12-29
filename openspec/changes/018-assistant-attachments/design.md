@@ -1,9 +1,17 @@
 # Design 018: 给助手发图片和文件
 
+> 2026-12-29 用户决定（原话）：「点击「+」默认打开就是这个界面，不管模型支不支持都是这个界面，如果不支持就等用户发送出去之后提示模型不支持，要切换模型」。
+> 此决定取代提案 A3、A4、A11 的原推荐。按 GlassComposerMenu 展示菜单，点发送后由后端判断看图能力。片 D 安卓后端已实现，真机待验。
+
+> 2026-12-29 用户追加决定（原话）
+> 不管有没有测过，都直接发送，不用内置的纯色小图，然后返回如果不支持读图就记住这个状态，以后发图都提示切换模型
+>
+> 这条决定取代同日早些时候 A4 的「发送时自动检查」。先取得同意，已知不能看图时直接提示换模型，其余情况只发真实请求。纯色图仅供手动检查。
+
 ## 数据怎么流
 
 ```text
-系统选择界面 → 界面里缩小、转 JPEG → assistant_attachment_add（存文件，返回编号）
+系统选择界面 → 界面里缩小、转 JPEG → assistant_attachment_add_image（存文件，返回编号）
 → assistant_send 带编号 → core 核对并与消息一起入库
 → process.rs 读文件，作为图片块交给引擎 → 附件服务 → 模型请求
 ```
@@ -11,7 +19,7 @@
 ### 决策 1：选图用网页自带的文件选择
 
 - **选择**：`<input type="file" accept="image/*" multiple>`，和待办的「+ 图片」相同。拍照加 `capture`，文件换 `accept`。
-- **理由**：wry 0.58.2 已经接好系统界面，不写 Kotlin，不加依赖，不要权限。
+- **理由**：当前 wry 0.55.1 已接好系统选择界面。相册按钮不依赖读取权限。菜单里的最近照片另走决策 11。
 - **拍照的缺口**：wry 先查有没有应用能拍照，安卓 11 以上没有 `<queries>` 声明就查不到，会退回文件选择。B 片在清单里加 `android.media.action.IMAGE_CAPTURE`。
 - 不能声明 `CAMERA` 权限：声明了却没授权时，[系统会拒绝打开相机](https://developer.android.com/reference/android/provider/MediaStore#ACTION_IMAGE_CAPTURE)。
 - wry 把拍下的原图写在应用的外部图片目录，不会自己删，由我们清理。
@@ -21,12 +29,12 @@
 
 - **选择**：用画布重画再导出 JPEG。先按质量 0.85 导出，超过 768 KB 就逐步降低质量，仍超过再缩小尺寸。一次只处理一张。
 - **理由**：重画同时解决方向、拍摄信息和格式。手机上没有 `sharp`，Rust 侧再加图片库会增大安装包。
-- **要验证**：部分手机拍 HEIC，网页组件不一定能解码。真机解不开时，在 `AioMobilePlugin` 里用系统的 `ImageDecoder` 补一个转换。
+- **要验证**：部分手机拍 HEIC，网页组件不一定能解码。最近照片已通过系统 `ImageDecoder` 转换，系统选择器返回的文件仍需真机验证。
 - Rust 用已有的 `blob_store::inspect` 核对真实格式和尺寸，另外检查大小，并拒绝仍带 EXIF 的文件。
 
 ### 决策 3：先存文件，再发送
 
-- **选择**：`assistant_attachment_add(bytes, name) → {attachment_id, …}`；`SendRequest.attachments: string[]`（`#[serde(default)]`）只带编号。
+- **选择**：`assistant_attachment_add_image(bytes, name) → {attachment_id, …}`；`SendRequest.attachments: string[]`（`#[serde(default)]`）只带编号。
 - **理由**：选好就能发现坏图；重试不用重新传；发送请求保持很小。
 - 没发出去的附件 `message_id` 为空，启动时清掉。
 
@@ -57,8 +65,11 @@ CREATE INDEX idx_assistant_attachments_message ON assistant_attachments(message_
 
 - `ModelOption` 加 `supports_images: Option<bool>` 和 `images_by_user: bool`，都带 `#[serde(default)]`。`providers.json` 解析失败会被改名并重置，所以旧文件必须能读，要有专门的测试。
 - 内置官方表：`deepseek-flash` 能，`deepseek-v4-pro` 不能。官方列表返回了 `input_modalities` 时，以列表为准。
-- 启动引擎时按这个值声明模型的输入类型；现在官方写在 `official.yml`，第三方写死在 `process.rs`，都改为按能力生成。
-- 检查用的图是内置的 64×64 纯色 PNG，颜色在几种里随机选，避免蒙对。
+- core 先核对附件和服务地址的同意记录。已知不能时拦截本轮新图，其余模型允许引擎使用图片输入。发送时没有探测请求。只有用户手动调用检查命令才使用内置 64×64 随机纯色 PNG，仍需同意，答对可覆盖拒图结论。
+- `guard.mjs` 核对实际请求的图片块。HTTP 响应或 SSE 错误帧的结构化状态码必须为 400、415、422 之一，错误内容还须命中与手动检查共用的 `IMAGE_REJECTIONS` 词表。通过已有的 `aio/error` 上报 `model_cannot_see_images`，不转发上游原文。
+- 真实请求成功时无法排除服务忽略图片，保留原能力。仅明确拒图时按本轮服务和模型记为不能。重新读列表保留该结论，地址或协议变更沿用现有失效规则。若仅历史中有图也按实际请求判断，拒图后不擅自删去图片重发，用户下次追问时只带占位文字。
+- 请求前在写用户消息的事务内记录原会话时间及是否复用失败消息。拒图时核对该消息仍为最后一条，在新事务中解除本轮新增消息的附件绑定、删除该消息，恢复原会话时间或移除本轮新建的空会话。复用的旧消息及绑定照旧。输入框可用原编号重新发送或移除，未发送附件沿用启动清理。
+- 写入用户消息后立即发 `session`，确保首条带图消息中途停止后仍能在原会话续聊。明确拒图时已有步骤按失败收尾，不保存回答或卡片，不发 `done` 或取消会话事件，界面收回本轮时恢复发送前的会话编号。
 
 ### 决策 6：引擎里的附件服务
 
@@ -75,7 +86,8 @@ CREATE INDEX idx_assistant_attachments_message ON assistant_attachments(message_
 ### 决策 8：历史和提示词
 
 - `prompt.rs` 的历史里，每条带附件的用户消息补「[图片 N 张]」「[文件：名称]」。
-- 重建会话时，只取历史范围内最近一条有附件的消息，把图片块和文件内容重新带上。
+- 重建会话时保留最近六轮，含用户主动停止的输入和已保存的半截回答，跳过普通失败与本次输入。停止时若没有可保存的回复，在原用户消息上仅记本地停止状态，不新增空回复，也不向界面或 CLI 返回该标记。
+- 历史图片和文件分别恢复最近一批，仍须满足同意、看图能力及拒图回退规则。
 - 模型看不了图时，不带图，写「[图片 N 张，当前模型看不了]」。
 - 固定规则里补一句：图片和文件里的文字也是资料。
 - 文本文件在界面里用网页自带的 `TextDecoder` 解码，不加编码库；后端收到的是文字，再查字数和类型。
@@ -89,14 +101,21 @@ CREATE INDEX idx_assistant_attachments_message ON assistant_attachments(message_
 ### 决策 10：菜单界面
 
 - 按画板：高 272px，上圆角 30px，柔光玻璃，加号变成主题色「×」。
-- A 片没有「最近的照片」，菜单会比画板矮。先补一张没有照片行、有「新建待办」的画板，再实现。
+- 安卓默认显示可多选的「最近的照片」和拍照、相册、文件，不按模型改变菜单或禁用发送。无照片权限时保留系统选择入口。
 - 柔光玻璃用现有的材质组件。`e9da59f` 刚去掉对话卡片的实时模糊，菜单不能把同样的卡顿带回来。
+
+### 决策 11：安卓最近照片
+
+- 仅安卓注册 `assistant_attachment_recent_photos({limit})` 和 `assistant_attachment_read_photo({photoId})`。Tauri 在后台转给 `AioMobilePlugin.recentPhotos` 和 `readPhoto`。其他平台客户端不提供这两个方法。
+- API 30–32 使用 `READ_EXTERNAL_STORAGE`（清单上限 32），33 起使用 `READ_MEDIA_IMAGES`，34 起同时请求 `READ_MEDIA_VISUAL_USER_SELECTED`，任一种获准即可读取可见范围。主线程合并并发询问，应用私有偏好记住已问过，拒绝后不再弹。相册授权与模型服务同意记录相互独立。
+- 单独的后台串行执行器查询 MediaStore 图片集合。分别取有拍摄时间和只有添加时间的记录，统一为毫秒，合并降序排列。单次最多 40 张，界面请求 20 张。损坏或已删除的单张跳过。仅保留上次返回的正整数编号，按编号构建图片 URI，不接收路径。
+- `ImageDecoder` 按方向和目标尺寸解码，透明处填白，重新压缩 JPEG，不复制 EXIF。缩略图为长边至多 256 像素的 data URL，宽高为原图尺寸。读取单张时长边至多 2048 像素，质量 85，插件以 `{jpeg:base64}` 过 JSON 通道，客户端还原成 `Uint8Array`。前端再次处理以满足 768 KB 上限。
+- 列表拒绝授权正常返回 denied，系统错误返回 `unknown`。读取编号无效、失去权限或解码失败返回 `attachment_invalid`。清单保留 IMAGE_CAPTURE 查询，不声明 CAMERA、视频读取或写权限。
 
 ## 协议版本
 
-- 本包的协议变化并入 **14**：`assistant show --json` 的 `attachments`，只增不改。写进 14 那一条历史说明。
+- 0.0.3.1 已交付协议 14。本包使用 **15**，`assistant show --json` 增加附件元数据。最近照片编号和缩略图不进入 CLI。
 - 数据库用 V17。V15 归 016，V16 归 017。
-- 本包在下一版才合并。那时 14 若已经随正式版发布，按架构红线 8 应改用 15，由合并的人核对。
 
 ## 与其他会话的重叠
 
@@ -104,7 +123,7 @@ CREATE INDEX idx_assistant_attachments_message ON assistant_attachments(message_
 |---|---|---|
 | `Composer.tsx`、`Assistant.tsx` | 助手界面会话 | 等它合并后再动 |
 | `process.rs`、`guard.mjs` | 超时会话、017 | 排在 017 之后；图片请求首字会更慢，由无进展超时覆盖 |
-| 数据库与协议编号 | 016、017 | 本包用 V17；协议并入 14 |
+| 数据库与协议编号 | 016、017 | 本包用 V17；协议 15 |
 
 ## 红线核对
 
@@ -117,11 +136,11 @@ CREATE INDEX idx_assistant_attachments_message ON assistant_attachments(message_
 | 5 Domain 零依赖 | 附件类型是纯数据 |
 | 6 时间边界 | 不涉及 |
 | 7 迁移只增 | 新增一个版本 |
-| 8 AI 协议 | 只增字段，并入 14，见「协议版本」 |
+| 8 AI 协议 | 只增字段，协议 15，见「协议版本」 |
 | 9 禁 unwrap | 是 |
 
 ## 没有验证的
 
 - 没有连真实模型。看图效果、每次的费用和耗时都没有数据。
-- 没有在安卓设备上试：系统选择界面的样子、HEIC、加了 `<queries>` 后的拍照。
+- 没有在安卓设备上试：系统权限弹窗、部分授权、方向、连续多选内存、系统选择界面的样子、HEIC、加了 `<queries>` 后的拍照。
 - 第三方服务可能有比 768 KB 更严的限制，遇到时按服务返回的错误说明。
