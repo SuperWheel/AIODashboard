@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindEdgeFade, PinHeader, PinPart } from "./PinHeader";
+import { bindEdgeFade, createPin, PinHeader, PinPart } from "./PinHeader";
 import { EDGE_FADE_FRAMES, EDGE_FADE_RANGE, pinFrames, pinInert, pinProgress, pinRange, pinTime } from "./pin";
 
 describe("页头跟手置顶", () => {
@@ -61,6 +61,83 @@ describe("页头跟手置顶", () => {
     expect(html).toContain("transform:translateY(44px)");
     expect(html).toContain("transition:transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1)");
     expect(html.match(/aria-hidden="true" class="mo-pin-layer mo-pin-[abc]" style="opacity:0"/g)).toHaveLength(3);
+  });
+});
+
+describe("置顶后内容变短", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function header({ animate = true } = {}) {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    let run = () => {};
+    const source = {
+      scrollTop: 0, scrollHeight: 1000, clientHeight: 500, toggleAttribute: vi.fn(),
+      addEventListener: (_: string, listener: () => void) => { run = listener; },
+      removeEventListener: () => {},
+    };
+    const pin = createPin();
+    const part = (swap?: "in" | "out") => {
+      const animations: { currentTime: number | null; pause(): void; cancel: ReturnType<typeof vi.fn> }[] = [];
+      const el = {
+        inert: false,
+        toggleAttribute: (_: string, on: boolean) => { el.inert = on; },
+        animate: animate ? () => {
+          const animation = { currentTime: null, pause() {}, cancel: vi.fn() };
+          animations.push(animation);
+          return animation;
+        } : undefined,
+      };
+      pin.add({ el: el as unknown as HTMLElement, frames: [{ opacity: 0 }, { opacity: 1 }], start: 0, end: 1, swap });
+      return { el, animations };
+    };
+    const parts = { glass: part(), title: part("out"), small: part("in") };
+    pin.connect(source as unknown as Element);
+    const scroll = (top: number) => {
+      source.scrollTop = top;
+      run();
+    };
+    /** 清单变短，浏览器把滚动位置收回 0 */
+    const shrink = () => {
+      source.scrollHeight = 500;
+      scroll(0);
+    };
+    const inert = () => [parts.glass, parts.title, parts.small].map(({ el }) => el.inert);
+    return { parts, scroll, shrink, inert };
+  }
+
+  it("页头每一块都重新开始，点击和焦点交还大标题", () => {
+    vi.stubGlobal("ScrollTimeline", class {});
+    const { parts, scroll, shrink, inert } = header();
+    scroll(100);
+    expect(inert()).toEqual([false, true, false]);
+    shrink();
+    for (const { animations } of Object.values(parts)) {
+      expect(animations).toHaveLength(2);
+      expect(animations[0].cancel).toHaveBeenCalledTimes(1);
+      expect(animations[1].cancel).not.toHaveBeenCalled();
+    }
+    expect(inert()).toEqual([false, false, true]);
+  });
+
+  it("没有 ScrollTimeline 时把暂停动画拨回起点，不重新开始", () => {
+    vi.stubGlobal("ScrollTimeline", undefined);
+    const { parts, scroll, shrink, inert } = header();
+    scroll(100);
+    expect(parts.glass.animations[0].currentTime).toBe(1000);
+    shrink();
+    for (const { animations } of Object.values(parts)) {
+      expect(animations).toHaveLength(1);
+      expect(animations[0].currentTime).toBe(0);
+    }
+    expect(inert()).toEqual([false, false, true]);
+  });
+
+  it("元素不支持 animate 时不报错，inert 照样归位", () => {
+    vi.stubGlobal("ScrollTimeline", class {});
+    const { scroll, shrink, inert } = header({ animate: false });
+    scroll(100);
+    shrink();
+    expect(inert()).toEqual([false, false, true]);
   });
 });
 

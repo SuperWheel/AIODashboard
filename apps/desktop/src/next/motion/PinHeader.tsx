@@ -37,7 +37,7 @@ type Part = {
 };
 
 // 每个滚动区共用一条时间线。子节点的 ref 先到，等滚动区接上再一起启动。
-function createPin() {
+export function createPin() {
   const parts = new Set<Part>();
   const paused = new Set<Part>();
   let source: Element | null = null;
@@ -54,10 +54,10 @@ function createPin() {
       const time = pinTime(value, part.start, part.end);
       if (part.animation && time !== pinTime(previous, part.start, part.end)) part.animation.currentTime = time;
     }
-    // 内容变短到不能滚动时时间线会失效，动画却停在最后的值上。重新开始，滚动区自己的淡出才会归零。
+    // 内容变短到不能滚动时时间线会失效，动画却停在最后的值上。全部重新开始，页头和滚动区的淡出才会回到起点。
+    // 有时间线时没有暂停动画，不会和上面的 paused 重复。
     if (timeline && !value && source.scrollHeight <= source.clientHeight) {
       for (const part of parts) {
-        if (part.el !== source) continue;
         part.animation?.cancel();
         start(part);
       }
