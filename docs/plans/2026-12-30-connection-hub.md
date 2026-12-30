@@ -10,7 +10,8 @@
 用户原话：「做一个统一的mcp设置界面…以后我会接入很多的mcp工具，我希望像这样统一管理，然后有很多申请和授权我希望通过一个开启按钮全部进行管理」「按这版定，但是提醒通知不算连接，还有一点就是这里面的图标我希望采用app原本的图标」。
 
 - 现状：设置里的「系统连接」页（020 做的，没有设计稿）把连接状态、系统日历开关、写入、提醒权限放在一页。
-- 预期：设置页分成「连接」「提醒」两组；连接页列出已连接和可连接；一个按钮申请完授权；每个连接有自己的详情和菜单；图标读手机上那个应用自己的。
+- 预期：设置页分成「连接」「提醒」两组；连接页列出已连接和可连接；一个按钮申请完授权；每个连接有自己的详情和菜单；图标用应用原本的图标，随 AIOlist 内置。
+- 图标做法当天改过一次，用户原话：「我觉得你得先有图标，我们做了那个app的mcp，你就先把那个app的图标给下载下来先留存好，而不是去用户手机里抓」。
 
 ## 查到的事实
 
@@ -56,22 +57,20 @@ interface HubEntry {
   grants: Grant[];
   written: number;               // AIOlist 写进去、现在还有关联的条数
 }
-interface AppIcon { src: string; full: boolean }  // src 是 data:image/png；full：铺满方形，由界面裁圆角
 
 connector_hub() → HubEntry[]
 connector_request({ id }) → HubEntry          // 依次申请缺的授权；已经不再弹窗的直接返回 blocked
 connector_connect({ id }) → HubEntry
 connector_stop({ id, clear }) → HubEntry
-connector_icon({ id }) → AppIcon | null
 ```
 
 - `connector_list / connector_show` 的 JSON 字段不变，新字段在登记表里 `#[serde(skip)]`。
-- 图标：登记表给出「对应哪个应用」（系统应用分类或包名候选），安卓用 PackageManager 解析；清单里用 `<queries>` 声明，不申请 `QUERY_ALL_PACKAGES`。Rust 和前端各缓存一次成功的结果。
+- 图标：图片放 `apps/desktop/src/next/system/icons/`，「连接器 → 图标」在前端一张表里，留了按设备品牌选图的参数，现在只有默认项。没有图片的用底栏同款字形垫底。不查手机上装了什么，不加 `<queries>`。
 
 ## 分步计划
 
-- [ ] 1. core：登记表加授权、应用、字形；`hub.rs` 的 list / connect / stop；单元测试
-- [ ] 2. 安卓：`appIcon`、`<queries>`、授权申请的两处修正；Rust 桥接和命令；覆盖表与例外
+- [ ] 1. core：登记表加授权、字形；`hub.rs` 的 list / connect / stop；单元测试
+- [ ] 2. 安卓：授权申请的两处修正；Rust 桥接和命令；覆盖表与例外
 - [ ] 3. 前端：设置页「连接」「提醒」两组
 - [ ] 4. 前端：连接页、授权抽屉、详情、菜单、图标；纯函数和测试
 - [ ] 5. 文案里的「系统连接」统一成「连接」
