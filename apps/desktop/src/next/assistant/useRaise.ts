@@ -54,4 +54,5 @@ export function useRaise(layer: RefObject<HTMLElement>, open: boolean, height: n
     });
   }, [layer, open, height, reduced, motion]);
   useLayoutEffect(() => () => void motion.stop(), [motion]);
+  return current;
 }

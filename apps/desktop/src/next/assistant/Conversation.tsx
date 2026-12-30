@@ -68,9 +68,15 @@ function Suggestions({ onPick }: { onPick(text: string): void }) {
   );
 }
 
-export function Intro({ grow, recipient, onPick }: { grow: number; recipient?: Recipient; onPick(text: string): void }) {
+export function Intro({ introRef, grow, recipient, onPick }: {
+  introRef: RefObject<HTMLDivElement>;
+  grow: number;
+  recipient?: Recipient;
+  onPick(text: string): void;
+}) {
   return (
     <div
+      ref={introRef}
       className="pointer-events-none absolute right-[22px] left-[22px] flex flex-col gap-[12px] *:pointer-events-auto"
       style={{ bottom: 106 + grow }}
     >

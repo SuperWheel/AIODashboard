@@ -2,7 +2,7 @@ import {
   createContext, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { tintStops, VEIL, type VeilView } from "./veil";
+import { introCoverage, tintStops, VEIL, type VeilView } from "./veil";
 
 const views = Object.keys(VEIL) as VeilView[];
 const VeilHost = createContext<HTMLDivElement | null | undefined>(undefined);
@@ -51,7 +51,7 @@ const Tint = memo(function Tint({ view, on }: { view: VeilView; on: boolean }) {
       paint(entry.devicePixelContentBoxSize?.[0]?.blockSize ?? Math.round(entry.contentRect.height * devicePixelRatio));
     });
     const reset = () => { delete canvas.dataset.ready; };
-    const redraw = () => paint(Math.round(canvas.getBoundingClientRect().height * devicePixelRatio));
+    const redraw = () => paint(Math.round(parseFloat(getComputedStyle(canvas).height) * devicePixelRatio));
     observer.observe(canvas);
     canvas.addEventListener("contextlost", reset);
     canvas.addEventListener("contextrestored", redraw);
@@ -74,8 +74,22 @@ const Tint = memo(function Tint({ view, on }: { view: VeilView; on: boolean }) {
 });
 
 /** 输入框往上的毛玻璃渐变。null 时淡出。 */
-export const GlassVeil = memo(function GlassVeil({ view }: { view: VeilView | null }) {
+export const GlassVeil = memo(function GlassVeil({ view, introTop = 0 }: {
+  view: VeilView | null;
+  introTop?: number;
+}) {
   const host = useContext(VeilHost);
+  const ref = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || view !== "intro") return;
+    const measure = () => setHeight(el.offsetHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [host, view]);
   // 淡出时保持原来的范围
   const last = useRef<VeilView>("intro");
   const previous = useRef<VeilView | null>(null);
@@ -83,22 +97,39 @@ export const GlassVeil = memo(function GlassVeil({ view }: { view: VeilView | nu
   const stagger = (previous.current === "history" && view === "chat")
     || (previous.current === "chat" && view === "history");
   useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const opening = previous.current === null && view === "intro";
     last.current = current;
     previous.current = view;
-  }, [current, view]);
+    if (!opening) return;
+    // 首帧内输入框还可能回报草稿和附件的高度。先按最终布局淡入，再允许平移。
+    el.dataset.snap = "true";
+    const frame = requestAnimationFrame(() => {
+      void el.offsetHeight;
+      delete el.dataset.snap;
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      delete el.dataset.snap;
+    };
+  }, [current, view, host]);
   const { light, medium, heavy } = VEIL[current];
+  const coverage = current === "intro" ? introCoverage(introTop, height) : null;
   const veil = (
     <div
+      ref={ref}
       aria-hidden="true"
       className="as-veil"
       data-open={view !== null}
+      data-intro={current === "intro" || undefined}
       data-stagger={stagger || undefined}
       style={{
-        "--as-l0": `${light[0]}%`,
+        "--as-l0": coverage ? `${coverage.light}px` : `${light[0]}%`,
         "--as-l1": `${light[1]}%`,
-        "--as-m0": `${medium[0]}%`,
+        "--as-m0": coverage ? `${coverage.medium}px` : `${medium[0]}%`,
         "--as-m1": `${medium[1]}%`,
-        "--as-h0": `${heavy[0]}%`,
+        "--as-h0": coverage ? `${coverage.heavy}px` : `${heavy[0]}%`,
         "--as-h1": `${heavy[1]}%`,
       } as CSSProperties}
     >

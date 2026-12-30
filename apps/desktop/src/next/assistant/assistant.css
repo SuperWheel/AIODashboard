@@ -396,6 +396,12 @@
   -webkit-mask-image: linear-gradient(180deg, transparent calc(var(--as-from) - var(--as-shift)), #000 calc(var(--as-to) - var(--as-shift)));
   mask-image: linear-gradient(180deg, transparent calc(var(--as-from) - var(--as-shift)), #000 calc(var(--as-to) - var(--as-shift)));
 }
+/* 开场的起点只管平移，蒙版始终从各层顶边开始。 */
+.as-veil[data-intro] > div {
+  --as-shift: var(--as-from);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 var(--as-to));
+  mask-image: linear-gradient(180deg, transparent 0%, #000 var(--as-to));
+}
 .as-veil[data-open="true"] > div {
   opacity: 1;
 }
@@ -430,11 +436,9 @@
   -webkit-backdrop-filter: blur(22px) saturate(1.3);
   backdrop-filter: blur(22px) saturate(1.3);
 }
-/* 抵消重模糊层的位移，底色按同一屏幕坐标相加，避免淡变到一半时突然变透。 */
+/* 开场底色跟着重模糊走，其余三张在交叉淡变时也要抵消位移。 */
 .as-veil-tints {
   isolation: isolate;
-  transform: translateY(calc(-1 * var(--as-shift)));
-  transition: transform 340ms ease;
 }
 .as-veil-tint {
   position: absolute;
@@ -443,7 +447,10 @@
   height: 100%;
   opacity: 0;
   visibility: hidden;
-  transition: opacity 340ms ease, visibility 0s 340ms;
+  transition: opacity 340ms ease, visibility 0s 340ms, transform 340ms ease;
+}
+.as-veil-tint:not(.as-veil-smooth) {
+  transform: translateY(calc(-1 * var(--as-shift)));
 }
 .as-veil-tint + .as-veil-tint {
   mix-blend-mode: plus-lighter;
@@ -451,6 +458,10 @@
 .as-veil-tint[data-on="true"] {
   opacity: 1;
   visibility: inherit;
+  transition: opacity 340ms ease, transform 340ms ease;
+}
+.as-veil[data-snap] > div,
+.as-veil[data-snap] .as-veil-tint {
   transition: opacity 340ms ease;
 }
 /* 画布不可用或暂时没有尺寸时沿用原来的渐变。 */
