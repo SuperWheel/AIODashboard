@@ -449,3 +449,18 @@ fn stale_day_preview_and_calendar_id_reuse_do_not_import() {
     assert!(!sync_enabled(&a.db).unwrap());
     assert_eq!(p.writes(), 0);
 }
+
+#[test]
+fn t40_dingtalk_days_only_still_import_readonly() {
+    let (a, p, s) = (Local::new(0), Phone::new(), Session::default());
+    p.state().cal.name = "钉钉工作".into();
+    select(&a, &p);
+    let id = p.state().push(special("周年", "2000-05-01"));
+    let e = real(&a.db, &p);
+    assert_eq!(import(&s, &e)["state"], "off");
+    assert!(service::list(&a.db).unwrap()[0].source_readonly);
+    p.state().row(&id).title = "新周年".into();
+    s.perform(&e, Request::Sync).unwrap();
+    assert_eq!(service::list(&a.db).unwrap()[0].special_day.name, "新周年");
+    assert_eq!(p.writes(), 0);
+}

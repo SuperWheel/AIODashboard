@@ -683,3 +683,97 @@ fn t4_moving_a_series_takes_its_weekdays_along() {
         Some("FREQ=MONTHLY;INTERVAL=1;BYMONTHDAY=6")
     );
 }
+
+#[test]
+fn t39_dingtalk_precedes_guests_and_write_request() {
+    let (a, p, s) = (Local::new(0), Phone::new(), Session::default());
+    let e = a.engine(&p);
+    let (id, begin) = repeating(&p);
+    p.state().cal.account_type = "com.dingtalk".into();
+    p.state().row(&id).has_guests = true;
+    p.state().view_only = true;
+    p.state().grants = true;
+    let detail = || open(&s, &e, &id, begin);
+    let v = detail();
+    assert_eq!(v["dingtalk"], true);
+    assert_eq!(v["edit_reason"], "calendar_dingtalk");
+    assert_eq!(v["can_edit"], false);
+    assert_eq!(v["can_delete"], false);
+    for scope in ["series", "once"] {
+        for confirmed in [false, true] {
+            let edit = edit(
+                &detail(),
+                scope,
+                json!({"title":"新标题","reminders":[5]}),
+                confirmed,
+            );
+            assert_eq!(s.perform(&e, edit).unwrap()["reason"], "calendar_dingtalk");
+            let delete = Request::Delete(token(&detail()), scope.into(), confirmed);
+            assert_eq!(
+                s.perform(&e, delete).unwrap()["reason"],
+                "calendar_dingtalk"
+            );
+        }
+    }
+    let event = p.event(&id);
+    let g = seen_guard(&p.state().cal, &event).unwrap();
+    let r = e.delete_original(ConfirmedDelete::by_user(&g, true).unwrap(), Scope::Series);
+    assert!(matches!(r,Err(CoreError::PermissionDenied(m)) if m=="calendar_dingtalk"));
+    assert_eq!(p.state().asked, 0);
+    assert_eq!(p.writes(), 0);
+}
+
+#[test]
+fn t39_dingtalk_assistant_blocks_before_confirmation() {
+    use crate::{actions, assistant_service as svc, connectors, todo_service};
+    use dashboard_domain::Actor;
+    use std::sync::Arc;
+    let a = Local::new(0);
+    let c = &a.db;
+    let p = Arc::new(Phone::new());
+    actions::calendar::TEST_PHONE.with_borrow_mut(|v| *v = Some(p.clone()));
+    connectors::set(
+        c,
+        Some(p.as_ref()),
+        "system_calendar",
+        serde_json::from_value(json!({"show":true,"assistant":true,"calendars":["5"]})).unwrap(),
+    )
+    .unwrap();
+    let input=serde_json::from_value(json!({"title":"本机日程","kind":"event","schedule":{"all_day":true,"start":{"day":crate::context_service::local_today()}}})).unwrap();
+    todo_service::create(c, &input, Actor::User).unwrap();
+    enable(&real(c, &p));
+    let id = p.state().put(&sample());
+    p.state().row(&id).has_guests = true;
+    p.state().cal.dingtalk = true;
+    let day = DateTime::from_timestamp_millis(p.event(&id).begin)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .date_naive();
+    let mut refs = actions::new_refs(&svc::todo_brief(c).unwrap());
+    actions::query(c, &mut refs, "system_calendar.agenda", json!({"day":day})).unwrap();
+    for (name, args) in [
+        (
+            "system_calendar.edit",
+            json!({"target":"c1","title":"会议"}),
+        ),
+        ("system_calendar.delete", json!({"targets":["c1"]})),
+        ("system_calendar.export", json!({"targets":["t1"]})),
+    ] {
+        let svc::Proposal::Card(d) =
+            svc::propose(c, &refs, json!({"actions":[{"action":name,"args":args}]}))
+                .unwrap()
+                .proposal
+        else {
+            panic!()
+        };
+        assert!(d.payload().items().is_empty());
+        let reason = json!(d.payload())["reason"].as_str().unwrap().to_owned();
+        if name == "system_calendar.export" {
+            assert!(reason.contains("钉钉"));
+        } else {
+            assert_eq!(reason, "这是钉钉的日程，要修改请到钉钉里改");
+        }
+    }
+    assert_eq!(p.writes(), 0);
+    actions::calendar::TEST_PHONE.with_borrow_mut(|v| *v = None);
+}

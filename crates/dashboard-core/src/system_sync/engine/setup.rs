@@ -107,14 +107,24 @@ impl<T: TimeZone> Engine<'_, T> {
 
     pub fn preview(&self, selected: Option<&str>) -> CoreResult<Preview> {
         let _lock = self.lock()?;
-        self.build_preview(selected)
+        self.build_preview(selected, &self.calendars(true)?)
     }
-    fn build_preview(&self, selected: Option<&str>) -> CoreResult<Preview> {
-        let calendars = self.calendars(true)?;
+    pub(super) fn build_preview(
+        &self,
+        selected: Option<&str>,
+        calendars: &[SystemCalendar],
+    ) -> CoreResult<Preview> {
         let fixed = self.target()?;
+        let blocked = match selected {
+            Some(id) => calendars.iter().any(|c| c.id == id && c.dingtalk),
+            None => dingtalk_target(calendars, fixed.as_ref()),
+        };
+        if blocked {
+            return Err(CoreError::PermissionDenied("calendar_dingtalk".into()));
+        }
         let cal = match selected {
             Some(id) => calendars.iter().find(|c| c.id == id && c.writable),
-            None => default_calendar(&calendars, fixed.as_ref()),
+            None => default_calendar(calendars, fixed.as_ref()),
         }
         .ok_or_else(|| CoreError::Validation("select_calendar".into()))?;
         let mut skipped = vec![];
@@ -292,7 +302,7 @@ impl<T: TimeZone> Engine<'_, T> {
 
     pub fn confirm(&self, preview: Preview, include: &[Key]) -> CoreResult<()> {
         let _lock = self.lock()?;
-        let p = self.build_preview(preview.selected.as_deref())?;
+        let p = self.build_preview(preview.selected.as_deref(), &self.calendars(true)?)?;
         if p.proof != preview.proof
             || include
                 .iter()
@@ -380,7 +390,21 @@ impl<T: TimeZone> Engine<'_, T> {
                 if !belongs(l, &target)? && !legacy(l) {
                     continue;
                 }
-                let c = self.calendar(l, true)?;
+                if target.dingtalk && l.calendar_id == target.id {
+                    continue;
+                }
+                let c = self
+                    .calendars(false)?
+                    .into_iter()
+                    .find(|c| c.id == l.calendar_id)
+                    .ok_or_else(unavailable)?;
+                if c.dingtalk {
+                    continue;
+                }
+                if calendar_key(&c)? != l.calendar_key {
+                    return Err(unavailable());
+                }
+                self.require_write()?;
                 if !checked {
                     self.check_book(&c)?;
                     checked = true;

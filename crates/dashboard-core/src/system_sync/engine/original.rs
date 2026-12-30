@@ -33,7 +33,9 @@ impl Base {
         &self,
         current: Option<(&SystemCalendar, &SystemEntry)>,
     ) -> Option<&'static str> {
-        if self.actual.has_guests || current.is_some_and(|(_, e)| e.has_guests) {
+        if current.is_some_and(|(c, _)| c.dingtalk) {
+            Some("calendar_dingtalk")
+        } else if self.actual.has_guests || current.is_some_and(|(_, e)| e.has_guests) {
             Some("calendar_guests")
         } else if self.readonly || current.is_some_and(|(c, _)| !c.writable) {
             Some("calendar_readonly")
@@ -63,8 +65,8 @@ impl<T: TimeZone> Engine<'_, T> {
         self.state(l, "delete_pending", None)
     }
 
-    fn original_calendar(&self, g: &Guard, write: bool) -> CoreResult<SystemCalendar> {
-        self.calendars(write)?
+    fn original_calendar(&self, g: &Guard) -> CoreResult<SystemCalendar> {
+        self.calendars(false)?
             .into_iter()
             .find(|c| {
                 c.id == g.calendar_id
@@ -105,7 +107,7 @@ impl<T: TimeZone> Engine<'_, T> {
     ) -> CoreResult<Key> {
         let _lock = self.lock()?;
         let g = seen_guard(calendar, shown)?;
-        let c = self.original_calendar(&g, false)?;
+        let c = self.original_calendar(&g)?;
         let mut e = self.one(&c, &g.event_id)?;
         if e != *shown || e.marker.is_some() {
             return Err(identity());
@@ -155,7 +157,7 @@ impl<T: TimeZone> Engine<'_, T> {
                 link.event_id = Some(e.event_id.clone());
                 link.state = "linked".into();
                 link.baseline = Some(encode(&b)?);
-                link.note = if e.has_guests {
+                link.note = if e.has_guests && !c.dingtalk {
                     Some("calendar_guests".into())
                 } else if !c.writable {
                     Some("calendar_readonly".into())
@@ -180,7 +182,11 @@ impl<T: TimeZone> Engine<'_, T> {
     ) -> CoreResult<DeleteResult> {
         let _lock = self.lock()?;
         let g = confirmed.shown().clone();
-        let c = self.original_calendar(&g, true)?;
+        let c = self.original_calendar(&g)?;
+        if c.dingtalk {
+            return Err(CoreError::PermissionDenied("calendar_dingtalk".into()));
+        }
+        self.require_write()?;
         let e = self.one(&c, &g.event_id)?;
         if g.proof != seen_guard(&c, &e)?.proof || e.marker.is_some() {
             return Err(identity());

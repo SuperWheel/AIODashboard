@@ -26,7 +26,10 @@ internal class CalendarRejected(val code: String) : Exception(code)
 
 internal class SystemCalendarWriter(private val resolver: ContentResolver, private val app: String) {
     private val alarmSupported = supportsAlarm(Build.MANUFACTURER, Build.BRAND)
-    private class Book(val key: CalendarKey, val owner: String?, val writable: Boolean)
+    private class Book(
+        val key: CalendarKey, val owner: String?, val name: String?, val dingtalk: Boolean,
+        val writable: Boolean
+    )
     private class Event(
         val identity: EventIdentity, val host: String?, val deleted: Boolean, val cancelled: Boolean,
         val original: String?, val rule: String?, val extended: Boolean, val fields: JSONObject,
@@ -79,12 +82,17 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
 
     private fun book(id: String): Book? {
         val columns = arrayOf(Calendars._ID, Calendars.ACCOUNT_TYPE, Calendars.ACCOUNT_NAME,
-            Calendars.CALENDAR_DISPLAY_NAME, Calendars.OWNER_ACCOUNT, Calendars.CALENDAR_ACCESS_LEVEL)
+            Calendars.CALENDAR_DISPLAY_NAME, Calendars.OWNER_ACCOUNT, Calendars.CALENDAR_ACCESS_LEVEL,
+            Calendars.NAME)
         query(Calendars.CONTENT_URI, columns, "${Calendars._ID}=?", id).use { c ->
             if (!c.moveToFirst()) return null
             val key = CalendarKey(c.getString(0), c.getString(1).orEmpty(), c.getString(2).orEmpty(),
                 c.getString(3).orEmpty())
-            return Book(key, c.getString(4), c.getInt(5) >= Calendars.CAL_ACCESS_CONTRIBUTOR)
+            val owner = c.getString(4)
+            val name = c.getString(6)
+            val dingtalk = isDingtalkCalendar(key.type, key.name, name, owner, key.account)
+            return Book(key, owner, name, dingtalk,
+                !dingtalk && c.getInt(5) >= Calendars.CAL_ACCESS_CONTRIBUTOR)
         }
     }
 
@@ -241,6 +249,7 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
         require(marker.startsWith("aiolist://system/"))
         val book = book(key.id)
         if (book == null || book.key != key) return rows(0)
+        if (book.dingtalk) throw CalendarRejected("calendar_dingtalk")
         if (!book.writable) throw CalendarRejected("calendar_readonly")
         // 单次例外也可能继承主条目标记，不能把它认作主条目。
         val where = "${Events.CUSTOM_APP_PACKAGE}=? AND ${Events.CUSTOM_APP_URI}=? AND " +
@@ -252,13 +261,14 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
             put(Events.CUSTOM_APP_URI, marker)
         }
         val insert = Operation.newInsert(Events.CONTENT_URI).withValues(values).build()
-        val result = resolver.applyBatch(CalendarContract.AUTHORITY, arrayListOf(checkBook(key), insert))
+        val result = resolver.applyBatch(CalendarContract.AUTHORITY, arrayListOf(book.checkBook(), insert))
         return created(inserted(result.last().uri))
     }
 
     private fun target(guard: EventGuard): Target? {
         val book = book(guard.calendar.id) ?: return null
         if (book.key != guard.calendar) return null
+        if (book.dingtalk) throw CalendarRejected("calendar_dingtalk")
         val event = events(book.key.id, "${Events._ID}=?", guard.id).singleOrNull() ?: return null
         if (event.deleted || !guard.matches(book.key, event.identity, app)) return null
         blockedBy(book.writable, guard.id in guests(book, listOf(event)), guard.confirmed)?.let {
@@ -298,9 +308,11 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
     private fun Target.change(values: ContentValues) =
         condition().applyTo(Operation.newUpdate(Events.CONTENT_URI)).withValues(values).build()
 
-    private fun checkBook(key: CalendarKey) =
+    private fun Book.checkBook() =
         Operation.newAssertQuery(Calendars.CONTENT_URI)
             .withValue(Calendars._ID, key.id)
+            .withValue(Calendars.OWNER_ACCOUNT, owner)
+            .withValue(Calendars.NAME, name)
             .withSelection("${Calendars._ID}=? AND ${Calendars.ACCOUNT_TYPE}=? AND " +
                 "${Calendars.ACCOUNT_NAME}=? AND ${Calendars.CALENDAR_DISPLAY_NAME}=? AND " +
                 "${Calendars.CALENDAR_ACCESS_LEVEL}>=?", arrayOf(key.id, key.type, key.account,
@@ -314,7 +326,7 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
         val key = book.key
         val check = condition().applyTo(Operation.newAssertQuery(Events.CONTENT_URI))
             .withValue(Events._ID, event.identity.id).withExpectedCount(1).build()
-        val batch = arrayListOf(checkBook(key), check)
+        val batch = arrayListOf(book.checkBook(), check)
         batch.addAll(operations)
         val index = batch.lastIndex
         batch.children(index)

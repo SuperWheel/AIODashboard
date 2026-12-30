@@ -192,11 +192,19 @@ pub struct CalendarList {
     pub suggested: Vec<String>,
 }
 
+pub(crate) fn read_calendars(bridge: &dyn SystemBridge) -> CoreResult<Vec<SystemCalendar>> {
+    Ok(bridge
+        .calendars()?
+        .into_iter()
+        .map(SystemCalendar::normalized)
+        .collect())
+}
+
 pub fn calendars(bridge: Option<&dyn SystemBridge>) -> CoreResult<CalendarList> {
     let bridge = bridge.ok_or_else(|| CoreError::Unavailable("只在手机上可用".into()))?;
     let access = bridge.calendar_access()?;
     let calendars = if access == Access::Granted {
-        bridge.calendars()?
+        read_calendars(bridge)?
     } else {
         vec![]
     };
@@ -293,7 +301,7 @@ fn selection(
     let mut state = status(bridge, settings.show);
     if let (ConnectorState::On, Some(phone)) = (state, bridge) {
         if !saved.is_empty() {
-            match phone.calendars() {
+            match read_calendars(phone) {
                 Ok(current) => {
                     let count = saved.len();
                     saved.retain(|s| current.iter().any(|cal| s.matches(cal)));

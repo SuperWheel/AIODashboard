@@ -57,6 +57,7 @@ impl Phone {
                 visible: true,
                 primary: false,
                 birthday: false,
+                dingtalk: false,
             }],
             events: vec![raw()],
             fail: false,

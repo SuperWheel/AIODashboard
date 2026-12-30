@@ -656,6 +656,7 @@ pub(super) fn calendar() -> SystemCalendar {
         visible: true,
         primary: true,
         birthday: false,
+        dingtalk: false,
     }
 }
 #[test]
@@ -709,7 +710,7 @@ fn t22_t23_identity_and_guests() {
         ..guard.clone()
     };
     assert!(original.written().is_none());
-    for n in 0..=9 {
+    for n in 0..=10 {
         let mut changed = e.clone();
         let mut c = cal.clone();
         match n {
@@ -722,6 +723,7 @@ fn t22_t23_identity_and_guests() {
             7 => changed.begin += 1,
             8 => c.account_name.push('x'),
             9 => changed.end = Some(1),
+            10 => c.dingtalk = true,
             _ => {}
         }
         let target = (&c, &changed);

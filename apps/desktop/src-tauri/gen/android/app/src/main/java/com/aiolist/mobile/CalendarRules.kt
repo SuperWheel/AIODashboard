@@ -15,6 +15,12 @@ internal fun isBirthdayCalendar(
 } || owner.equals("#contacts@group.v.calendar.google.com", ignoreCase = true) ||
     owner?.startsWith("addressbook#contacts@", ignoreCase = true) == true
 
+internal fun isDingtalkCalendar(
+    type: String?, displayName: String?, name: String?, owner: String?, account: String?
+): Boolean = listOfNotNull(type, displayName, name, owner, account).any {
+    it.contains("dingtalk", ignoreCase = true) || it.contains("钉钉")
+}
+
 internal sealed class Evidence {
     class Marker(val uri: String) : Evidence()
     class Seen(val title: String, val begin: Long, val end: Long) : Evidence()

@@ -711,7 +711,7 @@ impl<T: TimeZone> Engine<'_, T> {
             l.note = Some("occurrence_removed".into());
         } else if readonly {
             l.note = Some(
-                if e.has_guests {
+                if e.has_guests && !c.dingtalk {
                     "calendar_guests"
                 } else {
                     "calendar_readonly"

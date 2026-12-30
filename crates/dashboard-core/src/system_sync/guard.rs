@@ -151,6 +151,7 @@ pub fn allowed<'a, A: Action<'a>>(
         return false;
     };
     calendar.writable
+        && !calendar.dingtalk
         && !entry.deleted
         && !entry.cancelled
         && !g.event_id.is_empty()

@@ -1766,6 +1766,9 @@ fn t55_real_verified_reminders_fall_back_and_recover() {
     assert_eq!(count(), 2);
     run(&e);
     assert_eq!(count(), 0);
+    p.state().cal.dingtalk = true;
+    assert_eq!(count(), 2);
+    p.state().cal = calendar();
     for fault in 0..6 {
         {
             let mut s = p.state();
@@ -2786,3 +2789,112 @@ mod days;
 mod edit;
 #[path = "withdraw.rs"]
 mod withdraw;
+
+#[test]
+fn t38_dingtalk_fields_and_owner_flag_override_provider_access() {
+    for field in ["account_type", "account_name", "name", "owner", "none"] {
+        let p = Phone::new();
+        match field {
+            "account_type" => p.state().cal.account_type = "com.DingTaLk.app".into(),
+            "account_name" => p.state().cal.account_name = "账号-钉钉".into(),
+            "name" => p.state().cal.name = "工作 DINGTALK".into(),
+            "owner" => p.state().cal.dingtalk = true,
+            _ => {}
+        }
+        let list = crate::connectors::calendars(Some(&p)).unwrap();
+        assert_eq!(list.calendars[0].dingtalk, field != "none", "{field}");
+        assert_eq!(list.calendars[0].writable, field == "none");
+        assert_eq!(list.suggested.is_empty(), field != "none");
+        assert_eq!(p.writes(), 0);
+    }
+}
+
+#[test]
+fn t39_dingtalk_converted_original_is_preserved() {
+    let (a, p, s) = (Local::new(0), Phone::new(), Session::default());
+    let e = a.engine(&p);
+    let mut other = calendar();
+    other.id = "6".into();
+    p.state().extra.push(other);
+    p.state().cal.dingtalk = true;
+    e.confirm(e.preview(Some("6")).unwrap(), &[]).unwrap();
+    let id = p.state().put(&sample());
+    let original = p.event(&id);
+    let cal = p.state().cal.clone();
+    let k = e.convert(&cal, &original, Scope::Series).unwrap();
+    a.items.edit(&k.id, |i| i.content.title = "本地".into());
+    a.queue(&k.id);
+    run(&e);
+    assert_eq!(p.writes(), 0);
+    assert_eq!(a.links()[0].note.as_deref(), Some("calendar_readonly"));
+    s.perform(&e, Request::Info(k.clone())).unwrap();
+    a.items.edit(&k.id, |i| i.deleted = true);
+    let r = s.perform(&e, Request::ConfirmDelete(vec![k.clone()]));
+    assert!(
+        matches!(r,Err(CoreError::PermissionDenied(ref m)) if m=="calendar_dingtalk"),
+        "{r:?}"
+    );
+    a.queue(&k.id);
+    run(&e);
+    assert!(a.links().is_empty());
+    assert_eq!(p.event(&id), original);
+    assert_eq!(p.writes(), 0);
+}
+
+#[test]
+fn t40_dingtalk_default_and_explicit_selection() {
+    use serde_json::json;
+    let (a, p, s) = (Local::new(1), Phone::new(), Session::default());
+    let e = a.engine(&p);
+    let old = s.perform(&e, Request::Preview(None)).unwrap();
+    p.state().cal.name = "公司钉钉".into();
+    let mut other = calendar();
+    other.id = "6".into();
+    other.primary = false;
+    p.state().extra.push(other);
+    let v = s.perform(&e, Request::Preview(None)).unwrap();
+    assert_eq!(v["blocked"], "dingtalk");
+    assert!(v["token"].is_null() && v["calendar"].is_null());
+    assert_eq!(v["choices"].as_array().unwrap().len(), 1);
+    assert_eq!(v["choices"][0]["id"], "6");
+    assert!(s.perform(&e, Request::Preview(Some("5".into()))).is_err());
+    assert!(s
+        .perform(
+            &e,
+            Request::Confirm(old["token"].as_str().unwrap().into(), vec![])
+        )
+        .is_err());
+    let normal = s.perform(&e, Request::Preview(Some("6".into()))).unwrap();
+    assert_eq!(normal.get("blocked"), Some(&json!(null)));
+    assert!(normal["token"].is_string());
+    assert_eq!(p.writes(), 0);
+}
+
+#[test]
+fn t40_dingtalk_existing_target_pauses_before_comparison() {
+    use serde_json::json;
+    let (a, p, s) = (Local::new(2), Phone::new(), Session::default());
+    let e = a.engine(&p);
+    start(&e);
+    p.state().cal.dingtalk = true;
+    p.state().events.remove("1");
+    p.state().writes = 0;
+    a.items.edit("2", |i| i.content.title = "改名".into());
+    a.queue("2");
+    let links = a.links();
+    let jobs = db::jobs(&a.db).unwrap();
+    let items = a.items.rows.borrow().clone();
+    s.perform(&e, Request::Background).unwrap();
+    let v = s.perform(&e, Request::Sync).unwrap();
+    assert_eq!(v["status"]["state"], "paused");
+    assert_eq!(v["status"]["paused"], "dingtalk");
+    assert_eq!(v["status"]["calendar"]["dingtalk"], true);
+    assert_eq!(v["status"]["calendar"]["writable"], false);
+    assert_eq!(v["status"]["system_rings"], false);
+    assert_eq!(v["deleted"], json!([]));
+    assert_eq!(v["status"]["missing"], json!([]));
+    assert_eq!(a.links(), links);
+    assert_eq!(db::jobs(&a.db).unwrap(), jobs);
+    assert!(*a.items.rows.borrow() == items);
+    assert_eq!(p.writes(), 0);
+}

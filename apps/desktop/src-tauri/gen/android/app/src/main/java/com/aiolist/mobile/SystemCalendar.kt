@@ -26,6 +26,7 @@ internal class SystemCalendar(private val resolver: ContentResolver) {
                 val account = c.getString(2)
                 val displayName = c.getString(3)
                 val owner = c.getString(8)
+                val dingtalk = isDingtalkCalendar(type, displayName, c.getString(9), owner, account)
                 val primary = if (c.isNull(7)) account != null && account == owner
                     else c.getInt(7) != 0
                 rows.put(JSObject().put("id", c.getLong(0).toString())
@@ -34,7 +35,8 @@ internal class SystemCalendar(private val resolver: ContentResolver) {
                     .put("name", displayName.orEmpty())
                     .put("birthday", isBirthdayCalendar(type, displayName, c.getString(9), owner, account))
                     .put("color", color(c.getInt(4)))
-                    .put("writable", c.getInt(5) >= Calendars.CAL_ACCESS_CONTRIBUTOR)
+                    .put("dingtalk", dingtalk)
+                    .put("writable", !dingtalk && c.getInt(5) >= Calendars.CAL_ACCESS_CONTRIBUTOR)
                     .put("visible", c.getInt(6) != 0)
                     .put("primary", primary))
             }

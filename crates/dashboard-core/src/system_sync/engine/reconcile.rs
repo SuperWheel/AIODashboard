@@ -156,7 +156,10 @@ impl<T: TimeZone> Engine<'_, T> {
                 continue;
             };
             let key = calendar_key(&c)?;
-            if group.iter().any(|l| l.calendar_key != key) {
+            if group
+                .iter()
+                .any(|l| l.calendar_key != key || c.dingtalk && l.origin == "aiolist")
+            {
                 report.paused.push(calendar);
                 continue;
             }

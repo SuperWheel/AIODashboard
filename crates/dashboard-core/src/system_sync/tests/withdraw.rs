@@ -266,3 +266,37 @@ fn t36_assistant_blocks_todo_export() {
     }
     actions::calendar::TEST_PHONE.with_borrow_mut(|v| *v = None);
 }
+
+#[test]
+fn t41_dingtalk_withdraw_and_disable_never_remove() {
+    for mode in ["keep", "clear"] {
+        let (a, p, s) = (Local::new(0), Phone::new(), Session::default());
+        let e = real(&a.db, &p);
+        enable(&e);
+        let (_, id) = legacy(&a, &p);
+        let (lost, _) = legacy(&a, &p);
+        db::unlink(&a.db, &db::by_item(&a.db, &lost).unwrap().unwrap().id).unwrap();
+        let old = s.perform(&e, Request::WithdrawPreview).unwrap();
+        if mode == "clear" {
+            p.state().cal.name = "工作钉钉".into();
+        } else {
+            p.state().cal.dingtalk = true;
+        }
+        let v = s.perform(&e, Request::WithdrawPreview).unwrap();
+        let kept = v["kept"].as_array().unwrap();
+        assert_eq!(kept.len(), 2);
+        assert!(kept.iter().all(|row| row["reason"] == "calendar_dingtalk"));
+        assert!(v["token"].is_null());
+        assert_eq!(
+            s.perform(&e, Request::Withdraw(token(&old))).unwrap()["removed"],
+            0
+        );
+        assert_eq!(
+            s.perform(&e, Request::Disable(mode.into())).unwrap()["state"],
+            "off"
+        );
+        assert_eq!(p.state().deletes, 0);
+        assert_eq!(p.writes(), 0);
+        assert!(p.state().events.contains_key(&id));
+    }
+}

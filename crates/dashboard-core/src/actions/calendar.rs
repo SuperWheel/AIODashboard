@@ -314,6 +314,9 @@ pub(super) fn prepare(
     let Some(p) = phone() else {
         return Ok(blocked("只在手机上可用"));
     };
+    if export && ss::export_targets_dingtalk(c, p.as_ref())? {
+        return Ok(blocked("钉钉的日历只读，请另选写入日历"));
+    }
     let targets: Vec<String> = if edit {
         vec![decode(&args["target"])?]
     } else {
@@ -377,6 +380,9 @@ pub(super) fn prepare(
             )?;
             if detail["title"] != r.title {
                 return Err(stale());
+            }
+            if (edit || delete) && detail["dingtalk"] == true {
+                return Ok(blocked("这是钉钉的日程，要修改请到钉钉里改"));
             }
             if edit && detail["has_guests"] == true {
                 return Ok(blocked("有其他参与人，请在日历页打开这条日程修改"));
@@ -481,6 +487,7 @@ pub(crate) fn confirm(c: &Connection, selected: &[&CardItem]) -> CoreResult<()> 
             Proof::Export(k, old) => {
                 if !assistant_service::include_todos(c)?
                     || !ss::enabled(c)?
+                    || ss::export_targets_dingtalk(c, p.as_ref())?
                     || LocalItems.get(c, k)?.as_ref() != Some(old)
                 {
                     return Err(stale());

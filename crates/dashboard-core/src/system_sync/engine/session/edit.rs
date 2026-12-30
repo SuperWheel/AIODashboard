@@ -319,11 +319,17 @@ pub(super) fn save<T: TimeZone>(
     form: EventForm,
     guests_confirmed: bool,
 ) -> CoreResult<Value> {
+    if seen.cal.dingtalk {
+        return Ok(blocked("calendar_dingtalk"));
+    }
     let permissions = e.phone.permissions()?;
     if permissions.access != Access::Granted {
         return Ok(blocked("calendar_permission"));
     }
     let cal = verify(e, seen)?;
+    if cal.dingtalk {
+        return Ok(blocked("calendar_dingtalk"));
+    }
     let event = &seen.event;
     let repeating = event.rrule.is_some() || event.rdate.is_some();
     let once = match scope {
@@ -387,6 +393,9 @@ pub(super) fn save<T: TimeZone>(
     let _round = e.lock()?;
     // 等待系统授权期间，用户或同步任务可能已经修改了日程。
     let cal = verify(e, seen)?;
+    if cal.dingtalk {
+        return Ok(blocked("calendar_dingtalk"));
+    }
     if !cal.writable {
         return Ok(blocked("calendar_readonly"));
     }

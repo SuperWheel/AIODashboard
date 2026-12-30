@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CalendarRulesTest {
+    @Test fun dingtalkMatchesEachCalendarField() {
+        assertTrue(isDingtalkCalendar("com.DingTalk.mobile", null, null, null, null))
+        assertTrue(isDingtalkCalendar(null, "公司钉钉", null, null, null))
+        assertTrue(isDingtalkCalendar(null, null, "DINGTALK_work", null, null))
+        assertTrue(isDingtalkCalendar(null, null, null, "owner@dingtalk.com", null))
+        assertTrue(isDingtalkCalendar(null, null, null, null, "钉钉账号"))
+        assertFalse(isDingtalkCalendar("local", "工作", "ding", "talk", "个人"))
+        assertFalse(isDingtalkCalendar(null, null, null, null, null))
+    }
+
     @Test fun capabilityDoesNotRequireAnExistingEntry() {
         assertTrue(supportsAlarm("XIAOMI", "generic"))
         assertTrue(supportsAlarm("generic", "PoCo"))

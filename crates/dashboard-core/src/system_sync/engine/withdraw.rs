@@ -26,7 +26,9 @@ impl Withdrawal {
                 .link
                 .as_ref()
                 .is_none_or(|l| base(l).is_ok_and(|b| matches_link(l, &b, e)));
-        Ok(if !identity_ok {
+        Ok(if cal.dingtalk {
+            Some("calendar_dingtalk")
+        } else if !identity_ok {
             Some("identity")
         } else if e.has_guests {
             Some("calendar_guests")
@@ -96,9 +98,10 @@ impl<T: TimeZone> Engine<'_, T> {
             }
             let mut event = base(&l)?.actual;
             let cal = calendars.iter().find(|c| {
-                c.id == l.calendar_id && calendar_key(c).is_ok_and(|key| key == l.calendar_key)
+                c.id == l.calendar_id
+                    && (c.dingtalk || calendar_key(c).is_ok_and(|key| key == l.calendar_key))
             });
-            if let (Some(cal), Some(id)) = (cal, &l.event_id) {
+            if let (Some(cal), Some(id)) = (cal.filter(|c| !c.dingtalk), &l.event_id) {
                 let Some(current) = self
                     .read(cal, std::slice::from_ref(id), true)?
                     .pop()
@@ -118,7 +121,7 @@ impl<T: TimeZone> Engine<'_, T> {
                 cal,
             )?;
         }
-        for cal in calendars.iter().filter(|c| c.writable) {
+        for cal in calendars.iter().filter(|c| c.writable || c.dingtalk) {
             for event in self.phone.marked(&cal.id).map_err(read_failure)? {
                 if event.deleted
                     || event.cancelled

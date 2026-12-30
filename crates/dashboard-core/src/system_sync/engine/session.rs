@@ -256,8 +256,12 @@ fn status<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<ExportStatus>
             None => "on",
         };
         out.paused = s.pause.filter(|p| *p != "permission");
-        out.calendar = cal;
-        out.system_rings = e.phone.permissions().is_ok_and(|p| p.rings);
+        out.calendar = cal.map(|mut c| {
+            c.dingtalk |= s.pause == Some("dingtalk");
+            c.normalized()
+        });
+        out.system_rings =
+            s.pause != Some("dingtalk") && e.phone.permissions().is_ok_and(|p| p.rings);
         out.unwritten = e.unwritten()?;
     } else if out.days.on {
         // 没开写入时没有 needs_permission 这个状态，读不出来统一按不可用显示。
@@ -343,24 +347,22 @@ fn as_json(v: impl Serialize) -> CoreResult<Value> {
     serde_json::to_value(v).map_err(|_| invalid())
 }
 fn preview<T: TimeZone>(e: &Engine<T>, s: &mut State, id: Option<&str>) -> CoreResult<Value> {
-    let choices: Vec<_> = e
-        .calendars(true)?
-        .into_iter()
-        .filter(|c| c.writable)
-        .collect();
-    let p = match e.preview(id) {
+    let _round = e.lock()?;
+    let calendars = e.calendars(true)?;
+    let choices: Vec<_> = calendars.iter().filter(|c| c.writable).collect();
+    let empty = |blocked: Option<&str>| json!({"token":null,"calendar":null,"blocked":blocked,"choices":choices,"write":[],"with_reminders":0,"skipped":[],"duplicates":[],"claims":0,"remove":0});
+    let p = match e.build_preview(id, &calendars) {
         Ok(p) => p,
-        Err(CoreError::Validation(m)) if m == "select_calendar" => {
-            return Ok(
-                json!({"token":null,"calendar":null,"choices":choices,"write":[],"with_reminders":0,"skipped":[],"duplicates":[],"claims":0,"remove":0}),
-            )
+        Err(CoreError::Validation(m)) if m == "select_calendar" => return Ok(empty(None)),
+        Err(CoreError::PermissionDenied(m)) if id.is_none() && m == "calendar_dingtalk" => {
+            return Ok(empty(Some("dingtalk")))
         }
         Err(err) => return Err(err),
     };
     let item = |k: &Key| {
         p.items.iter().find(|(key,_)|key==k).map(|(_,i)|view(k,i)).unwrap_or_else(||json!({"kind":k.kind,"id":k.id,"title":"","day":null,"time":null,"repeat":false}))
     };
-    let mut v = json!({"choices":choices,"calendar":p.calendar,"write":p.write.iter().map(item).collect::<Vec<_>>(),"claims":p.claims.len(),"remove":p.remove,"with_reminders":p.with_reminders,
+    let mut v = json!({"blocked":null,"choices":choices,"calendar":p.calendar,"write":p.write.iter().map(item).collect::<Vec<_>>(),"claims":p.claims.len(),"remove":p.remove,"with_reminders":p.with_reminders,
  "skipped":p.skipped.iter().map(|(k,r)|json!({"item":item(k),"reason":r})).collect::<Vec<_>>(),
  "duplicates":p.duplicates.iter().map(|(k,m)|json!({"item":item(k),"matches":m})).collect::<Vec<_>>()});
     v["token"] = json!(s.put(Ticket::List(Box::new(p))));
@@ -428,7 +430,8 @@ fn detail<T: TimeZone>(
         "title":event.title,"day":editor.form.start_day,"time":editor.form.start_time,
         "calendar_name":cal.name,"writable":cal.writable,"has_guests":event.has_guests,
         "repeating":repeating,"series":series,"can_delete":writable,"can_edit":writable,
-        "edit_reason":(!writable).then_some("calendar_readonly"),
+        "dingtalk":cal.dingtalk,
+        "edit_reason":(!writable).then_some(if cal.dingtalk {"calendar_dingtalk"} else {"calendar_readonly"}),
         "form":editor.form,"rule_locked":editor.rule_locked,"remind_locked":editor.remind_locked
     });
     v["token"] = json!(s.put(Ticket::Event(Box::new(Seen {
@@ -473,6 +476,9 @@ fn act<T: TimeZone>(
         }
         _ => return Err(invalid()),
     };
+    if delete.is_some() && seen.cal.dingtalk {
+        return Ok(json!({"deleted":false,"reason":"calendar_dingtalk"}));
+    }
     if delete.is_some() && e.phone.permissions()?.access != Access::Granted {
         return Ok(json!({"deleted":false,"reason":"calendar_permission"}));
     }
@@ -480,7 +486,9 @@ fn act<T: TimeZone>(
     let Some(guests_confirmed) = delete else {
         return Ok(json!({"id":e.convert(&cal,&seen.event,scope)?.id}));
     };
-    let reason = if seen.event.has_guests && !guests_confirmed {
+    let reason = if cal.dingtalk {
+        Some("calendar_dingtalk")
+    } else if seen.event.has_guests && !guests_confirmed {
         Some("calendar_guests")
     } else if !cal.writable {
         Some("calendar_readonly")
@@ -519,8 +527,9 @@ fn originals<T: TimeZone>(
             .filter(|i| i.deleted)
             .ok_or_else(stale)?;
         let b = base(&l)?;
-        if !keep {
-            if let Some(reason) = b.protected_original(None) {
+        let calendar = (!keep).then(|| e.calendar(&l, false)).transpose()?;
+        if let Some(c) = &calendar {
+            if let Some(reason) = b.protected_original(Some((c, &b.actual))) {
                 return Err(CoreError::PermissionDenied(reason.into()));
             }
         }
@@ -537,11 +546,11 @@ fn originals<T: TimeZone>(
         if !shown && !local {
             return Err(stale());
         }
-        if keep {
+        let Some(c) = calendar else {
             rows.push((l, None));
             continue;
-        }
-        let c = e.calendar(&l, true)?;
+        };
+        e.require_write()?;
         let current = e.one(&c, &b.actual.event_id)?;
         if let Some(reason) = b.protected_original(Some((&c, &current))) {
             return Err(CoreError::PermissionDenied(reason.into()));
@@ -577,7 +586,14 @@ fn prepare_sync<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<bool> {
     s.pause = None;
     s.wake = None;
     let target = e.target()?;
-    let calendars = e.calendars(true)?;
+    let calendars = e.calendars(false)?;
+    if target.is_some() && dingtalk_target(&calendars, target.as_ref()) {
+        // 旧目标不能参与缺失比对，否则会把本机条目当成已在系统删除。
+        s.pause = Some("dingtalk");
+        s.missing.clear();
+        return Ok(false);
+    }
+    e.require_write()?;
     if target
         .as_ref()
         .is_some_and(|t| default_calendar(&calendars, Some(t)).is_none())
@@ -732,6 +748,9 @@ impl Session {
             resolve: |_| None,
         };
         let cal = verify(&engine, &seen)?;
+        if writes_original && (cal.dingtalk || seen.cal.dingtalk) {
+            return Err(CoreError::PermissionDenied("calendar_dingtalk".into()));
+        }
         // 写权限等用户点了确认再申请
         if writes_original
             && (!cal.writable || seen.event.has_guests || seen.event.marker.is_some())

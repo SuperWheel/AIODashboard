@@ -115,7 +115,9 @@ fn unavailable() -> CoreError {
 #[cfg(any(test, target_os = "android"))]
 fn calendar_error(code: &str) -> CoreError {
     match code {
-        "calendar_permission" | "calendar_readonly" => CoreError::PermissionDenied(code.into()),
+        "calendar_permission" | "calendar_readonly" | "calendar_dingtalk" => {
+            CoreError::PermissionDenied(code.into())
+        }
         "calendar_guests" => CoreError::Conflict(code.into()),
         "calendar_unavailable" => CoreError::Unavailable(code.into()),
         _ => unavailable(),
@@ -488,6 +490,7 @@ mod writer_tests {
             "calendar_permission",
             "calendar_unavailable",
             "calendar_readonly",
+            "calendar_dingtalk",
             "calendar_guests",
         ] {
             assert!(calendar_error(code).to_string().contains(code));

@@ -323,10 +323,7 @@ pub fn verified_reminders(
         return Ok(keys);
     }
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let target = settings_repo::get(c, TARGET)?
-        .map(|s| decode::<Option<SystemCalendar>>(&s))
-        .transpose()?
-        .flatten();
+    let target = saved_target(c)?;
     let mut groups = BTreeMap::<String, Vec<Record>>::new();
     for l in db::all(c)? {
         if l.state == "linked"
@@ -345,7 +342,7 @@ pub fn verified_reminders(
     if access.access != Access::Granted || access.write != Access::Granted || !access.rings {
         return Ok(keys);
     }
-    let calendars = phone.calendars()?;
+    let calendars = crate::connectors::read_calendars(phone)?;
     for (id, links) in groups {
         let Some(cal) = calendars
             .iter()

@@ -7,9 +7,11 @@ pub fn default_calendar<'a>(
 ) -> Option<&'a SystemCalendar> {
     let mut choices = calendars.iter().filter(|c| {
         c.writable
+            && !c.dingtalk
             && match fixed {
                 Some(f) => {
-                    f.id == c.id
+                    !f.dingtalk
+                        && f.id == c.id
                         && f.account_type == c.account_type
                         && f.account_name == c.account_name
                         && f.name == c.name
