@@ -66,12 +66,20 @@
 //! - "19"：系统日历和本机提醒（020），数据库 V20。Todo 新增布尔值 `remind_alarm`，
 //!   默认 false，随 sync.protocol/v1 合并。旧客户端可跳过，升级时从已有操作补读。
 //!   偏好新增 `reminder_show_title`，默认 false。退出码、既有字段和同步协议版本不变。
+//!
+//! - "21"：新建待办和日程默认不提醒（025）。编号 20 由变更包 024 使用。
+//!   字段、退出码、同步协议不变。已有条目不变。
+//!
+//! | 协议 19 | 协议 21 | 按 19 写的调用方会怎样 |
+//! |---|---|---|
+//! | 新建有日期、不给提醒 → `[0]` | `[]` | 想要准时提醒的要写 `--remind 0` 或 `"reminders":[0]`，否则不会提醒 |
+//! | 不要提醒要写 `--no-remind` 或 `[]` | 可以不写，写了照样有效 | 无 |
 
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "19";
+pub const SCHEMA_VERSION: &str = "21";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,4 +158,13 @@ impl<T: Serialize> Envelope<T> {
                 .to_string()
         })
     }
+}
+
+#[test]
+fn r025_a6_schema_version_on_success_and_error() {
+    assert_eq!(Envelope::ok(()).meta.schema_version, "21");
+    assert_eq!(
+        Envelope::err("validation", "无效").meta.schema_version,
+        "21"
+    );
 }

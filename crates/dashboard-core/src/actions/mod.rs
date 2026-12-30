@@ -163,7 +163,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let tag = json!({"type":["string","null"],"minLength":1,"maxLength":20,"description":"标签名称，不能用编号"});
     let nullable = json!({"type":["string","null"],"minLength":1});
     let tag_name = json!({"type":"string","minLength":1,"maxLength":20});
-    let remind = json!({"type":["array","null"],"maxItems":5,"items":{"type":"integer","minimum":0,"maximum":crate::schedule::REMIND_MAX},"description":"提前分钟，最多 5 个，0 准时，[] 或 null 不提醒"});
+    let remind = json!({"type":["array","null"],"maxItems":5,"items":{"type":"integer","minimum":0,"maximum":crate::schedule::REMIND_MAX},"description":"提前分钟，最多 5 个，0 准时。新建省略不提醒，修改省略不改，[] 或 null 清空"});
     let strings = json!({"type":"array","items":text,"minItems":1});
     let reminders = json!({"type":["array","null"],"maxItems":5,"items":object(json!({"days_before":{"type":"integer","minimum":0,"maximum":30},"time":{"type":"string","pattern":"^([01][0-9]|2[0-3]):[0-5][0-9]$"}}), &["days_before","time"])});
     let boolean = json!({"type":"boolean"});
@@ -211,14 +211,14 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let create = Write(write::todo, write::apply_todo, write::undo_todo);
     add(
         "todo.create",
-        "新建待办或新建日程 {title, kind?:todo|event, color?:日程颜色, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, reminders?:提前分钟数组, remind_alarm?:布尔, notes?, location?, links?:[网址], children?:[子任务标题], parent?:父任务代号}，parent 和 children 互斥，重复时给出第一次的日期，工作日用 weekly 加 [1,2,3,4,5]",
+        "新建待办或新建日程 {title, kind?:todo|event, color?:日程颜色, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, reminders?:提前分钟数组（省略不提醒，[] 或 null 明确关闭）, remind_alarm?:布尔, notes?, location?, links?:[网址], children?:[子任务标题], parent?:父任务代号}，parent 和 children 互斥，重复时给出第一次的日期，工作日用 weekly 加 [1,2,3,4,5]",
         json!({"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag,"kind":todo_kind,"color":color,"reminders":remind,"remind_alarm":boolean,"notes":text,"location":text,"links":strings,"children":strings,"parent":text}),
         &["title"],
         create,
     );
     add(
         "todo.update",
-        "修改待办或日程，可把待办改成日程或改回待办、设多个提醒 {target, kind?:todo|event, color?:日程颜色, title?, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, reminders?:提前分钟数组, remind_alarm?:布尔, notes?, location?, add_links?:[网址]}，省略不改，null 清除时间、标签、提醒、备注或地点，none 停止重复，改时间影响以后每一次。给 repeat 替换整个规则，单给间隔或周几只改该项。工作日用 weekly 加 [1,2,3,4,5]",
+        "修改待办或日程，可把待办改成日程或改回待办、设多个提醒 {target, kind?:todo|event, color?:日程颜色, title?, schedule?, repeat?:none|daily|weekly|monthly|yearly, repeat_interval?:1–99, repeat_weekdays?:周一至周日用 1–7 的数组, tag?:标签名, reminders?:提前分钟数组（省略不改，[] 或 null 清空）, remind_alarm?:布尔, notes?, location?, add_links?:[网址]}，省略不改，null 清除时间、标签、备注或地点，none 停止重复，改时间影响以后每一次。给 repeat 替换整个规则，单给间隔或周几只改该项。工作日用 weekly 加 [1,2,3,4,5]",
         json!({"target":text,"title":text,"schedule":schedule,"repeat":todo_repeat,"repeat_interval":interval,"repeat_weekdays":weekdays,"tag":tag,"kind":todo_kind,"color":color,"reminders":remind,"remind_alarm":boolean,"notes":nullable,"location":nullable,"add_links":strings}),
         &["target"],
         create,
@@ -530,7 +530,7 @@ fn check_value(k: &str, v: &Value, rule: &Value) -> CoreResult<()> {
 const PROPOSE: &str = concat!(
     "提出 1–30 个写入动作，或单个跳转或敏感动作。不能混合。say 可写卡片上方一句话。",
     "仅用户明确要求打开时 direct=true。target 只用 t1、s1 等代号。日期 YYYY-MM-DD。",
-    "parent 也用代号。待办和日程可设多个提醒，reminders 如 [0,15,1440]，0 准时，最多 5 个 0–527040 的整数，[] 或 null 不提醒。链接用 http 或 https。特殊日提醒 [] 或 null 为不提醒。",
+    "parent 也用代号。待办和日程仅用户明确要求才填 reminders，没提就省略。要提醒或闹钟但没说提前多久填 [0]，取消填 []。可设多个提醒，如 [0,15,1440]，0 准时，最多 5 个 0–527040 的整数。链接用 http 或 https。特殊日提醒 [] 或 null 为不提醒。",
     "颜色用 #RRGGBB，日程和特殊日也可填暖金、玫红、藤紫、湖蓝、青玉、石墨，标签可填湖蓝、琥珀、藤紫、玫红、橄榄、青绿。",
     "tag 填一个标签名称（1–20 字），优先用已有标签，一张卡片最多 6 个新标签。归类时每条 todo.update 只填 target 和 tag。",
     r#"schedule 示例 {"start":{"day":"2026-12-31","time":"09:00"},"end":{"day":"2026-12-31","time":"10:00"}}"#,

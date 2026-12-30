@@ -865,7 +865,7 @@ pub(crate) fn insert(
         schedule,
         parent.is_some(),
     )?;
-    let reminders = kind::create_reminders(&schedule, false, input.reminders.clone())?;
+    let reminders = kind::create_reminders(&schedule, input.remind_alarm, input.reminders.clone())?;
     let mut patch = json!({
         "title": input.title.trim(),
         "notes": input.notes,
@@ -909,7 +909,6 @@ pub(crate) fn insert(
         let draft = CreateTodoInput {
             title: child.title.clone(),
             parent_id: Some(t.id.clone()),
-            reminders: Some(None),
             ..Default::default()
         };
         insert(tx, &draft, actor.clone())?;

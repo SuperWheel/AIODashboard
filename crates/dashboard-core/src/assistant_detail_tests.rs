@@ -69,7 +69,17 @@ fn t1_create_reminder() {
 fn t2_t4_details_stale_clear_and_partial_undo() {
     for key in ["reminders", "location", "notes"] {
         let c = db();
-        let t = add(&c, "上课", 0, None);
+        let t = todo::create(
+            &c,
+            &CreateTodoInput {
+                title: "上课".into(),
+                schedule: Schedule::on(&day(0)),
+                reminders: Some(Some(vec![0])),
+                ..Default::default()
+            },
+            Actor::User,
+        )
+        .unwrap();
         run(&c, "todo.update", json!({"target":t.id,"reminders":null}));
         let data = one(
             "todo.update",
@@ -266,7 +276,7 @@ fn t6_links_repeat() {
     let t = run(
         &c,
         "todo.create",
-        json!({"title":"课","schedule":Schedule::on(TODAY),"repeat":"daily","links":["https://example.org/old"]}),
+        json!({"title":"课","schedule":Schedule::on(TODAY),"repeat":"daily","reminders":[0],"links":["https://example.org/old"]}),
     );
     let id = t["id"].as_str().unwrap();
     todo::set_done(&c, id, true, None, Actor::User).unwrap();

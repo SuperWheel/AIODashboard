@@ -28,7 +28,7 @@ Platform       macOS（SQLite WAL 支持多进程并发）
 
 ## AI CLI 协议
 
-- 统一信封：`{ "success": bool, "data": T|null, "error": {code,message}|null, "meta": {"schema_version":"19"} }`
+- 统一信封：`{ "success": bool, "data": T|null, "error": {code,message}|null, "meta": {"schema_version":"21"} }`
 - Exit Code：0/1/2/3/4/5（见 README）
 - `--json` 全局开关；`--stdin` 复杂输入；`--dry-run` 危险操作预览
 - `DASHBOARD_ACTOR` 环境变量标记来源，写入 `activity_log`

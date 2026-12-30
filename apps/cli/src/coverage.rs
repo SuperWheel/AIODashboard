@@ -634,3 +634,21 @@ fn system_coverage_tracks_each_binding() {
         }
     }
 }
+
+#[test]
+fn r025_b8_coverage_reminders_are_optional_on_create() {
+    let db = rusqlite::Connection::open_in_memory().unwrap();
+    dashboard_storage::migrate(&db).unwrap();
+    let brief = dashboard_core::assistant_service::todo_brief(&db).unwrap();
+    let proposal = dashboard_core::assistant_service::propose(
+        &db,
+        &actions::new_refs(&brief),
+        serde_json::json!({"actions":[{"action":"todo.create","args":{"title":"覆盖检查","schedule":{"end":{"day":"2099-01-01"}}}}]}),
+    ).unwrap();
+    let actions::Proposal::Card(card) = proposal.proposal else {
+        panic!("缺确认卡片")
+    };
+    let item = &card.payload().items()[0];
+    assert!(item.args.get("reminders").is_none());
+    assert!(!item.fields.iter().any(|f| f.key == "reminders"));
+}

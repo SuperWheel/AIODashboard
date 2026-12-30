@@ -114,7 +114,7 @@ fn chain_task_priority_flags() {
     assert_eq!(code, 0, "{out}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["data"]["priority"], 4);
-    assert_eq!(v["meta"]["schema_version"], "19");
+    assert_eq!(v["meta"]["schema_version"], "21");
     let id = v["data"]["id"].as_str().unwrap().to_string();
 
     // update --priority 2
@@ -154,7 +154,7 @@ fn chain_core_create_then_cli_read_json() {
     assert_eq!(code, 0);
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["success"], true);
-    assert_eq!(v["meta"]["schema_version"], "19");
+    assert_eq!(v["meta"]["schema_version"], "21");
     let items = v["data"].as_array().unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["id"], task.id.as_str());
@@ -295,7 +295,7 @@ fn ai_error_protocol_not_found_exit_code_3() {
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["success"], false);
     assert_eq!(v["error"]["code"], "not_found");
-    assert_eq!(v["meta"]["schema_version"], "19");
+    assert_eq!(v["meta"]["schema_version"], "21");
 }
 
 #[test]
@@ -387,7 +387,7 @@ fn plugin_unknown_id_exit_code_3() {
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["success"], false);
     assert_eq!(v["error"]["code"], "not_found");
-    assert_eq!(v["meta"]["schema_version"], "19");
+    assert_eq!(v["meta"]["schema_version"], "21");
 }
 
 /// T4：manifest 非法的目录在 list 中以 error 呈现，不影响整体。
@@ -537,7 +537,7 @@ fn chain_task_recurrence() {
     assert_eq!(code, 0, "{out}");
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["data"]["recurrence"]["kind"], "weekly");
-    assert_eq!(v["meta"]["schema_version"], "19");
+    assert_eq!(v["meta"]["schema_version"], "21");
     let id_on = v["data"]["id"].as_str().unwrap().to_string();
     let (code, out) = env.cli(&["task", "checkin", &id_on, "--json"]);
     assert_eq!(code, 0, "{out}");
@@ -754,7 +754,7 @@ fn command_json(env: &Env, group: &str, args: &[&str]) -> Value {
     let (code, out) = env.cli(&[&[group][..], args, &["--json"]].concat());
     assert_eq!(code, 0, "{args:?} {out}");
     let body: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(body["meta"]["schema_version"], "19");
+    assert_eq!(body["meta"]["schema_version"], "21");
     body["data"].clone()
 }
 
@@ -939,7 +939,7 @@ fn todo_missing_id_rolls_back_delete_and_restore_many() {
         let (code, out) = env.cli(&["todo", verb, ids[0], "tdo_missing", ids[1], "--json"]);
         assert_eq!(code, 3, "{out}");
         let body: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(body["meta"]["schema_version"], "19");
+        assert_eq!(body["meta"]["schema_version"], "21");
         assert_eq!(body["error"]["code"], "not_found");
         assert_eq!(todo(&["search", "批量"]), before);
     }
@@ -1199,7 +1199,7 @@ fn special_day_cli_missing_id_rolls_back_batch() {
     ]);
     assert_eq!(code, 3, "{out}");
     let body: Value = serde_json::from_str(&out).unwrap();
-    assert_eq!(body["meta"]["schema_version"], "19");
+    assert_eq!(body["meta"]["schema_version"], "21");
     assert_eq!(body["error"]["code"], "not_found");
     assert_eq!(special(&["list"]), before);
 }
@@ -1223,7 +1223,7 @@ fn special_day_cli_rejects_invalid_reminders() {
         assert_eq!(code, 2, "{out}");
         let body: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(body["error"]["code"], "validation");
-        assert_eq!(body["meta"]["schema_version"], "19");
+        assert_eq!(body["meta"]["schema_version"], "21");
     }
     assert_eq!(
         command_json(&env, "special-day", &["list"]),
@@ -1696,7 +1696,7 @@ fn todo_batch_stdin_is_atomic() {
         r#"[{"title":"x","schedule":{"start":{"day":"2025-04-01"}},"links":["https://example.org"],"location":"教室","reminders":[15]},{"title":"y","notes":"test"}]"#,
     );
     assert_eq!(code, 0);
-    assert_eq!(out["meta"]["schema_version"], "19");
+    assert_eq!(out["meta"]["schema_version"], "21");
     assert_eq!(out["data"].as_array().unwrap().len(), 2);
     assert_eq!(out["data"][0]["schedule"]["end"]["day"], "2025-04-01");
     assert_eq!(out["data"][0]["schedule"]["all_day"], false);
@@ -1865,7 +1865,7 @@ fn sync_cli_uses_stdin_and_never_echoes_secrets() {
         assert_eq!(actual, code);
         assert!(!text.contains("fixture-secret"));
         let result: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(result["meta"]["schema_version"], "19");
+        assert_eq!(result["meta"]["schema_version"], "21");
         if cmd == "run" {
             assert_eq!(result["error"]["code"], "unavailable");
         }
@@ -1906,7 +1906,7 @@ fn e4_assistant_sessions_and_show_read_only() {
         let (code, text) = env.cli(args);
         assert_eq!(code, 0, "{text}");
         let v: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(v["meta"]["schema_version"], "19");
+        assert_eq!(v["meta"]["schema_version"], "21");
         v["data"].clone()
     };
     let list = read(&["assistant", "sessions", "--limit", "1", "--json"]);
@@ -2012,7 +2012,7 @@ fn g14_action_cli() {
         let (actual, out) = e.cli(args);
         assert_eq!(actual, code, "{out}");
         let v: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["meta"]["schema_version"], "19");
+        assert_eq!(v["meta"]["schema_version"], "21");
         v["data"].clone()
     };
     assert_eq!(
@@ -2231,7 +2231,7 @@ fn t15_action_tags_cli() {
         let (code, out) = e.cli(args);
         assert_eq!(code, 0, "{out}");
         let v: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["meta"]["schema_version"], "19");
+        assert_eq!(v["meta"]["schema_version"], "21");
         v["data"].clone()
     };
     let list = run(&["action", "list", "--json"]);
@@ -2281,7 +2281,7 @@ fn s9_assistant_process_and_action_labels_v17() {
         let (code, out) = env.cli(args);
         assert_eq!(code, 0, "{out}");
         let v: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(v["meta"]["schema_version"], "19");
+        assert_eq!(v["meta"]["schema_version"], "21");
         v["data"].clone()
     };
     let id = &turn.session_id;
@@ -2328,7 +2328,7 @@ fn e12_assistant_show_v17_only_public_attachment_metadata() {
     assert_eq!(code, 0);
     assert!(!text.contains("secret-body"));
     let v: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(v["meta"]["schema_version"], "19");
+    assert_eq!(v["meta"]["schema_version"], "21");
     let msgs = &v["data"]["messages"];
     assert_eq!(
         msgs[0]["attachments"],
@@ -2598,7 +2598,7 @@ fn t15_assistant_model_is_read_only_and_redacted() {
             }
             if json {
                 let body: Value = serde_json::from_slice(&result.stdout).unwrap();
-                assert_eq!(body["meta"]["schema_version"], "19");
+                assert_eq!(body["meta"]["schema_version"], "21");
                 if expected == 0 {
                     assert_eq!(
                         body["data"],
@@ -2628,27 +2628,163 @@ mod split {
         let (code, out) = env.cli(&[&["todo", "--json"][..], args].concat());
         assert_eq!(code, 2, "{args:?} {out}");
         let body: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(body["meta"]["schema_version"], "19");
+        assert_eq!(body["meta"]["schema_version"], "21");
         assert_eq!(body["success"], false);
         assert_eq!(body["error"]["code"], "validation");
         body["error"]["message"].as_str().unwrap().to_owned()
     }
 
     #[test]
+    fn r025_a3_add_default_and_explicit_reminders() {
+        let env = Env::new();
+        for args in [
+            &["add", "待办", "--due", "2099-01-02"][..],
+            &[
+                "add",
+                "日程",
+                "--kind",
+                "event",
+                "--start",
+                "2099-01-02T10:00",
+            ],
+            &["add", "静音", "--due", "2099-01-02", "--no-remind"],
+        ] {
+            assert_eq!(todo_json(&env, args)["reminders"], json!([]));
+        }
+        for (due, at) in [
+            ("2099-12-30", "2099-12-30T09:00"),
+            ("2099-12-30T15:00", "2099-12-30T15:00"),
+        ] {
+            let t = todo_json(&env, &["add", "准时", "--due", due, "--remind", "0"]);
+            assert_eq!(t["reminders"], json!([0]));
+            let shown = todo_json(&env, &["show", t["id"].as_str().unwrap()]);
+            assert_eq!(shown["remind_times"], json!([at]));
+        }
+        let (code, batch) = todo_stdin(
+            &env,
+            r#"[{"title":"待办","schedule":{"end":{"day":"2099-01-02"}}},{"title":"日程","kind":"event","schedule":{"start":{"day":"2099-01-02","time":"10:00"}}}]"#,
+        );
+        assert_eq!(code, 0, "{batch}");
+        assert_eq!(batch["data"][0]["reminders"], json!([]));
+        assert_eq!(batch["data"][1]["reminders"], json!([]));
+    }
+
+    #[test]
+    fn r025_a4_edit_and_action_clear_alarm() {
+        let env = Env::new();
+        for clear in [None, Some(json!([])), Some(Value::Null)] {
+            let t = todo_json(
+                &env,
+                &[
+                    "add",
+                    "任务",
+                    "--due",
+                    "2099-01-02",
+                    "--remind",
+                    "0",
+                    "--remind-alarm",
+                ],
+            );
+            let id = t["id"].as_str().unwrap();
+            let renamed = todo_json(&env, &["edit", id, "--title", "改名"]);
+            assert_eq!(renamed["reminders"], json!([0]));
+            assert_eq!(renamed["remind_alarm"], true);
+            if let Some(value) = clear {
+                let args = json!({"target":id,"reminders":value});
+                command_json(
+                    &env,
+                    "action",
+                    &["run", "todo.update", "--args", &args.to_string()],
+                );
+            } else {
+                todo_json(&env, &["edit", id, "--no-remind"]);
+            }
+            let saved = todo_json(&env, &["show", id]);
+            assert_eq!(saved["reminders"], json!([]));
+            assert_eq!(saved["remind_alarm"], false);
+        }
+    }
+
+    #[test]
+    fn r025_a5_existing_reminder_survives_reopen_and_edits() {
+        let env = Env::new();
+        let t = todo_json(
+            &env,
+            &["add", "旧条目", "--due", "2099-01-02", "--remind", "0"],
+        );
+        let id = t["id"].as_str().unwrap();
+        for args in [
+            &["show", id][..],
+            &["edit", id, "--title", "新标题"],
+            &["edit", id, "--due", "2099-01-03T12:00"],
+        ] {
+            assert_eq!(todo_json(&env, args)["reminders"], json!([0]));
+        }
+        let saved = todo_json(&env, &["show", id]);
+        assert_eq!(saved["title"], "新标题");
+        assert_eq!(saved["reminders"], json!([0]));
+        assert_eq!(saved["remind_times"], json!(["2099-01-03T12:00"]));
+    }
+
+    #[test]
+    fn r025_a7_help_and_action_descriptions() {
+        use dashboard_core::actions;
+        let env = Env::new();
+        for command in ["add", "edit"] {
+            let (code, help) = env.cli(&["todo", command, "--help"]);
+            assert_eq!(code, 0);
+            for phrase in [
+                "新建默认不提醒",
+                "编辑时清空",
+                "--remind",
+                "--no-remind",
+                "09:00",
+            ] {
+                assert!(help.contains(phrase), "{phrase}: {help}");
+            }
+            assert!(!help.contains("默认准时提醒"));
+        }
+        for (name, hint) in [("todo.create", "省略不提醒"), ("todo.update", "省略不改")] {
+            let action = actions::catalog().iter().find(|a| a.name == name).unwrap();
+            assert!(action.description.contains(hint));
+            assert!(action.description.contains("[] 或 null"));
+            let schema = &action.parameters["properties"]["reminders"]["description"];
+            assert!(schema.as_str().unwrap().contains(hint));
+        }
+        let propose = actions::tool_specs()
+            .into_iter()
+            .find(|t| t.name == "propose")
+            .unwrap();
+        assert!(propose.description.contains("没提就省略"));
+    }
+
+    #[test]
+    fn r025_a8_remind_and_no_remind_conflict() {
+        let env = Env::new();
+        for cmd in ["add", "edit"] {
+            let out = env.output(&["todo", cmd, "x", "--remind", "0", "--no-remind"]);
+            assert_eq!(out.status.code(), Some(2));
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                err.contains("--remind ") && err.contains("--no-remind"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
     fn i1_i2_due_and_defaults() {
         let env = Env::new();
-        for (args, end, times) in [
+        for (args, end) in [
             (
                 &["--due", "2099-12-30T15:00"][..],
                 json!({"day":"2099-12-30","time":"15:00"}),
-                json!(["2099-12-30T15:00"]),
             ),
             (
                 &["--due", "2099-12-30"],
                 json!({"day":"2099-12-30","time":null}),
-                json!(["2099-12-30T09:00"]),
             ),
-            (&[], Value::Null, json!([])),
+            (&[], Value::Null),
         ] {
             let t = todo_json(&env, &[&["add", "交表"][..], args].concat());
             let show = todo_json(&env, &["show", t["id"].as_str().unwrap()]);
@@ -2659,14 +2795,11 @@ mod split {
                     v["schedule"],
                     json!({"start":null,"end":end,"all_day":false})
                 );
-                assert_eq!(
-                    v["reminders"],
-                    if end.is_null() { json!([]) } else { json!([0]) }
-                );
+                assert_eq!(v["reminders"], json!([]));
                 assert!(v.get("remind_minutes").is_none() && v.get("remind_at").is_none());
             }
             assert_eq!(show.get("event_state"), Some(&Value::Null));
-            assert_eq!(show["remind_times"], times);
+            assert_eq!(show["remind_times"], json!([]));
         }
         for flag in ["--start", "--end", "--all-day"] {
             let mut args = vec!["todo", "add", "冲突", "--due", "2099-12-30", flag];

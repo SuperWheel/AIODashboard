@@ -235,25 +235,31 @@ fn b6_normalize_and_bound_reminders() {
 }
 
 #[test]
-fn b7_create_reminders_distinguish_omitted_and_empty() {
+fn r025_a1_b7_create_reminders_distinguish_omitted_and_empty() {
     let s = due(DAY, "");
     for dated in [
         &s,
         &event(DAY, "", DAY, ""),
         &event(DAY, "10:00", DAY, "11:00"),
     ] {
-        assert_eq!(kind::create_reminders(dated, false, None).unwrap(), [0]);
+        assert!(kind::create_reminders(dated, false, None)
+            .unwrap()
+            .is_empty());
+        assert_eq!(kind::create_reminders(dated, true, None).unwrap(), [0]);
     }
-    for (s, inline, given) in [
+    assert_eq!(
+        kind::create_reminders(&s, true, Some(Some(vec![30, 15, 30]))).unwrap(),
+        [15, 30]
+    );
+    for (s, alarm, given) in [
         (s.clone(), false, Some(Some(vec![]))),
         (s.clone(), false, Some(None)),
-        (s.clone(), true, None),
+        (s.clone(), true, Some(None)),
+        (s.clone(), true, Some(Some(vec![]))),
         (Schedule::default(), false, None),
         (due("", "15:00"), false, None),
     ] {
-        assert!(kind::create_reminders(&s, inline, given)
-            .unwrap()
-            .is_empty());
+        assert!(kind::create_reminders(&s, alarm, given).unwrap().is_empty());
     }
 }
 
