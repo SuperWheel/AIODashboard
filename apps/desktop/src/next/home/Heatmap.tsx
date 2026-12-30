@@ -10,7 +10,7 @@ const swatch = (level: HeatLevel) => ({
 });
 
 function cellStyle(cell: HeatCell) {
-  if (cell.isFuture) return undefined;
+  if (cell.isFuture) return { background: "var(--nx-heat-future)" };
   return {
     ...swatch(cell.level),
     outline: cell.isToday ? "2px solid var(--aci)" : undefined,

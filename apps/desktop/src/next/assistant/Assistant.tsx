@@ -22,12 +22,10 @@ import { useRaise } from "./useRaise";
 import type { VeilView } from "./veil";
 import { ComposerVoiceScreen, OrbVoiceScreen } from "./VoiceScreens";
 
-function veilView({ surface, voice, messages, menu }: AssistantState): VeilView | null {
+function veilView({ surface, voice, messages }: AssistantState): VeilView | null {
   if (voice?.origin === "orb") return "voice";
   if (surface === "history") return "history";
-  if (surface === "chat" && messages.length > 0) return "chat";
-  // 菜单把欢迎语推高了，毛玻璃也要到得更高，否则字压在总览上
-  if (surface === "chat") return menu ? "history" : "intro";
+  if (surface === "chat") return messages.length ? "chat" : "intro";
   return null;
 }
 
@@ -77,7 +75,22 @@ export function Assistant({
 
   const layer = useRef<HTMLDivElement>(null);
   const [menuHeight, setMenuHeight] = useState(0);
-  useRaise(layer, state.menu, menuHeight);
+  const menuMotion = useRaise(layer, state.menu, menuHeight);
+  const view = veilView(state);
+  const intro = useRef<HTMLDivElement>(null);
+  const [introTop, setIntroTop] = useState(0);
+  useLayoutEffect(() => {
+    const box = intro.current;
+    const panel = layer.current;
+    if (view !== "intro" || !box || !panel) return;
+    // 菜单停稳后，panel 的 top 会抵消开场在面板内的上移。始终只扣一次目标位移。
+    const measure = () => setIntroTop(panel.offsetTop + box.offsetTop - menuMotion.current.raise);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [view, room, state.menu, menuHeight, menuMotion]);
   const tray = (expanded: boolean) => (
     <AttachmentTray
       attachments={attachments}
@@ -115,7 +128,7 @@ export function Assistant({
 
   return (
     <div ref={root} data-keyboard-lift className="as-root pointer-events-none absolute inset-0 overflow-hidden">
-      <GlassVeil view={veilView(state)} />
+      <GlassVeil view={view} introTop={introTop} />
       {open && (
         <div
           className="pointer-events-auto absolute inset-0"
@@ -145,7 +158,7 @@ export function Assistant({
                 controller={controller}
               />
             ) : (
-              <Intro grow={room} recipient={state.recipient} onPick={controller.suggest} />
+              <Intro introRef={intro} grow={room} recipient={state.recipient} onPick={controller.suggest} />
             )}
             <Composer
               value={state.composer}
