@@ -5,6 +5,23 @@
 
 ---
 
+## [2026-12-30] 推送到 GitHub，清理没人调用的 Rust 函数
+
+**需求**（用户原话）：「你把我们现在做的给提交到github上，然后把之前有一些淘汰的代码给清理一下」
+
+**处理**：
+- 推送前扫描了全部文件和相对 `origin/main` 的 376 个提交的历史改动：没有真密钥、私钥、安装包或 pre 环境数据。仓库是公开的。
+- 把已验收的 `claude/loving-spence-81f148`（`760053e`）推到 `origin`，没有动 `main`。
+- 查淘汰代码：从前端入口沿 import 走了一遍，新界面 `src/next` 没有无人引用的源文件，只有 28 个演示页文件（开发预览用，不进安装包，保留）。
+- 删掉 12 个只有定义、没有调用的 Rust 函数（Codex 做，主会话核对）：`parse_due_input`、`extract_host`、`list_plugins`、`completion_repo` 的 `is_compensated` / `day_counts_for_tasks` / `completed_task_counts_between` / `count_adds_between`、`period_repo` 的 `list_memberships` / `library_task_ids_on` / `memberships_covering` / `memberships_in_range`、`project_repo::open_task_count`。净减 150 行，不改行为、迁移和协议。
+- `read_time_opt` 有 8 处调用，保留，去掉了多余的 `#[allow(dead_code)]`。
+
+**没动，等用户决定**：经典界面（旧版桌面界面）及其 49 个界面命令、插件系统、背后的任务 / 任务库 / 项目 / 笔记 / 收件箱模型。它在电脑端仍能从设置切换进去，已装的三个插件只能在那里用。
+
+**验证**：`bash scripts/check.sh rust` 通过，879 通过、0 失败、7 忽略；前端只改了两处注释，单跑 `manifest.test.ts` 通过。没有重新打安装包（没有行为变化）。
+
+---
+
 ## [2026-12-30] 合并 020 系统连接：提醒到点弹通知、系统日历显示与双向同步
 
 **需求**（用户原话）：
