@@ -194,6 +194,8 @@ mod tests {
         let special_day: SpecialDay = from_value(expected.clone()).unwrap();
         assert_eq!(json!(special_day), expected);
         let view = SpecialDayView {
+            source: "aiolist",
+            source_readonly: false,
             special_day,
             occurrence: SpecialDayOccurrence {
                 day: "2026-12-30".into(),
@@ -205,6 +207,8 @@ mod tests {
             home_position: Some(1),
             next_remind_at: Some("2026-12-29T09:00".into()),
         };
+        expected["source"] = json!("aiolist");
+        expected["source_readonly"] = json!(false);
         expected["occurrence"] = json!({"day":"2026-12-30","days_until":3,"years":6});
         expected["elapsed_days"] = json!(2188);
         expected["is_past"] = json!(false);

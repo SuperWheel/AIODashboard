@@ -95,6 +95,7 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
     override fun onResume() {
         if (foreground || destroyed || page == null) return
         foreground = true
+        Reminders.worker.execute { runCatching { reminders.stopRinging() } }
         observe()
         main.removeCallbacks(changed)
         changed.run()
@@ -255,6 +256,11 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
     }
 
     @Command
+    fun calendarDays(invoke: Invoke) = calendarCall(invoke) {
+        writer.days(invoke.getArgs())
+    }
+
+    @Command
     fun calendarInsert(invoke: Invoke) = calendarCall(invoke, write = true) {
         writer.create(invoke.getArgs())
     }
@@ -344,7 +350,7 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
         val items = List(input.length()) { index ->
             input.getJSONObject(index).run {
                 Reminder(stringArg("key"), stringArg("at"), stringArg("title"),
-                    stringArg("body"), stringArg("link"))
+                    stringArg("body"), stringArg("link"), get("alarm") as Boolean)
             }
         }
         JSObject().put("scheduled", reminders.sync(items, args.get("show_title") as Boolean))

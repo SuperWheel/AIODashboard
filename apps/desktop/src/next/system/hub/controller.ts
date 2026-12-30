@@ -128,8 +128,8 @@ export function createHubController(
       const seen = !shown || (await source.events(today, today)).state === "on";
       feedOf(source).refresh();
       await Promise.all([system.load(), read()]);
-      const state = exporting.getSnapshot().status?.state;
-      const ok = wrote && seen && (!state || ["on", "off", "mobile_only"].includes(state));
+      const { state, paused } = exporting.getSnapshot().status ?? {};
+      const ok = wrote && seen && !paused && (!state || ["on", "off", "mobile_only"].includes(state));
       if (ok) noteSynced(id);
       return ok;
     } catch {

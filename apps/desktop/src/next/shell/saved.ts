@@ -25,7 +25,7 @@ export const partlyText = (failed: number, what: string) =>
 
 /**
  * 存好之后要说的话。带提醒的顺便确认能不能弹；两件事都要说时合成一句，不接连弹两条。
- * 系统日历会弹的待办和日程由它提醒，没给通知权限也会弹，这时不说「不会提醒」。
+ * 写进系统日历的日程由它提醒，没给通知权限也会弹，这时不说「不会提醒」。
  * 能弹但没有「闹钟和提醒」权限时说一次可能晚，附上去开启的按钮。
  */
 export async function afterSave(
@@ -41,7 +41,7 @@ export async function afterSave(
   const late = allowed && !partly
     && await source.reminderStatus().then(({ exact }) => !exact, () => false);
   if (!refused && !late) return;
-  const byCalendar = "reminders" in value
+  const byCalendar = value.kind === "event"
     && await source.exportStatus().then((s) => s.state === "on" && s.system_rings, () => false);
   if (byCalendar) return;
   if (late) {

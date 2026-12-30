@@ -9,6 +9,12 @@ export const eventColor = (event: Pick<SystemEvent, "color">) => coverColor(even
 /** 标题和地点都是别人写的，只当文字显示。 */
 export const eventTitle = (event: Pick<SystemEvent, "title">) => event.title.trim() || "没有标题";
 
+/** 有的手机把系统内部的资源名当成日历名，比如 calendar_displayname_local，用户看不懂。 */
+const isResourceName = (name: string) => /^[a-z0-9_.]+$/.test(name) && name.includes("_");
+/** 日历的名称，界面上都用它写。 */
+export const calendarLabel = (name: string) => (isResourceName(name) ? "手机本地日历" : name);
+export const accountLabel = (account: string) => (isResourceName(account) ? "" : account);
+
 /** 每天有哪些，跨天的每天都有。同一天里全天的在前，其余按开始时间。 */
 export function eventsByDay(
   events: readonly SystemEvent[],

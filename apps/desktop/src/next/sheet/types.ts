@@ -55,6 +55,15 @@ export interface TodoFormValue {
 
 export type TodoSheetMode = "new" | "edit";
 
+/** 编辑系统日历里的日程时，面板上哪几项不能动。字符串是写给用户看的原因。 */
+export interface SystemLimits {
+  /** 重复日程只改这一次，没有重复可选 */
+  hideRepeat: boolean;
+  /** 时间和重复都不能改 */
+  timeLocked: string | null;
+  remindLocked: string | null;
+}
+
 export type DayKind = "birthday" | "anniversary" | "countdown";
 
 /** 日历「+」进来时上面那排类型。 */

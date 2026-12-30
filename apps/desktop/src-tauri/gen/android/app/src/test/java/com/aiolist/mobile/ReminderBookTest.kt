@@ -16,7 +16,119 @@ class ReminderBookTest {
     private val item = Reminder("x:1", "2026-12-30T08:00", "标题", "内容", "aiolist://todo/1")
     private val book = ReminderBook()
 
-    @Test fun replaceDiffersByKeyAndTimeOnly() {
+    @Test fun alarmWaitsOnlyForTheRemainingIntervalAfterNormalVibration() {
+        val normal = ReminderAlert(ReminderChannel.NORMAL, 5_000L)
+        assertEquals(1_200L, alarmDelayMillis(normal, 5_000L))
+        assertEquals(900L, alarmDelayMillis(normal, 5_300L))
+        assertEquals(200L, alarmDelayMillis(normal, 6_000L))
+        assertEquals(1L, alarmDelayMillis(normal, 6_199L))
+        assertEquals(0L, alarmDelayMillis(normal, 6_200L))
+        assertEquals(0L, alarmDelayMillis(normal, 8_000L))
+    }
+
+    @Test fun firstAlarmAndConsecutiveAlarmsDoNotWait() {
+        assertEquals(0L, alarmDelayMillis(null, 5_000L))
+        assertEquals(0L, alarmDelayMillis(ReminderAlert(ReminderChannel.ALARM, 5_000L), 5_001L))
+    }
+
+    @Test fun versionTwoMigratesAndAlarmChangesRearmEvenAtTheSameTime() {
+        val file = File(folder.root, "book")
+        val bytes = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(bytes).use { out ->
+            out.writeInt(2)
+            out.writeBoolean(true)
+            out.writeBoolean(true)
+            out.writeInt(1)
+            listOf(item.key, item.at, item.title, item.body, item.link).forEach(out::writeUTF)
+            out.writeInt(0)
+            out.writeInt(1)
+            out.writeUTF("ticket")
+            out.writeUTF(item.link)
+            out.writeLong(before)
+            out.writeInt(0)
+            out.writeUTF("")
+        }
+        file.outputStream().use {
+            java.io.DataOutputStream(it).writeLong(java.util.zip.CRC32().apply { update(bytes.toByteArray()) }.value)
+            bytes.writeTo(it)
+        }
+        val old = ReminderBook.read(file)
+        assertTrue(old.showTitle)
+        assertEquals(item, old.ready(item.key, time, utc))
+        assertTrue(old.open("ticket", before))
+        val alarm = item.copy(alarm = true)
+        val changes = old.sync(listOf(alarm), true, before, utc, precise = true)
+        assertEquals(setOf(item.key), changes.cancel)
+        assertEquals(mapOf(item.key to time), changes.schedule)
+        assertEquals(setOf(item.key), changes.alarmKeys)
+        old.save(file)
+        val restored = ReminderBook.read(file)
+        assertEquals(alarm, restored.ready(item.key, time, utc))
+        assertEquals(changes.schedule, restored.rebuild(before, utc, true).schedule)
+        assertEquals(changes.alarmKeys, restored.rebuild(before, utc, true).alarmKeys)
+        assertTrue(restored.sync(listOf(alarm), true, before, utc, true).schedule.isEmpty())
+        assertEquals(changes.alarmKeys, restored.sync(listOf(alarm), true, before, utc, false).alarmKeys)
+        assertEquals(changes.alarmKeys, restored.sync(listOf(alarm), true, before, utc, true).alarmKeys)
+        val off = restored.sync(listOf(item), true, before, utc, true)
+        assertEquals(changes.cancel, off.cancel)
+        assertEquals(changes.schedule, off.schedule)
+        assertTrue(off.alarmKeys.isEmpty())
+    }
+
+    @Test fun onlyAnUnattendedTimeoutLeavesOneClickableSilentReminder() {
+        val alarm = item.copy(alarm = true)
+        book.sync(listOf(alarm), false, before, utc)
+        val ticket = book.posted(alarm, time, ringingSince = 1000L)
+        book.sync(emptyList(), false, time, utc)
+        val file = File(folder.root, "book")
+        book.save(file)
+        val swipe = ReminderBook.read(file)
+        assertNull(swipe.deleted(item.key, 300_999))
+        assertNull(swipe.deleted(item.key, 301_000))
+        val ack = ReminderBook.read(file)
+        ack.dismiss(item.key)
+        assertNull(ack.deleted(item.key, 301_000))
+        val opened = ReminderBook.read(file)
+        assertTrue(opened.open(ticket, time))
+        assertNull(opened.deleted(item.key, 301_000))
+        val resumed = ReminderBook.read(file)
+        assertEquals(setOf(item.key), resumed.stopRinging())
+        assertNull(resumed.deleted(item.key, 301_000))
+        assertTrue(resumed.open(ticket, time))
+        val timeout = ReminderBook.read(file)
+        val quiet = requireNotNull(timeout.deleted(item.key, 301_000))
+        assertEquals(item.title, quiet.title)
+        assertNull(timeout.deleted(item.key, 301_001))
+        assertTrue(timeout.open(quiet.ticket, time + 300_000))
+        assertFalse(timeout.open(quiet.ticket, time + 300_000))
+        assertEquals(item.link, timeout.takeOpened())
+    }
+
+    @Test fun resumeCancelsOnlyRingingAlarmsAndKeepsNormalClicks() {
+        val first = item.copy(key = "first", alarm = true)
+        val second = item.copy(key = "second", alarm = true)
+        val fallback = item.copy(key = "fallback", alarm = true)
+        book.sync(listOf(first, second, fallback, item), true, before, utc)
+        book.posted(first, time, ringingSince = 1000L)
+        book.posted(second, time, ringingSince = 2000L)
+        val ordinary = book.posted(item, time)
+        val blocked = book.posted(fallback, time)
+        assertEquals(setOf(first.key, second.key), book.stopRinging())
+        assertTrue(book.stopRinging().isEmpty())
+        assertTrue(book.open(ordinary, time))
+        assertTrue(book.open(blocked, time))
+    }
+
+    @Test fun alarmChannelFallsBackToOrdinaryWhenBlocked() {
+        assertEquals(ReminderChannel.ALARM, reminderChannel(true, true, true))
+        assertEquals(ReminderChannel.ALARM, reminderChannel(true, false, true))
+        assertEquals(ReminderChannel.NORMAL, reminderChannel(true, true, false))
+        assertEquals(ReminderChannel.NORMAL, reminderChannel(false, true, true))
+        assertNull(reminderChannel(false, false, true))
+        assertNull(reminderChannel(true, false, false))
+    }
+
+    @Test fun replaceDiffersByKeyAndTime() {
         val old = item.copy(key = "old")
         val new = item.copy(key = "new")
         val first = book.sync(listOf(item, old), false, before, utc)
@@ -161,13 +273,13 @@ class ReminderBookTest {
         assertEquals(setOf(item.key), book.collect(time + 300_000, utc, precise = true))
     }
 
-    @Test fun previousVersionIsIgnoredEvenWithAValidChecksum() {
+    @Test fun versionOneIsIgnoredEvenWithAValidChecksum() {
         val file = File(folder.root, "book")
         book.sync(listOf(item), true, before, utc)
         book.save(file)
         val bytes = file.readBytes()
         val buffer = java.nio.ByteBuffer.wrap(bytes)
-        assertEquals(2, buffer.getInt(8))
+        assertEquals(3, buffer.getInt(8))
         buffer.putInt(8, 1)
         buffer.putLong(0, java.util.zip.CRC32().apply { update(bytes, 8, bytes.size - 8) }.value)
         file.writeBytes(bytes)

@@ -8,7 +8,7 @@ import { sameRepeat } from "../model/repeat";
 import { firstDay } from "../model/schedule";
 import { FlipList, Presence } from "../motion";
 import { showNotice } from "../shell/Notice";
-import type { AlarmInfo } from "../system/alarm";
+import type { AlarmInfo, AlarmNeed } from "../system/alarm";
 import { ColorDots, ColorPalette } from "./ColorPicker";
 import { nextHour } from "./dates";
 import { DAY_COLORS } from "./days";
@@ -21,9 +21,11 @@ import { RemindRow } from "./RemindDrawer";
 import * as repeats from "./repeat";
 import { RepeatRow } from "./RepeatDrawer";
 import * as when from "./schedule";
-import type { DayKind, SheetCarry, SheetChild, SheetImage, SheetTag, TodoFormValue, TodoSheetMode } from "./types";
+import type {
+  DayKind, SheetCarry, SheetChild, SheetImage, SheetTag, SystemLimits, TodoFormValue, TodoSheetMode,
+} from "./types";
 import {
-  AddPill, Card, ClearButton, Divider, GrowingText, KindSwitch, LineField, Pill, Reveal, Row,
+  AddPill, Card, ClearButton, Divider, GrowingText, KindSwitch, LineField, LockNote, Pill, Reveal, Row, RowNote,
   Sheet, SheetContent, Switch, TypeTabs, useAccordion, useSheetValue, ValueRow,
 } from "./ui";
 import { linkText, LOCATION_MAX, normalizeUrl } from "./value";
@@ -51,9 +53,11 @@ export interface TodoSheetProps {
   /** 手机支不支持闹钟提醒、现在由谁提醒。不传就没有「闹钟提醒」 */
   alarm?: AlarmInfo;
   /** 点「现在不会提醒」后面的「开启」 */
-  onEnableRemind?(): void;
+  onEnableRemind?(need: AlarmNeed): void;
   /** 编辑的是子任务：没有自己的子任务，允许只填时间（日期跟随父任务），也不能改成日程 */
   subtask?: boolean;
+  /** 编辑的是系统日历里的日程：只有标题、时间、重复、提醒、地点，别的系统日历存不下，不显示 */
+  system?: SystemLimits;
   /** 正在保存时保存按钮不可用 */
   saving?: boolean;
   /** 演示和测试用；默认当前时间 */
@@ -80,7 +84,7 @@ export function TodoSheet(props: TodoSheetProps) {
 }
 
 export function TodoForm(props: TodoSheetProps) {
-  const { mode, initial, onSwitchType, subtask } = props;
+  const { mode, initial, onSwitchType, subtask, system } = props;
   const [now] = useState(() => props.now ?? new Date());
   const today = localDay(now);
   const nowTime = localTime(now);
@@ -120,8 +124,9 @@ export function TodoForm(props: TodoSheetProps) {
   const movesAll = mode === "edit" && !subtask && fields.repeat.unit !== "none"
     && !!oldRepeat && sameRepeat(fields.repeat, oldRepeat) && !!oldSchedule && firstDay(oldSchedule) !== firstDay(schedule);
   const note = [
-    movesAll && "以后每一次都会改",
-    repeats.movedText(fields.repeat, repeats.repeatDay(time), today),
+    movesAll && (system ? "整个系列会跟着一起移" : "以后每一次都会改"),
+    // 系统里的系列早就开始了，打开的这一次不是第一次
+    !(system && oldRepeat && oldRepeat.unit !== "none") && repeats.movedText(fields.repeat, repeats.repeatDay(time), today),
   ].filter(Boolean).join("，");
 
   const addLink = (): TodoFormValue["links"] | null => {
@@ -183,6 +188,7 @@ export function TodoForm(props: TodoSheetProps) {
           time={clock}
           today={today}
           allDay={time.allDay}
+          disabled={!!system?.timeLocked}
           open={panel === `${side}Day` ? "day" : panel === `${side}Time` ? "time" : null}
           onDay={() => toggle(`${side}Day`)}
           onTime={() => openTime(`${side}Time`)}
@@ -209,7 +215,8 @@ export function TodoForm(props: TodoSheetProps) {
 
   const details = (
     <>
-      {!subtask && (
+      {system?.timeLocked && <ValueRow label="重复" value="系统日历里的规则" open={false} disabled onClick={() => {}} />}
+      {!subtask && !system?.hideRepeat && !system?.timeLocked && (
         <>
           <RepeatRow
             value={fields.repeat}
@@ -221,15 +228,21 @@ export function TodoForm(props: TodoSheetProps) {
           {tooLong ? <RowNote alert>{tooLong}</RowNote> : note && <RowNote>{note}</RowNote>}
         </>
       )}
-      {!props.hideRemind && (
+      {system?.remindLocked && (
+        <>
+          <ValueRow label="提醒" value="系统日历里的提醒" open={false} disabled onClick={() => {}} />
+          <RowNote>{system.remindLocked}</RowNote>
+        </>
+      )}
+      {!props.hideRemind && !system?.remindLocked && (
         <RemindRow
           value={fields.reminders}
           schedule={schedule}
           disabled={!when.canRemind(schedule)}
           autoOpen={props.initialPanel === "remind"}
-          alarm={props.alarm && { on: fields.remind_alarm, saved: initial?.remind_alarm ?? false, info: props.alarm }}
+          alarm={props.alarm && { on: fields.remind_alarm, saved: initial?.remind_alarm ?? false, info: { ...props.alarm, kind: time.kind }, onEnable: props.onEnableRemind }}
           coming={remindMoments(oldSchedule ?? schedule, initial?.reminders ?? []).some((at) => at > `${today}T${nowTime}`)}
-          onEnable={props.onEnableRemind}
+          onEnable={props.onEnableRemind && (() => props.onEnableRemind?.("notification"))}
           onChange={(reminders, alarm) => setDraft((d) => pickReminders(d, reminders, alarm))}
         />
       )}
@@ -259,7 +272,7 @@ export function TodoForm(props: TodoSheetProps) {
   return (
     <SheetContent
       title={`${mode === "edit" ? "编辑" : "新建"}${what}`}
-      switcher={!onSwitchType && !subtask && (
+      switcher={!onSwitchType && !subtask && !system && (
         <KindSwitch
           value={time.kind}
           blocked={blocked}
@@ -302,8 +315,8 @@ export function TodoForm(props: TodoSheetProps) {
             className="h-[56px] min-w-0 flex-1 bg-transparent text-[18px] leading-[1.3] font-semibold text-ellipsis"
           />
         </div>
-        <Divider />
-        {event && (
+        {!system && <Divider />}
+        {event && !system && (
           <>
             <div className="flex min-h-[56px] items-center pr-[8px] pl-[18px]">
               <span className="flex-1 text-[16px] leading-[1.3] font-semibold">颜色</span>
@@ -315,21 +328,25 @@ export function TodoForm(props: TodoSheetProps) {
             <Divider />
           </>
         )}
-        <GrowingText
-          label="备注"
-          placeholder="备注"
-          value={fields.notes}
-          onChange={(notes) => patch({ notes })}
-          className="min-h-[52px] px-[18px] pt-[14px] pb-[15px] text-[15px] leading-[1.5] text-[#2E3542]"
-        />
+        {!system && (
+          <GrowingText
+            label="备注"
+            placeholder="备注"
+            value={fields.notes}
+            onChange={(notes) => patch({ notes })}
+            className="min-h-[52px] px-[18px] pt-[14px] pb-[15px] text-[15px] leading-[1.5] text-[#2E3542]"
+          />
+        )}
       </Card>
 
+      {system?.timeLocked && <LockNote>{system.timeLocked}</LockNote>}
       {event && (
         <Card>
           <Row label="全天">
             <Switch
               label="全天"
               checked={time.allDay}
+              disabled={!!system?.timeLocked}
               onChange={(on) => {
                 change((t) => when.setAllDay(t, on, ctx));
                 if (panel === "startTime" || panel === "endTime") setPanel(null);
@@ -355,7 +372,7 @@ export function TodoForm(props: TodoSheetProps) {
         />
       )}
 
-      <Card>
+      {!system && <Card>
         <TagRow
           tags={props.tags}
           value={fields.tag_id}
@@ -378,7 +395,7 @@ export function TodoForm(props: TodoSheetProps) {
           }}
           onAddLink={addLink}
         />
-      </Card>
+      </Card>}
 
       {mode === "edit" && props.onDelete && (
         <button
@@ -395,25 +412,15 @@ export function TodoForm(props: TodoSheetProps) {
   );
 }
 
-function RowNote({ alert, children }: { alert?: boolean; children: string }) {
-  return (
-    <p
-      role={alert ? "alert" : "status"}
-      className={`m-0 px-[18px] pb-[12px] text-right text-[13px] leading-[1.3] ${alert ? "text-[var(--nx-late)]" : "text-[var(--nx-ink-3)]"}`}
-    >
-      {children}
-    </p>
-  );
-}
-
 function WhenRow({
-  label, day, time, today, allDay, open, onDay, onTime, onClear,
+  label, day, time, today, allDay, disabled, open, onDay, onTime, onClear,
 }: {
   label: string;
   day: string | null;
   time: string | null;
   today: string;
   allDay: boolean;
+  disabled?: boolean;
   open: "day" | "time" | null;
   onDay(): void;
   onTime(): void;
@@ -424,6 +431,7 @@ function WhenRow({
     <Row label={label}>
       <Pill
         placeholder={!day}
+        disabled={disabled}
         open={open === "day"}
         label={`${label}日期：${day ? when.dayPillText(day, today) : "没填"}`}
         onClick={onDay}
@@ -431,7 +439,7 @@ function WhenRow({
         {day ? when.dayPillText(day, today) : "日期"}
       </Pill>
       <Presence as="span" open={!allDay} preset="scale" className="flex flex-none">
-        <Pill placeholder={!time} open={open === "time"} label={`${label}时间：${time ?? "没填"}`} onClick={onTime}>
+        <Pill placeholder={!time} disabled={disabled} open={open === "time"} label={`${label}时间：${time ?? "没填"}`} onClick={onTime}>
           {time ?? "时间"}
         </Pill>
       </Presence>

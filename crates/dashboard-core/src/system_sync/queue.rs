@@ -121,7 +121,7 @@ fn owner(coord: Coordination<'_>, now: DateTime<Utc>) -> Creation {
     }
 }
 
-fn item(marker: &str) -> Option<&str> {
+pub(super) fn item(marker: &str) -> Option<&str> {
     let (link, item) = marker
         .strip_prefix("aiolist://system/")?
         .split_once("?item=")?;

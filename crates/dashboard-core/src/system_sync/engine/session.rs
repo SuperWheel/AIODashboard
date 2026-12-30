@@ -6,12 +6,20 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::time::{Duration as Wait, Instant};
 
+mod edit;
+pub use edit::EventForm;
+
 pub enum Request {
     Status,
     RequestAccess,
     Preview(Option<String>),
     Confirm(String, Vec<Key>),
     Disable(String),
+    WithdrawPreview,
+    Withdraw(String),
+    DaysPreview,
+    DaysConfirm(String, Vec<String>),
+    DaysDisable(String),
     Sync,
     Background,
     Decide(Vec<Key>, String),
@@ -21,7 +29,13 @@ pub enum Request {
     Info(Key),
     Detail(String, String, i64),
     Convert(String, String),
-    Delete(String, String),
+    Edit {
+        token: String,
+        scope: String,
+        form: EventForm,
+        guests_confirmed: bool,
+    },
+    Delete(String, String, bool),
     ConfirmDelete(Vec<Key>),
     KeepOriginal(Vec<Key>),
 }
@@ -32,13 +46,23 @@ impl Request {
             Self::Status
                 | Self::RequestAccess
                 | Self::Preview(_)
+                | Self::WithdrawPreview
+                | Self::DaysPreview
                 | Self::Info(_)
                 | Self::Detail(..)
         )
     }
 }
 #[derive(Serialize, Default)]
+pub struct DaysStatus {
+    pub on: bool,
+    pub count: usize,
+}
+#[derive(Serialize, Default)]
 pub struct ExportStatus {
+    pub withdraw: usize,
+    pub unwritten: usize,
+    pub days: DaysStatus,
     pub state: &'static str,
     pub paused: Option<&'static str>,
     pub calendar: Option<SystemCalendar>,
@@ -58,9 +82,12 @@ struct Seen {
     event: SystemEntry,
     begin: i64,
     series: bool,
+    editor: edit::Editor,
 }
 enum Ticket {
     List(Box<Preview>),
+    Withdraw(Vec<withdraw::Withdrawal>),
+    Days(days::DayPreview),
     Event(Box<Seen>),
 }
 #[derive(Default)]
@@ -105,6 +132,9 @@ impl State {
         token
     }
     fn take(&mut self, token: &str) -> CoreResult<Ticket> {
+        self.remove_ticket(token).map(|(_, ticket)| ticket)
+    }
+    fn remove_ticket(&mut self, token: &str) -> CoreResult<(Instant, Ticket)> {
         let n = self
             .tickets
             .iter()
@@ -113,8 +143,22 @@ impl State {
         self.tickets
             .remove(n)
             .filter(|v| v.1.elapsed() < Wait::from_secs(600))
-            .map(|v| v.2)
+            .map(|v| (v.1, v.2))
             .ok_or_else(stale)
+    }
+    fn event(
+        &mut self,
+        token: String,
+        f: impl FnOnce(&Seen) -> CoreResult<Value>,
+    ) -> CoreResult<Value> {
+        let (at, Ticket::Event(seen)) = self.remove_ticket(&token)? else {
+            return Err(stale());
+        };
+        let result = f(&seen)?;
+        if result["reason"] == "calendar_guests" {
+            self.tickets.push_back((token, at, Ticket::Event(seen)));
+        }
+        Ok(result)
     }
 }
 #[derive(Default)]
@@ -193,30 +237,56 @@ fn text(c: &Content, field: &str) -> String {
     }
 }
 fn status<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<ExportStatus> {
-    let Some(cal) = e.target()? else {
-        return Ok(ExportStatus {
-            state: "off",
-            ..Default::default()
-        });
+    let cal = e.target()?;
+    let links = db::all(e.db)?;
+    let days = DaysStatus {
+        on: days_enabled(e.db)?,
+        count: links.iter().filter(|l| imported_day(l)).count(),
     };
     let mut out = ExportStatus {
-        state: match s.pause {
+        state: "off",
+        withdraw: links.iter().filter(|l| legacy(l)).count(),
+        days,
+        ..Default::default()
+    };
+    if cal.is_some() {
+        out.state = match s.pause {
             Some("permission") => "needs_permission",
             Some(_) => "paused",
             None => "on",
-        },
-        paused: s.pause.filter(|p| *p != "permission"),
-        calendar: Some(cal),
-        system_rings: e.phone.permissions().is_ok_and(|p| p.rings),
-        ..Default::default()
-    };
+        };
+        out.paused = s.pause.filter(|p| *p != "permission");
+        out.calendar = cal.map(|mut c| {
+            c.dingtalk |= s.pause == Some("dingtalk");
+            c.normalized()
+        });
+        out.system_rings =
+            s.pause != Some("dingtalk") && e.phone.permissions().is_ok_and(|p| p.rings);
+        out.unwritten = e.unwritten()?;
+    } else if out.days.on {
+        // 没开写入时没有 needs_permission 这个状态，读不出来统一按不可用显示。
+        out.paused = s
+            .pause
+            .map(|p| if p == "permission" { "unavailable" } else { p });
+    } else {
+        return Ok(out);
+    }
     let jobs = db::jobs(e.db)?;
     out.failed = jobs.iter().filter(|v| v.last_error.is_some()).count();
     out.waiting = jobs.len() - out.failed;
     let conflicts = db::conflicts(e.db)?;
     s.deletes.clear();
-    for l in db::all(e.db)? {
-        if l.state == "linked" {
+    for l in links {
+        let active = if imported_day(&l) {
+            out.days.on
+        } else {
+            out.calendar.is_some()
+        };
+        if !active {
+            continue;
+        }
+        // 读入的特殊日另计在 days.count，不算写进去的。
+        if l.state == "linked" && !imported_day(&l) {
             out.linked += 1;
         }
         let Ok(Some(i)) = e.items.get(e.db, &l.key) else {
@@ -236,7 +306,10 @@ fn status<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<ExportStatus>
                 .find(|j| j.key == l.key)
                 .and_then(|j| j.last_error.as_deref())
         }) {
-            out.notes.push(json!({"item":item,"note":note}));
+            // 通讯录里的生日本来就是只读的，详情里已经说明，不算问题。
+            if !(imported_day(&l) && note == "calendar_readonly") {
+                out.notes.push(json!({"item":item,"note":note}));
+            }
         }
         for r in conflicts
             .iter()
@@ -274,24 +347,22 @@ fn as_json(v: impl Serialize) -> CoreResult<Value> {
     serde_json::to_value(v).map_err(|_| invalid())
 }
 fn preview<T: TimeZone>(e: &Engine<T>, s: &mut State, id: Option<&str>) -> CoreResult<Value> {
-    let choices: Vec<_> = e
-        .calendars(true)?
-        .into_iter()
-        .filter(|c| c.writable)
-        .collect();
-    let p = match e.preview(id) {
+    let _round = e.lock()?;
+    let calendars = e.calendars(true)?;
+    let choices: Vec<_> = calendars.iter().filter(|c| c.writable).collect();
+    let empty = |blocked: Option<&str>| json!({"token":null,"calendar":null,"blocked":blocked,"choices":choices,"write":[],"with_reminders":0,"skipped":[],"duplicates":[],"claims":0,"remove":0});
+    let p = match e.build_preview(id, &calendars) {
         Ok(p) => p,
-        Err(CoreError::Validation(m)) if m == "select_calendar" => {
-            return Ok(
-                json!({"token":null,"calendar":null,"choices":choices,"write":[],"with_reminders":0,"skipped":[],"duplicates":[],"claims":0,"remove":0}),
-            )
+        Err(CoreError::Validation(m)) if m == "select_calendar" => return Ok(empty(None)),
+        Err(CoreError::PermissionDenied(m)) if id.is_none() && m == "calendar_dingtalk" => {
+            return Ok(empty(Some("dingtalk")))
         }
         Err(err) => return Err(err),
     };
     let item = |k: &Key| {
         p.items.iter().find(|(key,_)|key==k).map(|(_,i)|view(k,i)).unwrap_or_else(||json!({"kind":k.kind,"id":k.id,"title":"","day":null,"time":null,"repeat":false}))
     };
-    let mut v = json!({"choices":choices,"calendar":p.calendar,"write":p.write.iter().map(item).collect::<Vec<_>>(),"claims":p.claims.len(),"remove":p.remove,"with_reminders":p.with_reminders,
+    let mut v = json!({"blocked":null,"choices":choices,"calendar":p.calendar,"write":p.write.iter().map(item).collect::<Vec<_>>(),"claims":p.claims.len(),"remove":p.remove,"with_reminders":p.with_reminders,
  "skipped":p.skipped.iter().map(|(k,r)|json!({"item":item(k),"reason":r})).collect::<Vec<_>>(),
  "duplicates":p.duplicates.iter().map(|(k,m)|json!({"item":item(k),"matches":m})).collect::<Vec<_>>()});
     v["token"] = json!(s.put(Ticket::List(Box::new(p))));
@@ -352,20 +423,23 @@ fn detail<T: TimeZone>(
     } else if event.begin != begin {
         return Err(stale());
     }
-    let dt = DateTime::from_timestamp_millis(begin).ok_or_else(invalid)?;
-    let day = if event.all_day {
-        dt.date_naive()
-    } else {
-        dt.with_timezone(&e.tz).date_naive()
-    };
-    let time = (!event.all_day).then(|| dt.with_timezone(&e.tz).time().format("%H:%M").to_string());
-    let series = !repeating || parse_rrule(&event, day, None).is_ok();
-    let mut v = json!({"title":event.title,"day":day,"time":time,"calendar_name":cal.name,"writable":cal.writable,"has_guests":event.has_guests,"repeating":repeating,"series":series,"can_delete":cal.writable&&!event.has_guests&&event.marker.is_none()});
+    let editor = edit::Editor::from_entry(&e.tz, &event, begin)?;
+    let series = !repeating || !editor.rule_locked;
+    let writable = cal.writable && event.marker.is_none();
+    let mut v = json!({
+        "title":event.title,"day":editor.form.start_day,"time":editor.form.start_time,
+        "calendar_name":cal.name,"writable":cal.writable,"has_guests":event.has_guests,
+        "repeating":repeating,"series":series,"can_delete":writable,"can_edit":writable,
+        "dingtalk":cal.dingtalk,
+        "edit_reason":(!writable).then_some(if cal.dingtalk {"calendar_dingtalk"} else {"calendar_readonly"}),
+        "form":editor.form,"rule_locked":editor.rule_locked,"remind_locked":editor.remind_locked
+    });
     v["token"] = json!(s.put(Ticket::Event(Box::new(Seen {
         cal,
         event,
         begin,
-        series
+        series,
+        editor
     }))));
     Ok(v)
 }
@@ -383,7 +457,7 @@ fn verify<T: TimeZone>(e: &Engine<T>, seen: &Seen) -> CoreResult<SystemCalendar>
     Ok(cal)
 }
 
-/// 只开了显示时没有写权限。用户确认删除后才申请，平时不提前要。
+/// 只开了显示时没有写权限，用户确认保存或删除后才申请。
 fn write_granted(phone: &dyn SystemCalendarWriter) -> CoreResult<bool> {
     Ok(phone.permissions()?.write == Access::Granted
         || phone.request_access(true)?.write == Access::Granted)
@@ -391,14 +465,10 @@ fn write_granted(phone: &dyn SystemCalendarWriter) -> CoreResult<bool> {
 
 fn act<T: TimeZone>(
     e: &Engine<T>,
-    s: &mut State,
-    token: &str,
+    seen: &Seen,
     scope: &str,
-    delete: bool,
+    delete: Option<bool>,
 ) -> CoreResult<Value> {
-    let Ticket::Event(seen) = s.take(token)? else {
-        return Err(stale());
-    };
     let scope = match scope {
         "series" if seen.series => Scope::Series,
         "once" if seen.event.rrule.is_some() || seen.event.rdate.is_some() => {
@@ -406,14 +476,19 @@ fn act<T: TimeZone>(
         }
         _ => return Err(invalid()),
     };
-    if delete && e.phone.permissions()?.access != Access::Granted {
+    if delete.is_some() && seen.cal.dingtalk {
+        return Ok(json!({"deleted":false,"reason":"calendar_dingtalk"}));
+    }
+    if delete.is_some() && e.phone.permissions()?.access != Access::Granted {
         return Ok(json!({"deleted":false,"reason":"calendar_permission"}));
     }
-    let cal = verify(e, &seen)?;
-    if !delete {
+    let cal = verify(e, seen)?;
+    let Some(guests_confirmed) = delete else {
         return Ok(json!({"id":e.convert(&cal,&seen.event,scope)?.id}));
-    }
-    let reason = if seen.event.has_guests {
+    };
+    let reason = if cal.dingtalk {
+        Some("calendar_dingtalk")
+    } else if seen.event.has_guests && !guests_confirmed {
         Some("calendar_guests")
     } else if !cal.writable {
         Some("calendar_readonly")
@@ -426,7 +501,10 @@ fn act<T: TimeZone>(
         return Ok(json!({"deleted":false,"reason":reason}));
     }
     let g = seen_guard(&cal, &seen.event)?;
-    let r = e.delete_original(ConfirmedDelete::by_user(&g).ok_or_else(stale)?, scope)?;
+    let r = e.delete_original(
+        ConfirmedDelete::by_user(&g, guests_confirmed).ok_or_else(stale)?,
+        scope,
+    )?;
     Ok(
         json!({"deleted":matches!(r,DeleteResult::Deleted),"reason":if matches!(r,DeleteResult::Deleted){None}else{Some("calendar_guests")}}),
     )
@@ -449,8 +527,9 @@ fn originals<T: TimeZone>(
             .filter(|i| i.deleted)
             .ok_or_else(stale)?;
         let b = base(&l)?;
-        if !keep {
-            if let Some(reason) = b.protected_original(None) {
+        let calendar = (!keep).then(|| e.calendar(&l, false)).transpose()?;
+        if let Some(c) = &calendar {
+            if let Some(reason) = b.protected_original(Some((c, &b.actual))) {
                 return Err(CoreError::PermissionDenied(reason.into()));
             }
         }
@@ -467,11 +546,11 @@ fn originals<T: TimeZone>(
         if !shown && !local {
             return Err(stale());
         }
-        if keep {
+        let Some(c) = calendar else {
             rows.push((l, None));
             continue;
-        }
-        let c = e.calendar(&l, true)?;
+        };
+        e.require_write()?;
         let current = e.one(&c, &b.actual.event_id)?;
         if let Some(reason) = b.protected_original(Some((&c, &current))) {
             return Err(CoreError::PermissionDenied(reason.into()));
@@ -484,7 +563,7 @@ fn originals<T: TimeZone>(
     for (l, proof) in rows {
         if let Some(g) = proof {
             let result = e.delete_original(
-                ConfirmedDelete::by_user(&g).ok_or_else(stale)?,
+                ConfirmedDelete::by_user(&g, false).ok_or_else(stale)?,
                 Scope::Series,
             )?;
             if matches!(result, DeleteResult::Unlinked(_)) {
@@ -496,7 +575,7 @@ fn originals<T: TimeZone>(
                 if db::by_item(tx, &l.key)?.as_ref() != Some(&l) {
                     return Err(stale());
                 }
-                e.unlink(&l)
+                e.skip_original(&l)
             })?;
         }
     }
@@ -506,9 +585,19 @@ fn originals<T: TimeZone>(
 fn prepare_sync<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<bool> {
     s.pause = None;
     s.wake = None;
-    let target = e.target()?.ok_or_else(invalid)?;
-    let calendars = e.calendars(true)?;
-    if default_calendar(&calendars, Some(&target)).is_none() {
+    let target = e.target()?;
+    let calendars = e.calendars(false)?;
+    if target.is_some() && dingtalk_target(&calendars, target.as_ref()) {
+        // 旧目标不能参与缺失比对，否则会把本机条目当成已在系统删除。
+        s.pause = Some("dingtalk");
+        s.missing.clear();
+        return Ok(false);
+    }
+    e.require_write()?;
+    if target
+        .as_ref()
+        .is_some_and(|t| default_calendar(&calendars, Some(t)).is_none())
+    {
         s.pause = Some("disconnected");
         return Ok(false);
     }
@@ -520,7 +609,7 @@ fn prepare_sync<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<bool> {
             s.undelivered.insert(k, hash(&i)?);
         }
     }
-    if r.paused.contains(&target.id) {
+    if let Some(target) = target.filter(|t| r.paused.contains(&t.id)) {
         let raw = e.phone.entries(&target, &[])?;
         s.pause = Some(if !raw.calendar {
             "disconnected"
@@ -554,7 +643,7 @@ fn sync<'a, T: TimeZone>(
     foreground: bool,
     mut exchange: impl FnMut(&Connection) -> CoreResult<()>,
 ) -> CoreResult<Value> {
-    if !enabled(e.db)? {
+    if !sync_enabled(e.db)? {
         state.reset();
         return idle_sync(e, &state);
     }
@@ -565,6 +654,9 @@ fn sync<'a, T: TimeZone>(
         if !prepare_sync(e, locked.as_mut().ok_or_else(unavailable)?)? {
             return Ok(());
         }
+        if !enabled(e.db)? {
+            return Ok(());
+        }
         if settings_repo::get(e.db, "sync.url")?.is_some_and(|s| !s.is_empty()) {
             coordinated(e, foreground, |db| {
                 // 包括接手时的第二次交换。此时 run、register_owner 等都已释放 Engine 的轮次锁。
@@ -573,7 +665,7 @@ fn sync<'a, T: TimeZone>(
                 let current = session.state.lock().map_err(|_| unavailable())?;
                 let same = current.generation == generation;
                 locked = Some(current);
-                if !same || !enabled(db)? {
+                if !same || !sync_enabled(db)? {
                     return Err(stale());
                 }
                 network
@@ -584,7 +676,7 @@ fn sync<'a, T: TimeZone>(
         Ok(())
     })();
     let mut state = locked.ok_or_else(unavailable)?;
-    if state.generation != generation || !enabled(e.db)? {
+    if state.generation != generation || !sync_enabled(e.db)? {
         return idle_sync(e, &state);
     }
     let s = &mut *state;
@@ -629,7 +721,7 @@ impl Session {
         c: &Connection,
         phone: &dyn SystemCalendarWriter,
         token: &str,
-        delete: bool,
+        writes_original: bool,
     ) -> CoreResult<()> {
         let seen = {
             let state = self.state.lock().map_err(|_| unavailable())?;
@@ -656,14 +748,25 @@ impl Session {
             resolve: |_| None,
         };
         let cal = verify(&engine, &seen)?;
+        if writes_original && (cal.dingtalk || seen.cal.dingtalk) {
+            return Err(CoreError::PermissionDenied("calendar_dingtalk".into()));
+        }
         // 写权限等用户点了确认再申请
-        if delete && (!cal.writable || seen.event.has_guests) {
+        if writes_original
+            && (!cal.writable || seen.event.has_guests || seen.event.marker.is_some())
+        {
             return Err(stale());
         }
         if seen.event.rrule.is_some() || seen.event.rdate.is_some() {
             engine.verify_instance(&seen.event, seen.begin)?;
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn expire_event(&self, token: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.tickets.iter_mut().find(|t| t.0 == token).unwrap().1 -= Wait::from_secs(601);
     }
 
     pub fn next_wake(&self) -> Option<Wait> {
@@ -720,12 +823,12 @@ impl Session {
         exchange: impl FnMut(&Connection) -> CoreResult<()>,
     ) -> CoreResult<Value> {
         use Request::*;
-        if matches!(req, Sync | Background) && !enabled(e.db)? {
+        if matches!(req, Sync | Background) && !sync_enabled(e.db)? {
             if let Ok(mut s) = self.state.try_lock() {
                 s.wake = None;
             }
             return Ok(
-                json!({"status":ExportStatus{state:"off",..Default::default()},"deleted":[],"changed":false}),
+                json!({"status":status(e,&mut State::default())?,"deleted":[],"changed":false}),
             );
         }
         // 后台等上一轮结束再检查期间新增的任务，前台重复同步直接返回。
@@ -769,11 +872,47 @@ impl Session {
                 })?;
                 s.reset();
             }
+            WithdrawPreview => {
+                let (mut v, rows) = e.withdraw_preview()?;
+                if !rows.is_empty() {
+                    v["token"] = json!(s.put(Ticket::Withdraw(rows)));
+                }
+                return Ok(v);
+            }
+            Withdraw(token) => {
+                let Ticket::Withdraw(rows) = s.take(&token)? else {
+                    return Err(stale());
+                };
+                let (removed, failed) = e.withdraw(rows)?;
+                return Ok(json!({"removed":removed,"failed":failed,"status":status(e,&mut s)?}));
+            }
+            DaysPreview => {
+                let access = e.request_calendar()?;
+                if access != Access::Granted {
+                    return Ok(json!({"access":access,"token":null,"items":[]}));
+                }
+                let preview = e.preview_days()?;
+                let items = preview.items();
+                return Ok(
+                    json!({"access":access,"token":s.put(Ticket::Days(preview)),"items":items}),
+                );
+            }
+            DaysConfirm(token, skip) => {
+                let Ticket::Days(preview) = s.take(&token)? else {
+                    return Err(stale());
+                };
+                e.confirm_days(preview, &skip)?;
+                s.reset();
+            }
+            DaysDisable(mode) => {
+                e.disable_days(&mode)?;
+                s.reset();
+            }
             Sync | Background => return sync(self, e, s, matches!(req, Sync), exchange),
             Decide(keys, choice) => {
                 distinct(&keys)?;
                 if keys != s.missing
-                    || !enabled(e.db)?
+                    || !sync_enabled(e.db)?
                     || s.shown_missing.as_ref() != Some(&hash(&missing_items(e, &keys)?)?)
                 {
                     return Err(stale());
@@ -804,7 +943,7 @@ impl Session {
             }
             Restore(keys) => {
                 distinct(&keys)?;
-                if !enabled(e.db)? {
+                if !sync_enabled(e.db)? {
                     return Err(stale());
                 }
                 for k in &keys {
@@ -823,14 +962,26 @@ impl Session {
                 }
             }
             Revert(id) => {
-                if !enabled(e.db)? {
+                if !sync_enabled(e.db)? {
                     return Err(stale());
                 }
                 e.revert(&id)?;
             }
             Detail(id, cal, at) => return detail(e, &mut s, id, cal, at),
-            Convert(token, scope) => return act(e, &mut s, &token, &scope, false),
-            Delete(token, scope) => return act(e, &mut s, &token, &scope, true),
+            Convert(token, scope) => return s.event(token, |seen| act(e, seen, &scope, None)),
+            Edit {
+                token,
+                scope,
+                form,
+                guests_confirmed,
+            } => {
+                return s.event(token, |seen| {
+                    edit::save(e, seen, &scope, form, guests_confirmed)
+                });
+            }
+            Delete(token, scope, guests_confirmed) => {
+                return s.event(token, |seen| act(e, seen, &scope, Some(guests_confirmed)));
+            }
             ConfirmDelete(keys) => originals(e, &mut s, &keys, false)?,
             KeepOriginal(keys) => originals(e, &mut s, &keys, true)?,
         }
@@ -845,11 +996,13 @@ mod tests {
     fn tickets_are_single_use_bounded_and_expire() {
         let mut state = State::default();
         let ticket = || {
+            let event = crate::system_sync::tests::saved(crate::system_sync::tests::write(
+                &crate::system_sync::tests::sample(),
+            ));
             Ticket::Event(Box::new(Seen {
                 cal: crate::system_sync::tests::calendar(),
-                event: crate::system_sync::tests::saved(crate::system_sync::tests::write(
-                    &crate::system_sync::tests::sample(),
-                )),
+                editor: edit::Editor::from_entry(&Utc, &event, event.begin).unwrap(),
+                event,
                 begin: 0,
                 series: true,
             }))

@@ -19,7 +19,8 @@ import { DayList, UpcomingList, type RowActions } from "./DayList";
 import DayPopover from "./DayPopover";
 import MonthCard from "./MonthCard";
 import { createCalendarSource } from "./source";
-import type { CalendarDay } from "./types";
+import { createSystemLines, systemLines } from "./systemLines";
+import type { CalendarDay, SystemLine } from "./types";
 
 vi.mock("react", async (original) => {
   const react = await original<typeof import("react")>();
@@ -55,6 +56,7 @@ const actions: RowActions = {
 };
 const specials = daysOn([{
   id: "s", name: "在一起", kind: "anniversary", date: "2023-12-29", repeat: "yearly", note: null, color: "#C4588F", reminders: [],
+  source: "aiolist", source_readonly: false,
 }], today, today);
 const titlesIn = (html: string, titles: string[]) =>
   [...titles].sort((a, b) => html.indexOf(`>${a}<`) - html.indexOf(`>${b}<`));
@@ -230,6 +232,8 @@ describe("月历格子上的系统日程小点", () => {
   const cell = (more: Partial<ComponentProps<typeof DayCell>> = {}) => renderToStaticMarkup(
     <DayCell day={day} info={undefined} inMonth isToday={false} selected={false} lineWidth={41} onPick={noop} {...more} />,
   );
+  const some = (count: number) => Array.from({ length: count }, (_, i): SystemLine =>
+    ({ key: `e${i}`, label: "周会", color: "#4C97D8", at: "10:00", ended: false }));
   const colors = (html: string) => {
     const dots = /<span class="cal-dots[^"]*">(.*?)<\/span><\/span>/.exec(html)?.[1] ?? "";
     return [...dots.matchAll(/size-(1|\[5px\]) rounded-full" style="background:([^"]*)"/g)].map((m) => [m[1], m[2]]);
@@ -238,22 +242,22 @@ describe("月历格子上的系统日程小点", () => {
     const pages = calendarPages({ month: "2026-12", selected: today }, view === "week", today, 0);
     return renderToStaticMarkup(
       <MonthCard {...pages} view={view} weekStart={0} today={today} space={638} width={width}
-        days={new Map()} specials={new Map()} systemEvents={systemEvents}
+        days={new Map()} specials={new Map()} systemEvents={systemLines(systemEvents, new Date("2026-12-29T10:00:00"))}
         onPrev={noop} onNext={noop} onPick={noop} onViewChange={noop}>{null}</MonthCard>,
     );
   };
 
   it("有就一个点，条数再多也是一个，数字跟着上移；没有就没有点", () => {
-    expect(colors(cell({ systemEvents: 1 }))).toEqual([["1", "#4C97D8"]]);
-    expect(colors(cell({ systemEvents: 9 }))).toHaveLength(1);
-    expect(cell({ systemEvents: 1 })).toContain("--cal-lift:4px");
+    expect(colors(cell({ systemEvents: some(1) }))).toEqual([["1", "#4C97D8"]]);
+    expect(colors(cell({ systemEvents: some(9) }))).toHaveLength(1);
+    expect(cell({ systemEvents: some(1) })).toContain("--cal-lift:4px");
     expect(cell()).not.toContain("class=\"cal-dots");
     expect(cell()).toContain("--cal-lift:0px");
   });
 
   it("四个点并存，顺序是还没做完、系统日程、特殊日，放得进格子", () => {
     const info: CalendarDay = { day, total: 1, open: 1, done: 0, events: 0, entries: [] };
-    const all = { info, systemEvents: 2, specials: [special("a", "#C4588F"), special("b", "#C08424"), special("c", "#087F5B")] };
+    const all = { info, systemEvents: some(2), specials: [special("a", "#C4588F"), special("b", "#C08424"), special("c", "#087F5B")] };
     const dots = colors(cell(all));
     expect(dots).toEqual([["1", "var(--nx-ink)"], ["1", "#4C97D8"], ["[5px]", "#C4588F"], ["[5px]", "#C08424"]]);
     const width = dots.reduce((sum, [size]) => sum + (size === "1" ? 4 : 5), 3 * (dots.length - 1));
@@ -264,15 +268,15 @@ describe("月历格子上的系统日程小点", () => {
   });
 
   it("选中格上和特殊日一样调浅", () => {
-    expect(colors(cell({ systemEvents: 1, selected: true, specials: [special("a", "#C4588F")] })))
+    expect(colors(cell({ systemEvents: some(1), selected: true, specials: [special("a", "#C4588F")] })))
       .toEqual([["1", "color-mix(in srgb, #4C97D8 38%, #fff)"], ["[5px]", "color-mix(in srgb, #C4588F 38%, #fff)"]]);
   });
 
   it("朗读文字写出几个系统日程，和 AIOlist 的日程分开", () => {
     const label = (more: Parameters<typeof cell>[0]) => /aria-label="([^"]*)"/.exec(cell(more))![1];
-    expect(label({ systemEvents: 2 })).toBe("12月30日 周三，2 个系统日程");
+    expect(label({ systemEvents: some(2) })).toBe("12月30日 周三，2 个系统日程");
     const info: CalendarDay = { day, total: 2, open: 1, done: 0, events: 1, entries: [] };
-    expect(label({ info, systemEvents: 1 })).toBe("12月30日 周三，还有 1 件没做，1 个日程，1 个系统日程");
+    expect(label({ info, systemEvents: some(1) })).toBe("12月30日 周三，还有 1 件没做，1 个日程，1 个系统日程");
     expect(label({})).toBe("12月30日 周三，没有安排");
   });
 
@@ -294,5 +298,77 @@ describe("月历格子上的系统日程小点", () => {
     }
     // 单周只看这一周
     expect(month(new Map([["2026-12-07", byDay.get(today)!]]), "week", 436)).not.toMatch(/>系统日程</);
+  });
+});
+
+describe("整月展开时格子里的系统日程（T17）", () => {
+  const now = new Date("2026-12-29T10:00:00");
+  const [standup, , , long] = sampleEvents(today);
+  const timed = (key: string, title: string, start: string, end: string, more: Partial<SystemEvent> = {}): SystemEvent => ({
+    ...standup, key, title, start_time: start, end_time: end,
+    begin: +new Date(`${today}T${start}:00`), end: +new Date(`${today}T${end}:00`), ...more,
+  });
+  const cell = (info: CalendarDay | undefined, events: SystemEvent[], fullRow = 200, more: Partial<ComponentProps<typeof DayCell>> = {}) =>
+    renderToStaticMarkup(
+      <DayCell day={today} info={info} inMonth isToday={false} selected={false} lineWidth={41} onPick={noop}
+        fullRow={fullRow} systemEvents={systemLines(new Map([[today, events]]), now).get(today)} {...more} />,
+    );
+  const labels = (html: string) => [...html.matchAll(/cal-line-text[^>]*>([^<]*)</g)].map((m) => m[1]);
+
+  it("写出标题，前面有小日历图标，底色用日程自己的颜色，浅的压深", () => {
+    const html = cell(undefined, [timed("a", "评审会", "15:00", "16:00", { color: "#ffd666" })]);
+    expect(labels(html)).toEqual(["评审会"]);
+    const [, color] = /class="cal-line cal-line-event cal-line-icon" style="--c:([^"]*)"><span[^>]*><svg[^>]*width="10"/.exec(html)!;
+    expect(color.toLowerCase()).not.toBe("#ffd666");
+  });
+
+  it("特殊日最前，其余按时间混着排，全天的在有时间的前面，放不下的写成 +N", async () => {
+    const [info] = await (await calendar(mixed.filter((t) => t.kind !== "todo" && t.title !== "跑步"))).days(today, today);
+    const events = [long, timed("a", "评审会", "14:00", "14:30")];
+    const all = [...info.entries.map((e) => ({ at: e.at, label: e.label }))];
+    expect(all).toEqual([
+      { at: "", label: "校庆" }, { at: "08:30", label: "站会" }, { at: "15:00", label: "周会" },
+      { at: "09:00", label: "交表" }, { at: "20:00", label: "交报告" },
+    ]);
+    const html = cell({ ...info, entries: info.entries.slice(0, 3) }, events, 400);
+    expect(labels(html)).toEqual(["校庆", long.title, "站会"]);
+    expect(html).toContain("+2");
+    expect(labels(cell({ ...info, entries: info.entries.slice(2, 4) }, [events[1]]))).toEqual(["交表", "评审会", "周会"]);
+    expect(labels(cell(info, events, 400, { specials }))).toEqual(["在一起", "校庆", long.title]);
+  });
+
+  it("没有钟点的和做完的待办排在最后", async () => {
+    const [info] = await (await calendar([
+      { title: "跑步", schedule: dueAt(today) }, { title: "交表", schedule: dueAt(today, "09:00") },
+    ], ["交表"])).days(today, today);
+    expect(labels(cell(info, [timed("a", "评审会", "14:00", "14:30")]))).toEqual(["评审会", "跑步", "交表"]);
+  });
+
+  it("已结束的和本应用已结束的一样变灰；跨天的每天都有，后面几天按全天排", () => {
+    const html = cell(undefined, [timed("a", "早会", "08:00", "08:30")]);
+    expect(html).toMatch(/class="cal-line cal-line-done cal-line-icon"><span/);
+    const lines = systemLines(eventsByDay([long], "2026-12-01", "2026-12-31"), now);
+    expect([...lines.keys()]).toEqual(["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31"]);
+    const night = timed("n", "夜车", "21:40", "07:12", { end_day: "2026-12-30", end: +new Date("2026-12-30T07:12:00") });
+    const both = systemLines(eventsByDay([night], today, "2026-12-30"), now);
+    expect([both.get(today)![0].at, both.get("2026-12-30")![0].at]).toEqual(["21:40", ""]);
+  });
+
+  it("重读后内容没变的沿用同一份，格子不重画；变了的只换那一天", () => {
+    const read = (title = "评审会") => eventsByDay([
+      timed("a", title, "15:00", "16:00"), timed("b", "复盘", "15:00", "16:00", { start_day: "2026-12-30", end_day: "2026-12-30", begin: +now + 9e7, end: +now + 9.1e7 }),
+    ], today, "2026-12-30");
+    const linesFor = createSystemLines();
+    const first = linesFor(read(), now);
+    expect(linesFor(read(), now)).toBe(first);
+    // 过了一分钟也没有哪条结束
+    expect(linesFor(read(), new Date(+now + 60_000))).toBe(first);
+    const second = linesFor(read("评审会改到三楼"), now);
+    expect(second.get(today)).not.toBe(first.get(today));
+    expect(second.get("2026-12-30")).toBe(first.get("2026-12-30"));
+    // 到点结束了，那一天要换
+    expect(linesFor(read("评审会改到三楼"), new Date("2026-12-29T16:00:00")).get(today)![0].ended).toBe(true);
+    // memo 默认逐项比引用，同一个数组就不会重画
+    expect((DayCell as unknown as { compare: unknown }).compare).toBeNull();
   });
 });

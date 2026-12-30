@@ -690,22 +690,28 @@ fn apply(tx: &Connection, op: &SyncOp, skipped: Option<&mut usize>) -> CoreResul
                         | "remind_minutes"
                 ))
     });
-    let eligible = next.todo.as_ref().is_some_and(|t| {
-        t.parent_id.is_none()
-            || current
-                .todo
-                .as_ref()
-                .is_some_and(|old| old.parent_id.is_none())
-    }) || next
-        .special_day
-        .as_ref()
-        .is_some_and(|d| d.kind != SpecialDayKind::Countdown);
-    if relevant && eligible {
+    if relevant {
         let key = crate::system_sync::Key {
             kind: op.entity_type.clone(),
             id: id.clone(),
         };
-        let _ = crate::system_sync::register_change(tx, &key, Utc::now(), remote);
+        let eligible = next.special_day.is_some()
+            || next.todo.as_ref().is_some_and(|t| {
+                let old = current.todo.as_ref();
+                if t.parent_id.is_some() && !old.is_some_and(|v| v.parent_id.is_none()) {
+                    return false;
+                }
+                let event = |v: &todo_repo::TodoRow| {
+                    crate::kind::effective_kind(v, false) == dashboard_domain::TodoKind::Event
+                };
+                (event(t) || old.is_some_and(event))
+                    && todo_repo::children(tx, id).is_ok_and(|v| v.is_empty())
+                    || dashboard_storage::system_link_repo::by_item(tx, &key)
+                        .is_ok_and(|l| l.is_some())
+            });
+        if eligible {
+            let _ = crate::system_sync::register_change(tx, &key, Utc::now(), remote);
+        }
     }
     Ok(next)
 }

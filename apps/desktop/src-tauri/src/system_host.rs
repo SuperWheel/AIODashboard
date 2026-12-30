@@ -115,7 +115,9 @@ fn unavailable() -> CoreError {
 #[cfg(any(test, target_os = "android"))]
 fn calendar_error(code: &str) -> CoreError {
     match code {
-        "calendar_permission" | "calendar_readonly" => CoreError::PermissionDenied(code.into()),
+        "calendar_permission" | "calendar_readonly" | "calendar_dingtalk" => {
+            CoreError::PermissionDenied(code.into())
+        }
         "calendar_guests" => CoreError::Conflict(code.into()),
         "calendar_unavailable" => CoreError::Unavailable(code.into()),
         _ => unavailable(),
@@ -202,7 +204,7 @@ impl Host {
         let phone = self.phone();
         #[cfg(target_os = "android")]
         let wake = req.mutates()
-            && (!matches!(req, Request::Sync) || dashboard_core::system_sync::enabled(&c)?);
+            && (!matches!(req, Request::Sync) || dashboard_core::system_sync::sync_enabled(&c)?);
         let result = self.session.call(&c, phone, req);
         #[cfg(target_os = "android")]
         if wake {
@@ -386,6 +388,15 @@ impl SystemCalendarWriter for Host {
     fn entries(&self, calendar: &SystemCalendar, ids: &[String]) -> CoreResult<EntryBatch> {
         self.call("calendarEntries", json!({"calendar":calendar,"ids":ids}))
     }
+    fn days(&self, calendar_id: &str, all: bool) -> CoreResult<Vec<SystemEntry>> {
+        #[derive(Deserialize)]
+        struct Days {
+            entries: Vec<SystemEntry>,
+        }
+        Ok(self
+            .call::<Days>("calendarDays", json!({"calendar_id":calendar_id,"all":all}))?
+            .entries)
+    }
     fn marked(&self, calendar_id: &str) -> CoreResult<Vec<SystemEntry>> {
         #[derive(Deserialize)]
         struct Marked {
@@ -487,6 +498,7 @@ mod writer_tests {
             "calendar_permission",
             "calendar_unavailable",
             "calendar_readonly",
+            "calendar_dingtalk",
             "calendar_guests",
         ] {
             assert!(calendar_error(code).to_string().contains(code));

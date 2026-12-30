@@ -199,6 +199,23 @@ describe("立即同步", () => {
   });
 });
 
+describe("只开了读入特殊日", () => {
+  it("同步成了才记时间；读不出来算没同步成", async () => {
+    const good = await open("on", {}, "days");
+    await good.hub.syncNow(ID);
+    expect(syncedAt(ID)).not.toBeNull();
+    expect(good.notice).not.toHaveBeenCalledWith("没有同步成，再试一次");
+    localStorage.removeItem(`aio-next-synced:${ID}`);
+    const status = { ...await good.source.exportStatus(), paused: "unavailable" as const };
+    const bad = await open("on", {
+      exportStatus: async () => status, syncExport: async () => ({ deleted: [], changed: false, status }),
+    }, "days");
+    await bad.hub.syncNow(ID);
+    expect(bad.notice).toHaveBeenLastCalledWith("没有同步成，再试一次");
+    expect(syncedAt(ID)).toBeNull();
+  });
+});
+
 describe("停用、重新连接、断开", () => {
   it("写入没开：直接停用，日历页留着的内容清掉", async () => {
     const t = await open("on");

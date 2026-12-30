@@ -3,8 +3,9 @@ import type { DaysSnapshot, DaysSource, SpecialDay } from "../types";
 
 export { DEMO_TODAY };
 
-const yearly = { repeat: "yearly", note: null, reminders: [{ days_before: 0, time: "09:00" }] } as const;
-const once = { repeat: "none", note: null, reminders: [{ days_before: 0, time: "09:00" }] } as const;
+const mine = { source: "aiolist", source_readonly: false } as const;
+const yearly = { ...mine, repeat: "yearly", note: null, reminders: [{ days_before: 0, time: "09:00" }] } as const;
+const once = { ...mine, repeat: "none", note: null, reminders: [{ days_before: 0, time: "09:00" }] } as const;
 
 const DAYS: readonly (Omit<SpecialDay, "reminders"> & { reminders: readonly { days_before: number; time: string }[] })[] = [
   { ...yearly, id: "together", kind: "anniversary", name: "在一起", date: "2023-12-27", color: "#C4588F", note: "去吃第一次约会的那家店。" },
@@ -19,8 +20,8 @@ const DAYS: readonly (Omit<SpecialDay, "reminders"> & { reminders: readonly { da
     reminders: [{ days_before: 3, time: "10:00" }, { days_before: 0, time: "10:00" }],
   },
   { ...once, id: "spring", kind: "countdown", name: "春节", date: "2027-02-06", color: "#C08424" },
-  { ...yearly, id: "dad", kind: "birthday", name: "爸爸生日", date: "1972-02-07", color: "#087F5B" },
-  { ...yearly, id: "grandma", kind: "birthday", name: "奶奶生日", date: "1945-05-01", color: "#C4588F" },
+  { ...yearly, id: "dad", kind: "birthday", name: "爸爸生日", date: "1972-02-07", color: "#087F5B", source: "system" },
+  { ...yearly, id: "grandma", kind: "birthday", name: "奶奶生日", date: "1945-05-01", color: "#C4588F", source: "system", source_readonly: true },
   { ...yearly, id: "job", kind: "anniversary", name: "入职", date: "2025-07-17", color: "#5F6875" },
   { ...once, id: "cpa", kind: "countdown", name: "CPA 考试", date: "2027-08-28", color: "#6A4FBE" },
 ];
@@ -52,7 +53,7 @@ export function createDemoDays(
     remove: (ids) => write({ days: state.days.filter((d) => !ids.includes(d.id)) }),
     create: (input) => {
       const id = `day-${++created}`;
-      return write({ days: [...state.days, { ...input, id }], order: [...state.order, id] });
+      return write({ days: [...state.days, { ...input, ...mine, id }], order: [...state.order, id] });
     },
     edit: (id, patch) =>
       write({ days: state.days.map((d) => (d.id === id ? { ...d, ...patch } : d)) }),

@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { coverColor } from "../days/color";
+import { KindIcon } from "../days/icons";
+import { KIND_LABEL } from "../days/text";
 import { localDay } from "../model/day";
 import { currentTime } from "../model/clock";
 import { CheckDraw } from "../motion";
@@ -9,9 +11,10 @@ import ScrollBox from "../settings/model/ScrollBox";
 import { Drawer, DrawerPanel } from "../sheet/Drawer";
 import { Card } from "../sheet/ui";
 import type { Exporting, ExportStep, ExportView } from "./exporting";
-import { itemKey, type ExportItem, type ExportStatus } from "./exportTypes";
+import { calendarLabel } from "./events";
+import { itemKey, type ExportItem, type ExportStatus, type FoundDay } from "./exportTypes";
 import {
-  accountText, cloudText, EXPORT, fieldText, itemTime, itemTitle, noteText, skippedText, writeText,
+  accountText, cloudText, DAYS, EXPORT, fieldText, itemTime, itemTitle, keptText, noteText, skippedText, writeText,
 } from "./exportText";
 import type { SystemCalendar } from "./types";
 
@@ -26,6 +29,7 @@ export function ExportSheets({ exporting, view }: { exporting: Exporting; view: 
   const { step, status, busy } = view;
   const is = <K extends ExportStep["kind"]>(kind: K) => (step?.kind === kind ? (step as StepOf<K>) : null);
   const [preview, calendar, close, deletes] = [is("preview"), is("calendar"), is("close"), is("deletes")];
+  const [withdraw, days, daysClose] = [is("withdraw"), is("days"), is("daysClose")];
   const today = localDay(currentTime());
   const part = { exporting, busy, today };
   const drawer = (open: boolean, title: string, body: ReactNode) => (
@@ -39,6 +43,8 @@ export function ExportSheets({ exporting, view }: { exporting: Exporting; view: 
       {drawer(!!deletes, "等你确认删除", deletes && status && <Deletes {...part} status={status} step={deletes} />)}
       {drawer(is("conflicts") !== null, "两边都改过", status && <Conflicts {...part} status={status} />)}
       {drawer(is("notes") !== null, "有问题的", status && <Notes {...part} status={status} />)}
+      {drawer(!!withdraw, "系统日历里的旧待办", withdraw && <Withdraw {...part} step={withdraw} />)}
+      {drawer(!!days, DAYS, days && <Days {...part} step={days} />)}
       <AskDialog
         open={is("rewrite") !== null}
         title="重新写进系统日历"
@@ -46,24 +52,50 @@ export function ExportSheets({ exporting, view }: { exporting: Exporting; view: 
         onConfirm={() => void exporting.rewrite()}
         onClose={exporting.cancel}
       >
-        会把 AIOlist 里今天及以后的待办和日程重新写一遍。如果系统日历只是暂时读不到，等它恢复后可能出现两份，建议先打开系统日历看一眼。
+        会把 AIOlist 里今天及以后的日程和特殊日重新写一遍。如果系统日历只是暂时读不到，等它恢复后可能出现两份，建议先打开系统日历看一眼。
       </AskDialog>
       <Dialog open={!!close} title="不再写进系统日历" onClose={exporting.cancel}>
         {close && (
           <>
-            <div role="radiogroup" aria-label="已经写进去的怎么办" className="mb-[12px] flex flex-col">
+            {status?.paused === "dingtalk" ? (
+              <p className="mx-[10px] mt-[6px] mb-[16px] text-[15px] leading-[1.6] text-[var(--nx-ink-2)]">
+                以前写进钉钉日历的不会动，要删请到钉钉里删。
+              </p>
+            ) : (
+              <div role="radiogroup" aria-label="已经写进去的怎么办" className="mb-[12px] flex flex-col">
+                <RadioRow
+                  group="export-close" checked={!close.clear} title="保留已经写进去的"
+                  detail="系统日历里的不动，之后不再同步" onChoose={() => exporting.setClear(false)}
+                />
+                <RadioRow
+                  group="export-close" checked={close.clear} title="清除已经写进去的"
+                  detail="只删 AIOlist 写的，其他日程不动" onChoose={() => exporting.setClear(true)}
+                />
+              </div>
+            )}
+            <DialogButtons
+              confirm="关闭" disabled={busy}
+              onConfirm={() => void exporting.close()} onClose={exporting.cancel}
+            />
+          </>
+        )}
+      </Dialog>
+      <Dialog open={!!daysClose} title="不再读入特殊日" onClose={exporting.cancel}>
+        {daysClose && (
+          <>
+            <div role="radiogroup" aria-label="已经读入的怎么办" className="mb-[12px] flex flex-col">
               <RadioRow
-                group="export-close" checked={!close.clear} title="保留已经写进去的"
-                detail="系统日历里的不动，之后不再同步" onChoose={() => exporting.setClear(false)}
+                group="days-close" checked={!daysClose.remove} title="留着"
+                detail="变成 AIOlist 自己的特殊日，系统日历里的不动" onChoose={() => exporting.setRemoveDays(false)}
               />
               <RadioRow
-                group="export-close" checked={close.clear} title="清除已经写进去的"
-                detail="只删 AIOlist 写的，其他日程不动" onChoose={() => exporting.setClear(true)}
+                group="days-close" checked={daysClose.remove} title="去掉读入的"
+                detail="只从 AIOlist 里去掉，系统日历里的不动" onChoose={() => exporting.setRemoveDays(true)}
               />
             </div>
             <DialogButtons
               confirm="关闭" disabled={busy}
-              onConfirm={() => void exporting.close()} onClose={exporting.cancel}
+              onConfirm={() => void exporting.closeDays()} onClose={exporting.cancel}
             />
           </>
         )}
@@ -82,19 +114,23 @@ function CalendarChoice({ step, busy, exporting }: {
     <Dialog open={!!step} title={empty ? "没有能写入的日历" : "写到哪个日历"} onClose={exporting.cancel}>
       {step && (empty ? (
         <p className="mx-[10px] mt-[6px] mb-[12px] text-[15px] leading-[1.6] text-[var(--nx-ink-2)]">
-          手机上还没有能写入的日历账号，先在系统日历里添加一个，再回来打开。
+          {step.blocked === "dingtalk"
+            ? "手机的默认日历是钉钉的日历，不能写进去，手机上也没有其他能写入的日历。先在系统日历里添加一个账号，再回来打开。"
+            : "手机上还没有能写入的日历账号，先在系统日历里添加一个，再回来打开。"}
         </p>
       ) : (
         <>
           <p className="mx-[10px] mt-0 mb-[6px] text-[13px] leading-[1.45] text-[var(--nx-ink-3)]">
-            没认出手机的默认日历，选一个。之后不会自动换。
+            {step.blocked === "dingtalk"
+              ? "手机的默认日历是钉钉的日历，不能写进去，请另选一个。之后不会自动换。"
+              : "没认出手机的默认日历，选一个。之后不会自动换。"}
           </p>
           <ScrollBox label="能写入的日历" height={341} showLast={0}>
             {step.choices.map((calendar) => (
               <div key={calendar.id} role="listitem" className="flex">
                 <RadioRow
                   group="export-calendar" checked={step.picked === calendar.id}
-                  title={calendar.name} detail={accountText(calendar)}
+                  title={calendarLabel(calendar.name)} detail={accountText(calendar)}
                   onChoose={() => exporting.pickCalendar(calendar.id)}
                 />
               </div>
@@ -128,7 +164,11 @@ function ItemText({ title, sub }: { title: string; sub: ReactNode }) {
   );
 }
 
-function ItemList({ items, today }: { items: ExportItem[]; today: string }) {
+function ItemList<T extends ExportItem>({ items, today, sub = (item) => itemTime(item, today) }: {
+  items: T[];
+  today: string;
+  sub?: (item: T) => string;
+}) {
   const [all, setAll] = useState(false);
   const shown = all ? items : items.slice(0, FIRST);
   return (
@@ -136,7 +176,7 @@ function ItemList({ items, today }: { items: ExportItem[]; today: string }) {
       <ul className="m-0 flex list-none flex-col p-0 px-[18px] pb-[8px]">
         {shown.map((item) => (
           <li key={itemKey(item)} className="flex min-h-[48px] items-center py-[5px]">
-            <ItemText title={itemTitle(item)} sub={itemTime(item, today)} />
+            <ItemText title={itemTitle(item)} sub={sub(item)} />
           </li>
         ))}
       </ul>
@@ -152,10 +192,11 @@ function ItemList({ items, today }: { items: ExportItem[]; today: string }) {
   );
 }
 
-function CheckItem({ item, checked, sub, onToggle }: {
-  item: ExportItem;
+function CheckItem({ title, icon, checked, sub, onToggle }: {
+  title: string;
+  icon?: ReactNode;
   checked: boolean;
-  sub: string;
+  sub: ReactNode;
   onToggle: () => void;
 }) {
   return (
@@ -165,7 +206,8 @@ function CheckItem({ item, checked, sub, onToggle }: {
     >
       <input type="checkbox" checked={checked} onChange={onToggle} className="sr-only" />
       <CheckDraw checked={checked} />
-      <ItemText title={itemTitle(item)} sub={sub} />
+      {icon}
+      <ItemText title={title} sub={sub} />
     </label>
   );
 }
@@ -175,13 +217,17 @@ function CalendarLine({ calendar }: { calendar: SystemCalendar }) {
     <div className="flex items-center gap-[12px] px-[18px] py-[12px]">
       <span aria-hidden="true" className="size-[10px] flex-none rounded-full" style={{ background: coverColor(calendar.color) }} />
       <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
-        <span className="text-[16px] leading-[1.35] font-semibold [overflow-wrap:anywhere]">写到「{calendar.name}」</span>
+        <span className="text-[16px] leading-[1.35] font-semibold [overflow-wrap:anywhere]">写到「{calendarLabel(calendar.name)}」</span>
         <span className="text-[13px] leading-[1.4] text-[var(--nx-ink-3)] [overflow-wrap:anywhere]">
           {accountText(calendar)}<br />{cloudText(calendar)}
         </span>
       </span>
     </div>
   );
+}
+
+function Changed({ children }: { children: string }) {
+  return <p role="alert" className="m-0 px-[18px] text-[14px] leading-[1.5] text-[var(--nx-late)]">{children}</p>;
 }
 
 function Preview({ exporting, busy, today, step }: PartProps & { step: StepOf<"preview"> }) {
@@ -203,11 +249,7 @@ function Preview({ exporting, busy, today, step }: PartProps & { step: StepOf<"p
         />
       }
     >
-      {changed && (
-        <p role="alert" className="m-0 px-[18px] text-[14px] leading-[1.5] text-[var(--nx-late)]">
-          刚才内容有变化，还没有写。请再看一遍新的清单。
-        </p>
-      )}
+      {changed && <Changed>刚才内容有变化，还没有写。请再看一遍新的清单。</Changed>}
       <Card>{calendar && <CalendarLine calendar={calendar} />}</Card>
       <Card>
         <p aria-live="polite" className={`${LABEL} nx-num ${write.length > 0 ? "" : "pb-[14px]"}`}>
@@ -223,7 +265,7 @@ function Preview({ exporting, busy, today, step }: PartProps & { step: StepOf<"p
           </p>
           {duplicates.map(({ item }) => (
             <CheckItem
-              key={itemKey(item)} item={item} sub={itemTime(item, today)}
+              key={itemKey(item)} title={itemTitle(item)} sub={itemTime(item, today)}
               checked={included.includes(itemKey(item))}
               onToggle={() => exporting.toggleDuplicate(itemKey(item))}
             />
@@ -302,13 +344,13 @@ function Deletes({ exporting, busy, today, status, step }: PartProps & { status:
       <div className="flex flex-col gap-[4px] px-[18px]">
         <p className={TEXT}>AIOlist 里已经删了，系统日历里原来的日程还在。勾选后决定：</p>
         <p className={TEXT}>删掉：系统日历里也会删掉，找不回来，登了同一账号的其他设备也会删。</p>
-        <p className={TEXT}>保留原日程：系统日历里的不动，和 AIOlist 不再关联，之后不再问。</p>
+        <p className={TEXT}>保留原日程：系统日历里的不动，以后两边各改各的，之后不再问。</p>
       </div>
       <Card>
         <span aria-hidden="true" className="h-[6px]" />
         {status.deletes.map((item) => (
           <CheckItem
-            key={itemKey(item)} item={item} sub={itemTime(item, today)}
+            key={itemKey(item)} title={itemTitle(item)} sub={itemTime(item, today)}
             checked={step.picked.includes(itemKey(item))} onToggle={() => exporting.toggleDelete(itemKey(item))}
           />
         ))}
@@ -357,6 +399,97 @@ function Notes({ status }: PartProps & { status: ExportStatus }) {
           ))}
         </ul>
       </Card>
+    </DrawerPanel>
+  );
+}
+
+/** 以前写进去的待办：撤回只删 AIOlist 写的那几条。 */
+function Withdraw({ exporting, busy, today, step }: PartProps & { step: StepOf<"withdraw"> }) {
+  const { preview: { token, items, kept }, changed } = step;
+  return (
+    <DrawerPanel
+      footer={token !== null && items.length > 0 && (
+        <button
+          type="button" disabled={busy} onClick={() => void exporting.withdraw()}
+          className="nx-btn-primary h-[48px] w-full rounded-[24px] text-[16px] font-semibold disabled:cursor-default disabled:opacity-45"
+        >
+          从系统日历里撤回
+        </button>
+      )}
+    >
+      {changed && <Changed>刚才内容有变化，还没有撤回。请再看一遍新的清单。</Changed>}
+      <p className={`${TEXT} px-[18px]`}>
+        以前的版本把待办也写进了系统日历，现在待办不写了。撤回只删 AIOlist 写进去的，待办本身不受影响。
+      </p>
+      {items.length > 0 ? (
+        <Card>
+          <p className={`${LABEL} nx-num`}>可以撤回 {items.length} 条</p>
+          <ItemList
+            items={items.map((item) => ({ ...item, kind: "todo" as const }))} today={today}
+            sub={(item) => `${itemTime(item, today)} · ${calendarLabel(item.calendar_name)}`}
+          />
+        </Card>
+      ) : (
+        <p className={`${TEXT} px-[18px]`}>现在没有可以撤回的。</p>
+      )}
+      {kept.length > 0 && (
+        <Card>
+          <p className={`${LABEL} nx-num`}>撤不回来 {kept.length} 条</p>
+          <ul className="m-0 flex list-none flex-col p-0 px-[18px] pb-[8px]">
+            {kept.map(({ title, reason }, index) => (
+              <li key={index} className="flex min-h-[48px] items-center py-[5px]">
+                <ItemText title={itemTitle({ title })} sub={keptText(reason)} />
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
+    </DrawerPanel>
+  );
+}
+
+function DaySub({ item }: { item: FoundDay }) {
+  return (
+    <>
+      {KIND_LABEL[item.kind]} · {item.day.replaceAll("-", "/")} · {calendarLabel(item.calendar_name)}
+      {item.matches && <><br />和已有的「{item.matches}」合并</>}
+      {item.readonly && <><br />只读，改不了名称和日期</>}
+    </>
+  );
+}
+
+/** 系统日历里找到的特殊日，默认都读入。 */
+function Days({ exporting, busy, step }: PartProps & { step: StepOf<"days"> }) {
+  const { preview: { token, items }, skipped, changed } = step;
+  const count = items.length - skipped.length;
+  return (
+    <DrawerPanel
+      footer={
+        <DialogButtons
+          confirm={count > 0 ? `读入 ${count} 个` : "打开"} disabled={busy || token === null}
+          onConfirm={() => void exporting.confirmDays()} onClose={exporting.cancel}
+        />
+      }
+    >
+      {changed && <Changed>刚才内容有变化，还没有读入。请再看一遍新的清单。</Changed>}
+      <p className={`${TEXT} px-[18px]`}>
+        {items.length > 0
+          ? "读入后会同步到你的其他设备。能改的，在 AIOlist 里改了会写回系统日历。以后在系统日历里加的也会自动读进来。"
+          : "系统日历里现在没有找到生日和纪念日。可以先打开，以后加的会自动读进来，并同步到你的其他设备。"}
+      </p>
+      {items.length > 0 && (
+        <Card>
+          <p className={`${LABEL} nx-num`}>找到 {items.length} 个</p>
+          {items.map((item) => (
+            <CheckItem
+              key={item.key} title={item.name.trim() || "没有名称"} sub={<DaySub item={item} />}
+              icon={<span aria-hidden="true" className="flex flex-none text-[var(--nx-ink-3)]"><KindIcon kind={item.kind} size={20} /></span>}
+              checked={!skipped.includes(item.key)} onToggle={() => exporting.toggleDay(item.key)}
+            />
+          ))}
+          <span aria-hidden="true" className="h-[6px]" />
+        </Card>
+      )}
     </DrawerPanel>
   );
 }

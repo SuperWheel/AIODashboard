@@ -236,7 +236,7 @@ fn calendar_phase(c: &Connection) -> CoreResult<Phase> {
     Ok(match settings_repo::get(c, CONNECTED)?.as_deref() {
         Some("true") => Phase::Connected,
         Some("false") => Phase::Paused,
-        _ if enabled(c, SHOW)? || system_sync::enabled(c)? => Phase::Connected,
+        _ if enabled(c, SHOW)? || system_sync::sync_enabled(c)? => Phase::Connected,
         _ => Phase::Available,
     })
 }
@@ -328,6 +328,8 @@ fn stop_calendar(
         let mode = if clear { "clear" } else { "keep" };
         session.call(c, Some(phone), Request::Disable(mode.into()))?;
     }
+    // 清除只针对写到系统日历的条目。读入的特殊日一律保留，未确认的清单也随会话重置。
+    session.call(c, Some(phone), Request::DaysDisable("keep".into()))?;
     todo_service::write(c, |tx| {
         settings_repo::set(tx, SHOW, "false")?;
         settings_repo::set(tx, ASSISTANT, "false")?;

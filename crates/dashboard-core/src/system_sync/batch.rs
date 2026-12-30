@@ -7,9 +7,11 @@ pub fn default_calendar<'a>(
 ) -> Option<&'a SystemCalendar> {
     let mut choices = calendars.iter().filter(|c| {
         c.writable
+            && !c.dingtalk
             && match fixed {
                 Some(f) => {
-                    f.id == c.id
+                    !f.dingtalk
+                        && f.id == c.id
                         && f.account_type == c.account_type
                         && f.account_name == c.account_name
                         && f.name == c.name
@@ -102,7 +104,9 @@ pub fn first_batch<T: TimeZone>(
             }
         }
         let c = next_start(c, today, &completed)?;
-        if c.time.start().is_some_and(|d| d < today) {
+        if c.time.start().is_some_and(|d| d < today)
+            && !(matches!(c.time, Time::Special { .. }) && c.repeat.is_some())
+        {
             return Err(Skip::Past);
         }
         let p = to_write(&c, zone, tz)?;

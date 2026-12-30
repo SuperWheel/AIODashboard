@@ -71,6 +71,9 @@ const SWITCHES: &[&str] = &[
     "connector_stop",
     "system_export_confirm",
     "system_export_disable",
+    "system_todo_withdraw",
+    "system_days_confirm",
+    "system_days_disable",
 ];
 const MOBILE: &[&str] = &[
     "connector_request",
@@ -81,7 +84,7 @@ const MOBILE: &[&str] = &[
     "reminder_take_opened",
 ];
 const SWITCH_REASON: &str =
-    "显示系统日程、让助手看系统日程、写进系统日历涉及手机系统权限，须由用户在应用内自行决定。";
+    "显示系统日程、让助手看系统日程、写进系统日历、撤回旧待办和读入特殊日涉及手机系统权限，须由用户在应用内自行决定。";
 const MOBILE_REASON: &str =
     "申请日历或通知权限、打开系统日历或设置、处理通知点击需要手机上的系统界面。";
 const DELETE: &str = "删除的确认卡片还没做好，请先在应用里操作。";

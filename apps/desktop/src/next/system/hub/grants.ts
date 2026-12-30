@@ -61,7 +61,8 @@ export function calendarFacts(
   const settings = calendar?.settings;
   let trouble = calendar?.state === "error" ? "系统日历没有读出来" : "";
   if (status?.paused === "disconnected") trouble ||= "原来写的日历不在了，已经暂停写入";
-  else if (status?.state === "paused" || status?.state === "error") trouble ||= "系统日历没有读出来";
+  // 只开了读入特殊日时 state 是 off，读不出来只写在 paused 里
+  else if (status?.state === "paused" || status?.state === "error" || status?.paused) trouble ||= "系统日历没有读出来";
   if (settings?.show && settings.calendars.length === 0) trouble ||= "还没选日历，现在读不到日程";
   return {
     reselect: !!settings?.show && settings.needs_reselect,
@@ -86,7 +87,7 @@ export interface ToggleState {
   note?: string;
 }
 
-/** 详情里三个开关。依赖的授权没开时一律显示为关，不能动 */
+/** 详情里四个开关。依赖的授权没开时一律显示为关，不能动 */
 export function calendarToggles(
   entry: Pick<HubEntry, "grants">,
   settings: Pick<ConnectorSettings, "show" | "assistant"> | null,
@@ -94,7 +95,9 @@ export function calendarToggles(
   readable: boolean,
   /** 写入开着没有，null 是还没读到 */
   writing: boolean | null,
-): Record<"show" | "write" | "assistant", ToggleState> {
+  /** 读入特殊日开着没有，null 是还没读到 */
+  days: boolean | null,
+): Record<"show" | "write" | "days" | "assistant", ToggleState> {
   const need = (...ids: string[]): ToggleState | null => {
     const gap = ids.map((id) => gapsOf(entry).find((grant) => grant.id === id)).find((grant) => grant);
     return gap ? { on: false, disabled: true, note: `先开启「${gap.name}」才能打开` } : null;
@@ -104,6 +107,8 @@ export function calendarToggles(
   return {
     show: need("read") ?? { on: show, disabled: !settings },
     write: need("write", "read") ?? { on: writing === true, disabled: writing === null },
+    // 后端打开它时读、改两项都要
+    days: need("write", "read") ?? { on: days === true, disabled: days === null },
     assistant: need("read") ?? {
       on: assistant,
       // 读不到的时候也要能关掉

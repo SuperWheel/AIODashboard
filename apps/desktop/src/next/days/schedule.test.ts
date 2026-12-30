@@ -5,7 +5,7 @@ import type { SpecialDay } from "./types";
 
 const day = (over: Partial<SpecialDay>): SpecialDay => ({
   id: "x", kind: "birthday", name: "x", date: "2000-01-01", repeat: "yearly",
-  color: "#C08424", note: null, reminders: [], ...over,
+  color: "#C08424", note: null, reminders: [], source: "aiolist", source_readonly: false, ...over,
 });
 
 describe("下一次是哪天", () => {

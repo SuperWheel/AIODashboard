@@ -124,7 +124,7 @@ describe("K3.1 提醒抽屉的结构", () => {
 });
 
 describe("C4 提醒行的叉", () => {
-  const info = { supported: true, connected: true, item: null, notify: "granted" as const };
+  const info = { kind: "todo" as const, supported: true, connected: true, item: null, notify: "granted" as const, exact: true };
   const row = (props: Partial<ComponentProps<typeof RemindRow>>) => (
     { value: [15], schedule: report, onChange: () => {}, ...props }
   );
@@ -203,7 +203,7 @@ describe("C5 全部取消", () => {
   });
 
   it("清空后闹钟开关变灰，点勾一起关掉", () => {
-    const info = { supported: true, connected: true, item: null, notify: "granted" as const };
+    const info = { kind: "todo" as const, supported: true, connected: true, item: null, notify: "granted" as const, exact: true };
     const form = drive([15], report, { on: true, saved: true, info });
     form.label().action!.onClick();
     expect(form.ring()).toMatchObject({ checked: false, disabled: true });
@@ -302,7 +302,7 @@ it("灰掉的胶囊点不了", () => {
 });
 
 describe("闹钟提醒", () => {
-  const info = { supported: true, connected: true, item: null, notify: "granted" as const };
+  const info = { kind: "event" as const, supported: true, connected: true, item: null, notify: "granted" as const, exact: true };
 
   it("点「确定」才写回，和提醒一起交出去", () => {
     const form = drive([15], report, { on: false, saved: false, info });

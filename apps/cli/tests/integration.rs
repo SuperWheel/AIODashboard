@@ -1107,6 +1107,8 @@ fn special_day_cli_lifecycle_home_and_agenda() {
         ])
     );
     let shown = special(&["show", suffix]);
+    assert_eq!(shown["source"], "aiolist");
+    assert_eq!(shown["source_readonly"], false);
     assert_eq!(shown["id"], id);
     assert_eq!(
         shown["occurrence"],
@@ -2020,7 +2022,7 @@ fn g14_action_cli() {
             .as_array()
             .unwrap()
             .len(),
-        32
+        33
     );
     let t = run(
         &[
@@ -2235,7 +2237,12 @@ fn t15_action_tags_cli() {
         v["data"].clone()
     };
     let list = run(&["action", "list", "--json"]);
-    assert_eq!(list.as_array().unwrap().len(), 32);
+    assert_eq!(list.as_array().unwrap().len(), 33);
+    assert!(list
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["name"] == "system_calendar.edit"));
     let action =
         |name, args: Value| run(&["action", "run", name, "--args", &args.to_string(), "--json"]);
     let t = action(
@@ -3250,17 +3257,16 @@ fn t1_t2_t3_connectors_reminders_and_system_writes() {
         "system_calendar.export",
         "system_calendar.to_todo",
         "system_calendar.delete",
+        "system_calendar.edit",
     ] {
+        let args = if name == "system_calendar.edit" {
+            r#"{"target":"c1","title":"开会"}"#
+        } else {
+            r#"{"targets":["s1"]}"#
+        };
         assert_eq!(
-            env.cli(&[
-                "action",
-                "run",
-                name,
-                "--args",
-                r#"{"targets":["s1"]}"#,
-                "--json"
-            ])
-            .0,
+            env.cli(&["action", "run", name, "--args", args, "--json"])
+                .0,
             4
         );
     }

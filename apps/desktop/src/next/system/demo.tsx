@@ -9,6 +9,7 @@ import { demoDays } from "../days/demo/source";
 import { addDays, localDay } from "../model/day";
 import { FlipList, MotionRoot } from "../motion";
 import Notice from "../shell/Notice";
+import { feedOf } from "./feed";
 import ReminderAsk from "./ReminderAsk";
 import { ensureReminderPermission } from "./permission";
 import { createSampleSystemSource } from "./sample";
@@ -19,12 +20,14 @@ import { useSystemEvents } from "./useSystemEvents";
 
 /**
  * 系统日程的行和详情，接进日历页之前先在这里看，只在开发时用：/src/next/system/demo.html
- * ?ask 直接弹出「打开提醒通知」的说明。
+ * ?ask 直接弹出「打开提醒通知」的说明；?export=edit_changed、edit_stale 看保存时的另外两种结果。
  */
 const now = new Date();
 now.setHours(14, 40, 0, 0);
 const today = localDay(now);
 const source = createSampleSystemSource("on");
+// 缺省只显示前三个，加上钉钉的，好看它的详情
+void source.setConnector("system_calendar", { calendars: ["11", "12", "13", "16"] });
 const special: SpecialDay = { ...demoDays()[0], date: today };
 if (new URLSearchParams(location.search).has("ask")) {
   void ensureReminderPermission(createSampleSystemSource("off"));
@@ -49,7 +52,7 @@ function Phone() {
           </section>
         ))}
       </main>
-      <SystemEventDialog onChanged={() => {}} event={opened} now={now} source={source} onClose={() => setOpened(null)} />
+      <SystemEventDialog onChanged={() => feedOf(source).refresh()} event={opened} now={now} source={source} onClose={() => setOpened(null)} />
       <ReminderAsk />
       <Notice />
     </MotionRoot>

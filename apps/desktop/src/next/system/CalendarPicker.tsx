@@ -3,6 +3,7 @@ import { CheckDraw } from "../motion";
 import { Dialog, DialogButtons } from "../settings/Dialog";
 import ScrollBox from "../settings/model/ScrollBox";
 import type { Step } from "./controller";
+import { accountLabel, calendarLabel } from "./events";
 import type { SystemCalendar } from "./types";
 
 const ROW_H = 62;
@@ -62,7 +63,8 @@ function CalendarRow({ calendar, checked, onToggle }: {
   checked: boolean;
   onToggle: () => void;
 }) {
-  const { name, account_name: account, writable, color } = calendar;
+  const { name, account_name: account, writable, dingtalk, color } = calendar;
+  const access = dingtalk ? "只读 · 钉钉" : writable ? "可以写入" : "只读";
   return (
     <div role="listitem">
       <label
@@ -73,10 +75,10 @@ function CalendarRow({ calendar, checked, onToggle }: {
         <CheckDraw checked={checked} />
         <span aria-hidden="true" className="size-[10px] flex-none rounded-full" style={{ background: coverColor(color) }} />
         <span className="flex min-w-0 flex-1 flex-col gap-[4px]">
-          <span className="truncate text-[16px] leading-[1.3]">{name}</span>
+          <span className="truncate text-[16px] leading-[1.3]">{calendarLabel(name)}</span>
           <span className="flex min-w-0 text-[13px] leading-[1.3] text-[var(--nx-ink-3)]">
-            <span className="truncate">{account || "本机"}</span>
-            <span className="flex-none whitespace-pre"> · {writable ? "可以写入" : "只读"}</span>
+            <span className="truncate">{accountLabel(account) || "本机"}</span>
+            <span className="flex-none whitespace-pre"> · {access}</span>
           </span>
         </span>
       </label>

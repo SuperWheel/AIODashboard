@@ -1043,14 +1043,14 @@ fn b7_check_effective_time_and_preserve_unrelated_fields() {
 #[test]
 fn g1_catalog_and_tools() {
     let list = actions::catalog();
-    assert_eq!(list.len(), 32);
+    assert_eq!(list.len(), 33);
     let tools = actions::tool_specs();
     assert_eq!(
         tools.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
         ["query", "propose"]
     );
     let alt = actions::action_tool_specs();
-    assert_eq!(alt.len(), 33);
+    assert_eq!(alt.len(), 34);
     assert!(alt.iter().any(|t| t.name == "say"));
     let mut seen = std::collections::HashSet::new();
     for a in list {
@@ -1722,9 +1722,24 @@ fn t44_alarm_card_create_update_undo_and_reminder_title() {
     assert!(
         !text.contains("14:30 闹钟提醒")
             && text.contains("15:00 闹钟提醒")
-            && text.contains("连接系统日历后才按闹钟方式提醒，现在只弹通知")
+            && !text.contains("系统日历")
             && !text.contains("响铃")
     );
+    // 待办由 AIOlist 自己响，日程才要靠系统日历。
+    let event = propose(
+        &c,
+        None,
+        one(
+            "todo.create",
+            json!({"title":"日程","kind":"event","schedule":{"start":{"day":day(0),"time":"15:00"}},"reminders":[0],"remind_alarm":true}),
+        ),
+    );
+    assert!(event.payload.items()[0]
+        .fields
+        .iter()
+        .any(|v| v.key == "remind_alarm"
+            && v.text
+                .contains("连接系统日历后才按闹钟方式提醒，现在只弹通知")));
     commit(&c, &d);
     assert!(created(&c)[0].remind_alarm);
     let d = propose(

@@ -68,6 +68,9 @@ describe("那一行的一句话", () => {
     expect(calendarFacts(calendar, null, null)).toEqual(NO_FACTS);
     expect(calendarFacts(null, { state: "paused", paused: "disconnected", missing: [], deletes: [], conflicts: [], notes: [] } as unknown as ExportStatus, null).trouble)
       .toContain("暂停写入");
+    // 只开了读入特殊日
+    expect(calendarFacts(null, { state: "off", paused: "unavailable", missing: [], deletes: [] } as unknown as ExportStatus, null).trouble)
+      .toBe("系统日历没有读出来");
   });
 
   it("显示开着却一个日历都没选，不能说正常", () => {
@@ -84,23 +87,26 @@ describe("开关", () => {
   const readonly = { grants: [grant("read", "读取日历"), grant("write", "修改日历", "denied")] };
   const on = { show: true, assistant: true };
   it("授权都有时照实显示", () => {
-    expect(calendarToggles(both, on, true, true)).toEqual({
-      show: { on: true, disabled: false }, write: { on: true, disabled: false }, assistant: { on: true, disabled: false },
+    expect(calendarToggles(both, on, true, true, false)).toEqual({
+      show: { on: true, disabled: false }, write: { on: true, disabled: false },
+      days: { on: false, disabled: false }, assistant: { on: true, disabled: false },
     });
   });
   it("缺哪一项就写先开哪一项，显示为关", () => {
-    const { show, write } = calendarToggles(readonly, on, true, true);
+    const { show, write, days } = calendarToggles(readonly, on, true, true, true);
     expect(show.on).toBe(true);
-    expect(write).toEqual({ on: false, disabled: true, note: "先开启「修改日历」才能打开" });
-    const none = calendarToggles({ grants: [grant("read", "读取日历", "blocked")] }, on, false, true);
+    for (const state of [write, days]) {
+      expect(state).toEqual({ on: false, disabled: true, note: "先开启「修改日历」才能打开" });
+    }
+    const none = calendarToggles({ grants: [grant("read", "读取日历", "blocked")] }, on, false, true, true);
     for (const state of Object.values(none)) {
       expect(state).toEqual({ on: false, disabled: true, note: "先开启「读取日历」才能打开" });
     }
   });
   it("助手要先显示系统日程；还没读到时都不能动", () => {
-    expect(calendarToggles(both, { show: false, assistant: false }, false, false).assistant)
+    expect(calendarToggles(both, { show: false, assistant: false }, false, false, false).assistant)
       .toEqual({ on: false, disabled: true, note: "先打开「在日历里显示系统日程」" });
-    expect(Object.values(calendarToggles(both, null, false, null)).every(({ disabled }) => disabled)).toBe(true);
+    expect(Object.values(calendarToggles(both, null, false, null, null)).every(({ disabled }) => disabled)).toBe(true);
   });
 });
 

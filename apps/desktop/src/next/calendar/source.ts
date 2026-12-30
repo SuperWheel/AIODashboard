@@ -4,6 +4,7 @@ import type { DayAgenda } from "../api/types";
 import { addDays } from "../model/day";
 import { byTime } from "../model/groups";
 import { todoRef } from "../model/repeat";
+import { sortKey } from "../model/schedule";
 import { buildTasks, buildTodayTasks, isOver, lateText } from "../model/tasks";
 import type { TaskItem } from "../model/types";
 import type { CalendarDay, CalendarEntry, CalendarSource } from "./types";
@@ -11,8 +12,10 @@ import type { CalendarDay, CalendarEntry, CalendarSource } from "./types";
 /** 后端一次最多给 124 天（012 ADDED-3） */
 const MAX_DAYS = 124;
 
-function toEntry(task: TaskItem): CalendarEntry {
-  const entry = { id: task.id, label: task.title };
+function toEntry(task: TaskItem, day: string): CalendarEntry {
+  // sortKey 是「日期 类别 钟点」，全天的没有钟点；勾掉的待办都在最后
+  const at = task.done ? "~" : sortKey(task.schedule, day).split(" ")[2] ?? "";
+  const entry = { id: task.id, label: task.title, at };
   if (isOver(task)) return { ...entry, kind: "done" };
   if (task.event) return { ...entry, kind: "event", color: task.event.color };
   return { ...entry, kind: lateText(task) ? "late" : "open" };
@@ -27,7 +30,7 @@ function toCalendarDay(agenda: DayAgenda): CalendarDay {
     day, total, done,
     events: events.length,
     open: total - events.length - done,
-    entries: byTime(buildTodayTasks(agenda), day).map(toEntry),
+    entries: byTime(buildTodayTasks(agenda), day).map((task) => toEntry(task, day)),
   };
 }
 

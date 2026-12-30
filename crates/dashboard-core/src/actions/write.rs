@@ -70,7 +70,7 @@ pub(super) fn field(key: &str, label: &str, kind: &str, value: Value, text: &str
         before_text: None,
     }
 }
-fn changed(mut field: CardField, before: Value, text: &str) -> CardField {
+pub(super) fn changed(mut field: CardField, before: Value, text: &str) -> CardField {
     field.before = before;
     field.before_text = Some(text.into());
     field
@@ -285,7 +285,7 @@ fn alarm_field(
     } else {
         "关闭闹钟提醒".into()
     };
-    if active && !crate::system_sync::enabled(c)? {
+    if active && kind == TodoKind::Event && !crate::system_sync::enabled(c)? {
         text.push_str("（连接系统日历后才按闹钟方式提醒，现在只弹通知）");
     }
     row.args["remind_alarm"] = json!(active);

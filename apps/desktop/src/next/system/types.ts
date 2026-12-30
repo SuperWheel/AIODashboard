@@ -45,6 +45,8 @@ export interface SystemCalendar {
   writable: boolean;
   visible: boolean;
   primary: boolean;
+  /** 钉钉的日历。为真时 writable 一定是 false */
+  dingtalk: boolean;
 }
 
 export interface CalendarList {

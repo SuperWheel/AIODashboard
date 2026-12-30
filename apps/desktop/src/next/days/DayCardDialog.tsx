@@ -61,7 +61,7 @@ export default function DayCardDialog({ view, onClose, onEdit }: {
 }
 
 function CardContent({ view, onClose, onEdit }: CardProps) {
-  const { kind, name, note } = view.day;
+  const { kind, name, note, source } = view.day;
   const { big, unit, word, line, facts } = cardText(view);
   return (
     <>
@@ -88,6 +88,11 @@ function CardContent({ view, onClose, onEdit }: CardProps) {
             <KindIcon kind={kind} size={16} />
             {KIND_LABEL[kind]}
           </span>
+          {source === "system" && (
+            <span className="nx-day-cover-chip mr-auto ml-[8px] box-border inline-flex h-[32px] items-center rounded-[16px] px-[12px] text-[13px] leading-none font-semibold">
+              来自系统日历
+            </span>
+          )}
           <button
             type="button"
             data-press="icon"

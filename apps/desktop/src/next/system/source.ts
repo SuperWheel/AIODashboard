@@ -36,9 +36,17 @@ export const tauriSystemSource: SystemSource = {
   eventDetail: ({ event_id, calendar_id, begin }) =>
     invoke("system_calendar_detail", { eventId: event_id, calendarId: calendar_id, begin }),
   convertEvent: (token, scope) => invoke("system_calendar_convert", { token, scope }),
-  deleteEvent: (token, scope) => invoke("system_calendar_delete", { token, scope }),
+  deleteEvent: (token, scope, guestsConfirmed) =>
+    invoke("system_calendar_delete", { token, scope, guestsConfirmed }),
+  editEvent: (token, scope, form, guestsConfirmed) =>
+    invoke("system_calendar_edit", { token, scope, form, guestsConfirmed }),
   confirmDeletes: (items) =>
     invoke("system_calendar_confirm_delete", { items: items.map(itemRef) }),
   keepOriginals: (items) =>
     invoke("system_calendar_keep_original", { items: items.map(itemRef) }),
+  previewWithdraw: () => invoke("system_todo_withdraw_preview"),
+  withdrawTodos: (token) => invoke("system_todo_withdraw", { token }),
+  previewDays: () => invoke("system_days_preview"),
+  confirmDays: (token, skip) => invoke("system_days_confirm", { token, skip }),
+  disableDays: (mode) => invoke("system_days_disable", { mode }),
 };

@@ -75,6 +75,7 @@ async function reminder(scenario: Scenario, showTitle = false) {
 }
 const SHOW = "在日历里显示系统日程";
 const WRITE = "写进系统日历";
+const DAYS = "读入特殊日";
 const ASSISTANT = "让助手看系统日程";
 
 describe("连接页", () => {
@@ -144,19 +145,20 @@ describe("系统日历的详情", () => {
     expect(text).toContain("打开后先给你看清单");
   });
 
-  it("差修改日历：写入的开关不能动，写明先开哪一项", async () => {
+  it("差修改日历：写入和读入特殊日的开关不能动，写明先开哪一项", async () => {
     const { text, toggle, disabled, button } = await page("readonly");
     expect(text).toContain("授权 1 / 2 已开启");
     expect(text).toContain("! 修改日历 没开，现在只读不写 去开启");
     expect(button("去开启修改日历")).not.toBe("");
     expect([toggle(WRITE), disabled(WRITE), toggle(SHOW), disabled(SHOW)]).toEqual(["false", true, "true", false]);
-    expect(text).toContain("先开启「修改日历」才能打开");
+    expect([toggle(DAYS), disabled(DAYS)]).toEqual(["false", true]);
+    expect(text.match(/先开启「修改日历」才能打开/g)).toHaveLength(2);
   });
 
-  it("权限被撤回：三个开关都显示为关", async () => {
+  it("权限被撤回：四个开关都显示为关", async () => {
     const { text, toggle, disabled } = await page("needs_permission", (c) => c.acceptAssistant());
-    expect([SHOW, WRITE, ASSISTANT].map(toggle)).toEqual(["false", "false", "false"]);
-    expect([SHOW, WRITE, ASSISTANT].every(disabled)).toBe(true);
+    expect([SHOW, WRITE, DAYS, ASSISTANT].map(toggle)).toEqual(["false", "false", "false", "false"]);
+    expect([SHOW, WRITE, DAYS, ASSISTANT].every(disabled)).toBe(true);
     expect(text).toContain("先开启「读取日历」才能打开");
     expect(text).not.toContain("更换日历");
   });
@@ -188,6 +190,7 @@ describe("系统日历的详情", () => {
     expect(text).toContain("工作 work@example.com · 可以写入");
     expect(text).toContain("中国节假日 holiday@example.com · 只读");
     expect(text).toContain("通讯录里的生日 本机 · 只读");
+    expect(text).toContain("钉钉日历 me@example.com · 只读 · 钉钉");
     expect(html.match(/type="checkbox"[^>]*checked=""/g)).toHaveLength(3);
     const { controller } = await open("empty");
     await controller.setShow(true);
@@ -243,6 +246,7 @@ describe("搜索", () => {
     expect(await search("on", "管理连接")).toEqual([["管理连接", "已连接 1 个", "system"]]);
     // 没连接时没有详情，里面的行不列
     expect(await search("off", "助手看")).toEqual([]);
+    expect(await search("on", "特殊日")).toContainEqual(["读入特殊日", "已关闭", "system_days"]);
     expect(await search("on", "写进")).toEqual([["写进系统日历", "已关闭", "system_export"]]);
     expect(await search("mobile_only", "写进")).toEqual([]);
     expect(await search("on", "锁屏")).toEqual([["锁屏显示标题", "已关闭", "reminder_show_title"]]);
@@ -257,10 +261,10 @@ describe("系统日程的行和详情", () => {
   const [first, second, , , holiday] = sampleEvents("2026-12-30");
   const row = (event: typeof first) => renderToStaticMarkup(<SystemEventRow event={event} now={now} onOpen={noop} />);
 
-  it("没有勾选框，写时间、地点和所属日历；结束的变淡", () => {
+  it("没有勾选框，写时间、地点，右边固定写「系统日历」；结束的变淡", () => {
     const html = row(second);
     expect(html).not.toContain("checkbox");
-    expect(textOf(html)).toMatch(/14:00–15:30 · 进行中 · 望京 SOHO T1 28 层 2805 会议室 工作$/);
+    expect(textOf(html)).toMatch(/14:00–15:30 · 进行中 · 望京 SOHO T1 28 层 2805 会议室 系统日历$/);
     expect(html).not.toContain("data-ended");
     expect(row(first)).toContain("data-ended");
     expect(textOf(row(first))).toContain("09:30–10:30 · 已结束");
@@ -280,7 +284,8 @@ describe("系统日程的行和详情", () => {
     expect(render(null)).toBe("");
     const text = textOf(render(second));
     expect(text).toContain("在系统日历里打开");
-    expect(text).toContain("今天 14:00–15:30 进行中 工作 地点：望京 SOHO T1");
+    expect(text).toContain("今天 14:00–15:30 进行中 系统日历 地点：望京 SOHO T1");
+    expect(text).toContain("来自系统日历「工作」");
     expect(render(second).match(/<button/g)).toHaveLength(2);
     expect(textOf(render(holiday))).not.toContain("地点");
   });
@@ -307,6 +312,10 @@ it("命令名和参数与接口约定一致", async () => {
   await s.takeMissed();
   await s.takeOpened();
   const item = { kind: "todo" as const, id: "tdo_1", title: "只留在这边", day: null, time: null, repeat: false };
+  const form = {
+    title: "周会", location: "", all_day: false, start_day: "2026-12-30", start_time: "10:00", end_day: "2026-12-30",
+    end_time: "11:00", reminders: [15], repeat: "weekly" as const, repeat_interval: 1, repeat_weekdays: [3],
+  };
   await s.exportStatus();
   await s.requestExport();
   await s.previewExport();
@@ -321,9 +330,15 @@ it("命令名和参数与接口约定一致", async () => {
   await s.exportItem("todo", "tdo_1");
   await s.eventDetail({ event_id: "9007199254740993", calendar_id: "11", begin: 1 });
   await s.convertEvent("d1", "series");
-  await s.deleteEvent("d1", "once");
+  await s.deleteEvent("d1", "once", false);
+  await s.editEvent("d1", "series", form, true);
   await s.confirmDeletes([item]);
   await s.keepOriginals([item]);
+  await s.previewWithdraw();
+  await s.withdrawTodos("w1");
+  await s.previewDays();
+  await s.confirmDays("s1", ["k1"]);
+  await s.disableDays("remove");
   const items = [{ kind: "todo", id: "tdo_1" }];
   expect(call.mock.calls).toEqual([
     ["connector_list"],
@@ -356,8 +371,14 @@ it("命令名和参数与接口约定一致", async () => {
     ["system_export_item", { kind: "todo", id: "tdo_1" }],
     ["system_calendar_detail", { eventId: "9007199254740993", calendarId: "11", begin: 1 }],
     ["system_calendar_convert", { token: "d1", scope: "series" }],
-    ["system_calendar_delete", { token: "d1", scope: "once" }],
+    ["system_calendar_delete", { token: "d1", scope: "once", guestsConfirmed: false }],
+    ["system_calendar_edit", { token: "d1", scope: "series", form, guestsConfirmed: true }],
     ["system_calendar_confirm_delete", { items }],
     ["system_calendar_keep_original", { items }],
+    ["system_todo_withdraw_preview"],
+    ["system_todo_withdraw", { token: "w1" }],
+    ["system_days_preview"],
+    ["system_days_confirm", { token: "s1", skip: ["k1"] }],
+    ["system_days_disable", { mode: "remove" }],
   ]);
 });

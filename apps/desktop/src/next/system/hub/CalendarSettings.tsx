@@ -6,26 +6,26 @@ import { CARD, LinkRow, Row, Switch } from "../../settings/rows";
 import { CalendarPicker } from "../CalendarPicker";
 import { ExportSection } from "../ExportSection";
 import { ExportSheets } from "../ExportSheets";
-import { EXPORT } from "../exportText";
+import { DAYS, EXPORT } from "../exportText";
 import { Remark } from "../Remark";
 import type { DetailProps } from "./DetailPage";
 import { calendarToggles, type ToggleState } from "./grants";
 import type { HubEntry } from "./types";
 import { CardHead } from "./ui";
 
-/** 系统日历自己的设置：显示、写入、给助手看，和写入开着时的那张卡。 */
+/** 系统日历自己的设置：显示、写入、读入特殊日、给助手看，和写入、读入开着时的那两张卡。 */
 export function CalendarSettings({
   entry, hub, controller, view, exporting, exportView, flash,
 }: DetailProps & { entry: HubEntry }) {
   const { calendar, step, busy } = view;
-  const { status, refused } = exportView;
+  const { status, refused, daysRefused } = exportView;
 
   // 关上详情时没做完的那一步不留到下次打开
   useEffect(() => exporting.enterPage(), [exporting]);
   useEffect(() => controller.cancel, [controller]);
 
   // 后台还在写：排队的条数跟着变，写不动时也不一直问
-  const queued = status?.state === "on" && status.waiting > 0;
+  const queued = !!status && (status.state === "on" || status.days.on) && status.waiting > 0;
   useEffect(() => {
     if (!queued) return;
     let left = 15;
@@ -44,7 +44,9 @@ export function CalendarSettings({
   const settings = calendar?.settings ?? null;
   const reselect = !!settings?.show && settings.needs_reselect;
   const readable = calendar?.state === "on" && !reselect;
-  const toggles = calendarToggles(entry, settings, readable, status && status.state !== "off");
+  const toggles = calendarToggles(
+    entry, settings, readable, status && status.state !== "off", status && status.days.on,
+  );
 
   const remark: ReactNode = reselect ? (
     <Remark action="重新选日历" onAction={() => void controller.chooseCalendars()}>
@@ -54,6 +56,17 @@ export function CalendarSettings({
     <Remark action="重试" onAction={reload}>系统日历没有读出来。</Remark>
   ) : null;
 
+  const refusal = (why: typeof refused, denied: string) => (
+    <Collapse open={why !== null}>
+      {why === "blocked" ? (
+        <Remark action="去系统设置打开" onAction={() => void controller.openSettings("app")}>
+          没有日历权限，手机也不会再问了。请在系统设置里允许 AIOlist 使用日历。
+        </Remark>
+      ) : (
+        <Remark>{denied}</Remark>
+      )}
+    </Collapse>
+  );
   const toggle = (
     row: RowKey, name: string, state: ToggleState, locked: boolean, onChange: (on: boolean) => void, detail?: string,
   ) => (
@@ -75,17 +88,21 @@ export function CalendarSettings({
         <Collapse open={remark !== null}>{remark}</Collapse>
         {toggle(
           "system_export", EXPORT, toggles.write, exportView.busy, (on) => void exporting.setOn(on),
-          status?.state === "off" ? "打开后先给你看清单，确认了才写" : undefined,
+          status?.state === "off" ? "打开后先给你看清单，确认了才写" : "今天及以后的日程和特殊日",
         )}
-        <Collapse open={refused !== null}>
-          {refused === "blocked" ? (
-            <Remark action="去系统设置打开" onAction={() => void controller.openSettings("app")}>
-              没有日历权限，手机也不会再问了。请在系统设置里允许 AIOlist 使用日历。
-            </Remark>
-          ) : (
-            <Remark>没有允许使用日历，所以没有写。其他功能照常。</Remark>
-          )}
-        </Collapse>
+        {refusal(refused, "没有允许使用日历，所以没有写。其他功能照常。")}
+        {/* 写入没开也能撤 */}
+        {status && status.withdraw > 0 && (
+          <LinkRow
+            row="system_export_withdraw" name="系统日历里的旧待办" detail="以前写进去的，可以撤回"
+            value={`${status.withdraw} 条`} flash={flash} onOpen={() => void exporting.showWithdraw()}
+          />
+        )}
+        {toggle(
+          "system_days", DAYS, toggles.days, exportView.busy, (on) => void exporting.setDays(on),
+          "系统日历里的生日和纪念日，读入后会同步到你的其他设备",
+        )}
+        {refusal(daysRefused, "没有允许使用日历，所以没有读入。其他功能照常。")}
         {toggle(
           "system_assistant", "让助手看系统日程", toggles.assistant, busy, (on) => void controller.setAssistant(on),
         )}

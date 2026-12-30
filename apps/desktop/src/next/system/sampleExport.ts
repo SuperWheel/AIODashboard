@@ -1,7 +1,8 @@
 import { currentTime } from "../model/clock";
-import { addDays, localDay } from "../model/day";
+import { addDays, localDay, weekdayIndex } from "../model/day";
 import type {
-  EventDetail, ExportItem, ExportItemInfo, ExportPreview, ExportSource, ExportStatus, ItemRef,
+  EventDetail, EventForm, ExportItem, ExportItemInfo, ExportPreview, ExportSource, ExportStatus, FoundDay, ItemRef,
+  WithdrawPreview,
 } from "./exportTypes";
 import { itemKey } from "./exportTypes";
 import type { Access, SystemCalendar, SystemEvent } from "./types";
@@ -25,11 +26,25 @@ export type ExportScenario =
   | "converted"
   /** 这台手机没有闹钟提醒 */
   | "no_alarm"
+  /** 写入开着，还有 3 条没写进去 */
+  | "unwritten"
+  /** 没开写入，以前写进去的待办还在 */
+  | "withdraw"
+  /** 只开了「读入特殊日」，几种要决定的事都有 */
+  | "days"
+  /** 系统日历里没有特殊日 */
+  | "days_empty"
+  /** 改系统日程：系统日历改写了地点；打开以后系统里又变过 */
+  | "edit_changed" | "edit_stale"
+  /** 默认日历是钉钉的；除了它没有别的能写；已经写到钉钉的日历 */
+  | "dingtalk" | "dingtalk_only" | "dingtalk_paused"
   | "mobile_only";
 
 const SCENARIOS: readonly ExportScenario[] = [
   "off", "on", "choose", "changed", "nothing", "denied", "blocked", "needs_permission", "error", "disconnected",
   "empty", "missing", "deletes", "conflicts", "notes", "deleted", "converted", "no_alarm", "mobile_only",
+  "unwritten", "withdraw", "days", "days_empty", "edit_changed", "edit_stale",
+  "dingtalk", "dingtalk_only", "dingtalk_paused",
 ];
 export function exportFromAddress(): ExportScenario {
   const wanted = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("export");
@@ -38,43 +53,74 @@ export function exportFromAddress(): ExportScenario {
 
 const same = (a: ItemRef) => (b: ItemRef) => itemKey(a) === itemKey(b);
 
-/** 只留在内存里的示例，不会真的写日历。gone 收到被删掉的系统日程的编号。 */
+const at = (day: string, time: string) => new Date(`${day}T${time}:00`).getTime();
+
+/** 编辑面板的内容。101 每周一次；106 的重复规则、103 的提醒 AIOlist 写不全 */
+function formOf(event: SystemEvent): EventForm {
+  const weekly = event.event_id === "101";
+  return {
+    title: event.title, location: event.location ?? "", all_day: event.all_day,
+    start_day: event.start_day, start_time: event.start_time, end_day: event.end_day, end_time: event.end_time,
+    reminders: weekly ? [15] : [],
+    repeat: weekly ? "weekly" : "none", repeat_interval: 1, repeat_weekdays: weekly ? [weekdayIndex(event.start_day) + 1] : [],
+  };
+}
+
+/** 只留在内存里的示例，不会真的写日历。gone 收到被删掉的系统日程的编号，edited 收到改过的内容。 */
 export function createSampleExport(
   scenario: ExportScenario, calendars: readonly SystemCalendar[], events: () => SystemEvent[], gone: (id: string) => void,
+  edited: (key: string, patch: Partial<SystemEvent>) => void,
 ): ExportSource {
   const today = localDay(currentTime());
   const make = (id: string, title: string, days: number, time: string | null = null, repeat = false): ExportItem =>
     ({ kind: "todo", id, title, day: addDays(today, days), time, repeat });
   const items = [
-    make("a", "把评测结果整理成一页结论", 0, "16:30"),
-    make("b", "CPA 财管：第 6 章习题 30 道", 0, "20:00"),
+    make("a", "评测结果评审会", 0, "16:30"),
+    { ...make("b", "爸爸生日", 41, null, true), kind: "special_day" as const },
     make("c", "和导师开会", 1, "15:00"),
-    make("d", "给奶奶打电话", 1),
+    make("d", "看牙医", 1),
     make("e", "组会", 2, "10:00", true),
-    make("f", "交体检表", 3),
+    make("f", "体检", 3),
     make("g", "跨年聚餐", 5, "18:30"),
   ];
   const duplicate = [make("h", "看电影", 0, "19:30"), make("i", "晨跑", 1, "07:00", true)];
   const writable = calendars.filter((c) => c.writable);
   const [work] = calendars;
-  const running = !["off", "choose", "changed", "nothing", "denied", "blocked", "mobile_only"].includes(scenario);
+  const running = ![
+    "off", "choose", "changed", "nothing", "denied", "blocked", "mobile_only", "withdraw", "days", "days_empty",
+    "dingtalk", "dingtalk_only",
+  ].includes(scenario);
 
   let access: Access = scenario === "blocked" ? "blocked" : running ? "granted" : "unasked";
   let stale = scenario === "changed";
   let fresh = scenario === "deleted";
   let turn = 0;
-  let calendar = running ? work : null;
+  let calendar = scenario === "dingtalk_paused" ? calendars.find((c) => c.dingtalk)! : running ? work : null;
   let status: ExportStatus = {
     state: scenario === "mobile_only" ? "mobile_only" : running ? "on" : "off",
     paused: null, calendar, system_rings: true, linked: running ? 12 : 0, waiting: 0, failed: 0,
     missing: [], deletes: [], conflicts: [], notes: [],
+    unwritten: scenario === "unwritten" ? 3 : 0, withdraw: scenario === "withdraw" ? 4 : 0,
+    days: { on: scenario === "days", count: scenario === "days" ? 3 : 0 },
   };
   const patch = (part: Partial<ExportStatus>) => (status = { ...status, ...part });
   if (scenario === "needs_permission") patch({ state: "needs_permission" });
   if (scenario === "error") patch({ state: "paused", paused: "unavailable" });
   if (scenario === "disconnected") patch({ state: "paused", paused: "disconnected" });
   if (scenario === "empty") patch({ state: "paused", paused: "empty" });
+  if (scenario === "dingtalk_paused") patch({ state: "paused", paused: "dingtalk", unwritten: 2 });
   if (scenario === "missing") patch({ missing: items.slice(2, 6) });
+  const born = (id: string, title: string, days: number): ExportItem => ({ ...make(id, title, days, null, true), kind: "special_day" });
+  if (scenario === "days") {
+    patch({
+      missing: [born("m1", "结婚纪念日", 18), born("m2", "外婆生日", 60), born("m3", "小姨生日", 75)],
+      deletes: [born("x", "入职纪念日", 30)],
+      conflicts: [{
+        id: "k1", item: born("k", "爸爸生日", 41), field: "title", ours: "爸爸生日", system: "爸爸 60 岁生日", created_at: new Date().toISOString(),
+      }],
+      notes: [{ item: born("n", "二十九号生日", 60), note: "february_gap" }],
+    });
+  }
   if (scenario === "deletes") patch({ deletes: [make("x", "部门年终总结", 0, "09:30"), make("y", "周会", 3, "10:00", true)] });
   if (scenario === "conflicts") {
     const at = new Date().toISOString();
@@ -95,18 +141,21 @@ export function createSampleExport(
   const preview = (id?: string): ExportPreview => {
     const nothing = scenario === "nothing";
     const base: ExportPreview = {
-      token: null, calendar: null, choices: writable, write: [], with_reminders: 0, skipped: [], duplicates: [],
+      token: null, calendar: null, choices: writable, blocked: null, write: [], with_reminders: 0, skipped: [], duplicates: [],
       claims: 0, remove: 0,
     };
     if (scenario === "choose" && !id) return base;
+    if (scenario.startsWith("dingtalk") && !id) {
+      return { ...base, blocked: "dingtalk", choices: scenario === "dingtalk_only" ? [] : writable };
+    }
     calendar = writable.find((c) => c.id === id) ?? work;
     if (nothing) return { ...base, token: `t${++turn}`, calendar };
     return {
       ...base, token: `t${++turn}`, calendar, choices: [],
       write: turn > 1 && scenario === "changed" ? items.slice(1) : items, with_reminders: 5,
       skipped: [
-        ...["整理书桌", "整理错题本", "买新台灯"].map((title, i) => ({ item: { ...make(`s${i}`, title, 0), day: null }, reason: "undated" })),
-        ...["听完审计第 4 讲", "交水电费"].map((title, i) => ({ item: make(`p${i}`, title, -2), reason: "past" })),
+        ...["读书会", "小组例会", "课题讨论"].map((title, i) => ({ item: { ...make(`s${i}`, title, 0, null, true) }, reason: "invalid_repeat" })),
+        ...["期末考试", "部门聚餐"].map((title, i) => ({ item: make(`p${i}`, title, -2), reason: "past" })),
         ...duplicate.map((item) => ({ item, reason: "duplicate" })),
       ],
       duplicates: duplicate.map((item) => ({ item, matches: [item.title] })),
@@ -114,6 +163,11 @@ export function createSampleExport(
     };
   };
 
+  const found: FoundDay[] = [
+    { key: "f1", name: "妈妈生日", kind: "birthday", day: "1974-12-31", calendar_name: calendars[1].name, readonly: false, matches: "妈妈生日" },
+    { key: "f2", name: "结婚纪念日", kind: "anniversary", day: "2021-05-20", calendar_name: calendars[2].name, readonly: false, matches: null },
+    { key: "f3", name: "表哥的生日", kind: "birthday", day: "1996-08-09", calendar_name: calendars[4].name, readonly: true, matches: null },
+  ];
   const settleDeletes = (list: ItemRef[]) => patch({ deletes: status.deletes.filter((item) => !list.some(same(item))) });
   /** 由系统日程转来的待办 */
   const converted = new Set<string>();
@@ -140,7 +194,7 @@ export function createSampleExport(
       const count = (scenario === "nothing" ? 0 : items.length) + include.length;
       return patch({ state: "on", calendar, linked: 0, waiting: count });
     },
-    disableExport: async () => patch({ state: "off", paused: null, calendar: null, linked: 0, waiting: 0, failed: 0 }),
+    disableExport: async () => patch({ state: "off", paused: null, calendar: null, linked: 0, waiting: 0, failed: 0, unwritten: 0 }),
     async syncExport() {
       const deleted = fresh ? items.slice(0, 2) : [];
       fresh = false;
@@ -159,13 +213,14 @@ export function createSampleExport(
       const event = events().find((e) => e.event_id === event_id && e.begin === begin);
       if (!event) throw new Error("calendar_unavailable");
       detail = { event, token: `d${++turn}` };
-      const writable = calendars.find((c) => c.id === event.calendar_id)!.writable;
+      const { writable, dingtalk } = calendars.find((c) => c.id === event.calendar_id)!;
       const guests = event_id === "102";
       return {
         token: detail.token, title: event.title, day: event.start_day, time: event.start_time,
-        calendar_name: event.calendar_name, writable, has_guests: guests,
-        // 101 每周一次；106 的规则 AIOlist 写不了
-        repeating: ["101", "106"].includes(event_id), series: event_id !== "106", can_delete: writable && !guests,
+        calendar_name: event.calendar_name, writable, dingtalk, has_guests: guests,
+        repeating: ["101", "106"].includes(event_id), series: event_id !== "106", can_delete: writable,
+        form: formOf(event), can_edit: writable, edit_reason: writable ? null : dingtalk ? "calendar_dingtalk" : "calendar_readonly",
+        rule_locked: event_id === "106", remind_locked: event_id === "103",
       };
     },
     async convertEvent(token, scope) {
@@ -177,11 +232,45 @@ export function createSampleExport(
       }
       return { id };
     },
-    async deleteEvent(token) {
-      gone(seen(token).event_id);
+    async deleteEvent(token, _, guestsConfirmed) {
+      const event = seen(token);
+      if (event.event_id === "102" && !guestsConfirmed) return { deleted: false, reason: "calendar_guests" };
+      gone(event.event_id);
       return { deleted: true, reason: null };
+    },
+    async editEvent(token, _, form, guestsConfirmed) {
+      const event = seen(token);
+      if (scenario === "edit_stale") throw new Error("preview_changed");
+      if (event.event_id === "102" && !guestsConfirmed) return { saved: false, reason: "calendar_guests" };
+      const { title, location, all_day, start_day, start_time, end_day, end_time } = form;
+      edited(event.key, {
+        title, location: scenario === "edit_changed" ? location.slice(0, 4) : location, all_day, start_day, start_time, end_day, end_time,
+        begin: at(start_day, start_time ?? "00:00"), end: at(end_day, end_time === "00:00" ? "24:00" : end_time ?? "24:00"),
+      });
+      return { saved: true, changed: scenario === "edit_changed" ? ["location"] : [] };
     },
     confirmDeletes: async (list) => settleDeletes(list),
     keepOriginals: async (list) => settleDeletes(list),
+    previewWithdraw: async (): Promise<WithdrawPreview> => ({
+      token: status.withdraw > 0 ? `w${++turn}` : null,
+      items: status.withdraw === 0 ? [] : [
+        make("w1", "把评测结果整理成一页结论", 0, "16:30"), make("w2", "CPA 财管：第 6 章习题 30 道", 0, "20:00"),
+        make("w3", "给奶奶打电话", 1), make("w4", "交体检表", 3, null, true),
+      ].map(({ kind: _, ...item }, i) => ({ ...item, calendar_name: calendars[i % 2 ? 2 : 0].name })),
+      kept: status.withdraw === 0 ? [] : [
+        { title: "和导师对一下开题报告", reason: "calendar_guests" }, { title: "取快递", reason: "identity" },
+        { title: "交周报", reason: "calendar_dingtalk" },
+      ],
+    }),
+    withdrawTodos: async () => ({ removed: status.withdraw, failed: 0, status: patch({ withdraw: 0 }) }),
+    async previewDays() {
+      if (scenario === "denied") access = access === "unasked" ? "denied" : "blocked";
+      else if (access !== "blocked") access = "granted";
+      if (access !== "granted") return { access, token: null, items: [] };
+      return { access, token: `s${++turn}`, items: scenario === "days_empty" ? [] : found };
+    },
+    confirmDays: async (_, skip) =>
+      patch({ days: { on: true, count: scenario === "days_empty" ? 0 : found.filter(({ key }) => !skip.includes(key)).length } }),
+    disableDays: async () => patch({ days: { on: false, count: 0 } }),
   };
 }

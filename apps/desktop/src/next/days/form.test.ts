@@ -6,7 +6,7 @@ const mom = demoDays().find((d) => d.id === "mom")!;
 
 describe("特殊日和面板取值互换", () => {
   it("来回一次不变", () => {
-    const { id: _, ...rest } = mom;
+    const { id: _, source: _s, source_readonly: _r, ...rest } = mom;
     expect(toDayInput(toDayForm(mom))).toEqual(rest);
     expect(toDayForm(mom).remind).toEqual({ days_before: [1, 0], time: "09:00" });
   });

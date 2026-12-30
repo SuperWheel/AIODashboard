@@ -54,6 +54,8 @@ impl Phone {
             visible,
             writable,
             primary: false,
+            birthday: false,
+            dingtalk: false,
         };
         Self {
             access: CalendarAccess {
@@ -112,6 +114,9 @@ impl SystemCalendarWriter for Phone {
                 .cloned()
                 .collect(),
         })
+    }
+    fn days(&self, _: &str, _: bool) -> CoreResult<Vec<SystemEntry>> {
+        Ok(vec![])
     }
     fn marked(&self, _: &str) -> CoreResult<Vec<SystemEntry>> {
         Ok(self.event.lock().unwrap().iter().cloned().collect())
@@ -198,6 +203,19 @@ fn phases_include_legacy_show_and_export_and_explicit_overrides() {
     assert_eq!(read(&c, &p).phase, Phase::Connected);
     settings_repo::set(&c, CONNECTED_KEY, "").unwrap();
     assert_eq!(read(&c, &p).phase, Phase::Available);
+}
+
+#[test]
+fn legacy_days_only_counts_as_connected_until_stopped() {
+    let c = db();
+    let p = Phone::new();
+    settings_repo::set(&c, "connector.calendar.days", "true").unwrap();
+    assert!(settings_repo::get(&c, CONNECTED_KEY).unwrap().is_none());
+    assert!(!enabled(&c, SHOW).unwrap() && !system_sync::enabled(&c).unwrap());
+    assert_eq!(read(&c, &p).phase, Phase::Connected);
+    let paused = stop(&c, &Session::default(), Some(&p), CALENDAR, false).unwrap();
+    assert_eq!(paused.phase, Phase::Paused);
+    assert!(!system_sync::sync_enabled(&c).unwrap());
 }
 
 #[test]

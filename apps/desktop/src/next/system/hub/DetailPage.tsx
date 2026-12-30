@@ -103,7 +103,8 @@ function StatusCard({ entry, hub, hubView, view, exportView }: DetailProps & { e
   const paused = phase === "paused";
   const syncs = id === SYSTEM_CALENDAR;
   // 开关都关着时没有东西可以同步
-  const idle = !paused && syncs && view.calendar?.settings.show === false && exportView.status?.state === "off";
+  const idle = !paused && syncs && view.calendar?.settings.show === false
+    && exportView.status?.state === "off" && !exportView.status.days.on;
   const detail = paused ? "数据都保留着，重新连接后接着用"
     : idle ? "下面的开关都关着"
       : syncedText(syncedAt(id), now) ?? (syncs ? "还没同步过" : note);

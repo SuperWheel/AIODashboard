@@ -28,6 +28,7 @@ pub trait SystemCalendarWriter: SystemBridge {
     fn permissions(&self) -> CoreResult<CalendarAccess>;
     fn request_access(&self, write: bool) -> CoreResult<CalendarAccess>;
     fn entries(&self, calendar: &SystemCalendar, ids: &[String]) -> CoreResult<EntryBatch>;
+    fn days(&self, calendar_id: &str, all: bool) -> CoreResult<Vec<SystemEntry>>;
     fn marked(&self, calendar_id: &str) -> CoreResult<Vec<SystemEntry>>;
     fn insert(
         &self,

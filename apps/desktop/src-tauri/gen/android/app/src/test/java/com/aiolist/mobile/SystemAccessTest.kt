@@ -70,20 +70,25 @@ class SystemAccessTest {
         val files = root.walkTopDown().filter { it.extension in setOf("kt", "java") }.toList()
         assertTrue(files.any { it.name == "SystemCalendar.kt" })
         val writer = files.single { it.name == "SystemCalendarWriter.kt" }
-        for (file in files) {
-            val source = file.readText()
-            assertEquals(file.name, file == writer, writesCalendar(source))
-            if (file != writer) assertFalse(file.name, "CALLER_IS_SYNCADAPTER" in source)
-            assertFalse(file.name, "caller_is_syncadapter" in source)
-            assertFalse(file.name, Regex("""(?:newInsert|newUpdate|newDelete|insert|update|delete)\s*\(\s*(?:CalendarContract\.)?Attendees\b""")
-                .containsMatchIn(source))
-        }
         val source = writer.readText()
+        val exclusion = source.substringAfter("private fun Target.exclude(").substringBefore("\n    }")
+        val copy = Regex("""newInsert\(Attendees\.CONTENT_URI\)\s*\.withValues\(person\)\.withValueBackReference\(Attendees\.EVENT_ID, index\)""")
+        assertEquals(1, copy.findAll(exclusion).count())
+        for (file in files) {
+            val code = if (file == writer) source.replace(copy, "") else file.readText()
+            assertEquals(file.name, file == writer, writesCalendar(code))
+            if (file != writer) assertFalse(file.name, "CALLER_IS_SYNCADAPTER" in code)
+            assertFalse(file.name, "caller_is_syncadapter" in code)
+            assertFalse(file.name, Regex("""(?:newInsert|newUpdate|newDelete|insert|update|delete)\s*\(\s*(?:CalendarContract\.)?Attendees\b""")
+                .containsMatchIn(code))
+        }
         val adapter = Regex("""\bCALLER_IS_SYNCADAPTER\b""").findAll(source).single()
         val alarm = source.substringAfter("fun setAlarm(").substringBefore("\n    }")
         assertTrue(adapter.value in alarm)
-        assertFalse("HAS_ALARM" in source)
-        assertEquals(1, Regex("""Attendees\.CONTENT_URI""").findAll(source).count())
+        assertEquals(1, Regex("""\bHAS_ALARM\b""").findAll(source).count())
+        assertTrue("if (alerts.isNotEmpty()) put(Events.HAS_ALARM, 1)" in exclusion)
+        assertEquals(3, Regex("""Attendees\.CONTENT_URI""").findAll(source).count())
         assertTrue("query(Attendees.CONTENT_URI" in source)
+        assertTrue("copyRows(Attendees.CONTENT_URI" in exclusion)
     }
 }

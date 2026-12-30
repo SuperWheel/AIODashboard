@@ -233,7 +233,10 @@ export default function NextApp({
         onBack={() => setAllDays(false)}
         onNewDay={sheets.newDay}
         onEditDay={editDay}
-        onConfirmDelete={(ids) => sheets.confirm(dayDeleteQuestion(ids.length))}
+        onConfirmDelete={async (ids) => {
+          const { detail, after } = await originals.checkDays(specials.filter((day) => ids.includes(day.id)));
+          return await sheets.confirm(dayDeleteQuestion(ids.length), detail) && after;
+        }}
       />
     </PageStack>
   );

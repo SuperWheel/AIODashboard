@@ -9,8 +9,8 @@ interface DayRecord extends Omit<SpecialDay, "date" | "note"> {
   home_rank: number | null;
 }
 
-const toDay = ({ id, kind, name, day, repeat, color, notes, reminders }: DayRecord): SpecialDay => ({
-  id, kind, name, date: day, repeat, color, note: notes || null, reminders,
+const toDay = ({ id, kind, name, day, repeat, color, notes, reminders, source, source_readonly }: DayRecord): SpecialDay => ({
+  id, kind, name, date: day, repeat, color, note: notes || null, reminders, source, source_readonly,
 });
 
 const toParams = ({ date, note, ...rest }: Partial<DayInput>) => ({

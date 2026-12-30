@@ -14,7 +14,10 @@ import java.time.format.ResolverStyle
 import java.util.UUID
 import java.util.zip.CRC32
 
-private const val VERSION = 2
+private const val VERSION = 3
+// AOSP 同一应用的提示间隔为 1 秒，另留 200 毫秒给系统处理通知。
+private const val ALARM_GAP_MS = 1_000L + 200L
+internal const val RING_DURATION = 5 * 60_000L
 private const val DAY = 86_400_000L
 private val minute = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm")
     .withResolverStyle(ResolverStyle.STRICT)
@@ -28,14 +31,34 @@ private fun validLink(link: String) = link.startsWith("aiolist://") &&
     link.length > "aiolist://".length && link.none { it.isISOControl() }
 
 internal data class Reminder(
-    val key: String, val at: String, val title: String, val body: String, val link: String
+    val key: String, val at: String, val title: String, val body: String, val link: String,
+    val alarm: Boolean = false
 ) {
     fun validate() {
         require(key.isNotBlank() && key.none { it.isISOControl() } && validLink(link))
     }
 }
 
-internal data class AlarmChanges(val cancel: Set<String>, val schedule: Map<String, Long>)
+internal enum class ReminderChannel { NORMAL, ALARM }
+
+internal data class ReminderAlert(val channel: ReminderChannel, val elapsed: Long)
+
+internal fun alarmDelayMillis(previous: ReminderAlert?, now: Long): Long {
+    if (previous == null || previous.channel == ReminderChannel.ALARM) return 0L
+    return (ALARM_GAP_MS - (now - previous.elapsed)).coerceIn(0L, ALARM_GAP_MS)
+}
+
+internal fun reminderChannel(alarm: Boolean, normalEnabled: Boolean, alarmEnabled: Boolean) = when {
+    alarm && alarmEnabled -> ReminderChannel.ALARM
+    normalEnabled -> ReminderChannel.NORMAL
+    else -> null
+}
+
+internal data class AlarmChanges(
+    val cancel: Set<String>, val schedule: Map<String, Long>, val alarmKeys: Set<String>
+)
+
+internal data class Ringing(val ticket: String, val title: String, val since: Long)
 
 internal class ReminderBook {
     private data class Missed(val time: Long, val title: String)
@@ -44,6 +67,7 @@ internal class ReminderBook {
     private val pending = mutableMapOf<String, Reminder>()
     private val finished = mutableMapOf<String, Long>()
     private val tickets = mutableMapOf<String, Ticket>()
+    private val ringing = mutableMapOf<String, Ringing>()
     private val missed = mutableListOf<Missed>()
     private var opened: String? = null
     private var exact = false
@@ -67,7 +91,8 @@ internal class ReminderBook {
         val due = pending.filterValues { reminderMillis(it.at, zone) <= now }.keys
         for ((key, old) in pending.toMap()) {
             if (key in due) continue
-            if (next[key]?.at != old.at) {
+            val replacement = next[key]
+            if (replacement?.at != old.at || replacement.alarm != old.alarm) {
                 pending.remove(key)
                 cancel.add(key)
             }
@@ -88,18 +113,22 @@ internal class ReminderBook {
                 if (key in pending && key !in due) schedule[key] = time
             }
         }
-        return AlarmChanges(cancel, schedule)
+        return changes(cancel, schedule)
     }
+
+    private fun changes(cancel: Set<String>, schedule: Map<String, Long>) =
+        AlarmChanges(cancel, schedule, schedule.keys.filterTo(mutableSetOf()) { pending.getValue(it).alarm })
 
     fun rebuild(now: Long, zone: ZoneId, precise: Boolean = false): AlarmChanges {
         val cancel = collect(now, zone, precise)
         exact = precise
-        return AlarmChanges(cancel, pending.mapValues { reminderMillis(it.value.at, zone) })
+        return changes(cancel, pending.mapValues { reminderMillis(it.value.at, zone) })
     }
 
     private fun prune(now: Long) {
         finished.values.removeAll { now - it > 7 * DAY }
         tickets.values.removeAll { now - it.time > 7 * DAY }
+        ringing.values.removeAll { it.ticket !in tickets }
     }
 
     fun collect(now: Long, zone: ZoneId, precise: Boolean = exact): Set<String> {
@@ -130,19 +159,35 @@ internal class ReminderBook {
         now - reminderMillis(it.at, zone) in 0L..DAY
     }
 
-    fun posted(item: Reminder, now: Long): String {
+    fun posted(item: Reminder, now: Long, ringingSince: Long? = null): String {
         prune(now)
         check(pending.remove(item.key) == item)
         finished[item.key] = now
         // 业务编号可以猜到。通知只携带随机的一次性凭据，换清单后仍能点开。
         val ticket = UUID.randomUUID().toString()
         tickets[ticket] = Ticket(item.link, now)
+        if (ringingSince != null) ringing[item.key] = Ringing(ticket, item.title, ringingSince)
         return ticket
     }
+
+    fun dismiss(key: String) {
+        ringing.remove(key)?.let { tickets.remove(it.ticket) }
+    }
+
+    fun deleted(key: String, elapsed: Long): Ringing? {
+        val alarm = ringing.remove(key) ?: return null
+        if (elapsed - alarm.since >= RING_DURATION) return alarm
+        tickets.remove(alarm.ticket)
+        return null
+    }
+
+    // 回到前台可能与点击同时发生，仍让点击消耗凭据。
+    fun stopRinging(): Set<String> = ringing.keys.toSet().also { ringing.clear() }
 
     fun open(ticket: String, now: Long): Boolean {
         prune(now)
         val link = tickets.remove(ticket)?.link ?: return false
+        ringing.values.removeAll { it.ticket == ticket }
         if (!validLink(link)) return false
         opened = link
         return true
@@ -163,6 +208,7 @@ internal class ReminderBook {
                 out.writeUTF(item.title)
                 out.writeUTF(item.body)
                 out.writeUTF(item.link)
+                out.writeBoolean(item.alarm)
             }
             out.writeInt(finished.size)
             for ((key, time) in finished) {
@@ -181,6 +227,13 @@ internal class ReminderBook {
                 out.writeUTF(entry.title)
             }
             out.writeUTF(opened.orEmpty())
+            out.writeInt(ringing.size)
+            for ((key, alarm) in ringing) {
+                out.writeUTF(key)
+                out.writeUTF(alarm.ticket)
+                out.writeUTF(alarm.title)
+                out.writeLong(alarm.since)
+            }
         }
         val bytes = buffer.toByteArray()
         val temp = File(file.parentFile, file.name + ".tmp")
@@ -202,13 +255,14 @@ internal class ReminderBook {
             return try {
                 val input = DataInputStream(bytes.inputStream())
                 require(input.readLong() == CRC32().apply { update(bytes, 8, bytes.size - 8) }.value)
-                require(input.readInt() == VERSION)
+                val version = input.readInt()
+                require(version in 2..VERSION)
                 ReminderBook().apply {
                     showTitle = input.readBoolean()
                     exact = input.readBoolean()
                     repeat(input.readInt()) {
                         val item = Reminder(input.readUTF(), input.readUTF(), input.readUTF(),
-                            input.readUTF(), input.readUTF())
+                            input.readUTF(), input.readUTF(), version >= 3 && input.readBoolean())
                         item.validate()
                         LocalDateTime.parse(item.at, minute)
                         pending[item.key] = item
@@ -217,6 +271,9 @@ internal class ReminderBook {
                     repeat(input.readInt()) { tickets[input.readUTF()] = Ticket(input.readUTF(), input.readLong()) }
                     repeat(input.readInt()) { missed.add(Missed(input.readLong(), input.readUTF())) }
                     opened = input.readUTF().takeIf(::validLink)
+                    if (version >= 3) repeat(input.readInt()) {
+                        ringing[input.readUTF()] = Ringing(input.readUTF(), input.readUTF(), input.readLong())
+                    }
                     require(input.available() == 0)
                 }
             } catch (_: Exception) {

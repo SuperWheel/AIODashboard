@@ -121,18 +121,31 @@ impl<T: TimeZone> Engine<'_, T> {
         self.round(Some((shown, choice)))
     }
 
+    fn ensure_queued(&self, key: &Key) -> CoreResult<()> {
+        if db::ensure_queued(self.db, key)? {
+            self.log("calendar.enqueue", key);
+        }
+        Ok(())
+    }
+
     fn round(&self, decision: Option<(&[Key], BulkChoice)>) -> CoreResult<Comparison> {
         let _lock = self.lock()?;
         let mut report = Comparison::default();
         if db::prune(self.db, self.now - Duration::days(30))? > 0 {
             audited(self.db, self.now, Actor::System, "calendar.expire", None);
         }
-        let Some(target) = self.target()? else {
-            return Ok(report);
-        };
+        let target = self.target()?;
+        let days = days_enabled(self.db)?;
         let mut groups = BTreeMap::<String, Vec<Record>>::new();
         for l in db::all(self.db)? {
-            if belongs(&l, &target)? && l.event_id.is_some() {
+            let active = if imported_day(&l) {
+                days
+            } else if let Some(t) = &target {
+                belongs(&l, t)?
+            } else {
+                false
+            };
+            if active && l.event_id.is_some() {
                 groups.entry(l.calendar_id.clone()).or_default().push(l);
             }
         }
@@ -143,12 +156,15 @@ impl<T: TimeZone> Engine<'_, T> {
                 continue;
             };
             let key = calendar_key(&c)?;
-            if group.iter().any(|l| l.calendar_key != key) {
+            if group
+                .iter()
+                .any(|l| l.calendar_key != key || c.dingtalk && l.origin == "aiolist")
+            {
                 report.paused.push(calendar);
                 continue;
             }
             let ids: Vec<_> = group.iter().filter_map(|l| l.event_id.clone()).collect();
-            let raw = self.phone.entries(&c, &ids)?;
+            let raw = self.phone.entries(&c, &ids).map_err(read_failure)?;
             let mut read = CalendarRead {
                 permission: true,
                 query_ok: true,
@@ -194,13 +210,6 @@ impl<T: TimeZone> Engine<'_, T> {
                     continue;
                 };
                 let row = entries.get(&id);
-                if row.is_some_and(|e| !matches_link(&l, &b, e))
-                    || (row.is_none() && l.note.as_deref() == Some("identity"))
-                {
-                    mismatched = true;
-                    self.state(&l, "needs_check", Some("identity"))?;
-                    continue;
-                }
                 let i = match self.items.get(self.db, &l.key) {
                     Ok(Some(i)) => i,
                     Ok(None) => continue,
@@ -209,21 +218,43 @@ impl<T: TimeZone> Engine<'_, T> {
                         continue;
                     }
                 };
+                if l.origin == "aiolist"
+                    && !i.deleted
+                    && matches!(i.content.time, Time::Todo { .. })
+                {
+                    if matches!(b.source.time, Time::Todo { .. }) {
+                        if row.is_none_or(|e| e.deleted || e.cancelled) {
+                            self.unlink(&l)?;
+                        }
+                    } else {
+                        self.ensure_queued(&l.key)?;
+                    }
+                    continue;
+                }
+                if row.is_some_and(|e| !matches_link(&l, &b, e))
+                    || (row.is_none() && l.note.as_deref() == Some("identity"))
+                {
+                    mismatched = true;
+                    self.state(&l, "needs_check", Some("identity"))?;
+                    continue;
+                }
                 let live = row.is_some_and(|e| !e.deleted && !e.cancelled);
                 if i.deleted || i.child || i.content.time.start().is_none() {
-                    if l.origin == "system" {
+                    if imported_day(&l) && b.protected_original(row.map(|e| (&c, e))).is_some() {
+                        with_tx(self.db, |_| self.skip_original(&l))?;
+                    } else if l.origin == "system" {
                         self.original_removed_locally(&l, &b, &c, row)?;
                     } else if !live {
                         self.unlink(&l)?;
                     } else {
-                        db::ensure_queued(self.db, &l.key)?;
+                        self.ensure_queued(&l.key)?;
                     }
                     continue;
                 }
                 // 长期不再跟踪的期间没有删除证据。改期和重新写出都由执行器核对。
-                if l.state == "archived" || expired(&b, self.now) {
+                if !imported_day(&l) && (l.state == "archived" || expired(&b, self.now)) {
                     if i.content != b.source {
-                        db::ensure_queued(self.db, &l.key)?;
+                        self.ensure_queued(&l.key)?;
                     } else {
                         self.state(&l, "archived", None)?;
                     }
@@ -275,7 +306,9 @@ impl<T: TimeZone> Engine<'_, T> {
                                 return Err(err);
                             }
                             report.failed.push((l.key.clone(), code(&err)));
-                            db::ensure_queued(self.db, &l.key)?;
+                            if !imported_day(&l) {
+                                self.ensure_queued(&l.key)?;
+                            }
                         }
                     }
                     _ => {}
@@ -289,6 +322,9 @@ impl<T: TimeZone> Engine<'_, T> {
             }
             self.apply_missing(&pending, choice, &mut report)?;
             report.pending.clear();
+        }
+        if days && report.paused.is_empty() {
+            self.auto_days()?;
         }
         Ok(report)
     }

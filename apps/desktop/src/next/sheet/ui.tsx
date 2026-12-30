@@ -302,15 +302,19 @@ export function ValueRow({
 
 /** 取值胶囊。placeholder 为真时是灰字占位；open 时变主题色浅底。 */
 export function Pill({
-  children, open, placeholder, label, onClick,
+  children, open, placeholder, label, disabled, onClick,
 }: {
   children: ReactNode;
   open?: boolean;
   placeholder?: boolean;
   label?: string;
+  /** 现在不能改 */
+  disabled?: boolean;
   onClick(): void;
 }) {
-  const tone = open
+  const tone = disabled
+    ? "bg-[#F1F3F6] text-[#A9AFBA] font-semibold disabled:cursor-default"
+    : open
     ? "bg-[color-mix(in_srgb,var(--ac)_15%,#fff)] text-[var(--aci)] font-semibold"
     : placeholder
       ? "bg-[#F1F3F6] text-[#8A919D] font-medium"
@@ -320,6 +324,7 @@ export function Pill({
       type="button"
       aria-label={label}
       aria-expanded={open ?? false}
+      disabled={disabled}
       onClick={onClick}
       className={`nx-num h-[36px] flex-none rounded-[18px] px-[13px] text-[15px] leading-none whitespace-nowrap ${tone}`}
     >
@@ -382,6 +387,23 @@ export function Switch({ label, checked, disabled, onChange }: {
       <SwitchKnob on={checked} style={checked ? { backgroundColor: "color-mix(in srgb, var(--ac) 62%, #4A5A66)" } : undefined} />
     </button>
   );
+}
+
+/** 一行下面的小字说明。alert 是要改的问题。 */
+export function RowNote({ alert, children }: { alert?: boolean; children: string }) {
+  return (
+    <p
+      role={alert ? "alert" : "status"}
+      className={`m-0 px-[18px] pb-[12px] text-right text-[13px] leading-[1.3] ${alert ? "text-[var(--nx-late)]" : "text-[var(--nx-ink-3)]"}`}
+    >
+      {children}
+    </p>
+  );
+}
+
+/** 有几项不能改时的原因，放在这几项上面。字多，靠左写。 */
+export function LockNote({ children }: { children: string }) {
+  return <p className="m-0 flex-none px-[18px] text-[13px] leading-[1.45] text-[var(--nx-ink-3)]">{children}</p>;
 }
 
 export function Reveal({ open, last, children }: {

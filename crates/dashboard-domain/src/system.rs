@@ -30,6 +30,23 @@ pub struct SystemCalendar {
     pub writable: bool,
     pub visible: bool,
     pub primary: bool,
+    #[serde(default)]
+    pub birthday: bool,
+    #[serde(default)]
+    pub dingtalk: bool,
+}
+
+impl SystemCalendar {
+    pub fn normalized(mut self) -> Self {
+        // 安卓还会检查所有者和内部名称，不能覆盖它给出的判定。
+        self.dingtalk |= [&self.account_type, &self.account_name, &self.name]
+            .iter()
+            .any(|s| s.contains("钉钉") || s.to_ascii_lowercase().contains("dingtalk"));
+        if self.dingtalk {
+            self.writable = false;
+        }
+        self
+    }
 }
 
 #[derive(Serialize)]

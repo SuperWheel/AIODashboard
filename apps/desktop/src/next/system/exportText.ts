@@ -7,15 +7,12 @@ import type { SystemCalendar } from "./types";
 
 /** 「写进系统日历」要显示的字，都是纯函数。 */
 export const EXPORT = "写进系统日历";
+export const DAYS = "读入特殊日";
 
 const SKIP_TEXT: Record<string, string> = {
-  undated: "没有日期",
-  countdown: "倒数日不写",
   invalid_time: "时间没填完整",
   invalid_repeat: "系统日历写不了这种重复",
   invalid_reminders: "系统日历写不了这些提醒",
-  done: "已经完成",
-  child: "子任务不写",
   past: "已经过去",
   duplicate: "系统日历里已经有了",
 };
@@ -39,7 +36,8 @@ export const noteText = (note: string) => NOTE_TEXT[note] ?? "没有同步好，
 
 const REASON_TEXT: Record<string, string> = {
   calendar_guests: "有其他参与人，没有删。请到系统日历里删",
-  calendar_readonly: "这个日历只读，没有删",
+  calendar_readonly: "这个日历是只读的，没有删",
+  calendar_dingtalk: "这是钉钉的日程，没有删。要删请到钉钉里删",
   calendar_permission: "没有日历权限，没有删",
 };
 export const deleteFailText = (reason: string | null) =>
@@ -58,7 +56,7 @@ export const itemTitle = ({ title }: Pick<ExportItem, "title">) => title.trim() 
 /** 接上以后提醒由谁弹 */
 export const ringText = (status: Pick<ExportStatus, "system_rings"> | null) =>
   status?.system_rings
-    ? "接上以后，提醒由系统日历弹。两台手机登同一个账号时，两台都会提醒。"
+    ? "写进去的日程和特殊日，提醒由系统日历弹；待办的提醒由 AIOlist 弹。两台手机登同一个账号时，两台都会提醒。"
     : "这台手机的日历应用不一定会弹提醒，所以还是由 AIOlist 弹。日历应用也弹时，会提醒两次。";
 
 /** 只在本机的日历不会同步到云端 */
@@ -68,7 +66,7 @@ export const accountText = (calendar: SystemCalendar) =>
 export const cloudText = (calendar: SystemCalendar) =>
   isLocal(calendar) ? "这个日历只在这台手机里，不会同步到云端。" : "标题会随这个账号同步到云端。";
 
-/** 「没有日期 3 条、已经过去 2 条」。可能重复的在下面单独列，这里不算 */
+/** 「已经过去 2 条、系统日历写不了这种重复 1 条」。可能重复的在下面单独列，这里不算 */
 export function skippedText(preview: Pick<ExportPreview, "skipped" | "duplicates">): string {
   const listed = new Set(preview.duplicates.map(({ item }) => `${item.kind}:${item.id}`));
   const counts = new Map<string, number>();
@@ -88,8 +86,8 @@ export function writeText(preview: Pick<ExportPreview, "write" | "with_reminders
   return `将写入 ${total} 条${remind}`;
 }
 
-/** 状态下面那句话和按钮。没有要说的返回 null。 */
-export function pauseText(status: Pick<ExportStatus, "state" | "paused">): { text: string; action: "authorize" | "rewrite" | "retry"; label: string } | null {
+/** 状态下面那句话和按钮。没有要说的返回 null；action 是 null 时没有按钮 */
+export function pauseText(status: Pick<ExportStatus, "state" | "paused">): { text: string; action: "authorize" | "rewrite" | "retry" | null; label?: string } | null {
   if (status.state === "needs_permission") {
     return { text: "日历权限被关掉了，现在写不进系统日历，提醒由 AIOlist 弹。", action: "authorize", label: "重新授权" };
   }
@@ -103,6 +101,13 @@ export function pauseText(status: Pick<ExportStatus, "state" | "paused">): { tex
     return {
       text: "原来写的那个日历或账号不在了，已经暂停。要换日历，先关掉再打开。",
       action: "retry", label: "重试",
+    };
+  }
+  if (status.paused === "dingtalk") {
+    // 再试也还是这本日历，上面的开关就是出路，不另给按钮
+    return {
+      text: "写到的是钉钉的日历，已经暂停。以前写进去的不会动。要继续写，先关掉再打开，另选一个日历。",
+      action: null,
     };
   }
   if (status.state === "paused" || status.state === "error") {
@@ -123,17 +128,30 @@ const FIELD_TEXT: Record<ConflictField, string> = {
 };
 export const fieldText = (field: ConflictField) => FIELD_TEXT[field] ?? "内容";
 
+export const withdrawHint = (count: number) => `系统日历里还有 ${count} 条以前写进去的待办`;
+export const withdrawnText = (removed: number, failed: number) =>
+  failed > 0 ? `撤回了 ${removed} 条，还有 ${failed} 条没撤成，可以再试` : `已从系统日历里撤回 ${removed} 条`;
+const KEPT_TEXT: Record<string, string> = {
+  calendar_guests: "有其他参与人，请到系统日历里删",
+  calendar_readonly: "所在的日历是只读的，AIOlist 删不了",
+  calendar_dingtalk: "在钉钉的日历里，要删请到钉钉里删",
+  identity: "和 AIOlist 写进去的对不上了，不会删",
+};
+export const keptText = (reason: string) => KEPT_TEXT[reason] ?? "现在撤不回来";
+
 /** 等用户决定的事。冲突已经按 AIOlist 的处理了，不算。 */
 export function pendingText({ missing, deletes, paused }: ExportStatus): string {
   if (missing.length > 0) return `有 ${missing.length} 条在系统日历里不见了，要你决定`;
   if (deletes.length > 0) return `有 ${deletes.length} 条系统日程等你确认删除`;
+  if (paused === "dingtalk") return "写到的是钉钉的日历，已经暂停写入";
   return paused === "empty" ? "系统日历里一条都读不到，已经暂停写入" : "";
 }
 /** 是不是同一批事。只有编号，没有标题，可以存下来 */
 export function pendingMark(status: ExportStatus): string {
   if (!pendingText(status)) return "";
   const ids = (items: ExportItem[]) => items.map(({ id }) => id).sort().join(",");
-  return [status.paused === "empty" ? "empty" : "", ids(status.missing), ids(status.deletes)].join("|");
+  const paused = status.paused === "empty" || status.paused === "dingtalk" ? status.paused : "";
+  return [paused, ids(status.missing), ids(status.deletes)].join("|");
 }
 export const deletedText = (count: number) => `系统日历里删了 ${count} 条，这里也删了`;
 
@@ -144,7 +162,11 @@ export function exportValue(status: ExportStatus): string {
 }
 export function exportItems(status: ExportStatus | null): SettingItem[] {
   if (!status || status.state === "mobile_only") return [];
-  return [{ key: "system_export", name: EXPORT, group: "system", parent: "系统日历", value: exportValue(status), row: "system_export" }];
+  const base = { group: "system", parent: "系统日历" } as const;
+  return [
+    { ...base, key: "system_export", name: EXPORT, value: exportValue(status), row: "system_export" },
+    { ...base, key: "system_days", name: DAYS, value: status.days.on ? "已开启" : "已关闭", row: "system_days" },
+  ];
 }
 
 /* ---------- 系统日程的详情 ---------- */
@@ -154,11 +176,23 @@ export const defaultScope = ({ repeating }: Pick<EventDetail, "repeating">): Eve
 
 export const DELETE_WARNING = "系统日历里也会删掉，找不回来，登了同一账号的其他设备也会删。";
 
-/** 不能在这里删的原因；能删返回 null */
-export function deleteBlocked({ writable, has_guests, can_delete }: EventDetail): { text: string; open: boolean } | null {
-  if (!writable) return { text: "这个日历只读，不能删里面的日程。", open: false };
-  if (has_guests) return { text: "有其他参与人，请到系统日历里删。", open: true };
-  return can_delete ? null : { text: "这条不能在这里删，请到系统日历里删。", open: true };
+export const GUESTS_DELETE = "这条日程有其他参与人，删除后系统日历可能会通知他们。";
+export const GUESTS_EDIT = "这条日程有其他参与人，保存后系统日历可能会通知他们。";
+export const EDIT_STALE = "这条日程刚在系统日历里改过，请重新打开";
+const EDIT_FAILED: Record<string, string> = {
+  calendar_readonly: "这个日历是只读的，没有保存",
+  calendar_dingtalk: "这是钉钉的日程，没有保存。要修改请到钉钉里改",
+  calendar_permission: "没有日历权限，没有保存",
+};
+export const editFailText = (reason: string) => EDIT_FAILED[reason] ?? "没能保存，请再试一次";
+
+/** 改不了、删不了的原因；都能做返回 null */
+export function blockedText({ writable, dingtalk, can_edit, can_delete }: EventDetail): { text: string; open: boolean } | null {
+  if (dingtalk) return { text: "这是钉钉的日程，要修改请到钉钉里改。", open: false };
+  if (!writable) return { text: "这个日历是只读的，AIOlist 改不了。", open: false };
+  if (can_edit && can_delete) return null;
+  if (can_edit) return { text: "这条不能在这里删，请到系统日历里删。", open: true };
+  return { text: `这条不能在这里${can_delete ? "改，请到系统日历里改" : "改或删，请到系统日历里操作"}。`, open: true };
 }
 
 /* ---------- 删除由系统日程转来的待办 ---------- */
@@ -168,20 +202,21 @@ export const keepsOriginal = ({ note }: Pick<ExportItemInfo, "note">) =>
   note === "calendar_guests" || note === "calendar_readonly";
 
 const ORIGINAL_GONE = "系统日历里原来的日程也会删掉，找不回来，登了同一账号的其他设备也会删。";
-/** 删除确认里补的话。total 是一共要删几条，notes 是其中由系统日程转来的 */
-export function originalsText(total: number, notes: readonly Pick<ExportItemInfo, "note">[]): string {
+/** 删除确认里补的话。total 是一共要删几条，notes 是其中由系统日程转来的；days 是读入的特殊日 */
+export function originalsText(total: number, notes: readonly Pick<ExportItemInfo, "note">[], days = false): string {
+  const [one, from] = days ? ["个", "读入"] : ["条", "转来"];
   const kept = notes.filter(keepsOriginal).length;
   const gone = notes.length - kept;
   const lines: string[] = [];
   if (total === 1) {
-    if (gone > 0) lines.push(`这条是从系统日历转来的，${ORIGINAL_GONE}`);
+    if (gone > 0) lines.push(`这${one}是从系统日历${from}的，${ORIGINAL_GONE}`);
     if (kept > 0) {
       const why = notes[0].note === "calendar_guests" ? "有其他参与人" : "在只读日历里";
       lines.push(`系统日历里原来的日程${why}，不会跟着删。`);
     }
   } else {
-    if (gone > 0) lines.push(`其中 ${gone} 条是从系统日历转来的，${ORIGINAL_GONE}`);
-    if (kept > 0) lines.push(`另有 ${kept} 条原来的日程不能从这里删，会留在系统日历里。`);
+    if (gone > 0) lines.push(`其中 ${gone} ${one}是从系统日历${from}的，${ORIGINAL_GONE}`);
+    if (kept > 0) lines.push(`另有 ${kept} ${one}原来的日程不能从这里删，会留在系统日历里。`);
   }
   return lines.join("");
 }

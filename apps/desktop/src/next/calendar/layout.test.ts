@@ -3,7 +3,7 @@ import { dragStage, stageHeights, stageLayout } from "../motion/calendarStage";
 import { originFor } from "../motion/overlay";
 import {
   CARD_RADIUS, FOOTER_HEIGHT, fullGrid, gridRange, isFullSettled, legendHasSystem, monthMorph, numberLift, overflowsLine, POPOVER, popoverBox,
-  ROW_HEIGHT, specialLineWidth, visibleLines, workLevel,
+  iconLineWidth, ROW_HEIGHT, visibleLines, workLevel,
 } from "./layout";
 
 describe("卡片几何", () => {
@@ -127,7 +127,7 @@ describe("格子内容", () => {
     expect(overflowsLine("CPA 6", 41)).toBe(false);
   });
   it("特殊日有图标占位，三个汉字放得下，四个要渐隐", () => {
-    const width = specialLineWidth((390 - 44 - 18 - 12) / 7 - 4);
+    const width = iconLineWidth((390 - 44 - 18 - 12) / 7 - 4);
     expect(overflowsLine("在一起", width)).toBe(false);
     expect(overflowsLine("妈妈生日", width)).toBe(true);
   });

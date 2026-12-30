@@ -33,13 +33,34 @@ impl<T: TimeZone> Engine<'_, T> {
         let mut items = vec![];
         for k in ids {
             match self.items.get(self.db, &k) {
-                Ok(Some(i)) => items.push((k, i)),
-                Ok(None) => {}
+                Ok(Some(i)) if !matches!(i.content.time, Time::Todo { .. }) => items.push((k, i)),
+                Ok(_) => {}
                 Err(CoreError::Validation(_)) => skipped.push((k, Skip::InvalidTime)),
                 Err(e) => return Err(e),
             }
         }
         Ok(items)
+    }
+    pub(super) fn unwritten(&self) -> CoreResult<usize> {
+        let excluded = self.excluded()?;
+        let mut items = vec![];
+        for (k, i) in self.candidates(&mut vec![])? {
+            if !i.deleted
+                && !excluded.contains(&k)
+                && !db::queued(self.db, &k)?
+                && db::by_item(self.db, &k)?.is_none()
+            {
+                items.push(Candidate {
+                    content: i.content,
+                    child: i.child,
+                    done: i.done,
+                    completed: i.completed,
+                });
+            }
+        }
+        Ok(first_batch(&items, &[], self.today(), self.zone, &self.tz)
+            .write
+            .len())
     }
     pub(super) fn nearby(
         &self,
@@ -86,14 +107,24 @@ impl<T: TimeZone> Engine<'_, T> {
 
     pub fn preview(&self, selected: Option<&str>) -> CoreResult<Preview> {
         let _lock = self.lock()?;
-        self.build_preview(selected)
+        self.build_preview(selected, &self.calendars(true)?)
     }
-    fn build_preview(&self, selected: Option<&str>) -> CoreResult<Preview> {
-        let calendars = self.calendars(true)?;
+    pub(super) fn build_preview(
+        &self,
+        selected: Option<&str>,
+        calendars: &[SystemCalendar],
+    ) -> CoreResult<Preview> {
         let fixed = self.target()?;
+        let blocked = match selected {
+            Some(id) => calendars.iter().any(|c| c.id == id && c.dingtalk),
+            None => dingtalk_target(calendars, fixed.as_ref()),
+        };
+        if blocked {
+            return Err(CoreError::PermissionDenied("calendar_dingtalk".into()));
+        }
         let cal = match selected {
             Some(id) => calendars.iter().find(|c| c.id == id && c.writable),
-            None => default_calendar(&calendars, fixed.as_ref()),
+            None => default_calendar(calendars, fixed.as_ref()),
         }
         .ok_or_else(|| CoreError::Validation("select_calendar".into()))?;
         let mut skipped = vec![];
@@ -110,6 +141,16 @@ impl<T: TimeZone> Engine<'_, T> {
         let mut linked = BTreeSet::new();
         let mut groups = BTreeMap::<String, Vec<&Record>>::new();
         for l in &links {
+            if imported_day(l)
+                || legacy(l)
+                    && self
+                        .items
+                        .get(self.db, &l.key)?
+                        .is_some_and(|i| !i.deleted && matches!(i.content.time, Time::Todo { .. }))
+            {
+                linked.insert(l.key.clone());
+                continue;
+            }
             if l.origin == "aiolist" && !belongs(l, cal)? {
                 // 换目标日历时只解除本机关联，绝不清除原日历。
                 detach.push(l.clone());
@@ -179,7 +220,10 @@ impl<T: TimeZone> Engine<'_, T> {
 
         let excluded = self.excluded()?;
         for (k, i) in &p.items {
-            if i.deleted || suspended.contains(k) {
+            if i.deleted
+                || suspended.contains(k)
+                || p.links.iter().any(|l| imported_day(l) && &l.key == k)
+            {
                 continue;
             }
             let candidate = Candidate {
@@ -258,7 +302,7 @@ impl<T: TimeZone> Engine<'_, T> {
 
     pub fn confirm(&self, preview: Preview, include: &[Key]) -> CoreResult<()> {
         let _lock = self.lock()?;
-        let p = self.build_preview(preview.selected.as_deref())?;
+        let p = self.build_preview(preview.selected.as_deref(), &self.calendars(true)?)?;
         if p.proof != preview.proof
             || include
                 .iter()
@@ -314,6 +358,9 @@ impl<T: TimeZone> Engine<'_, T> {
         with_tx(self.db, |tx| {
             let mut excluded = self.excluded()?;
             for l in db::links(tx, &cal.id)? {
+                if imported_day(&l) {
+                    continue;
+                }
                 if l.calendar_key != key {
                     return Err(unavailable());
                 }
@@ -340,10 +387,24 @@ impl<T: TimeZone> Engine<'_, T> {
             };
             let mut checked = false;
             for l in db::all(self.db)?.iter().filter(|l| l.origin == "aiolist") {
-                if !belongs(l, &target)? {
+                if !belongs(l, &target)? && !legacy(l) {
                     continue;
                 }
-                let c = self.calendar(l, true)?;
+                if target.dingtalk && l.calendar_id == target.id {
+                    continue;
+                }
+                let c = self
+                    .calendars(false)?
+                    .into_iter()
+                    .find(|c| c.id == l.calendar_id)
+                    .ok_or_else(unavailable)?;
+                if c.dingtalk {
+                    continue;
+                }
+                if calendar_key(&c)? != l.calendar_key {
+                    return Err(unavailable());
+                }
+                self.require_write()?;
                 if !checked {
                     self.check_book(&c)?;
                     checked = true;

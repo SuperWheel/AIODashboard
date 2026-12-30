@@ -307,7 +307,9 @@ fn reminder_prompt_explains_phone_notifications_and_calendar_delivery() {
     let prompt = f.last().1;
     let (rules, _) = prompt.split_once("<今天>").unwrap();
     assert!(rules.contains("允许通知权限") && rules.contains("手机到点会弹通知"));
-    assert!(rules.contains("由系统日历提醒"));
+    assert!(rules.contains(
+        "待办的提醒由手机通知弹，待办不会写进系统日历。已写入并核对的日程和特殊日由系统日历提醒。"
+    ));
     assert!(!rules.contains("只保存设置") && !rules.contains("响铃"));
 }
 
@@ -1526,4 +1528,11 @@ fn real_incompatible_http_does_not_retry() {
         assert_eq!(process::tests::requests(&engine).len(), 1);
         f.app.shutdown();
     }
+}
+
+#[test]
+fn calendar_edit_requires_explicit_intent_after_query() {
+    let args = json!({"actions":[{"action":"system_calendar.edit","args":{"target":"c1","title":"开会"}}]});
+    assert!(!calendar_intent("看看明天的安排", &args));
+    assert!(calendar_intent("把明天的日程改名为开会", &args));
 }

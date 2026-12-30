@@ -82,6 +82,7 @@ async function page(scenario: ExportScenario, patch: Partial<SystemSource> = {})
   for (const key of [
     "requestExport", "previewExport", "confirmExport", "disableExport", "decideMissing", "rewriteExport",
     "restoreDeleted", "revertConflict", "confirmDeletes", "keepOriginals",
+    "previewWithdraw", "withdrawTodos", "previewDays", "confirmDays", "disableDays",
   ] as const) vi.spyOn(source, key);
   const notice = vi.fn<(text: string, action?: NoticeAction) => void>();
   const controller = createSystemController(source, noop);
@@ -109,7 +110,7 @@ describe("打开「写进系统日历」", () => {
     expect(text).toContain("将写入 7 条，其中 5 条会提醒");
     expect(text).toContain("可能重复 2 条 系统日历里已有同样的，默认不写");
     expect(text).toContain("你在 AIOlist 删了 2 条，系统日历里写出的那 2 条也会删掉");
-    expect(text).toContain("跳过 5 条：没有日期 3 条、已经过去 2 条");
+    expect(text).toContain("跳过 5 条：系统日历写不了这种重复 3 条、已经过去 2 条");
     expect(text).toContain("看全部 7 条");
     expect(t.source.confirmExport).not.toHaveBeenCalled();
   });
@@ -210,7 +211,7 @@ describe("等用户决定的", () => {
     expect(button.text).toContain("系统日历里不见了");
     t.exporting.show("missing");
     const { text } = t.render();
-    for (const title of ["和导师开会", "给奶奶打电话", "组会", "交体检表"]) expect(text).toContain(title);
+    for (const title of ["和导师开会", "看牙医", "组会", "体检"]) expect(text).toContain(title);
     await t.render().click(label);
     const items = ["c", "d", "e", "f"].map((id) => expect.objectContaining({ kind: "todo", id }));
     expect(t.source.decideMissing).toHaveBeenCalledExactlyOnceWith(items, choice);
@@ -245,7 +246,7 @@ describe("等用户决定的", () => {
     const t = await page("deletes");
     t.exporting.show("deletes");
     const first = t.render();
-    expect(first.text).toContain("保留原日程：系统日历里的不动，和 AIOlist 不再关联，之后不再问");
+    expect(first.text).toContain("保留原日程：系统日历里的不动，以后两边各改各的，之后不再问");
     await first.pick("checkbox", 0);
     await t.render().click("保留原日程");
     expect(t.source.keepOriginals).toHaveBeenCalledExactlyOnceWith([{ kind: "todo", id: "x" }]);
@@ -339,16 +340,39 @@ describe("系统日程的转成待办和删除", () => {
     return { source, actions, done, notice, openCalendar, event, render };
   }
 
-  it("有其他参与人：没有删除按钮，写明原因，能打开系统日历", async () => {
+  it("有其他参与人：确认里写明可能会通知他们，确认了才带着标志删", async () => {
     const t = await open("102");
-    const drawnNow = t.render();
-    expect(drawnNow.has("删除")).toBe(false);
-    expect(drawnNow.has("转成待办")).toBe(true);
-    expect(drawnNow.text).toContain("有其他参与人，请到系统日历里删");
-    await drawnNow.click("打开系统日历");
-    expect(t.openCalendar).toHaveBeenCalledTimes(1);
+    await t.render().click("删除");
+    expect(t.render().text).toContain("这条日程有其他参与人，删除后系统日历可能会通知他们");
+    expect(t.source.deleteEvent).not.toHaveBeenCalled();
+    await t.actions.confirm();
+    expect(t.source.deleteEvent).toHaveBeenCalledExactlyOnceWith(expect.any(String), "series", true);
+    expect(t.done).toHaveBeenCalledTimes(1);
+  });
+
+  it("只读的日历：没有编辑和删除，写明原因", async () => {
+    const t = await open("105");
+    const now = t.render();
+    expect([now.has("删除"), now.has("转成待办")]).toEqual([false, true]);
+    expect(now.text).toContain("这个日历是只读的，AIOlist 改不了");
     t.actions.ask("delete");
-    expect(t.actions.getSnapshot().ask).toBeNull();
+    t.actions.ask("edit");
+    expect(t.actions.getSnapshot()).toMatchObject({ ask: null, edit: null });
+  });
+
+  it("钉钉的日程：没有编辑和删除，写明到钉钉里改；转成待办还在，写明不会写回去", async () => {
+    const t = await open("107");
+    const now = t.render();
+    expect([now.has("删除"), now.has("转成待办"), now.has("打开系统日历")]).toEqual([false, true, false]);
+    expect(now.text).toContain("这是钉钉的日程，要修改请到钉钉里改。");
+    expect(t.actions.getSnapshot().detail).toMatchObject({ can_edit: false, edit_reason: "calendar_dingtalk" });
+    t.actions.ask("delete");
+    t.actions.ask("edit");
+    expect(t.actions.getSnapshot()).toMatchObject({ ask: null, edit: null });
+    await now.click("转成待办");
+    expect(t.render().text).toContain("只从系统日历读，在 AIOlist 里改了不会写回去。");
+    await t.actions.confirm();
+    expect(t.source.convertEvent).toHaveBeenCalledTimes(1);
   });
 
   it("重复的默认只删这一次；确认里写明标题、日历和找不回来", async () => {
@@ -360,7 +384,7 @@ describe("系统日程的转成待办和删除", () => {
     expect(text).toContain("系统日历里也会删掉，找不回来，登了同一账号的其他设备也会删");
     expect(t.source.deleteEvent).not.toHaveBeenCalled();
     await t.actions.confirm();
-    expect(t.source.deleteEvent).toHaveBeenCalledExactlyOnceWith(expect.any(String), "once");
+    expect(t.source.deleteEvent).toHaveBeenCalledExactlyOnceWith(expect.any(String), "once", false);
     expect(t.done).toHaveBeenCalledTimes(1);
   });
 
@@ -397,5 +421,201 @@ describe("系统日程的转成待办和删除", () => {
     await t.actions.confirm();
     expect(t.done).not.toHaveBeenCalled();
     expect(t.notice).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("写到钉钉的日历", () => {
+  it("默认日历是钉钉的：说明写不了，列表里没有它，另选一个再取清单", async () => {
+    const t = await page("dingtalk");
+    await t.render().click(SWITCH);
+    const choice = t.render();
+    expect(choice.text).toContain("手机的默认日历是钉钉的日历，不能写进去，请另选一个");
+    expect(choice.text).not.toContain("没认出");
+    expect(t.exporting.getSnapshot().step).toMatchObject({ choices: [{ id: "11" }, { id: "12" }, { id: "13" }] });
+    await expect(choice.click("下一步")).rejects.toThrow("不能点");
+    await choice.pick("radio", 0);
+    await t.render().click("下一步");
+    expect(t.source.previewExport).toHaveBeenLastCalledWith("11");
+    expect(t.render().text).toContain("写到「工作」");
+  });
+
+  it("没有别的能写：写明原因，没有可以确认的按钮", async () => {
+    const t = await page("dingtalk_only");
+    await t.render().click(SWITCH);
+    const { text, has } = t.render();
+    expect(text).toMatch(/没有能写入的日历 .*默认日历是钉钉的日历，不能写进去，手机上也没有其他能写入的日历/);
+    expect([has("下一步"), has("确认写入"), has("确认开启")]).toEqual([false, false, false]);
+    expect(t.source.confirmExport).not.toHaveBeenCalled();
+  });
+
+  it("已经写到它的：暂停，没有重试；关掉只能保留，再打开另选一个", async () => {
+    const t = await page("dingtalk_paused");
+    const now = t.render();
+    expect(now.text).toContain("写到的是钉钉的日历，已经暂停。以前写进去的不会动。要继续写，先关掉再打开，另选一个日历。");
+    expect(now.has("重试")).toBe(false);
+    expect(now.text).not.toContain("还没写进去");
+    await now.click(SWITCH);
+    const close = t.render();
+    expect(close.text).toContain("以前写进钉钉日历的不会动");
+    expect(close.text).not.toContain("清除已经写进去的");
+    await close.click("关闭", -1);
+    expect(t.source.disableExport).toHaveBeenCalledExactlyOnceWith("keep");
+    await t.render().click(SWITCH);
+    expect(t.render().text).toContain("请另选一个");
+  });
+
+  it("不在系统日历的详情时提示一次，点「去处理」打开那一页", async () => {
+    const t = await page("dingtalk_paused");
+    const open = vi.fn();
+    t.exporting.setOpenPage(open);
+    t.exporting.sync();
+    await settle();
+    t.exporting.sync();
+    await settle();
+    expect(t.notice).toHaveBeenCalledExactlyOnceWith("写到的是钉钉的日历，已经暂停写入", expect.objectContaining({ label: "去处理" }));
+    t.notice.mock.calls[0][1]!.run();
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("还没写进去的", () => {
+  it("写着条数，点开是同一张清单，写到现在的日历，确认了才写", async () => {
+    const t = await page("unwritten");
+    const now = t.render();
+    expect(now.text).toMatch(/还没写进去 点开看清单，确认了才写 3 条/);
+    t.exporting.writeRest();
+    await settle();
+    expect(t.source.previewExport).toHaveBeenCalledExactlyOnceWith("11");
+    expect(t.source.confirmExport).not.toHaveBeenCalled();
+    await t.render().click("确认写入");
+    expect(t.source.confirmExport).toHaveBeenCalledTimes(1);
+  });
+  it("没有就不显示", async () => {
+    expect((await page("on")).render().text).not.toContain("还没写进去");
+  });
+});
+
+describe("撤回以前写进去的待办", () => {
+  const show = async (t: Awaited<ReturnType<typeof page>>) => {
+    t.exporting.showWithdraw();
+    await settle();
+    return t.render();
+  };
+  it("写入没开也显示；清单写明日期、日历和撤不回来的原因，点了按钮才撤", async () => {
+    const t = await page("withdraw");
+    expect(t.render().text).toMatch(/系统日历里的旧待办 .*4 条/);
+    const { text, click } = await show(t);
+    expect(text).toContain("现在待办不写了。撤回只删 AIOlist 写进去的，待办本身不受影响");
+    expect(text).toMatch(/给奶奶打电话 明天 · 工作/);
+    expect(text).toContain("手机本地日历");
+    expect(text).not.toContain("calendar_displayname_local");
+    expect(text).toMatch(/撤不回来 3 条 和导师对一下开题报告 有其他参与人.*交周报 在钉钉的日历里，要删请到钉钉里删/);
+    expect(t.source.withdrawTodos).not.toHaveBeenCalled();
+    await click("从系统日历里撤回");
+    expect(t.source.withdrawTodos).toHaveBeenCalledTimes(1);
+    expect(t.notice).toHaveBeenLastCalledWith("已从系统日历里撤回 4 条");
+    expect(t.changed).toHaveBeenCalledTimes(1);
+    expect(t.exporting.getSnapshot().step).toBeNull();
+    expect(t.render().text).not.toContain("旧待办");
+  });
+  it("清单过时了就重新取，说明还没有撤", async () => {
+    const t = await page("withdraw");
+    vi.mocked(t.source.withdrawTodos).mockRejectedValueOnce(new Error("preview_changed"));
+    await (await show(t)).click("从系统日历里撤回");
+    expect(t.source.previewWithdraw).toHaveBeenCalledTimes(2);
+    expect(t.render().text).toContain("还没有撤回。请再看一遍新的清单");
+  });
+  it("启动时提示一次，点「去看看」打开这个抽屉；条数变了也不再提示", async () => {
+    const t = await page("withdraw");
+    const open = vi.fn();
+    t.exporting.setOpenPage(open);
+    t.exporting.sync();
+    await settle();
+    t.exporting.sync();
+    await settle();
+    expect(t.notice).toHaveBeenCalledTimes(1);
+    const [text, action] = t.notice.mock.calls[0];
+    expect(text).toBe("系统日历里还有 4 条以前写进去的待办");
+    action!.run();
+    expect(open).toHaveBeenCalledTimes(1);
+    t.exporting.enterPage();
+    await settle();
+    expect(t.exporting.getSnapshot().step).toMatchObject({ kind: "withdraw" });
+  });
+});
+
+describe("读入特殊日", () => {
+  const DAYS = "读入特殊日";
+  it("先列出来：默认都勾上，写明合并和只读；去掉勾的交出去", async () => {
+    const t = await page("off");
+    expect(t.render().text).toContain("读入后会同步到你的其他设备");
+    await t.render().click(DAYS);
+    const { text } = t.render();
+    expect(text).toMatch(/妈妈生日 生日 · 1974\/12\/31 · 个人 和已有的「妈妈生日」合并/);
+    expect(text).toMatch(/结婚纪念日 纪念日 · 2021\/05\/20 · 手机本地日历/);
+    expect(text).toMatch(/表哥的生日 .* 只读，改不了名称和日期/);
+    expect(t.source.confirmDays).not.toHaveBeenCalled();
+    await t.render().pick("checkbox", 1);
+    await t.render().click("读入 2 个");
+    expect(t.source.confirmDays).toHaveBeenCalledExactlyOnceWith(expect.any(String), ["f2"]);
+    expect(t.exporting.getSnapshot()).toMatchObject({ step: null, status: { state: "off", days: { on: true, count: 2 } } });
+    expect(t.changed).toHaveBeenCalledTimes(1);
+  });
+  it("一个都没找到也能打开", async () => {
+    const t = await page("days_empty");
+    await t.render().click(DAYS);
+    expect(t.render().text).toContain("以后加的会自动读进来");
+    await t.render().click("打开");
+    expect(t.exporting.getSnapshot().status?.days.on).toBe(true);
+  });
+  it("没给权限不读，不再弹窗时给去系统设置的按钮", async () => {
+    const t = await page("denied");
+    await t.render().click(DAYS);
+    expect(t.render().text).toContain("所以没有读入");
+    await t.render().click(DAYS);
+    expect(t.render().has("去系统设置打开")).toBe(true);
+    expect(t.exporting.getSnapshot().step).toBeNull();
+  });
+  it("清单过时了就重新取，去掉的还是去掉的", async () => {
+    const t = await page("off");
+    await t.render().click(DAYS);
+    await t.render().pick("checkbox", 0);
+    vi.mocked(t.source.confirmDays).mockRejectedValueOnce(new Error("preview_changed"));
+    await t.render().click("读入 2 个");
+    expect(t.exporting.getSnapshot().step).toMatchObject({ kind: "days", changed: true, skipped: ["f1"] });
+  });
+  it.each([["留着", "keep", 0], ["去掉读入的", "remove", 1]] as const)("关闭时问，选「%s」", async (_, mode, index) => {
+    const t = await page("days");
+    await t.render().click(DAYS);
+    expect(t.render().text.match(/系统日历里的不动/g)).toHaveLength(2);
+    expect(t.source.disableDays).not.toHaveBeenCalled();
+    await t.render().pick("radio", index);
+    await t.render().click("关闭", -1);
+    expect(t.source.disableDays).toHaveBeenCalledExactlyOnceWith(mode);
+    expect(t.exporting.getSnapshot().status?.days.on).toBe(false);
+  });
+  it("显示和写入都关着，只要还在读入就能「立即同步」；读不出来时能重试", async () => {
+    const t = await page("days");
+    await t.source.setConnector("system_calendar", { show: false });
+    const status = { ...await t.source.exportStatus(), paused: "unavailable" as const };
+    const quiet = await page("days", {
+      connector: t.source.connector, exportStatus: async () => status,
+    });
+    const now = quiet.render();
+    expect(now.text).not.toContain("下面的开关都关着");
+    expect(now.text).toContain("系统日历没有读出来，读入的特殊日先不更新。 重试");
+    await now.click("立即同步");
+  });
+  it("只开了读入：几种要决定的事照样显示，比对后也提示", async () => {
+    const t = await page("days");
+    const { text } = t.render();
+    for (const row of ["系统日历里不见了", "等你确认删除", "两边都改过", "有问题的"]) {
+      expect(text.split(row)).toHaveLength(2);
+    }
+    expect(text).toContain("已读入 3 个");
+    expect(text).not.toContain("已写好");
+    t.exporting.sync();
+    await settle();
+    expect(t.notice.mock.calls[0][0]).toBe("有 3 条在系统日历里不见了，要你决定");
   });
 });

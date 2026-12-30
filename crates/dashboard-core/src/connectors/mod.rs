@@ -107,12 +107,25 @@ pub fn registry() -> Vec<Registration> {
                 annotations: json!({"readOnlyHint":true,"destructiveHint":false}),
             }];
                 for (name, title) in [
-                    ("system_calendar.export", "写进系统日历"),
+                    ("system_calendar.export", "把日程或特殊日写进系统日历"),
                     ("system_calendar.to_todo", "转成待办"),
                     ("system_calendar.delete", "删除系统日程"),
                 ] {
                     tools.push(Tool{name,title,description:"只生成确认卡片，由用户在手机上确认。",input_schema:json!({"type":"object","properties":{"targets":{"type":"array","items":{"type":"string"},"minItems":1}},"required":["targets"],"additionalProperties":false}),annotations:json!({"readOnlyHint":false,"destructiveHint":name=="system_calendar.delete","requiresConfirmation":true})});
                 }
+                tools.push(Tool {
+                    name: "system_calendar.edit",
+                    title: "修改系统日程",
+                    description: "只生成确认卡片，由用户在手机上确认。重复的日程只改这一次。",
+                    input_schema: json!({
+                        "type":"object","required":["target"],"additionalProperties":false,
+                        "properties":{
+                            "target":{"type":"string"},"title":{"type":"string"},"location":{"type":["string","null"]},
+                            "schedule":{"type":"object"},"reminders":{"type":["array","null"],"items":{"type":"integer"}}
+                        }
+                    }),
+                    annotations: json!({"readOnlyHint":false,"destructiveHint":false,"requiresConfirmation":true}),
+                });
                 tools
             },
             status: |c, bridge| Ok(status(bridge, enabled(c, SHOW)?)),
@@ -199,11 +212,19 @@ pub struct CalendarList {
     pub suggested: Vec<String>,
 }
 
+pub(crate) fn read_calendars(bridge: &dyn SystemBridge) -> CoreResult<Vec<SystemCalendar>> {
+    Ok(bridge
+        .calendars()?
+        .into_iter()
+        .map(SystemCalendar::normalized)
+        .collect())
+}
+
 pub fn calendars(bridge: Option<&dyn SystemBridge>) -> CoreResult<CalendarList> {
     let bridge = bridge.ok_or_else(|| CoreError::Unavailable("只在手机上可用".into()))?;
     let access = bridge.calendar_access()?;
     let calendars = if access == Access::Granted {
-        bridge.calendars()?
+        read_calendars(bridge)?
     } else {
         vec![]
     };
@@ -234,6 +255,23 @@ impl Identity {
             && self.account_name == cal.account_name
             && self.name == cal.name
     }
+}
+
+fn saved_calendars(c: &Connection) -> CoreResult<Vec<Identity>> {
+    serde_json::from_str(&settings_repo::get(c, CALENDARS)?.unwrap_or_else(|| "[]".into()))
+        .map_err(|_| CoreError::Validation("请重新选择日历".into()))
+}
+
+pub(crate) fn selected_calendars(
+    c: &Connection,
+    calendars: &[SystemCalendar],
+) -> CoreResult<Vec<SystemCalendar>> {
+    let saved = saved_calendars(c)?;
+    Ok(calendars
+        .iter()
+        .filter(|cal| saved.iter().any(|s| s.matches(cal)))
+        .cloned()
+        .collect())
 }
 
 fn enabled(c: &Connection, key: &str) -> CoreResult<bool> {
@@ -277,10 +315,7 @@ fn selection(
                 "用户没有允许助手看系统日程".into(),
             ));
         }
-        let saved: Vec<Identity> = serde_json::from_str(
-            &settings_repo::get(tx, CALENDARS)?.unwrap_or_else(|| "[]".into()),
-        )
-        .map_err(|_| CoreError::Validation("请重新选择日历".into()))?;
+        let saved = saved_calendars(tx)?;
         Ok((
             Settings {
                 show: enabled(tx, SHOW)?,
@@ -293,7 +328,7 @@ fn selection(
     let mut state = status(bridge, settings.show);
     if let (ConnectorState::On, Some(phone)) = (state, bridge) {
         if !saved.is_empty() {
-            match phone.calendars() {
+            match read_calendars(phone) {
                 Ok(current) => {
                     let count = saved.len();
                     saved.retain(|s| current.iter().any(|cal| s.matches(cal)));

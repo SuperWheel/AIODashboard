@@ -21,6 +21,7 @@ import MonthCard from "./MonthCard";
 import MoreMenu, { MORE_ITEMS, type MoreAction } from "./MoreMenu";
 import PlaceholderPanel from "./PlaceholderPanel";
 import { createCalendarSource } from "./source";
+import { createSystemLines } from "./systemLines";
 import { useCalendar } from "./useCalendar";
 
 /** 「接下来」往后看几天 */
@@ -144,6 +145,7 @@ export default function CalendarPage({
     ? Array.from({ length: UPCOMING_DAYS }, (_, i) => specialsOn(addDays(nextFrom, i))).flat()
     : [];
   const events = useSystemEvents(system, from, weekly && nextTo > to ? nextTo : to);
+  const [linesFor] = useState(createSystemLines);
   const stale = staleText(events);
   const nextEvents = weekly ? upcomingEvents(events.byDay, nextFrom, nextTo, now) : [];
   const [openedEvent, setOpenedEvent] = useState<SystemEvent | null>(null);
@@ -210,7 +212,7 @@ export default function CalendarPage({
               today={today}
               days={data.days}
               specials={specialsByDay}
-              systemEvents={events.byDay}
+              systemEvents={linesFor(events.byDay, now)}
               weekStart={weekStart}
               view={view}
               onViewChange={changeView}

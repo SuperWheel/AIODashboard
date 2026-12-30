@@ -20,6 +20,12 @@ mod owners;
 pub(crate) use owners::coordinated;
 mod session;
 pub use session::*;
+mod days;
+pub(crate) use days::day_source;
+pub use days::sync_enabled;
+use days::{days_enabled, imported_day};
+mod withdraw;
+use withdraw::legacy;
 mod execute;
 mod original;
 mod reconcile;
@@ -158,6 +164,7 @@ fn guard(c: &SystemCalendar, id: &str, proof: Proof) -> Guard {
         account_name: c.account_name.clone(),
         calendar_name: c.name.clone(),
         proof,
+        guests_confirmed: false,
     }
 }
 fn marker(l: &Record) -> String {
@@ -206,7 +213,7 @@ fn write_failure(e: CoreError) -> CoreError {
 
 fn stops_batch(err: &CoreError) -> bool {
     matches!(err, CoreError::Unavailable(s) if s == "calendar_unavailable")
-        || matches!(err, CoreError::PermissionDenied(s) if s != "calendar_readonly" && s != "calendar_guests")
+        || matches!(err, CoreError::PermissionDenied(s) if !matches!(s.as_str(), "calendar_readonly" | "calendar_dingtalk" | "calendar_guests"))
 }
 
 fn matches_link(l: &Record, b: &Base, e: &SystemEntry) -> bool {
@@ -220,7 +227,11 @@ fn matches_link(l: &Record, b: &Base, e: &SystemEntry) -> bool {
 
 fn code(e: &CoreError) -> &'static str {
     match e {
-        CoreError::PermissionDenied(s) if s == "calendar_readonly" => "calendar_readonly",
+        CoreError::PermissionDenied(s)
+            if matches!(s.as_str(), "calendar_readonly" | "calendar_dingtalk") =>
+        {
+            "calendar_readonly"
+        }
 
         CoreError::Storage(_) => "storage",
         CoreError::Conflict(s) | CoreError::PermissionDenied(s) if s == "calendar_guests" => {
@@ -274,6 +285,34 @@ pub fn clear_local(c: &Connection) -> CoreResult<()> {
     Ok(())
 }
 
+fn saved_target(c: &Connection) -> CoreResult<Option<SystemCalendar>> {
+    let target: Option<SystemCalendar> =
+        decode(&settings_repo::get(c, TARGET)?.unwrap_or_else(|| "null".into()))?;
+    Ok(target.map(SystemCalendar::normalized))
+}
+
+fn dingtalk_target(calendars: &[SystemCalendar], fixed: Option<&SystemCalendar>) -> bool {
+    match fixed {
+        Some(t) => t.dingtalk || calendars.iter().any(|c| c.id == t.id && c.dingtalk),
+        None => calendars
+            .iter()
+            .any(|c| c.visible && c.primary && c.dingtalk),
+    }
+}
+
+pub(crate) fn export_targets_dingtalk(
+    c: &Connection,
+    phone: &dyn SystemCalendarWriter,
+) -> CoreResult<bool> {
+    let Some(target) = saved_target(c)? else {
+        return Ok(false);
+    };
+    Ok(dingtalk_target(
+        &crate::connectors::read_calendars(phone)?,
+        Some(&target),
+    ))
+}
+
 pub fn enabled(c: &Connection) -> CoreResult<bool> {
     Ok(settings_repo::get(c, TARGET)?.is_some_and(|s| s != "null"))
 }
@@ -322,7 +361,7 @@ impl<T: TimeZone> Engine<'_, T> {
         })
     }
     fn target(&self) -> CoreResult<Option<SystemCalendar>> {
-        decode(&settings_repo::get(self.db, TARGET)?.unwrap_or_else(|| "null".into()))
+        saved_target(self.db)
     }
     fn excluded(&self) -> CoreResult<BTreeSet<Key>> {
         decode(&settings_repo::get(self.db, EXCLUDED)?.unwrap_or_else(|| "[]".into()))
@@ -330,12 +369,18 @@ impl<T: TimeZone> Engine<'_, T> {
     fn log(&self, action: &'static str, key: &Key) {
         audited(self.db, self.now, Actor::System, action, Some(key))
     }
+    fn require_write(&self) -> CoreResult<()> {
+        if self.phone.permissions().map_err(read_failure)?.write != Access::Granted {
+            return Err(CoreError::PermissionDenied("calendar_permission".into()));
+        }
+        Ok(())
+    }
     fn calendars(&self, write: bool) -> CoreResult<Vec<SystemCalendar>> {
         let p = self.phone.permissions().map_err(read_failure)?;
         if p.access != Access::Granted || write && p.write != Access::Granted {
             return Err(CoreError::PermissionDenied("calendar_permission".into()));
         }
-        self.phone.calendars().map_err(read_failure)
+        crate::connectors::read_calendars(self.phone).map_err(read_failure)
     }
     fn calendar(&self, l: &Record, write: bool) -> CoreResult<SystemCalendar> {
         for c in self.calendars(write)? {

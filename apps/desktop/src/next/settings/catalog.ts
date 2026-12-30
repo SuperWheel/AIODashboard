@@ -35,6 +35,8 @@ export type RowKey =
   | "system_assistant"
   | "system_export"
   | `system_export_${string}`
+  | "system_days"
+  | "system_days_count"
   | "reminder_access"
   | "reminder_exact"
   | "reminder_show_title"

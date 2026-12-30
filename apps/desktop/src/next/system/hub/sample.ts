@@ -65,8 +65,9 @@ export function createSampleHub(exports: ExportSource, calendar: Calendar) {
       return entry();
     },
     async stop(_, clear) {
-      const { state } = await exports.exportStatus();
+      const { state, days } = await exports.exportStatus();
       if (state !== "off") await disableExport(clear ? "clear" : "keep");
+      if (days.on) await exports.disableDays("keep");
       calendar.set({ show: false, assistant: false, ...(clear && { calendars: [] }) });
       phase = clear ? "available" : "paused";
       return entry();

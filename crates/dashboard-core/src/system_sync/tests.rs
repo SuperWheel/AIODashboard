@@ -436,7 +436,7 @@ fn t51_t52_t53_special_days() {
         kind: SpecialDayKind::Countdown,
         day: date("2027-02-28"),
     };
-    assert_eq!(to_write(&c, "UTC", &Utc).unwrap_err(), Skip::Countdown);
+    roundtrip(&c);
 }
 
 fn variant(n: u8) -> Content {
@@ -655,6 +655,8 @@ pub(super) fn calendar() -> SystemCalendar {
         writable: true,
         visible: true,
         primary: true,
+        birthday: false,
+        dingtalk: false,
     }
 }
 #[test]
@@ -691,6 +693,7 @@ fn t22_t23_identity_and_guests() {
     let e = saved(write(&sample()));
     let cal = calendar();
     let guard = Guard {
+        guests_confirmed: false,
         event_id: e.event_id.clone(),
         calendar_id: cal.id.clone(),
         account_type: cal.account_type.clone(),
@@ -707,7 +710,7 @@ fn t22_t23_identity_and_guests() {
         ..guard.clone()
     };
     assert!(original.written().is_none());
-    for n in 0..=9 {
+    for n in 0..=10 {
         let mut changed = e.clone();
         let mut c = cal.clone();
         match n {
@@ -720,6 +723,7 @@ fn t22_t23_identity_and_guests() {
             7 => changed.begin += 1,
             8 => c.account_name.push('x'),
             9 => changed.end = Some(1),
+            10 => c.dingtalk = true,
             _ => {}
         }
         let target = (&c, &changed);
@@ -738,7 +742,7 @@ fn t22_t23_identity_and_guests() {
         );
         assert_eq!(
             allowed(
-                ConfirmedDelete::by_user(&original).unwrap(),
+                ConfirmedDelete::by_user(&original, false).unwrap(),
                 &original,
                 target
             ),
@@ -775,7 +779,9 @@ fn t15_t53_preview() {
         child: true,
         ..make(sample())
     });
-    let mut existing = saved(write(&birthday()));
+    let mut existing = saved(write(
+        &next_start(&birthday(), date("2027-01-01"), &[]).unwrap(),
+    ));
     existing.title = "小明生日 🎂".into();
     let plan = first_batch(
         &items,
@@ -824,6 +830,7 @@ fn t23_confirmation_is_bound_to_seen_item() {
     let mut e = saved(write(&sample()));
     let c = calendar();
     let shown = Guard {
+        guests_confirmed: false,
         event_id: e.event_id.clone(),
         calendar_id: c.id.clone(),
         account_name: c.account_name.clone(),
@@ -839,12 +846,12 @@ fn t23_confirmation_is_bound_to_seen_item() {
     other.event_id = "8".into();
     e.event_id = "8".into();
     assert!(!allowed(
-        ConfirmedDelete::by_user(&shown).unwrap(),
+        ConfirmedDelete::by_user(&shown, false).unwrap(),
         &other,
         (&c, &e)
     ));
     assert!(allowed(
-        ConfirmedDelete::by_user(&other).unwrap(),
+        ConfirmedDelete::by_user(&other, false).unwrap(),
         &other,
         (&c, &e)
     ));
@@ -855,7 +862,7 @@ fn t23_confirmation_is_bound_to_seen_item() {
     };
     for proof in [&other, &marked] {
         assert!(!allowed(
-            ConfirmedDelete::by_user(&other).unwrap(),
+            ConfirmedDelete::by_user(&other, false).unwrap(),
             proof,
             (&c, &e)
         ));
@@ -874,7 +881,7 @@ fn t53_duplicate_uses_local_day_for_timed_entries() {
     let mut e = saved(write(&sample()));
     e.title = "小明生日".into();
     e.begin = east()
-        .with_ymd_and_hms(2027, 2, 28, 1, 0, 0)
+        .with_ymd_and_hms(2026, 2, 28, 1, 0, 0)
         .unwrap()
         .timestamp_millis();
     e.end = Some(e.begin + 1800000);
