@@ -350,7 +350,7 @@ fn event_after_undo_survives_interrupted_tool_retry() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].title, "看牙医");
     assert_eq!(items[0].args["schedule"]["end"]["time"], "11:00");
-    assert_eq!(items[0].args["reminders"], json!([0]));
+    assert!(items[0].args.get("reminders").is_none());
     let received = lock(&f.fake.received);
     assert_eq!(received.len(), 3);
     assert_ne!(received[1].0.id, received[2].0.id);

@@ -116,3 +116,30 @@ fn j11_fake_engine_event_and_due() {
         assert_eq!(json!(t.schedule)["end"]["time"], schedule["end"]["time"]);
     }
 }
+
+#[test]
+fn r025_b7_prompt_requires_explicit_reminder_intent() {
+    let f = fixture(None);
+    f.chat(None);
+    let prompt = f.last().1;
+    let (rules, _) = prompt.split_once("<今天>").unwrap();
+    for phrase in [
+        "明确要求才填 reminders",
+        "没提就省略",
+        "取消填 []",
+        "没说提前多久填 [0]",
+        "remind_alarm=true",
+        "同时填 reminders",
+        "提醒我",
+        "到点叫我",
+        "别忘了提醒",
+        "设个闹钟",
+        "记一下",
+        "别忘了买菜",
+        "明天三点开会",
+        "只改其他字段时省略 reminders",
+    ] {
+        assert!(rules.contains(phrase), "{phrase}");
+    }
+    assert!(!rules.contains("新建有日期默认准时"));
+}
