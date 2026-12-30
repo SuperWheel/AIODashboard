@@ -54,3 +54,4 @@ openspec/
 | [021-cli-coverage-gate](changes/021-cli-coverage-gate/proposal.md) | 命令行与助手的功能补齐，加自检门禁 | 已完成（2026-12-29），真实模型待验收 | — |
 | [022-repeat-rules](changes/022-repeat-rules/proposal.md) | 更多重复规则：工作日、每 N 天/周/月/年、选周几 | 已完成，模拟器和真机未测 | — |
 | [023-todo-event-split](changes/023-todo-event-split/proposal.md) | 待办和日程重新区分：类型字段、待办单一到期时间、日程自动结束、多个提醒、日程颜色（推翻 012 的统一） | 已完成；模拟器走查过，真机和用户验收待做 | 2026-12-30 |
+| [024-system-calendar-round2](changes/024-system-calendar-round2/proposal.md) | 系统日历第二轮：导入的日程可编辑、待办不再写成日程、特殊日双向同步 | 进行中 | — |
