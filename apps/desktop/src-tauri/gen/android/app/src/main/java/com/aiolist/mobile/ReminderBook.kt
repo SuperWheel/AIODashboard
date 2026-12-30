@@ -15,6 +15,8 @@ import java.util.UUID
 import java.util.zip.CRC32
 
 private const val VERSION = 3
+// AOSP 同一应用的提示间隔为 1 秒，另留 200 毫秒给系统处理通知。
+private const val ALARM_GAP_MS = 1_000L + 200L
 internal const val RING_DURATION = 5 * 60_000L
 private const val DAY = 86_400_000L
 private val minute = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm")
@@ -38,6 +40,13 @@ internal data class Reminder(
 }
 
 internal enum class ReminderChannel { NORMAL, ALARM }
+
+internal data class ReminderAlert(val channel: ReminderChannel, val elapsed: Long)
+
+internal fun alarmDelayMillis(previous: ReminderAlert?, now: Long): Long {
+    if (previous == null || previous.channel == ReminderChannel.ALARM) return 0L
+    return (ALARM_GAP_MS - (now - previous.elapsed)).coerceIn(0L, ALARM_GAP_MS)
+}
 
 internal fun reminderChannel(alarm: Boolean, normalEnabled: Boolean, alarmEnabled: Boolean) = when {
     alarm && alarmEnabled -> ReminderChannel.ALARM

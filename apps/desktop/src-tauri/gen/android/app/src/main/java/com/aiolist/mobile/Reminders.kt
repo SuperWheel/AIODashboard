@@ -27,6 +27,8 @@ internal class Reminders(private val context: Context) {
     companion object {
         // 广播、网页取走结果和冷启动的点击共用队列，不能各自改写同一份清单。
         val worker = Executors.newSingleThreadExecutor()
+        // 每次广播都会创建新实例，最近一次提示由同一进程的 worker 共享。
+        private var lastAlert: ReminderAlert? = null
         private const val CHANNEL = "reminders"
         private const val ALARM_CHANNEL = "todo_alarms"
         private const val OPEN = "com.aiolist.mobile.OPEN_REMINDER"
@@ -54,8 +56,8 @@ internal class Reminders(private val context: Context) {
         false
     }
 
-    fun channelEnabled() =
-        notifications.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+    fun channelEnabled(channel: NotificationChannel? = notifications.getNotificationChannel(CHANNEL)) =
+        channel?.importance != NotificationManager.IMPORTANCE_NONE
 
     private fun timer(key: String): PendingIntent {
         // extras 不参与 PendingIntent 匹配，编号转成哈希又可能冲突。
@@ -200,10 +202,19 @@ internal class Reminders(private val context: Context) {
         if (item.alarm) ensureAlarmChannel()
         val alarmEnabled = item.alarm && notifications.getNotificationChannel(ALARM_CHANNEL)
             ?.importance != NotificationManager.IMPORTANCE_NONE
-        val channel = reminderChannel(item.alarm, channelEnabled(), alarmEnabled) ?: return
+        val normal = notifications.getNotificationChannel(CHANNEL)
+        val channel = reminderChannel(item.alarm, channelEnabled(normal), alarmEnabled) ?: return
         val ring = channel == ReminderChannel.ALARM
+        if (ring) {
+            val delay = alarmDelayMillis(lastAlert, SystemClock.elapsedRealtime())
+            if (delay > 0) SystemClock.sleep(delay)
+        }
         val ticket = book.posted(item, now, if (ring) SystemClock.elapsedRealtime() else null)
         post(key, item.title, item.body, ticket, book.showTitle, ring)
+        // 首次创建普通渠道默认震动，超时后的安静通知不经过这里。
+        if (ring || normal == null || normal.shouldVibrate() || normal.sound != null) {
+            lastAlert = ReminderAlert(channel, SystemClock.elapsedRealtime())
+        }
         book.save(file)
     }
 

@@ -16,6 +16,21 @@ class ReminderBookTest {
     private val item = Reminder("x:1", "2026-12-30T08:00", "标题", "内容", "aiolist://todo/1")
     private val book = ReminderBook()
 
+    @Test fun alarmWaitsOnlyForTheRemainingIntervalAfterNormalVibration() {
+        val normal = ReminderAlert(ReminderChannel.NORMAL, 5_000L)
+        assertEquals(1_200L, alarmDelayMillis(normal, 5_000L))
+        assertEquals(900L, alarmDelayMillis(normal, 5_300L))
+        assertEquals(200L, alarmDelayMillis(normal, 6_000L))
+        assertEquals(1L, alarmDelayMillis(normal, 6_199L))
+        assertEquals(0L, alarmDelayMillis(normal, 6_200L))
+        assertEquals(0L, alarmDelayMillis(normal, 8_000L))
+    }
+
+    @Test fun firstAlarmAndConsecutiveAlarmsDoNotWait() {
+        assertEquals(0L, alarmDelayMillis(null, 5_000L))
+        assertEquals(0L, alarmDelayMillis(ReminderAlert(ReminderChannel.ALARM, 5_000L), 5_001L))
+    }
+
     @Test fun versionTwoMigratesAndAlarmChangesRearmEvenAtTheSameTime() {
         val file = File(folder.root, "book")
         val bytes = java.io.ByteArrayOutputStream()
