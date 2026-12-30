@@ -106,7 +106,8 @@ export function remindWarning({ alarm, coming, info }: {
   info: AlarmInfo;
 }): { text: string; enable: boolean } | null {
   if (!info.item || !coming) return null;
-  if (info.item.reminded_by === "none" && info.notify !== null && info.notify !== "granted") {
+  // 后端不看通知权限，没有权限时也报 aiolist；只有系统日历弹的才不受影响
+  if (info.item.reminded_by !== "system" && info.notify !== null && info.notify !== "granted") {
     return { text: "现在不会提醒", enable: true };
   }
   return info.kind === "event" && alarm && info.supported && info.connected && lostAlarm(info) ? { text: PLAIN_ONLY, enable: false } : null;

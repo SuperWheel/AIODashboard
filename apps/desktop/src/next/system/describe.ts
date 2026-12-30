@@ -36,7 +36,7 @@ export function connectorDetail({ summary, note, state }: ConnectorInfo): string
 
 export function notificationText(status: ReminderStatus): { detail: string; value: string } {
   return status.access === "granted"
-    ? { detail: "到时间弹出通知，不响铃", value: "已开启" }
+    ? { detail: "到时间弹出通知，开了闹钟提醒的待办会响", value: "已开启" }
     : { detail: "通知没有打开，现在不会提醒", value: "" };
 }
 

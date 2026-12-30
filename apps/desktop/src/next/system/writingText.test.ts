@@ -146,6 +146,8 @@ describe("日程的闹钟提醒", () => {
     expect(warn({ item: info({ note: "alarm_unavailable" }) })).toEqual({ text: "只有普通提醒", enable: false });
     expect(warn({ item: info({ reminded_by: "none" }), notify: "denied" })).toEqual({ text: "现在不会提醒", enable: true });
     expect(warn({ item: info({ reminded_by: "none" }), notify: "denied" }, { coming: false })).toBeNull();
+    expect(warn({ item: info({ reminded_by: "aiolist" }), notify: "blocked" })).toEqual({ text: "现在不会提醒", enable: true });
+    expect(warn({ item: info({ reminded_by: "system" }), notify: "blocked" })).toBeNull();
     expect(warn({ item: info({ alarm: true }) })).toBeNull();
     expect(warn({ item: null })).toBeNull();
   });
