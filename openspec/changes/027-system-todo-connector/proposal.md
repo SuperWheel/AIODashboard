@@ -78,5 +78,6 @@
 - 待办不再写进系统日历、撤回已写进去的待办：024 负责。
 - 连接管理界面的样式：026 负责。
 - 小米云网页接口、root、Shizuku、无障碍、通知监听。
-- Microsoft To Do、Google Tasks、Todoist、CalDAV 待办。以后有人要再立项。
+- Microsoft To Do、Google Tasks。
+- tasks.org、CalDAV 待办、Todoist、飞书任务：技术上可行，以后有人要再立项，能复用本包的底座。
 - 让小爱等手机助手调用 AIOlist。

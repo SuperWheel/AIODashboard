@@ -25,7 +25,7 @@
 | 推荐 2 | 荣耀的系统待办接口 | 读、新建、改、打勾有代码先例；删除没有先例 | 检查通过就做双向 |
 | 推荐 3 | 小米的系统待办接口 | 最好的情况是**读进来加打勾**。新建、改、删没找到入口 | 检查通过就做，做不成完整双向 |
 | 推荐 4 | 滴答清单官方 MCP | **真正双向**，不挑手机，字段最全 | 可以确定做成，但它**不是手机自带的待办**，用户要用滴答才有意义 |
-| 备选 | OpenTasks、tasks.org、jtx Board 的本机接口；Todoist；Google Tasks | 都能双向 | 国内用的人少，或者连不上。有人要再做 |
+| 备选 | tasks.org 的本机接口；CalDAV 待办（自建服务器、群晖）；Todoist | 都能双向 | 技术条件好，但国内用的人少，或者要自己有服务器。有人要再做 |
 | 不做 | 小米云网页接口 | 技术上能完整双向 | 小米云协议明确禁止，凭据牵涉整个小米账号 |
 | 不做 | Microsoft To Do | 接口齐全 | 客户端 2027-06-30 退役，个人账号没有接替产品 |
 | 不做 | root、注入、Shizuku、无障碍、通知监听 | 部分能做到 | 见第 7 节 |
@@ -152,23 +152,24 @@
 
 ### 5.2 本机的开源待办应用
 
-三个应用都把待办接口对外开放，**用户点同意就能读写**，不需要系统签名【源码】：
-
-| 应用 | 权限 | 接口清单 |
+| 应用 | 普通应用能不能读写 | 问题 |
 |---|---|---|
-| OpenTasks | `org.dmfs.permission.READ_TASKS`、`WRITE_TASKS`，运行时权限 | [清单](https://github.com/dmfs/opentasks/blob/master/opentasks-provider/src/main/AndroidManifest.xml) |
-| tasks.org | 应用自己的 `READ_TASKS`、`WRITE_TASKS`，运行时权限 | [清单](https://github.com/tasks/tasks/blob/main/app/src/main/AndroidManifest.xml) |
-| jtx Board | 应用自己的 `READ`、`WRITE`，运行时权限 | [清单](https://github.com/TechbeeAT/jtxBoard/blob/develop/app/src/main/AndroidManifest.xml) |
+| **tasks.org**（GPL-3.0，2026-12-30 还在更新） | **能**。2026-09-11 的 15.12 版起有正式的第三方接口 `content://org.tasks.api/v0`，用户点同意就能读写任务、提醒、标签、清单【官方：[接口说明](https://github.com/tasks/tasks/blob/main/CONTENT_PROVIDER.md)】 | 官方写明 v0 还不稳定，字段可能变。删除后按编号查不到，没有删除记录。重复待办打勾后直接跳到下一次，看不出是打勾还是改了日期 |
+| OpenTasks | 能，运行时权限【源码：[清单](https://github.com/dmfs/opentasks/blob/master/opentasks-provider/src/main/AndroidManifest.xml)】 | 最近一次提交在 2021-03-30【源码】 |
+| jtx Board | **不能当公共接口用**。权限用户可以给，但代码要求以同步适配器的身份访问，本地清单也不给别的应用【源码：[SyncContentProvider](https://github.com/TechbeeAT/jtxBoard/blob/develop/app/src/main/java/at/techbee/jtx/SyncContentProvider.kt)】 | — |
 
-配上 DAVx⁵，它们能和 Nextcloud 等支持 CalDAV 待办（VTODO）的服务互通。问题是用户要多装一两个应用，还要有自己的服务器。技术上比手机厂商的接口可靠，**适合作为给自建用户的选项**。
-
-小米日历的清单里也声明了 OpenTasks 的权限，但没找到它使用的地方，可能是遗留的，不能当线索。【源码】
+- tasks.org 不要账号，数据都在手机上，是**安卓本机上最正规的一条待办通道**。代价是用户要多装一个应用，国内用的人少。所以列为第一备选。
+- 国产手机自带的待办和它们互通、和滴答清单直接互通，都没找到证据。
+- 小米日历的清单里声明了 OpenTasks 的权限，但没找到它使用的地方，可能是遗留的，不能当线索。【源码】
 
 ### 5.3 其他云端待办
 
 | 服务 | 双向 | 缺什么 | 判断 |
 |---|---|---|---|
-| Todoist | 能。有增量游标和删除标记【官方：[API](https://developer.todoist.com/api/v1/)，未复核】，也有官方 MCP | 国内用户少 | 有人要再做，同步条件是几家里最好的 |
+| CalDAV 待办（VTODO） | 能。几条里同步条件最好：有增量、能查到删除、能要求「没人改过才写入」【官方：[RFC 6578](https://www.rfc-editor.org/rfc/rfc6578.html)、[RFC 4791](https://www.rfc-editor.org/rfc/rfc4791.html)，未复核】 | 要有 Nextcloud、群晖这类服务器。飞书、钉钉、企业微信、QQ 邮箱的 CalDAV 只查到日程，没查到待办 | 备选，给自建用户 |
+| 飞书任务 | 授权范围内能，删除有事件通知 | 事件要服务器来收；重复任务打勾后会生成一条新的【官方，未复核】 | 以后可选 |
+| 钉钉、企业微信待办 | 部分能 | 读不全个人的全部待办，要企业授权【官方，未复核】 | 不做。钉钉日程见 028 |
+| Todoist | 能。有增量游标和删除标记【官方：[API](https://developer.todoist.com/api/v1/)，未复核】，也有官方 MCP | 国内用户少 | 备选，不用自己有服务器里同步条件最好的 |
 | Google Tasks | 能。可以按修改时间查，能查到已删除的【官方：[tasks.list](https://developers.google.com/workspace/tasks/reference/rest/v1/tasks/list)】，2026-11 起有官方 MCP | 到期只有日期没有钟点，没有重复和提醒字段；国内要能连 Google | 不推荐 |
 | Microsoft To Do | 能。有增量接口，字段较全【官方：[任务增量](https://learn.microsoft.com/en-us/graph/api/todotask-delta?view=graph-rest-1.0)，未复核】 | 客户端 2027-06-30 退役，个人账号没有接替产品，接口的停用日期还没公布【官方：[退役公告](https://support.microsoft.com/en-us/planner/to-do-to-planner)】 | **不做**。三星提醒事项经它中转的路也因此不做 |
 
@@ -256,7 +257,7 @@
 - **对方有、我们没有的**（滴答的优先级、多出来的标签、附件，荣耀的重要程度）：不导入，修改时也不碰。
 - **小米的提醒时间**：读进来当作到期时间，提醒设为准时。在 AIOlist 改了时间也写不回去，见 2.1。
 - **每月 31 号这类重复**：AIOlist 短月取月末，标准 RRULE 会跳过那个月。020 已经有换算办法，照用。
-- **重复待办打勾**：滴答和小米打勾后都会出现下一次。小米网页接口里是另建一条新的【源码】，滴答怎么表现没写清楚，要实测，否则会多出一条。
+- **重复待办打勾**：滴答和小米打勾后都会出现下一次。小米网页接口里是另建一条新的【源码】，滴答怎么表现没写清楚，要实测，否则会多出一条。另外，打勾后没收到回应就重试，会连跳两次（tasks.org 的说明里明确写了这一点），所以重试前要先读一次。
 - **滴答里有开始又有结束的任务**：AIOlist 的待办只有到期，取结束时间；没在 AIOlist 改过时间就不写回。
 
 冲突和删除沿用 020 的规则，细节在 [design.md](../../openspec/changes/027-system-todo-connector/design.md)：
@@ -292,6 +293,6 @@
 
 ## 12、怎么查的
 
-- 四路 Codex（gpt-6.3-astra，high，只读）分别查小米、其他厂商、通用通道、MCP 项目与旁路。**通用通道那一路到写完时还没交最终报告**，第 5 节用的是我直接打开官方文档和源码得到的内容。
-- 我直接核对过原文的：取件码项目的小米和荣耀记录、小米日历源码、小米云协议、小米待办网页接口文档、滴答的 MCP 说明和开放接口文档及授权配置、三个开源待办应用的清单、droid-mcp 和 Operit 的提醒代码、Google Tasks 字段、微软退役公告、豆包权限说明、Claude 和 Gemini 帮助页、小米 AI 引擎隐私政策。
+- 四路 Codex（gpt-6.3-astra，high，只读）分别查小米、其他厂商、通用通道、MCP 项目与旁路。通用通道那一路建议先做 CalDAV、再做滴答，理由是同步条件更好；我按「用户要多做多少事」排，把滴答放在前面，CalDAV 和 tasks.org 列为备选。
+- 我直接核对过原文的：取件码项目的小米和荣耀记录、小米日历源码、小米云协议、小米待办网页接口文档、滴答的 MCP 说明和开放接口文档及授权配置、tasks.org 的接口说明、OpenTasks 和 jtx Board 的清单与源码、droid-mcp 和 Operit 的提醒代码、Google Tasks 字段、微软退役公告、豆包权限说明、Claude 和 Gemini 帮助页、小米 AI 引擎隐私政策。
 - 其余标了「未复核」。
