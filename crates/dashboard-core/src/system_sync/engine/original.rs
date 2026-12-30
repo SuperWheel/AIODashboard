@@ -182,7 +182,7 @@ impl<T: TimeZone> Engine<'_, T> {
         let g = confirmed.shown().clone();
         let c = self.original_calendar(&g, true)?;
         let e = self.one(&c, &g.event_id)?;
-        if g != seen_guard(&c, &e)? || e.marker.is_some() {
+        if g.proof != seen_guard(&c, &e)?.proof || e.marker.is_some() {
             return Err(identity());
         }
         let link = db::by_event(self.db, &c.id, &e.event_id)?;
@@ -191,7 +191,12 @@ impl<T: TimeZone> Engine<'_, T> {
                 return Err(identity());
             }
         }
-        if let LocalDeletion::UnlinkOnly { reason } = local_deletion(&e) {
+        let deletion = if g.guests_confirmed {
+            LocalDeletion::CheckGuard
+        } else {
+            local_deletion(&e)
+        };
+        if let LocalDeletion::UnlinkOnly { reason } = deletion {
             if let Some(l) = link {
                 with_tx(self.db, |tx| -> CoreResult<()> {
                     let mut excluded = self.excluded()?;

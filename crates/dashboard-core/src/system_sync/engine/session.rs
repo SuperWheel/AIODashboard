@@ -6,6 +6,9 @@ use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::time::{Duration as Wait, Instant};
 
+mod edit;
+pub use edit::EventForm;
+
 pub enum Request {
     Status,
     RequestAccess,
@@ -21,7 +24,13 @@ pub enum Request {
     Info(Key),
     Detail(String, String, i64),
     Convert(String, String),
-    Delete(String, String),
+    Edit {
+        token: String,
+        scope: String,
+        form: EventForm,
+        guests_confirmed: bool,
+    },
+    Delete(String, String, bool),
     ConfirmDelete(Vec<Key>),
     KeepOriginal(Vec<Key>),
 }
@@ -58,6 +67,7 @@ struct Seen {
     event: SystemEntry,
     begin: i64,
     series: bool,
+    editor: edit::Editor,
 }
 enum Ticket {
     List(Box<Preview>),
@@ -105,6 +115,9 @@ impl State {
         token
     }
     fn take(&mut self, token: &str) -> CoreResult<Ticket> {
+        self.remove_ticket(token).map(|(_, ticket)| ticket)
+    }
+    fn remove_ticket(&mut self, token: &str) -> CoreResult<(Instant, Ticket)> {
         let n = self
             .tickets
             .iter()
@@ -113,8 +126,22 @@ impl State {
         self.tickets
             .remove(n)
             .filter(|v| v.1.elapsed() < Wait::from_secs(600))
-            .map(|v| v.2)
+            .map(|v| (v.1, v.2))
             .ok_or_else(stale)
+    }
+    fn event(
+        &mut self,
+        token: String,
+        f: impl FnOnce(&Seen) -> CoreResult<Value>,
+    ) -> CoreResult<Value> {
+        let (at, Ticket::Event(seen)) = self.remove_ticket(&token)? else {
+            return Err(stale());
+        };
+        let result = f(&seen)?;
+        if result["reason"] == "calendar_guests" {
+            self.tickets.push_back((token, at, Ticket::Event(seen)));
+        }
+        Ok(result)
     }
 }
 #[derive(Default)]
@@ -352,20 +379,22 @@ fn detail<T: TimeZone>(
     } else if event.begin != begin {
         return Err(stale());
     }
-    let dt = DateTime::from_timestamp_millis(begin).ok_or_else(invalid)?;
-    let day = if event.all_day {
-        dt.date_naive()
-    } else {
-        dt.with_timezone(&e.tz).date_naive()
-    };
-    let time = (!event.all_day).then(|| dt.with_timezone(&e.tz).time().format("%H:%M").to_string());
-    let series = !repeating || parse_rrule(&event, day, None).is_ok();
-    let mut v = json!({"title":event.title,"day":day,"time":time,"calendar_name":cal.name,"writable":cal.writable,"has_guests":event.has_guests,"repeating":repeating,"series":series,"can_delete":cal.writable&&!event.has_guests&&event.marker.is_none()});
+    let editor = edit::Editor::from_entry(&e.tz, &event, begin)?;
+    let series = !repeating || !editor.rule_locked;
+    let writable = cal.writable && event.marker.is_none();
+    let mut v = json!({
+        "title":event.title,"day":editor.form.start_day,"time":editor.form.start_time,
+        "calendar_name":cal.name,"writable":cal.writable,"has_guests":event.has_guests,
+        "repeating":repeating,"series":series,"can_delete":writable,"can_edit":writable,
+        "edit_reason":(!writable).then_some("calendar_readonly"),
+        "form":editor.form,"rule_locked":editor.rule_locked,"remind_locked":editor.remind_locked
+    });
     v["token"] = json!(s.put(Ticket::Event(Box::new(Seen {
         cal,
         event,
         begin,
-        series
+        series,
+        editor
     }))));
     Ok(v)
 }
@@ -383,7 +412,7 @@ fn verify<T: TimeZone>(e: &Engine<T>, seen: &Seen) -> CoreResult<SystemCalendar>
     Ok(cal)
 }
 
-/// 只开了显示时没有写权限。用户确认删除后才申请，平时不提前要。
+/// 只开了显示时没有写权限，用户确认保存或删除后才申请。
 fn write_granted(phone: &dyn SystemCalendarWriter) -> CoreResult<bool> {
     Ok(phone.permissions()?.write == Access::Granted
         || phone.request_access(true)?.write == Access::Granted)
@@ -391,14 +420,10 @@ fn write_granted(phone: &dyn SystemCalendarWriter) -> CoreResult<bool> {
 
 fn act<T: TimeZone>(
     e: &Engine<T>,
-    s: &mut State,
-    token: &str,
+    seen: &Seen,
     scope: &str,
-    delete: bool,
+    delete: Option<bool>,
 ) -> CoreResult<Value> {
-    let Ticket::Event(seen) = s.take(token)? else {
-        return Err(stale());
-    };
     let scope = match scope {
         "series" if seen.series => Scope::Series,
         "once" if seen.event.rrule.is_some() || seen.event.rdate.is_some() => {
@@ -406,14 +431,14 @@ fn act<T: TimeZone>(
         }
         _ => return Err(invalid()),
     };
-    if delete && e.phone.permissions()?.access != Access::Granted {
+    if delete.is_some() && e.phone.permissions()?.access != Access::Granted {
         return Ok(json!({"deleted":false,"reason":"calendar_permission"}));
     }
-    let cal = verify(e, &seen)?;
-    if !delete {
+    let cal = verify(e, seen)?;
+    let Some(guests_confirmed) = delete else {
         return Ok(json!({"id":e.convert(&cal,&seen.event,scope)?.id}));
-    }
-    let reason = if seen.event.has_guests {
+    };
+    let reason = if seen.event.has_guests && !guests_confirmed {
         Some("calendar_guests")
     } else if !cal.writable {
         Some("calendar_readonly")
@@ -426,7 +451,10 @@ fn act<T: TimeZone>(
         return Ok(json!({"deleted":false,"reason":reason}));
     }
     let g = seen_guard(&cal, &seen.event)?;
-    let r = e.delete_original(ConfirmedDelete::by_user(&g).ok_or_else(stale)?, scope)?;
+    let r = e.delete_original(
+        ConfirmedDelete::by_user(&g, guests_confirmed).ok_or_else(stale)?,
+        scope,
+    )?;
     Ok(
         json!({"deleted":matches!(r,DeleteResult::Deleted),"reason":if matches!(r,DeleteResult::Deleted){None}else{Some("calendar_guests")}}),
     )
@@ -484,7 +512,7 @@ fn originals<T: TimeZone>(
     for (l, proof) in rows {
         if let Some(g) = proof {
             let result = e.delete_original(
-                ConfirmedDelete::by_user(&g).ok_or_else(stale)?,
+                ConfirmedDelete::by_user(&g, false).ok_or_else(stale)?,
                 Scope::Series,
             )?;
             if matches!(result, DeleteResult::Unlinked(_)) {
@@ -629,7 +657,7 @@ impl Session {
         c: &Connection,
         phone: &dyn SystemCalendarWriter,
         token: &str,
-        delete: bool,
+        writes_original: bool,
     ) -> CoreResult<()> {
         let seen = {
             let state = self.state.lock().map_err(|_| unavailable())?;
@@ -657,13 +685,21 @@ impl Session {
         };
         let cal = verify(&engine, &seen)?;
         // 写权限等用户点了确认再申请
-        if delete && (!cal.writable || seen.event.has_guests) {
+        if writes_original
+            && (!cal.writable || seen.event.has_guests || seen.event.marker.is_some())
+        {
             return Err(stale());
         }
         if seen.event.rrule.is_some() || seen.event.rdate.is_some() {
             engine.verify_instance(&seen.event, seen.begin)?;
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn expire_event(&self, token: &str) {
+        let mut state = self.state.lock().unwrap();
+        state.tickets.iter_mut().find(|t| t.0 == token).unwrap().1 -= Wait::from_secs(601);
     }
 
     pub fn next_wake(&self) -> Option<Wait> {
@@ -829,8 +865,20 @@ impl Session {
                 e.revert(&id)?;
             }
             Detail(id, cal, at) => return detail(e, &mut s, id, cal, at),
-            Convert(token, scope) => return act(e, &mut s, &token, &scope, false),
-            Delete(token, scope) => return act(e, &mut s, &token, &scope, true),
+            Convert(token, scope) => return s.event(token, |seen| act(e, seen, &scope, None)),
+            Edit {
+                token,
+                scope,
+                form,
+                guests_confirmed,
+            } => {
+                return s.event(token, |seen| {
+                    edit::save(e, seen, &scope, form, guests_confirmed)
+                });
+            }
+            Delete(token, scope, guests_confirmed) => {
+                return s.event(token, |seen| act(e, seen, &scope, Some(guests_confirmed)));
+            }
             ConfirmDelete(keys) => originals(e, &mut s, &keys, false)?,
             KeepOriginal(keys) => originals(e, &mut s, &keys, true)?,
         }
@@ -845,11 +893,13 @@ mod tests {
     fn tickets_are_single_use_bounded_and_expire() {
         let mut state = State::default();
         let ticket = || {
+            let event = crate::system_sync::tests::saved(crate::system_sync::tests::write(
+                &crate::system_sync::tests::sample(),
+            ));
             Ticket::Event(Box::new(Seen {
                 cal: crate::system_sync::tests::calendar(),
-                event: crate::system_sync::tests::saved(crate::system_sync::tests::write(
-                    &crate::system_sync::tests::sample(),
-                )),
+                editor: edit::Editor::from_entry(&Utc, &event, event.begin).unwrap(),
+                event,
                 begin: 0,
                 series: true,
             }))

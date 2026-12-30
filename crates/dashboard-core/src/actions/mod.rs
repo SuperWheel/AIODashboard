@@ -177,7 +177,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     );
     add(
         "system_calendar.agenda",
-        "查询系统日程 {day,to?} 最多 31 天。日程代号只用于转换或删除。",
+        "查询系统日程 {day,to?} 最多 31 天。日程代号用于修改、转换或删除。",
         json!({"day":day,"to":day}),
         &["day"],
         PhoneQuery,
@@ -208,6 +208,13 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
             Calendar,
         );
     }
+    add(
+        "system_calendar.edit",
+        "修改系统日程 {target:日程代号,title?,location?,schedule?,reminders?}，重复时只改本次",
+        json!({"target":text,"title":{"type":"string","minLength":1,"maxLength":500},"location":nullable,"schedule":schedule,"reminders":remind}),
+        &["target"],
+        Calendar,
+    );
     let create = Write(write::todo, write::apply_todo, write::undo_todo);
     add(
         "todo.create",

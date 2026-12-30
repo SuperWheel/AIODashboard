@@ -149,7 +149,11 @@ pub(super) fn query(
 
 enum Proof {
     Export(ss::Key, ss::Item),
-    Event(String, String),
+    Event {
+        token: String,
+        scope: String,
+        edit: Option<ss::EventForm>,
+    },
 }
 struct Pending {
     created: Instant,
@@ -175,6 +179,103 @@ fn blocked(reason: &str) -> DraftPayload {
 fn stale() -> CoreError {
     CoreError::Conflict("preview_changed，请重新查询日程".into())
 }
+fn edit_fields(row: &mut CardItem, args: &Value, detail: &Value) -> CoreResult<ss::EventForm> {
+    let mut form: ss::EventForm = decode(&detail["form"])?;
+    let before = form.schedule()?;
+    let count = row.fields.len();
+    if let Some(title) = args["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| *s != form.title)
+    {
+        row.fields.push(write::changed(
+            write::field("title", "标题", "text", json!(title), title),
+            json!(form.title),
+            &form.title,
+        ));
+        form.title = title.into();
+        row.title.clone_from(&form.title);
+    }
+    if let Some(location) = args
+        .get("location")
+        .map(|v| v.as_str().unwrap_or_default().trim())
+        .filter(|s| *s != form.location)
+    {
+        let display = |s: &str| {
+            if s.is_empty() {
+                "无地点".to_string()
+            } else {
+                s.to_owned()
+            }
+        };
+        row.fields.push(write::changed(
+            write::field(
+                "location",
+                "地点",
+                "text",
+                json!(location),
+                &display(location),
+            ),
+            json!(form.location),
+            &display(&form.location),
+        ));
+        form.location = location.into();
+    }
+    if let Some(schedule) = args.get("schedule") {
+        let next = crate::kind::validate_schedule(
+            dashboard_domain::TodoKind::Event,
+            decode(schedule)?,
+            false,
+            false,
+        )?;
+        if next != before {
+            row.fields.push(write::changed(
+                write::field(
+                    "schedule",
+                    "时间",
+                    "schedule",
+                    json!(next),
+                    &write::time_text(&next),
+                ),
+                json!(before),
+                &write::time_text(&before),
+            ));
+            form.set_schedule(next)?;
+        }
+    }
+    if let Some(input) = args.get("reminders") {
+        let mut minutes = decode::<Option<Vec<i64>>>(input)?.unwrap_or_default();
+        if minutes.len() > 5 {
+            return Err(invalid("最多设 5 个提醒"));
+        }
+        minutes.sort_unstable();
+        minutes.dedup();
+        if minutes != form.reminders {
+            if detail["remind_locked"] == true {
+                return Err(invalid("这条日程的提醒只能在系统日历中修改"));
+            }
+            let old = json!(form.reminders);
+            let next = json!(minutes);
+            row.fields.push(write::changed(
+                write::field(
+                    "reminders",
+                    "提醒",
+                    "choice",
+                    next.clone(),
+                    &write::reminder(&next, &form.schedule()?),
+                ),
+                old.clone(),
+                &write::reminder(&old, &before),
+            ));
+            form.reminders = minutes;
+        }
+    }
+    if row.fields.len() == count {
+        return Err(invalid("请修改标题、时间、地点或提醒"));
+    }
+    Ok(form)
+}
+
 pub(super) fn prepare(
     c: &Connection,
     refs: &Refs,
@@ -183,6 +284,7 @@ pub(super) fn prepare(
 ) -> CoreResult<DraftPayload> {
     let export = name == "system_calendar.export";
     let delete = name == "system_calendar.delete";
+    let edit = name == "system_calendar.edit";
     if export && !ss::enabled(c)? {
         return Ok(blocked(
             "请先在手机上打开「写进系统日历」，核对清单并确认。",
@@ -194,7 +296,11 @@ pub(super) fn prepare(
     let Some(p) = phone() else {
         return Ok(blocked("只在手机上可用"));
     };
-    let targets: Vec<String> = decode(&args["targets"])?;
+    let targets: Vec<String> = if edit {
+        vec![decode(&args["target"])?]
+    } else {
+        decode(&args["targets"])?
+    };
     if targets.is_empty()
         || targets.len() > 30
         || targets
@@ -254,6 +360,12 @@ pub(super) fn prepare(
             if detail["title"] != r.title {
                 return Err(stale());
             }
+            if edit && detail["has_guests"] == true {
+                return Ok(blocked("有其他参与人，请在日历页打开这条日程修改"));
+            }
+            if edit && detail["can_edit"] != true {
+                return Ok(blocked("这个日历是只读的，AIOlist 改不了"));
+            }
             if delete && detail["has_guests"] == true {
                 return Ok(blocked("有其他参与人，不能删除。请到系统日历查看。"));
             }
@@ -277,9 +389,17 @@ pub(super) fn prepare(
                     ""
                 }
             );
-            row.fields
-                .push(write::field("targets", "日程", "text", Value::Null, &text));
-            if !delete {
+            row.fields.push(write::field(
+                if edit { "target" } else { "targets" },
+                "日程",
+                "text",
+                Value::Null,
+                &text,
+            ));
+            let form = if edit {
+                row.args = args.clone();
+                Some(edit_fields(&mut row, args, &detail)?)
+            } else if !delete {
                 row.fields.push(write::field(
                     "warning",
                     "转换影响",
@@ -287,6 +407,7 @@ pub(super) fn prepare(
                     Value::Null,
                     "会存进 AIOlist 并同步到其他设备",
                 ));
+                None
             } else {
                 row.fields.push(write::field(
                     "warning",
@@ -294,12 +415,14 @@ pub(super) fn prepare(
                     "text",
                     Value::Null,
                     "系统日历里也会删掉，找不回来，登了同一账号的其他设备也会删",
-                ))
+                ));
+                None
+            };
+            Proof::Event {
+                token: detail["token"].as_str().ok_or_else(stale)?.into(),
+                scope: scope.into(),
+                edit: form,
             }
-            Proof::Event(
-                detail["token"].as_str().ok_or_else(stale)?.into(),
-                scope.into(),
-            )
         };
         pending.push(Pending {
             card: row,
@@ -345,12 +468,12 @@ pub(crate) fn confirm(c: &Connection, selected: &[&CardItem]) -> CoreResult<()> 
                     return Err(stale());
                 }
             }
-            Proof::Event(token, _) => {
+            Proof::Event { token, edit, .. } => {
                 SESSION.check_assistant_event(
                     c,
                     p.as_ref(),
                     token,
-                    v.card.action == "system_calendar.delete",
+                    edit.is_some() || v.card.action == "system_calendar.delete",
                 )?;
             }
         }
@@ -358,13 +481,46 @@ pub(crate) fn confirm(c: &Connection, selected: &[&CardItem]) -> CoreResult<()> 
     for v in chosen {
         match v.proof {
             Proof::Export(k, _) => ss::export_selected(c, &k)?,
-            Proof::Event(token, scope) => {
+            Proof::Event {
+                token,
+                scope,
+                edit: Some(form),
+            } => {
+                let result = SESSION.call(
+                    c,
+                    Some(p.as_ref()),
+                    Request::Edit {
+                        token,
+                        scope,
+                        form,
+                        guests_confirmed: false,
+                    },
+                )?;
+                if result["saved"] != true {
+                    return Err(CoreError::PermissionDenied(
+                        result["reason"]
+                            .as_str()
+                            .unwrap_or("calendar_unavailable")
+                            .into(),
+                    ));
+                }
+                if result["changed"].as_array().is_some_and(|v| !v.is_empty()) {
+                    return Err(CoreError::Conflict(
+                        "已经改了，但系统日历存下的内容和卡片不一样，请重新查询核对".into(),
+                    ));
+                }
+            }
+            Proof::Event {
+                token,
+                scope,
+                edit: None,
+            } => {
                 let delete = v.card.action == "system_calendar.delete";
                 let result = SESSION.call(
                     c,
                     Some(p.as_ref()),
                     if delete {
-                        Request::Delete(token, scope)
+                        Request::Delete(token, scope, false)
                     } else {
                         Request::Convert(token, scope)
                     },

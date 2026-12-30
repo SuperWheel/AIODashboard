@@ -158,6 +158,7 @@ fn guard(c: &SystemCalendar, id: &str, proof: Proof) -> Guard {
         account_name: c.account_name.clone(),
         calendar_name: c.name.clone(),
         proof,
+        guests_confirmed: false,
     }
 }
 fn marker(l: &Record) -> String {

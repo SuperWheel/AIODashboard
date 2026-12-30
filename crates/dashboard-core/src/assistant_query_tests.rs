@@ -146,6 +146,23 @@ fn t10_queries() {
     }
 }
 #[test]
+fn actions_system_calendar_edit_rejects_injected_confirmation_and_scope() {
+    let c = db();
+    let r = refs(&c);
+    for key in [
+        "guests_confirmed",
+        "guestsConfirmed",
+        "scope",
+        "repeat",
+        "event_id",
+    ] {
+        let mut args = json!({"target":"c1","title":"会议"});
+        args[key] = json!(true);
+        assert!(actions::prepare(&c, &r, one("system_calendar.edit", args)).is_err());
+    }
+}
+
+#[test]
 fn t12_every_write_parameter_has_a_sample_and_field() {
     let _g = fixed_day(TODAY);
     let c = db();
@@ -176,6 +193,15 @@ fn t12_every_write_parameter_has_a_sample_and_field() {
  "tag.create":[{"name":"标签","color":"琥珀"}],"tag.update":[{"tag":"旧","name":"改","color":"藤紫"}]});
     for a in actions::catalog().iter().filter(|a| a.category == "write") {
         // 手机动作需使用内存里的日程凭据，样例和卡片字段由 t8_t9_t10_calendar_cards 检查。
+        if a.name == "system_calendar.edit" {
+            assert_eq!(a.parameters["required"], json!(["target"]));
+            let props = a.parameters["properties"].as_object().unwrap();
+            assert_eq!(props.len(), 5);
+            for key in ["target", "title", "location", "schedule", "reminders"] {
+                assert!(props.contains_key(key));
+            }
+            continue;
+        }
         if a.name.starts_with("system_calendar.") {
             assert_eq!(a.parameters["required"], json!(["targets"]));
             assert_eq!(a.parameters["properties"].as_object().unwrap().len(), 1);

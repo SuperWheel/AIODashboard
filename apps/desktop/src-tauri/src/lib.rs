@@ -800,6 +800,7 @@ pub fn run() {
             system_commands::system_export_item,
             system_commands::system_calendar_detail,
             system_commands::system_calendar_convert,
+            system_commands::system_calendar_edit,
             system_commands::system_calendar_delete,
             system_commands::system_calendar_confirm_delete,
             system_commands::system_calendar_keep_original,

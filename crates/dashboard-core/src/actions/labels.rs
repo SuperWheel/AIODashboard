@@ -4,6 +4,7 @@ pub fn action_label(name: &str) -> Option<&'static str> {
         "system_calendar.agenda" => "查询系统日程",
         "system_calendar.export" => "写进系统日历",
         "system_calendar.to_todo" => "转成待办",
+        "system_calendar.edit" => "修改系统日程",
         "system_calendar.delete" => "删除系统日程",
         "reminder.upcoming" => "查看接下来的提醒",
         "todo.create" => "新建待办、新建日程",

@@ -70,7 +70,7 @@ pub(super) fn field(key: &str, label: &str, kind: &str, value: Value, text: &str
         before_text: None,
     }
 }
-fn changed(mut field: CardField, before: Value, text: &str) -> CardField {
+pub(super) fn changed(mut field: CardField, before: Value, text: &str) -> CardField {
     field.before = before;
     field.before_text = Some(text.into());
     field

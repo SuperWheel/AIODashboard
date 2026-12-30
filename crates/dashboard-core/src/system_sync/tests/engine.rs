@@ -96,6 +96,8 @@ struct Cloud {
     deletes: usize,
     updates: usize,
     normalize: bool,
+    rewrite_title: bool,
+    instance: Option<(String, i64)>,
     alarm_fail: bool,
     fail_insert: bool,
 }
@@ -141,6 +143,8 @@ impl Phone {
             deletes: 0,
             updates: 0,
             normalize: false,
+            rewrite_title: false,
+            instance: None,
             alarm_fail: false,
             fail_insert: false,
         }))
@@ -188,15 +192,26 @@ impl SystemBridge for Phone {
         self.call(false, |s| {
             s.events
                 .values()
-                .filter(|e| !s.blank && !e.deleted && !e.cancelled && (a..b).contains(&e.begin))
-                .map(|e| RawInstance {
+                .filter(|e| !s.blank && !e.deleted && !e.cancelled)
+                .flat_map(|e| {
+                    let extra = s
+                        .instance
+                        .as_ref()
+                        .filter(|(id, _)| id == &e.event_id)
+                        .map(|(_, at)| *at);
+                    std::iter::once(e.begin)
+                        .chain(extra)
+                        .filter(move |at| (a..b).contains(at))
+                        .map(move |at| (e, at))
+                })
+                .map(|(e, at)| RawInstance {
                     event_id: e.event_id.clone(),
                     calendar_id: e.calendar_id.clone(),
                     title: e.title.clone(),
                     location: e.location.clone(),
                     all_day: e.all_day,
-                    begin: e.begin,
-                    end: e.finish().unwrap(),
+                    begin: at,
+                    end: at + (e.finish().unwrap() - e.begin),
                     color: String::new(),
                 })
                 .collect()
@@ -274,9 +289,14 @@ impl SystemCalendarWriter for Phone {
     fn update(&self, g: &Guard, w: &EntryWrite) -> CoreResult<usize> {
         self.call(true, |s| {
             s.updates += 1;
+            let rewrite = s.rewrite_title;
             let e = s.row(&g.event_id);
-            assert!(!e.has_guests);
-            e.title = w.title.clone();
+            assert!(!e.has_guests || g.guests_confirmed);
+            e.title = if rewrite {
+                "系统改名".into()
+            } else {
+                w.title.clone()
+            };
             e.location = w.location.clone();
             e.begin = w.begin;
             e.end = w.end;
@@ -289,7 +309,7 @@ impl SystemCalendarWriter for Phone {
     }
     fn delete(&self, g: &Guard) -> CoreResult<usize> {
         self.call(true, |s| {
-            assert!(!s.row(&g.event_id).has_guests);
+            assert!(!s.row(&g.event_id).has_guests || g.guests_confirmed);
             s.events.remove(&g.event_id);
             s.deletes += 1;
             1
@@ -304,7 +324,7 @@ impl SystemCalendarWriter for Phone {
         self.call(true, |s| {
             let n = s.calls;
             let e = s.row(&g.event_id);
-            assert!(!e.has_guests);
+            assert!(!e.has_guests || g.guests_confirmed);
             e.reminders.retain(|r| !remove.contains(&r.id));
             for (i, &minutes) in add.iter().enumerate() {
                 e.reminders.push(SystemReminder {
@@ -324,7 +344,7 @@ impl SystemCalendarWriter for Phone {
                 return e.event_id.clone();
             }
             let mut e = s.row(&g.event_id).clone();
-            assert!(!e.has_guests);
+            assert!(!e.has_guests || g.guests_confirmed);
             e.original_id = Some(g.event_id.clone());
             e.original_begin = Some(at);
             e.begin = at;
@@ -707,7 +727,7 @@ fn t23_t33_t34_t46_t47_originals() {
     for id in ["2", "1"] {
         let g = seen_guard(&calendar(), &p.event(id)).unwrap();
         let result = e
-            .delete_original(ConfirmedDelete::by_user(&g).unwrap(), Scope::Series)
+            .delete_original(ConfirmedDelete::by_user(&g, false).unwrap(), Scope::Series)
             .unwrap();
         if id == "2" {
             assert!(matches!(result, DeleteResult::Unlinked(_)));
@@ -718,14 +738,14 @@ fn t23_t33_t34_t46_t47_originals() {
     let g = seen_guard(&calendar(), &p.event("3")).unwrap();
     p.state().row("3").title.push('!');
     assert!(e
-        .delete_original(ConfirmedDelete::by_user(&g).unwrap(), Scope::Series)
+        .delete_original(ConfirmedDelete::by_user(&g, false).unwrap(), Scope::Series)
         .is_err());
     let mut r = variant(1);
     r.title = "会议".into();
     let id = p.state().put(&r);
     let g = seen_guard(&calendar(), &p.event(&id)).unwrap();
     e.delete_original(
-        ConfirmedDelete::by_user(&g).unwrap(),
+        ConfirmedDelete::by_user(&g, false).unwrap(),
         Scope::Once(p.event(&id).begin),
     )
     .unwrap();
@@ -983,7 +1003,8 @@ fn t23_guest_every_path_and_readonly() {
         a.queue(&k.id);
         run(&e);
         let g = seen_guard(&c, &original).unwrap();
-        let outcome = e.delete_original(ConfirmedDelete::by_user(&g).unwrap(), Scope::Series);
+        let outcome =
+            e.delete_original(ConfirmedDelete::by_user(&g, false).unwrap(), Scope::Series);
         assert_eq!(outcome.is_ok(), guest);
         e.disable(Close::Clear).unwrap();
         assert_eq!(p.writes(), 0);
@@ -1105,7 +1126,7 @@ fn t46_stale_calendar_and_original_writeback() {
     let g = seen_guard(&calendar(), &p.event(&id)).unwrap();
     p.state().cal.account_name.push('!');
     assert!(e
-        .delete_original(ConfirmedDelete::by_user(&g).unwrap(), Scope::Series)
+        .delete_original(ConfirmedDelete::by_user(&g, false).unwrap(), Scope::Series)
         .is_err());
     assert_eq!(p.state().deletes, 0);
 }
@@ -1872,17 +1893,23 @@ fn confirmed_delete_asks_for_write_access_only_when_needed() {
     let t = token();
     assert_eq!(p.state().asked, 0);
     p.state().row(&id).has_guests = true;
-    assert!(s.perform(&e, Delete(t, "series".into())).is_err());
-    let out = s.perform(&e, Delete(token(), "series".into())).unwrap();
+    assert!(s.perform(&e, Delete(t, "series".into(), false)).is_err());
+    let out = s
+        .perform(&e, Delete(token(), "series".into(), false))
+        .unwrap();
     assert_eq!(out["reason"], "calendar_guests");
     assert_eq!(p.state().asked, 0);
     p.state().row(&id).has_guests = false;
-    let out = s.perform(&e, Delete(token(), "series".into())).unwrap();
+    let out = s
+        .perform(&e, Delete(token(), "series".into(), false))
+        .unwrap();
     assert_eq!(out["reason"], "calendar_permission");
     assert_eq!(p.state().asked, 1);
     assert_eq!(p.state().deletes, 0);
     p.state().grants = true;
-    let out = s.perform(&e, Delete(token(), "series".into())).unwrap();
+    let out = s
+        .perform(&e, Delete(token(), "series".into(), false))
+        .unwrap();
     assert_eq!(out["deleted"], true);
     assert_eq!(p.state().asked, 2);
     assert_eq!(p.state().deletes, 1);
@@ -1906,10 +1933,11 @@ fn session_proofs_guests_duplicates_and_keep() {
     };
     let t = token();
     p.state().row(&id).title = "改过".into();
-    assert!(s.perform(&e, Delete(t, "series".into())).is_err());
+    assert!(s.perform(&e, Delete(t, "series".into(), false)).is_err());
     p.state().row(&id).has_guests = true;
     assert_eq!(
-        s.perform(&e, Delete(token(), "series".into())).unwrap()["reason"],
+        s.perform(&e, Delete(token(), "series".into(), false))
+            .unwrap()["reason"],
         "calendar_guests"
     );
     p.state().row(&id).has_guests = false;
@@ -2665,3 +2693,6 @@ fn review_new_guests_or_readonly_clear_pending_deletion() {
         assert_eq!(p.writes(), 0);
     }
 }
+
+#[path = "edit.rs"]
+mod edit;

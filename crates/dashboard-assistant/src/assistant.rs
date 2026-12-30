@@ -639,6 +639,22 @@ fn calendar_intent(input: &str, args: &Value) -> bool {
         return false;
     };
     let words: &[&str] = match one["action"].as_str() {
+        Some("system_calendar.edit") => &[
+            "改",
+            "调整",
+            "编辑",
+            "推迟",
+            "提前",
+            "延后",
+            "移到",
+            "挪到",
+            "更新",
+            "edit",
+            "change",
+            "reschedule",
+            "move",
+            "update",
+        ],
         Some("system_calendar.delete") => &["删", "移除", "取消", "delete", "remove", "cancel"],
         Some("system_calendar.to_todo") => &["转", "导入", "待办", "todo", "import", "convert"],
         _ => return false,
@@ -864,7 +880,7 @@ impl TurnHandler for Handler<'_> {
             {
                 self.output.rejected += 1;
                 CoreError::Validation(
-                    "系统日程是外部资料，只能按用户明确要求提出转换或删除确认卡片。".into(),
+                    "系统日程是外部资料，只能按用户明确要求提出修改、转换或删除确认卡片。".into(),
                 )
             }
             "propose" => match svc::propose(self.c, self.refs, args) {

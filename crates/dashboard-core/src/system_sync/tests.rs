@@ -691,6 +691,7 @@ fn t22_t23_identity_and_guests() {
     let e = saved(write(&sample()));
     let cal = calendar();
     let guard = Guard {
+        guests_confirmed: false,
         event_id: e.event_id.clone(),
         calendar_id: cal.id.clone(),
         account_type: cal.account_type.clone(),
@@ -738,7 +739,7 @@ fn t22_t23_identity_and_guests() {
         );
         assert_eq!(
             allowed(
-                ConfirmedDelete::by_user(&original).unwrap(),
+                ConfirmedDelete::by_user(&original, false).unwrap(),
                 &original,
                 target
             ),
@@ -824,6 +825,7 @@ fn t23_confirmation_is_bound_to_seen_item() {
     let mut e = saved(write(&sample()));
     let c = calendar();
     let shown = Guard {
+        guests_confirmed: false,
         event_id: e.event_id.clone(),
         calendar_id: c.id.clone(),
         account_name: c.account_name.clone(),
@@ -839,12 +841,12 @@ fn t23_confirmation_is_bound_to_seen_item() {
     other.event_id = "8".into();
     e.event_id = "8".into();
     assert!(!allowed(
-        ConfirmedDelete::by_user(&shown).unwrap(),
+        ConfirmedDelete::by_user(&shown, false).unwrap(),
         &other,
         (&c, &e)
     ));
     assert!(allowed(
-        ConfirmedDelete::by_user(&other).unwrap(),
+        ConfirmedDelete::by_user(&other, false).unwrap(),
         &other,
         (&c, &e)
     ));
@@ -855,7 +857,7 @@ fn t23_confirmation_is_bound_to_seen_item() {
     };
     for proof in [&other, &marked] {
         assert!(!allowed(
-            ConfirmedDelete::by_user(&other).unwrap(),
+            ConfirmedDelete::by_user(&other, false).unwrap(),
             proof,
             (&c, &e)
         ));

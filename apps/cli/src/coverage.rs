@@ -192,6 +192,7 @@ const ROUTES: &[Binding] = &[
     // CLI 只展示关联状态，写操作只能从手机的确认卡片执行。
     ("system_export_preview system_export_sync system_export_decide system_export_rewrite system_export_restore system_export_revert", "connector links", "system_calendar.export:targets", "", &[]),
     ("system_calendar_convert system_calendar_keep_original", "connector links", "system_calendar.to_todo:targets", "", &[]),
+    ("system_calendar_edit", "connector links", "system_calendar.edit:target title location schedule reminders", "", &[]),
     ("system_calendar_delete system_calendar_confirm_delete", "connector links", "system_calendar.delete:targets", "", &[]),
     ("reminder_status reminder_refresh reminder_take_missed", "reminder upcoming:limit", "reminder.upcoming:limit", "", &[]),
     ("connector_set system_export_confirm system_export_disable", "", "", "", &[]),
@@ -617,8 +618,9 @@ fn j12_split_assistant_bindings() {
 fn system_coverage_tracks_each_binding() {
     let real = inputs();
     for (path,param,cli,commands) in [
-        ("connector links","",true,"system_export_status system_export_item system_export_preview system_export_sync system_export_decide system_export_rewrite system_export_restore system_export_revert system_calendar_convert system_calendar_keep_original system_calendar_delete system_calendar_confirm_delete"),
+        ("connector links","",true,"system_export_status system_export_item system_export_preview system_export_sync system_export_decide system_export_rewrite system_export_restore system_export_revert system_calendar_convert system_calendar_keep_original system_calendar_edit system_calendar_delete system_calendar_confirm_delete"),
         ("reminder upcoming","limit",true,"reminder_status reminder_refresh reminder_take_missed"),
+        ("system_calendar.edit","target",false,"system_calendar_edit"),
         ("system_calendar.delete","targets",false,"system_calendar_delete system_calendar_confirm_delete"),
         ("system_calendar.to_todo","targets",false,"system_calendar_convert system_calendar_keep_original"),
         ("system_calendar.export","targets",false,"system_export_preview system_export_sync system_export_decide system_export_rewrite system_export_restore system_export_revert"),

@@ -116,7 +116,7 @@ pub(crate) async fn reminder_take_opened(host: State<'_, Arc<Host>>) -> R<Option
     blocking(host, Host::opened).await
 }
 
-use dashboard_core::system_sync::{Key, Request};
+use dashboard_core::system_sync::{EventForm, Key, Request};
 use serde_json::Value;
 
 #[tauri::command]
@@ -212,12 +212,39 @@ pub(crate) async fn system_calendar_convert(
 }
 
 #[tauri::command]
+pub(crate) async fn system_calendar_edit(
+    host: State<'_, Arc<Host>>,
+    token: String,
+    scope: String,
+    form: EventForm,
+    guests_confirmed: Option<bool>,
+) -> R<Value> {
+    blocking(host, move |h| {
+        h.export(Request::Edit {
+            token,
+            scope,
+            form,
+            guests_confirmed: guests_confirmed.unwrap_or(false),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn system_calendar_delete(
     host: State<'_, Arc<Host>>,
     token: String,
     scope: String,
+    guests_confirmed: Option<bool>,
 ) -> R<Value> {
-    blocking(host, move |h| h.export(Request::Delete(token, scope))).await
+    blocking(host, move |h| {
+        h.export(Request::Delete(
+            token,
+            scope,
+            guests_confirmed.unwrap_or(false),
+        ))
+    })
+    .await
 }
 
 #[tauri::command]

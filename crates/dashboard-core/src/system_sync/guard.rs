@@ -16,6 +16,8 @@ pub struct Guard {
     pub account_name: String,
     pub calendar_name: String,
     pub proof: Proof,
+    #[serde(default)]
+    pub guests_confirmed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -43,14 +45,31 @@ pub enum Converted {
     RemoveOwnReminders,
 }
 
+fn confirmed(shown: &Guard, guests_confirmed: bool) -> Option<Guard> {
+    matches!(shown.proof, Proof::Seen { .. }).then(|| Guard {
+        guests_confirmed,
+        ..shown.clone()
+    })
+}
+
 // 确认只消费一次，不参与队列序列化。
 pub struct ConfirmedDelete(Guard);
 impl ConfirmedDelete {
     pub(super) fn shown(&self) -> &Guard {
         &self.0
     }
-    pub fn by_user(shown: &Guard) -> Option<Self> {
-        matches!(shown.proof, Proof::Seen { .. }).then(|| Self(shown.clone()))
+    pub fn by_user(shown: &Guard, guests_confirmed: bool) -> Option<Self> {
+        confirmed(shown, guests_confirmed).map(Self)
+    }
+}
+
+pub struct ConfirmedEdit(Guard);
+impl ConfirmedEdit {
+    pub(super) fn shown(&self) -> &Guard {
+        &self.0
+    }
+    pub fn by_user(shown: &Guard, guests_confirmed: bool) -> Option<Self> {
+        confirmed(shown, guests_confirmed).map(Self)
     }
 }
 
@@ -59,6 +78,7 @@ mod sealed {
     impl Sealed for super::Automatic {}
     impl Sealed for super::Converted {}
     impl Sealed for super::ConfirmedDelete {}
+    impl Sealed for super::ConfirmedEdit {}
 }
 
 pub trait Action<'a>: sealed::Sealed {
@@ -87,23 +107,32 @@ impl<'a> Action<'a> for Converted {
         (!e.has_guests && seen(g, e)).then_some(g)
     }
 }
+fn check_confirmation<'a>(shown: &Guard, g: &'a Guard, e: &SystemEntry) -> Option<&'a Guard> {
+    if e.has_guests && !shown.guests_confirmed {
+        return None;
+    }
+    let same_item = shown.event_id == g.event_id
+        && shown.calendar_id == g.calendar_id
+        && shown.account_type == g.account_type
+        && shown.account_name == g.account_name
+        && shown.calendar_name == g.calendar_name;
+    let verified = match &g.proof {
+        Proof::Marker(m) => !m.is_empty() && e.marker.as_ref() == Some(m),
+        Proof::Seen { .. } => shown.proof == g.proof,
+    };
+    (same_item && verified && seen(shown, e)).then_some(g)
+}
+
 impl<'a> Action<'a> for ConfirmedDelete {
     type Evidence = &'a Guard;
     fn check(self, g: Self::Evidence, e: &SystemEntry) -> Option<&'a Guard> {
-        // 即使用户已确认，系统仍可能向参与人发送取消通知。
-        if e.has_guests {
-            return None;
-        }
-        let same_item = self.0.event_id == g.event_id
-            && self.0.calendar_id == g.calendar_id
-            && self.0.account_type == g.account_type
-            && self.0.account_name == g.account_name
-            && self.0.calendar_name == g.calendar_name;
-        let verified = match &g.proof {
-            Proof::Marker(m) => !m.is_empty() && e.marker.as_ref() == Some(m),
-            Proof::Seen { .. } => self.0 == *g,
-        };
-        (same_item && verified && seen(&self.0, e)).then_some(g)
+        check_confirmation(&self.0, g, e)
+    }
+}
+impl<'a> Action<'a> for ConfirmedEdit {
+    type Evidence = &'a Guard;
+    fn check(self, g: Self::Evidence, e: &SystemEntry) -> Option<&'a Guard> {
+        check_confirmation(&self.0, g, e)
     }
 }
 

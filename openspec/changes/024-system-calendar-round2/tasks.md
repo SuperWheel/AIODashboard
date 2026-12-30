@@ -10,10 +10,10 @@
 
 ## 切片 1：系统日程可编辑（core）
 
-- [ ] A 组测试先写
-- [ ] `Guard.guests_confirmed`、`ConfirmedEdit`、`ConfirmedDelete` 放行规则
-- [ ] `detail` 返回表单；`Request::Edit`；`Request::Delete` 带确认标志
-- [ ] Tauri 命令 `system_calendar_edit`，`system_calendar_delete` 加参数
+- [x] A 组测试先写
+- [x] `Guard.guests_confirmed`、`ConfirmedEdit`、`ConfirmedDelete` 放行规则
+- [x] `detail` 返回表单；`Request::Edit`；`Request::Delete` 带确认标志
+- [x] Tauri 命令 `system_calendar_edit`，`system_calendar_delete` 加参数
 
 ## 切片 2：待办不写、旧条目撤回（core）
 

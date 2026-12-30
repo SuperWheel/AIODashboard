@@ -53,6 +53,12 @@ pub(super) fn encode(c: &Content) -> Result<Vec<i64>, Skip> {
     Ok(minutes)
 }
 
+pub(super) fn alert_minutes(r: &SystemReminder, time: Time, all_day: bool) -> Option<i64> {
+    r.minutes
+        .checked_add(if all_day { NINE } else { 0 })
+        .filter(|&v| r.alert && r.minutes != -1 && valid(time, v))
+}
+
 pub(super) fn decode(
     entry: &SystemEntry,
     base: &Content,
@@ -79,10 +85,7 @@ pub(super) fn decode(
                 continue;
             }
         }
-        let v = r
-            .minutes
-            .checked_add(if entry.all_day { NINE } else { 0 })
-            .filter(|&v| r.minutes != -1 && valid(time, v))
+        let v = alert_minutes(r, time, entry.all_day)
             .ok_or_else(|| CoreError::Validation("系统提醒超出可表达范围".into()))?;
         minutes.push(v);
     }

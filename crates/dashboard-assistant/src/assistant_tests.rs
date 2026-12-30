@@ -1527,3 +1527,10 @@ fn real_incompatible_http_does_not_retry() {
         f.app.shutdown();
     }
 }
+
+#[test]
+fn calendar_edit_requires_explicit_intent_after_query() {
+    let args = json!({"actions":[{"action":"system_calendar.edit","args":{"target":"c1","title":"开会"}}]});
+    assert!(!calendar_intent("看看明天的安排", &args));
+    assert!(calendar_intent("把明天的日程改名为开会", &args));
+}

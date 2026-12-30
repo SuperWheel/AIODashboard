@@ -302,7 +302,7 @@ fn invalid() -> CoreError {
     CoreError::Validation("系统日程的时间或时区无效".into())
 }
 
-fn decode_time<T: TimeZone>(
+pub(super) fn decode_time<T: TimeZone>(
     e: &SystemEntry,
     base: Time,
     resolve: impl FnOnce(&str) -> Option<T>,
