@@ -5,6 +5,15 @@
 
 ---
 
+## [2026-12-30] 合并进 main 后 CI 失败：固定 CI 的 Rust 版本
+
+- 现象：`6abf4dd` 快进合并到 `main` 后，CI 的 Full gate 在第一步 `cargo fmt --check` 失败，报 `apps/desktop/src-tauri/src/assistant_commands.rs` 等处的宏排版差异。
+- 证据：CI 日志显示装的是 rustc 1.101.0（2026-12-22），本机和所有门禁用的是 1.98.0。`ci.yml` 写的是 `dtolnay/rust-toolchain@stable`，每次都装最新稳定版。12 月 15 日 `6aedb58` 那次失败也是同一个原因，当时挂在 clippy。
+- 处理：`ci.yml` 固定为 `dtolnay/rust-toolchain@1.98.0`，AGENTS.md 的环境注意里补了一句。没有改本机工具链，没有重排代码。
+- 没做：升级到 1.101.0（要重排格式、处理新的 clippy 规则并重跑全部门禁，另行安排）。
+
+---
+
 ## [2026-12-30] 推送到 GitHub，清理没人调用的 Rust 函数
 
 **需求**（用户原话）：「你把我们现在做的给提交到github上，然后把之前有一些淘汰的代码给清理一下」

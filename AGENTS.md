@@ -78,6 +78,7 @@ cargo build -p dashboard-cli && target/debug/dashboard --help   # CLI
 ```
 
 环境注意：需要 `rustup component add clippy rustfmt`（本机已装）；Node 必须 ≥ 20。
+CI 固定用 Rust 1.98.0（`.github/workflows/ci.yml`），和本机一致；升级工具链时两边一起改，并重跑 full 门禁。
 
 ## 开发流程分级
 
