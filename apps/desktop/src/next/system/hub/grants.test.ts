@@ -61,6 +61,14 @@ describe("那一行的一句话", () => {
     expect(calendarFacts(null, { state: "paused", paused: "disconnected", missing: [], deletes: [], conflicts: [], notes: [] } as unknown as ExportStatus, null).trouble)
       .toContain("暂停写入");
   });
+
+  it("显示开着却一个日历都没选，不能说正常", () => {
+    const calendar = { id: "", name: "", summary: "", note: null, state: "on" as const,
+      settings: { show: true, assistant: false, calendars: [] as string[], needs_reselect: false } };
+    expect(calendarFacts(calendar, null, null).trouble).toBe("还没选日历，现在读不到日程");
+    calendar.settings.calendars = ["1"];
+    expect(calendarFacts(calendar, null, null).trouble).toBe("");
+  });
 });
 
 describe("开关", () => {

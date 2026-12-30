@@ -245,9 +245,13 @@ export function createHubController(
       const short = groupEntries(view.entries ?? []).connected.filter((entry) => gapsOf(entry).length > 0);
       if (short.length === 0) return Promise.resolve();
       return busy(REQUEST_FAILED, async () => {
-        const left = [];
-        for (const { id } of short) left.push(...gapsOf(await request(id)));
-        if (!left.some(({ access }) => access === "blocked")) return;
+        let stuck = false;
+        for (const entry of short) {
+          // 刚在弹窗里拒绝的不接着跳走，只管本来就不再弹窗的
+          const before = gapsOf(entry).filter(({ access }) => access === "blocked").map(({ id }) => id);
+          stuck = gapsOf(await request(entry.id)).some(({ id }) => before.includes(id)) || stuck;
+        }
+        if (!stuck) return;
         notice("请在系统设置里打开");
         await openSettings();
       });

@@ -61,6 +61,7 @@ export function calendarFacts(
   let trouble = calendar?.state === "error" ? "系统日历没有读出来" : "";
   if (status?.paused === "disconnected") trouble ||= "原来写的日历不在了，已经暂停写入";
   else if (status?.state === "paused" || status?.state === "error") trouble ||= "系统日历没有读出来";
+  if (settings?.show && settings.calendars.length === 0) trouble ||= "还没选日历，现在读不到日程";
   return {
     reselect: !!settings?.show && settings.needs_reselect,
     pending: status ? pendingText(status) : "",

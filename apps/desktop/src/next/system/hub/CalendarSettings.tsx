@@ -93,7 +93,7 @@ export function CalendarSettings({
           <LinkRow
             row="system_calendars"
             name="更换日历"
-            value={`已选 ${settings?.calendars.length ?? 0} 个`}
+            value={settings?.calendars.length ? `已选 ${settings.calendars.length} 个` : "还没选"}
             flash={flash}
             onOpen={() => void controller.chooseCalendars()}
           />

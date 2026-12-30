@@ -143,6 +143,19 @@ describe("一键开启", () => {
     expect(t.source.openSettings).toHaveBeenCalledExactlyOnceWith("app");
   });
 
+  it("刚在弹窗里拒绝的留在这一页，不跳去系统设置", async () => {
+    const [real] = await createSampleSystemSource("on").hub();
+    const of = (access: Grant["access"]): HubEntry =>
+      ({ ...real, phase: "connected", grants: [{ ...real.grants[1], access }] });
+    const t = await open("on", { hub: async () => [of("denied")], requestConnector: async () => of("blocked") });
+    await t.hub.openAll();
+    expect(t.source.openSettings).not.toHaveBeenCalled();
+    expect(t.notice).not.toHaveBeenCalled();
+    // 再点一次，已经不再弹窗了
+    await t.hub.openAll();
+    expect(t.source.openSettings).toHaveBeenCalledExactlyOnceWith("app");
+  });
+
   it("都打开了就不去系统设置；之前停下的写入接着做", async () => {
     const t = await open("readonly");
     await t.hub.openAll();
