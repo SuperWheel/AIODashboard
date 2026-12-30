@@ -41,8 +41,8 @@
 
 ## 4 收尾（025 会话）
 
-- [ ] 核对两边 diff
-- [ ] `bash scripts/check.sh full`
-- [ ] 模拟器：新建待办、日程默认 `[]`；选了再取消存 `[]`；旧条目的提醒还在；截图
-- [ ] 真实模型三句话：不提提醒、强调提醒、要求取消
-- [ ] README、architecture.md 的版本号，openspec 索引，dev-log
+- [x] 核对两边 diff
+- [x] `bash scripts/check.sh full`（分 rust、frontend 两半跑：895 / 1351 + 7 项通过）
+- [x] 模拟器：新建待办、日程默认 `[]`；选了再取消存 `[]`；旧条目的提醒还在；截图
+- [x] 真实模型三句话：不提提醒、强调提醒、要求取消
+- [x] README、architecture.md 的版本号，openspec 索引，dev-log
