@@ -145,6 +145,17 @@ interface SystemCalendar { /* 原有字段 */ dingtalk: boolean }   // 为真时
 
 判定放在 `SystemCalendar` 上，读日历列表的地方统一处理，不靠各处自己记得判断。
 
+### 待办的闹钟提醒（切片 9）
+
+**现状（代码取证，2026-12-30）**：`remind_alarm` 只在写系统日历时用到，AIOlist 自己的提醒清单（`reminder_plan`）没有这一项。切片 2 起待办不写系统日历，所以待办上的开关能打开、能存，到点只弹普通通知；没连接时还写着「连接系统日历后才按闹钟方式提醒」。小米以外的手机不显示这个开关。
+
+- `reminder_plan::Item` 增加 `alarm: bool`。只有待办、开了 `remind_alarm`、并且是这一次最晚的那个提醒时为真。已核实由系统弹的旧待办条目照旧不在清单里。
+- Kotlin 的 `Reminder` 增加 `alarm`；清单文件升到版本 3，能读版本 2（没有的按 false）。只改了开关、时间没变，也要重新登记。
+- 到点登记用 `AlarmManager.setAlarmClock`；没有精确权限时用 `setAndAllowWhileIdle`。
+- 响铃用单独的通知渠道「闹钟提醒」：系统默认闹钟铃声、`USAGE_ALARM`、`CATEGORY_ALARM`，加 `FLAG_INSISTENT` 反复响。按钮「知道了」。5 分钟由 `setTimeoutAfter` 停。
+
+没选的做法：前台服务播放铃声加全屏页面，更像系统闹钟，但要 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`、`USE_FULL_SCREEN_INTENT` 三个权限，最后一个在安卓 14 起默认不给非闹钟应用。真机上通知方式不够响或被系统压掉时再考虑。
+
 ## 红线核对
 
 | 红线 | 本变更 |
