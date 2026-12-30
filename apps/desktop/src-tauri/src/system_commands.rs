@@ -5,7 +5,7 @@ use crate::{
 };
 use dashboard_core::{
     connectors::{
-        self, Access, CalendarList, CalendarRange, ConnectorDetail, ConnectorInfo, HubEntry, Patch,
+        self, CalendarList, CalendarRange, ConnectorDetail, ConnectorInfo, HubEntry, Patch,
     },
     CoreResult,
 };
@@ -88,11 +88,6 @@ pub(crate) async fn connector_set(
         connectors::set(&dashboard_storage::open_default()?, h.bridge(), &id, patch)
     })
     .await
-}
-
-#[tauri::command]
-pub(crate) async fn system_calendar_request(host: State<'_, Arc<Host>>) -> R<Access> {
-    blocking(host, Host::calendar_request).await
 }
 
 #[tauri::command]

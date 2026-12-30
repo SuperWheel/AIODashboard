@@ -810,7 +810,6 @@ pub fn run() {
             system_commands::connector_stop,
             system_commands::connector_show,
             system_commands::connector_set,
-            system_commands::system_calendar_request,
             system_commands::system_calendar_calendars,
             system_commands::system_calendar_range,
             system_commands::system_calendar_open,

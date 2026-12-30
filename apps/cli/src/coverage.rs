@@ -195,7 +195,7 @@ const ROUTES: &[Binding] = &[
     ("system_calendar_delete system_calendar_confirm_delete", "connector links", "system_calendar.delete:targets", "", &[]),
     ("reminder_status reminder_refresh reminder_take_missed", "reminder upcoming:limit", "reminder.upcoming:limit", "", &[]),
     ("connector_set connector_connect connector_stop system_export_confirm system_export_disable", "", "", "", &[]),
-    ("connector_request system_calendar_request system_export_request reminder_request system_calendar_open system_settings_open reminder_take_opened", "", "", "", &[]),
+    ("connector_request system_export_request reminder_request system_calendar_open system_settings_open reminder_take_opened", "", "", "", &[]),
     ("preferences_get", "settings get", "settings.get", "", &[]),
     ("preferences_set", "settings set", "settings.update", "preferences", &[]),
     ("sync_config_get", "sync config", "", "", &[]),

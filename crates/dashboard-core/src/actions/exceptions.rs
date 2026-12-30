@@ -74,7 +74,6 @@ const SWITCHES: &[&str] = &[
 ];
 const MOBILE: &[&str] = &[
     "connector_request",
-    "system_calendar_request",
     "system_export_request",
     "reminder_request",
     "system_calendar_open",

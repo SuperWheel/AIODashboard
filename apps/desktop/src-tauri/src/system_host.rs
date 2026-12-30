@@ -243,10 +243,6 @@ impl Host {
         Err(CoreError::Unavailable("只在手机上可用".into()))
     }
 
-    pub(crate) fn calendar_request(&self) -> CoreResult<Access> {
-        Ok(self.request_access(false)?.access)
-    }
-
     pub(crate) fn calendar_open(&self, event_id: String, begin: i64, end: i64) -> CoreResult<()> {
         self.call::<serde_json::Value>(
             "calendarOpen",
