@@ -110,12 +110,28 @@ export function DrawerPanel({ footer, children }: { footer?: ReactNode; children
   );
 }
 
-/** 卡片里的小标题，右边可以带一句灰字。 */
-export function DrawerLabel({ children, hint }: { children: ReactNode; hint?: string }) {
+/** 卡片里的小标题，右边可以带一句灰字；给了 action 就换成文字按钮。 */
+export function DrawerLabel({ children, hint, action }: {
+  children: ReactNode;
+  hint?: string;
+  action?: { text: string; onClick(): void };
+}) {
   return (
     <div className="flex min-h-[48px] flex-none items-center gap-[8px] px-[18px]">
       <span className="flex-1 text-[16px] leading-[1.3] font-semibold">{children}</span>
-      {hint && <span className="flex-none text-[13px] leading-none text-[#8A919D]">{hint}</span>}
+      {action ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            // 点完按钮可能就没了，焦点留在抽屉里
+            event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+            action.onClick();
+          }}
+          className="-mr-[10px] min-h-[44px] flex-none px-[10px] text-[14px] font-semibold text-[var(--aci)]"
+        >
+          {action.text}
+        </button>
+      ) : hint && <span className="flex-none text-[13px] leading-none text-[#8A919D]">{hint}</span>}
     </div>
   );
 }

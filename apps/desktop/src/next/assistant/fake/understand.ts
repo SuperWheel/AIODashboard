@@ -89,9 +89,32 @@ function readTime(text: string, now: Date, defaultDay = isoDay(now)) {
 
 /** 「15 分钟和 1 天」→ [15, 1440] */
 function readLeads(text: string): number[] {
-  const found = [...text.matchAll(/(\d+|[一二两三四五六七八九十]+)\s*个?(分钟|小时|天|周)/g)]
+  const found = [...text.replace("半小时", "30 分钟").matchAll(/(\d+|[一二两三四五六七八九十]+)\s*个?(分钟|小时|天|周)/g)]
     .map(([, count, unit]) => hourOf(count) * REMIND_UNITS.find((u) => u.name === unit)!.minutes);
   return [...new Set(found)].sort((a, b) => a - b);
+}
+
+/** 一句话里关于提醒的部分。rest 是去掉它以后剩下的，空的表示说的是前一条。 */
+interface Asked {
+  rest: string;
+  /** 空的是不要提醒 */
+  reminders: number[];
+  /** 「取消……的提醒」，说的总是已经有的那条 */
+  cancel?: boolean;
+}
+
+function readRemind(clause: string): Asked | null {
+  if (/取消|去掉|关掉/.test(clause) && clause.includes("提醒")) {
+    return { rest: clause.replace(/^帮我把?|^把|取消|去掉|关掉|的?提醒我?/g, "").trim(), reminders: [], cancel: true };
+  }
+  const without = (part: string) => clause.replace(part, "").trim();
+  const no = clause.match(/(?:不(?:用|要|必|需要)?|无需|别)再?(?:提前)?提醒我?了?/);
+  if (no) return { rest: without(no[0]), reminders: [] };
+  const early = clause.match(/提前(.*?(?:分钟|小时|天|周))提醒我?(?:一下)?/);
+  const leads = early ? readLeads(early[1]) : [];
+  if (early && leads.length > 0) return { rest: without(early[0]), reminders: leads };
+  const plain = clause.match(/(?:记得|别忘了)?(?:(?:到点|到时候?)(?:提醒我?|叫我)|提醒我|提醒(?=$|一下))(?:一下)?|设个闹钟/);
+  return plain && { rest: without(plain[0]), reminders: [0] };
 }
 
 function field(key: string, label: string, type: CardField["type"], value: unknown, text: string, before?: [unknown, string]): CardField {
@@ -110,18 +133,19 @@ const timeField = (schedule: Schedule, now: Date, before?: Schedule) =>
 const colorField = (color: string) =>
   field("color", "颜色", "color", color, color === DEFAULT_EVENT_COLOR ? "湖蓝" : color);
 
-/** 新建一条。起止都有的是日程，默认湖蓝；有日期的默认「准时」提醒。 */
-function newItem(id: string, title: string, schedule: Schedule | null, now: Date, reminders = schedule ? [0] : []): CardItem {
+/** 新建一条。起止都有的是日程，默认湖蓝；没说提醒就没有那一行，没有日期的也提醒不了。 */
+function newItem(id: string, title: string, schedule: Schedule | null, now: Date, asked?: number[]): CardItem {
   const side = (s: Schedule["start"] | undefined) => s?.day && s.day + (s.time ? `T${s.time}` : "");
   const kind: TodoKind = schedule?.start ? "event" : "todo";
-  const remind = reminders.length > 0 ? String(reminders) : null;
+  const reminders = schedule || asked?.length === 0 ? asked : undefined;
+  const remind = reminders?.length ? String(reminders) : null;
   return {
     item_id: id, action: "todo.create", object: KIND_NAME[kind], verb: "新建", title, target_id: null,
     fields: [
       field("title", "标题", "text", title, title),
       ...(schedule ? [timeField(schedule, now)] : []),
       ...(kind === "event" ? [colorField(DEFAULT_EVENT_COLOR)] : []),
-      ...(schedule ? [remindField(reminders)] : []),
+      ...(reminders ? [remindField(reminders)] : []),
     ],
     url: kind === "event"
       ? link("new/event", {
@@ -141,6 +165,21 @@ function editItem(id: string, todo: FakeTodo, fields: CardField[]): CardItem {
 
 const moveItem = (id: string, todo: FakeTodo, schedule: Schedule, now: Date) =>
   editItem(id, todo, [timeField(schedule, now, todo.schedule)]);
+
+/** 和现在一样的不用改 */
+const remindChange = (todo: FakeTodo, reminders: number[]) =>
+  String(todo.reminders) === String(reminders) ? [] : [remindField(reminders, todo.reminders)];
+
+/** 给草稿里的一条换上提醒。特殊日只认「提前」，示例里都当成提前 1 天。 */
+function setReminders(item: CardItem, reminders: number[], { now, todos }: FakeContext): CardItem {
+  if (item.object === "特殊日") {
+    return !reminders.some((m) => m > 0) ? item
+      : { ...item, fields: item.fields.map((f) => (f.key === "remind" ? { ...f, value: 1, text: "提前 1 天 9:00" } : f)) };
+  }
+  if (item.action === "todo.create") return newItem(item.item_id, item.title, scheduleOf(item), now, reminders);
+  const todo = todos.find((t) => t.id === item.target_id);
+  return todo ? { ...item, fields: [...item.fields.filter((f) => f.key !== "reminders"), ...remindChange(todo, reminders)] } : item;
+}
 
 /** 换类型：时间按面板的办法换算，没有到期时间的从今天下一个整点起一小时。 */
 function switchItem(id: string, todo: FakeTodo, kind: TodoKind, now: Date): CardItem {
@@ -213,7 +252,7 @@ function settingItems(text: string, { preferences, id }: FakeContext): CardItem[
 }
 
 const clausesOf = (text: string) =>
-  text.split(/[，。；、\n,;]/).map((s) => s.trim().replace(/^(另外|还有|然后|顺便提醒我|顺便|再加)\s*/, "")).filter(Boolean);
+  text.split(/[，。；、\n,;]/).map((s) => s.trim().replace(/^(另外|还有|然后|顺便|再加)\s*/, "")).filter(Boolean);
 
 function readItems(text: string, context: FakeContext, base: CardItem[]): CardItem[] {
   const { now, id, todos } = context;
@@ -241,39 +280,37 @@ function readItems(text: string, context: FakeContext, base: CardItem[]): CardIt
         const old = items[index];
         items[index] = old.target_id
           ? moveItem(old.item_id, todos.find((t) => t.id === old.target_id)!, moved, now)
-          : newItem(old.item_id, old.title, moved, now);
+          : newItem(old.item_id, old.title, moved, now, old.fields.find((f) => f.key === "reminders")?.value as number[] | undefined);
       } else if (todo) {
         items.push(moveItem(id(), todo, moved, now));
       }
       continue;
     }
-    const [, remindWho, leads] = clause.match(/^(.*?)提前(.+)提醒我?$/) ?? [];
-    const reminders = leads ? readLeads(leads) : [];
-    const last = items[items.length - 1];
-    if (remindWho && reminders.length > 0) {
-      const todo = known(remindWho);
-      if (todo) {
-        items.push(editItem(id(), todo, [remindField(reminders, todo.reminders)]));
-        continue;
+    const asked = readRemind(clause);
+    const rest = asked?.rest ?? clause;
+    const { title, schedule } = readTime(rest, now);
+    if (asked) {
+      // 带着时间的是新的一条；「取消明天体检的提醒」里的时间只是在说哪一条
+      const who = asked.cancel || !schedule ? title.replace(/^的/, "") : "";
+      const index = !rest ? items.length - 1 : who ? items.findIndex((item) => alike(item.title, who)) : -1;
+      const todo = who && index < 0 ? known(who) : undefined;
+      if (index >= 0) items[index] = setReminders(items[index], asked.reminders, context);
+      else if (todo) {
+        const fields = remindChange(todo, asked.reminders);
+        if (fields.length > 0) items.push(editItem(id(), todo, fields));
       }
-    } else if (leads) {
-      if (last?.object === "特殊日") {
-        last.fields = last.fields.map((f) => (f.key === "remind" ? { ...f, value: 1, text: "提前 1 天 9:00" } : f));
-      } else if (last && !last.target_id && reminders.length > 0) {
-        items[items.length - 1] = newItem(last.item_id, last.title, scheduleOf(last), now, reminders);
-      }
-      continue;
+      if (index >= 0 || todo || asked.cancel || !rest) continue;
     }
-    const special = specialDay(clause, context);
+    const special = specialDay(rest, context);
     if (special) {
-      items.push(special);
+      items.push(asked ? setReminders(special, asked.reminders, context) : special);
       continue;
     }
-    const { title, schedule } = readTime(clause, now);
     const named = title.replace(/^跟/, "和");
-    if (named) items.push(newItem(id(), named, schedule && /开会|会议/.test(named) ? hour(schedule) : schedule, now));
+    if (named) items.push(newItem(id(), named, schedule && /开会|会议/.test(named) ? hour(schedule) : schedule, now, asked?.reminders));
   }
-  return items;
+  // 提醒改回原样的，没有要改的了
+  return items.filter((item) => item.fields.length > 0);
 }
 
 function meeting({ now, id }: FakeContext): CardItem[] {

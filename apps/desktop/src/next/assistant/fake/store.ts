@@ -4,14 +4,14 @@ import type { DaysSource, SpecialDay } from "../../days/types";
 import { ACCENTS, DEFAULTS } from "../../settings/preferences";
 import type { Preferences } from "../../settings/types";
 import { DEFAULT_EVENT_COLOR } from "../../days/color";
-import { dueAt, firstDay, NO_SCHEDULE } from "../../model/schedule";
+import { dueAt, NO_SCHEDULE } from "../../model/schedule";
 import type { CardItem } from "../client";
 
 export type FakeTodo = Pick<Todo, "id" | "title" | "kind" | "schedule" | "reminders" | "color">;
 
-/** 有日期的带一个「准时」。 */
-export const fakeTodo = (id: string, title: string, schedule: Schedule): FakeTodo =>
-  ({ id, title, kind: "todo", schedule, reminders: firstDay(schedule) ? [0] : [], color: null });
+/** 没给提醒就是不提醒。 */
+export const fakeTodo = (id: string, title: string, schedule: Schedule, reminders: number[] = []): FakeTodo =>
+  ({ id, title, kind: "todo", schedule, reminders, color: null });
 
 /** 示例后端把确认过的内容写到哪里。 */
 export interface FakeStore {
@@ -77,10 +77,10 @@ const day = (offset: number) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
 
-/** 独立演示页用的几条待办，好让改期、搜索和跳转有东西可找。 */
+/** 独立演示页用的几条待办，好让改期、取消提醒、搜索和跳转有东西可找。 */
 export const demoStore = () =>
   memoryStore([
-    fakeTodo("report", "改完开题报告", dueAt(day(1), "15:00")),
+    fakeTodo("report", "改完开题报告", dueAt(day(1), "15:00"), [0]),
     fakeTodo("exam", "去体检", dueAt(day(3))),
     fakeTodo("exam-report", "取体检报告", dueAt(day(9))),
   ]);

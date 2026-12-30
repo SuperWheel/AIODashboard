@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Collapse } from "../motion";
+import { useEffect, useRef, useState } from "react";
+import { Collapse, Presence } from "../motion";
 import { alarmRow, remindWarning, type AlarmInfo } from "../system/alarm";
 import { AddButton, ChipGrid, Drawer, DrawerContent, DrawerLabel, ExpandRow, Segments, Stepper } from "./Drawer";
 import {
@@ -7,7 +7,7 @@ import {
   REMIND_UNITS, remindNote, remindValue, toggleReminder, type RemindUnit,
 } from "./remind";
 import type { Schedule } from "./types";
-import { Card, Divider, Switch, ValueRow } from "./ui";
+import { Card, ClearButton, Divider, Switch, ValueRow } from "./ui";
 
 export interface RemindFormProps {
   value: number[];
@@ -18,7 +18,7 @@ export interface RemindFormProps {
   onChange(reminders: number[], alarm: boolean): void;
 }
 
-/** 面板里的「提醒」一行，点了弹出小抽屉。disabled：待办还没有到期日期。 */
+/** 面板里的「提醒」一行，点了弹出小抽屉；有提醒时箭头换成清空的叉。disabled：待办还没有到期日期。 */
 export function RemindRow({ autoOpen, disabled, coming = false, onEnable, ...form }: RemindFormProps & {
   disabled?: boolean;
   /** 原来存的提醒里还有没到的 */
@@ -29,28 +29,46 @@ export function RemindRow({ autoOpen, disabled, coming = false, onEnable, ...for
   autoOpen?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const row = useRef<HTMLDivElement>(null);
   // 等下面的面板先登记好，返回键和焦点才归上面这一层
   useEffect(() => {
     if (autoOpen) setOpen(true);
   }, [autoOpen]);
   const { alarm, value } = form;
-  const warning = alarm ? remindWarning({ alarm: alarm.saved, coming, info: alarm.info }) : null;
+  const clearable = !disabled && value.length > 0;
+  const warning = alarm && value.length > 0 ? remindWarning({ alarm: alarm.saved, coming, info: alarm.info }) : null;
   const ring = alarm?.on && value.length > 0 ? "、闹钟" : "";
   return (
     <>
-      <ValueRow
-        popup
-        label="提醒"
-        value={disabled ? "先填到期时间" : `${remindValue(value)}${ring}`}
-        filled={value.length > 0}
-        disabled={disabled}
-        open={open}
-        onClick={(event) => {
-          // 正在打字时先收起键盘；关上以后焦点也回到这一行
-          event.currentTarget.focus({ preventScroll: true });
-          setOpen(true);
-        }}
-      />
+      <div ref={row} className="relative flex-none">
+        <ValueRow
+          popup
+          label="提醒"
+          value={disabled ? "先填到期时间" : `${remindValue(value)}${ring}`}
+          filled={value.length > 0}
+          disabled={disabled}
+          hideArrow={clearable}
+          open={open}
+          onClick={(event) => {
+            // 正在打字时先收起键盘；关上以后焦点也回到这一行
+            event.currentTarget.focus({ preventScroll: true });
+            setOpen(true);
+          }}
+        />
+        {/* 和「到期」那一行的叉上下对齐 */}
+        <span className="pointer-events-none absolute inset-y-0 right-[14px] flex w-[26px] items-center">
+          <Presence as="span" open={clearable} preset="scale" className="pointer-events-auto flex">
+            <ClearButton
+              label="清空提醒"
+              onClick={() => {
+                // 叉马上就没了，焦点先交给这一行
+                row.current?.querySelector("button")?.focus({ preventScroll: true });
+                form.onChange([], false);
+              }}
+            />
+          </Presence>
+        </span>
+      </div>
       {warning && (
         <div className="-mt-[6px] flex min-h-[32px] items-center justify-end gap-[4px] pr-[14px] pl-[18px] text-[13px] leading-[1.3] text-[var(--nx-late)]">
           <span role="status">{warning.text}</span>
@@ -97,7 +115,9 @@ export function RemindForm({ value, schedule, alarm, onChange }: RemindFormProps
       }}
     >
       <Card>
-        <DrawerLabel hint="可以多选">{label}</DrawerLabel>
+        <DrawerLabel hint="可以多选" action={list.length > 0 ? { text: "全部取消", onClick: () => setList([]) } : undefined}>
+          {label}
+        </DrawerLabel>
         <ChipGrid multiple label={label} columns={4} options={chips} value={list} onChange={(_, lead) => setList(toggleReminder(list, lead))} />
         <Divider />
         <ExpandRow

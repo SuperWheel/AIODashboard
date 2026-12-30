@@ -59,7 +59,7 @@ const SAID: Partial<Record<Board, string[]>> = {
   offline: ["断网了吗"],
 };
 const TODOS: FakeTodo[] = [
-  fakeTodo("report", "改完开题报告", dueAt("2026-12-27", "15:00")),
+  fakeTodo("report", "改完开题报告", dueAt("2026-12-27", "15:00"), [0]),
   fakeTodo("exam", "去体检", dueAt("2027-01-01")),
   fakeTodo("exam-report", "取体检报告", dueAt("2027-01-05")),
 ];

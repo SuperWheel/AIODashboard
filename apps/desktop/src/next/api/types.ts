@@ -178,7 +178,7 @@ export interface CreateTodoParams {
   repeatInterval?: number;
   repeatWeekdays?: number[];
   location?: string;
-  /** 不给时，有日期的带一个「准时」；空的 = 不提醒 */
+  /** 不给或空的 = 不提醒；没给但开了闹钟、又有日期的，按「准时」 */
   reminders?: number[];
   /** 默认 false，没有提醒时也是 false */
   remindAlarm?: boolean;

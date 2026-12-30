@@ -260,7 +260,7 @@ export function Row({ label, tall, children }: { label: string; tall?: boolean; 
 
 /** 整行可点、右边写取值和箭头的行；展开时箭头朝下。popup 是弹出小抽屉的行，箭头不转。 */
 export function ValueRow({
-  label, value, open, tall, popup, filled, disabled, onClick,
+  label, value, open, tall, popup, filled, disabled, hideArrow, onClick,
 }: {
   label: string;
   value: string;
@@ -271,6 +271,8 @@ export function ValueRow({
   filled?: boolean;
   /** 现在不能点，整行变灰 */
   disabled?: boolean;
+  /** 箭头的位置让给别的按钮，仍占着地方，右边的字不挪 */
+  hideArrow?: boolean;
   onClick(event: MouseEvent<HTMLButtonElement>): void;
 }) {
   const turned = open && !popup;
@@ -290,7 +292,9 @@ export function ValueRow({
         {value}
       </span>
       <ChevronTurn open={turned} style={{ rotate: turned ? "90deg" : undefined }} className={`-mr-[2px] ${disabled ? "text-[#C9CED6]" : "text-[var(--nx-ink-3)]"}`}>
-        <NextIcon size={18} />
+        <span className={`flex transition-opacity duration-150 ${hideArrow ? "opacity-0" : ""}`}>
+          <NextIcon size={18} />
+        </span>
       </ChevronTurn>
     </button>
   );

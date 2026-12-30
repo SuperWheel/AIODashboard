@@ -150,18 +150,33 @@ describe("示例数据源的写入规则", () => {
     await fails(demo.edit(parent.id, { kind: "event" }));
   });
 
-  it("提醒去重排好；没写时有日期的带一个准时；时刻一一对应", async () => {
+  it("提醒去重排好；C7 没写就不提醒；时刻一一对应", async () => {
     const demo = source();
     const { id, reminders } = await demo.create({ title: "x", schedule: due("2026-12-30", "15:00"), reminders: [1440, 15, 15, 0] });
     expect(reminders).toEqual([0, 15, 1440]);
     expect((await demo.show(id)).remind_times).toEqual(["2026-12-30T15:00", "2026-12-30T14:45", "2026-12-29T15:00"]);
     await demo.setDone(id, true);
     expect(await demo.show(id)).toMatchObject({ remind_times: [], reminders });
-    expect((await demo.create({ title: "x", schedule: due(today) })).reminders).toEqual([0]);
+    expect((await demo.create({ title: "x", schedule: due(today) })).reminders).toEqual([]);
+    expect((await demo.create({ title: "x", schedule: span(`${today}T15:00`, `${today}T16:00`) })).reminders).toEqual([]);
     expect((await demo.create({ title: "x", schedule: due(today), reminders: [] })).reminders).toEqual([]);
     expect((await demo.create({ title: "x" })).reminders).toEqual([]);
     for (const bad of [[0, 1, 2, 3, 4, 5], [-1], [1.5], [527041]]) await fails(demo.create({ title: "x", reminders: bad }));
     expect((await demo.create({ title: "x", reminders: [527040] })).reminders).toEqual([527040]);
+  });
+
+  it("C7 只开闹钟没写提醒的，有日期按准时；没日期、明确不提醒的闹钟也不开；清空提醒一起关", async () => {
+    const demo = source();
+    const make = async (params: Partial<CreateTodoParams>) => {
+      const { id, reminders, remind_alarm } = await demo.create({ title: "x", remindAlarm: true, ...params });
+      return { id, saved: [reminders, remind_alarm] };
+    };
+    const on = await make({ schedule: due(today) });
+    expect(on.saved).toEqual([[0], true]);
+    expect((await make({})).saved).toEqual([[], false]);
+    expect((await make({ schedule: due(today), reminders: [] })).saved).toEqual([[], false]);
+    expect(await demo.edit(on.id, { title: "y" })).toMatchObject({ reminders: [0], remind_alarm: true });
+    expect(await demo.edit(on.id, { reminders: [] })).toMatchObject({ reminders: [], remind_alarm: false });
   });
 
   it("改期：待办挪到期日，日程整体平移", async () => {

@@ -1,12 +1,13 @@
 import { Children, isValidElement, type ComponentProps, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AlarmInfo } from "../system/alarm";
 import { dueAt } from "../model/schedule";
 import { AddButton, ChipGrid, Drawer, DrawerContent, DrawerLabel, ExpandRow, Segments, Stepper } from "./Drawer";
 import type { RemindUnit } from "./remind";
 import { RemindForm, RemindRow, type RemindFormProps } from "./RemindDrawer";
 import type { Schedule } from "./types";
-import { Switch } from "./ui";
+import { ClearButton, Switch, ValueRow } from "./ui";
 
 // 和 drawer.test.tsx 同一个办法：测试保管 state，把组件当函数反复调用，就能点里面的控件。
 const hooks = vi.hoisted(() => ({ cells: null as unknown[] | null, at: 0 }));
@@ -15,6 +16,11 @@ vi.mock("react", async (original) => {
   return {
     ...react,
     useLayoutEffect: react.useEffect,
+    useEffect: (...args: Parameters<typeof react.useEffect>) => { if (!hooks.cells) react.useEffect(...args); },
+    useRef: (initial: unknown) => {
+      const { cells } = hooks;
+      return cells ? (cells[hooks.at++] ??= { current: initial }) : react.useRef(initial);
+    },
     useId: () => (hooks.cells ? "id" : react.useId()),
     useState: (initial: unknown) => {
       const { cells } = hooks;
@@ -83,7 +89,7 @@ describe("K3.1 提醒抽屉的结构", () => {
   it("标题、8 枚预设多选、自定义一行、说明和确定", () => {
     const text = html([15, 1440]);
     expect(text).toMatch(/<h2[^>]*>提醒<\/h2>/);
-    expect(text).toMatch(/到期前多久提醒.*可以多选/);
+    expect(text).toMatch(/到期前多久提醒.*全部取消/);
     expect(text.match(/type="checkbox"/g)).toHaveLength(8);
     expect([...text.matchAll(/checked=""[^>]*\/>([^<]*)/g)].map((m) => m[1])).toEqual(["15 分钟", "1 天"]);
     expect(text).toMatch(/aria-expanded="false"[^>]*>.*自定义.*自己填提前多久/);
@@ -114,6 +120,95 @@ describe("K3.1 提醒抽屉的结构", () => {
     expect(off).toMatch(/<button[^>]* disabled=""/);
     expect(off).toContain("先填到期时间");
     expect(off).not.toContain("不提醒");
+  });
+});
+
+describe("C4 提醒行的叉", () => {
+  const info = { supported: true, connected: true, item: null, notify: "granted" as const };
+  const row = (props: Partial<ComponentProps<typeof RemindRow>>) => (
+    { value: [15], schedule: report, onChange: () => {}, ...props }
+  );
+  const html = (props: Partial<ComponentProps<typeof RemindRow>>) => renderToStaticMarkup(<RemindRow {...row(props)} />);
+
+  it("有提醒才有；没选、没有到期日期时都没有", () => {
+    expect(html({})).toContain('aria-label="清空提醒"');
+    expect(html({ value: [] })).not.toContain("清空提醒");
+    expect(html({ disabled: true })).not.toContain("清空提醒");
+  });
+
+  it("清空以后不再提示「现在不会提醒」", () => {
+    const blocked = { ...info, notify: "blocked" as const, item: { reminded_by: "none" } } as unknown as AlarmInfo;
+    const props = { alarm: { on: false, saved: false, info: blocked }, coming: true };
+    expect(html(props)).toContain("不会提醒");
+    expect(html({ ...props, value: [] })).not.toContain("不会提醒");
+  });
+
+  it("不在行按钮里面；代替箭头的位置，箭头还占着地方", () => {
+    const [button] = /<button[^>]*aria-haspopup.*?<\/button>/.exec(html({}))!;
+    expect(button).not.toContain("清空提醒");
+    const size = (text: string) => /<button[^>]*aria-haspopup[^>]*class="([^"]*)"/.exec(text)![1];
+    expect(size(html({}))).toBe(size(html({ value: [] })));
+    const arrow = (text: string) => text.match(/<svg[^>]*width="18"/g)?.length;
+    expect(arrow(html({}))).toBe(1);
+    expect(arrow(html({ value: [] }))).toBe(1);
+  });
+
+  it("点了清空提醒、闹钟一起关，焦点回到提醒这一行，不打开抽屉", () => {
+    const calls: unknown[] = [];
+    const cells: unknown[] = [];
+    const draw = () => {
+      hooks.cells = cells;
+      hooks.at = 0;
+      const tree = RemindRow(row({
+        alarm: { on: true, saved: true, info }, onChange: (...args) => { calls.push(args); },
+      }));
+      hooks.cells = null;
+      return elements(tree);
+    };
+    const find = (type: unknown) => draw().find((el) => el.type === type)!;
+    const box = draw().find((el) => "ref" in el && el.ref) as unknown as { ref: { current: unknown } };
+    box.ref.current = { querySelector: (what: string) => ({ focus: () => calls.push(`focus ${what}`) }) };
+    find(ClearButton).props.onClick();
+    expect(calls).toEqual(["focus button", [[], false]]);
+    expect(find(ValueRow).props.open).toBe(false);
+    expect(find(Drawer).props.open).toBe(false);
+  });
+});
+
+describe("C5 全部取消", () => {
+  const html = (value: number[]) => renderToStaticMarkup(
+    <Drawer open title="提醒" onClose={() => {}}>
+      <RemindForm value={value} schedule={report} onChange={() => {}} />
+    </Drawer>,
+  );
+
+  it("一个没选时写「可以多选」，选了换成按钮", () => {
+    expect(html([])).toContain("可以多选");
+    expect(html([])).not.toContain("全部取消");
+    expect(html([15])).not.toContain("可以多选");
+    expect(html([15])).toMatch(/<button[^>]*min-h-\[44px\][^>]*>全部取消</);
+  });
+
+  it("清掉预设和自定义，说明写「不提醒」；点勾才写回", () => {
+    const form = drive([15, 95]);
+    form.label().action!.onClick();
+    expect(form.grid().value).toEqual([]);
+    expect(form.extra()).toEqual([]);
+    expect(form.note()).toBe("不提醒");
+    expect(form.label()).toMatchObject({ hint: "可以多选", action: undefined });
+    // 点叉、背景、返回键都不经过 onConfirm
+    expect(form.onChange).not.toHaveBeenCalled();
+    expect(form.confirm()).toEqual([]);
+    expect(form.onChange).toHaveBeenCalledExactlyOnceWith([], false);
+  });
+
+  it("清空后闹钟开关变灰，点勾一起关掉", () => {
+    const info = { supported: true, connected: true, item: null, notify: "granted" as const };
+    const form = drive([15], report, { on: true, saved: true, info });
+    form.label().action!.onClick();
+    expect(form.ring()).toMatchObject({ checked: false, disabled: true });
+    form.confirm();
+    expect(form.onChange).toHaveBeenCalledExactlyOnceWith([], false);
   });
 });
 
