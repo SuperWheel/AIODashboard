@@ -16,8 +16,8 @@ export interface ExportItem extends ItemRef {
 }
 
 export type ExportState = "off" | "on" | "needs_permission" | "paused" | "error" | "mobile_only";
-/** empty：整个日历读到 0 条；disconnected：日历或账号不在了；unavailable：读取出错 */
-export type ExportPause = "empty" | "disconnected" | "unavailable";
+/** empty：整个日历读到 0 条；disconnected：日历或账号不在了；unavailable：读取出错；dingtalk：写到的是钉钉的日历 */
+export type ExportPause = "empty" | "disconnected" | "unavailable" | "dingtalk";
 export type ConflictField = "title" | "time" | "location" | "repeat" | "remind";
 
 export interface ExportConflict {
@@ -59,6 +59,8 @@ export interface ExportPreview {
   token: string | null;
   calendar: SystemCalendar | null;
   choices: SystemCalendar[];
+  /** 默认日历是钉钉的，写不了。choices 里没有它 */
+  blocked: "dingtalk" | null;
   write: ExportItem[];
   with_reminders: number;
   skipped: { item: ExportItem; reason: string }[];
@@ -90,6 +92,8 @@ export interface EventDetail {
   time: string | null;
   calendar_name: string;
   writable: boolean;
+  /** 钉钉的日程，要改要删都得到钉钉里 */
+  dingtalk: boolean;
   has_guests: boolean;
   repeating: boolean;
   /** 为假时只能选「只这一次」 */
@@ -97,7 +101,7 @@ export interface EventDetail {
   can_delete: boolean;
   form: EventForm;
   can_edit: boolean;
-  edit_reason: "calendar_readonly" | null;
+  edit_reason: "calendar_readonly" | "calendar_dingtalk" | null;
   /** 规则 AIOlist 表达不了：改整个系列时，时间和重复不能动 */
   rule_locked: boolean;
   /** 有 AIOlist 表达不了的提醒：提醒不能动 */
@@ -126,14 +130,14 @@ export type EventScope = "once" | "series";
 export type EditResult =
   /** changed：系统日历存下的和提交的不一样的字段名 */
   | { saved: true; changed: string[] }
-  | { saved: false; reason: "calendar_guests" | "calendar_readonly" | "calendar_permission" };
+  | { saved: false; reason: "calendar_guests" | "calendar_readonly" | "calendar_dingtalk" | "calendar_permission" };
 
 export interface WithdrawPreview {
   /** 没有可以撤回的为 null */
   token: string | null;
   items: { id: string; title: string; day: string | null; time: string | null; repeat: boolean; calendar_name: string }[];
   /** 撤不回的和原因 */
-  kept: { title: string; reason: "calendar_guests" | "calendar_readonly" | "identity" }[];
+  kept: { title: string; reason: "calendar_guests" | "calendar_readonly" | "calendar_dingtalk" | "identity" }[];
 }
 
 export interface FoundDay {

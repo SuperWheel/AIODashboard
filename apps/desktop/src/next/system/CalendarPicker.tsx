@@ -63,7 +63,8 @@ function CalendarRow({ calendar, checked, onToggle }: {
   checked: boolean;
   onToggle: () => void;
 }) {
-  const { name, account_name: account, writable, color } = calendar;
+  const { name, account_name: account, writable, dingtalk, color } = calendar;
+  const access = dingtalk ? "只读 · 钉钉" : writable ? "可以写入" : "只读";
   return (
     <div role="listitem">
       <label
@@ -77,7 +78,7 @@ function CalendarRow({ calendar, checked, onToggle }: {
           <span className="truncate text-[16px] leading-[1.3]">{calendarLabel(name)}</span>
           <span className="flex min-w-0 text-[13px] leading-[1.3] text-[var(--nx-ink-3)]">
             <span className="truncate">{accountLabel(account) || "本机"}</span>
-            <span className="flex-none whitespace-pre"> · {writable ? "可以写入" : "只读"}</span>
+            <span className="flex-none whitespace-pre"> · {access}</span>
           </span>
         </span>
       </label>

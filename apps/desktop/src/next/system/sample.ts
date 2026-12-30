@@ -22,9 +22,10 @@ const CALENDARS: SystemCalendar[] = [
   ["13", "calendar_displayname_local", "account_name_local", "#c08424", true],
   ["14", "中国节假日", "holiday@example.com", "#d2553b", false],
   ["15", "通讯录里的生日", "", "#ffd666", false],
+  ["16", "钉钉日历", "me@example.com", "#3a8bff", false],
 ].map(([id, name, account_name, color, writable]) => ({
   id, name, account_name, color, writable,
-  account_type: "sample", visible: true, primary: id === "11",
+  account_type: "sample", visible: true, primary: id === "11", dingtalk: id === "16",
 }) as SystemCalendar);
 
 const at = (day: string, time: string) => new Date(`${day}T${time}:00`).getTime();
@@ -43,7 +44,7 @@ export function sampleEvents(today: string): SystemEvent[] {
       state: "upcoming",
     };
   };
-  const [work, mine, home, holiday] = CALENDARS;
+  const [work, mine, home, holiday, , dingtalk] = CALENDARS;
   const next = addDays(today, 1);
   return [
     make("101", work, "部门年终总结", "三楼大会议室", [today, "09:30"], [today, "10:30"]),
@@ -52,6 +53,7 @@ export function sampleEvents(today: string): SystemEvent[] {
     make("104", home, "爸妈来北京", null, [addDays(today, -1)], [addDays(today, 2)]),
     make("105", holiday, "休", null, [next], [next]),
     make("106", work, "周会", "线上", [addDays(today, 3), "10:00"], [addDays(today, 3), "11:00"]),
+    make("107", dingtalk, "项目周例会", "钉钉视频会议", [next, "11:00"], [next, "11:30"]),
   ];
 }
 

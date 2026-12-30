@@ -36,12 +36,15 @@ export type ExportScenario =
   | "days_empty"
   /** 改系统日程：系统日历改写了地点；打开以后系统里又变过 */
   | "edit_changed" | "edit_stale"
+  /** 默认日历是钉钉的；除了它没有别的能写；已经写到钉钉的日历 */
+  | "dingtalk" | "dingtalk_only" | "dingtalk_paused"
   | "mobile_only";
 
 const SCENARIOS: readonly ExportScenario[] = [
   "off", "on", "choose", "changed", "nothing", "denied", "blocked", "needs_permission", "error", "disconnected",
   "empty", "missing", "deletes", "conflicts", "notes", "deleted", "converted", "no_alarm", "mobile_only",
   "unwritten", "withdraw", "days", "days_empty", "edit_changed", "edit_stale",
+  "dingtalk", "dingtalk_only", "dingtalk_paused",
 ];
 export function exportFromAddress(): ExportScenario {
   const wanted = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("export");
@@ -85,13 +88,14 @@ export function createSampleExport(
   const [work] = calendars;
   const running = ![
     "off", "choose", "changed", "nothing", "denied", "blocked", "mobile_only", "withdraw", "days", "days_empty",
+    "dingtalk", "dingtalk_only",
   ].includes(scenario);
 
   let access: Access = scenario === "blocked" ? "blocked" : running ? "granted" : "unasked";
   let stale = scenario === "changed";
   let fresh = scenario === "deleted";
   let turn = 0;
-  let calendar = running ? work : null;
+  let calendar = scenario === "dingtalk_paused" ? calendars.find((c) => c.dingtalk)! : running ? work : null;
   let status: ExportStatus = {
     state: scenario === "mobile_only" ? "mobile_only" : running ? "on" : "off",
     paused: null, calendar, system_rings: true, linked: running ? 12 : 0, waiting: 0, failed: 0,
@@ -104,6 +108,7 @@ export function createSampleExport(
   if (scenario === "error") patch({ state: "paused", paused: "unavailable" });
   if (scenario === "disconnected") patch({ state: "paused", paused: "disconnected" });
   if (scenario === "empty") patch({ state: "paused", paused: "empty" });
+  if (scenario === "dingtalk_paused") patch({ state: "paused", paused: "dingtalk", unwritten: 2 });
   if (scenario === "missing") patch({ missing: items.slice(2, 6) });
   const born = (id: string, title: string, days: number): ExportItem => ({ ...make(id, title, days, null, true), kind: "special_day" });
   if (scenario === "days") {
@@ -136,10 +141,13 @@ export function createSampleExport(
   const preview = (id?: string): ExportPreview => {
     const nothing = scenario === "nothing";
     const base: ExportPreview = {
-      token: null, calendar: null, choices: writable, write: [], with_reminders: 0, skipped: [], duplicates: [],
+      token: null, calendar: null, choices: writable, blocked: null, write: [], with_reminders: 0, skipped: [], duplicates: [],
       claims: 0, remove: 0,
     };
     if (scenario === "choose" && !id) return base;
+    if (scenario.startsWith("dingtalk") && !id) {
+      return { ...base, blocked: "dingtalk", choices: scenario === "dingtalk_only" ? [] : writable };
+    }
     calendar = writable.find((c) => c.id === id) ?? work;
     if (nothing) return { ...base, token: `t${++turn}`, calendar };
     return {
@@ -186,7 +194,7 @@ export function createSampleExport(
       const count = (scenario === "nothing" ? 0 : items.length) + include.length;
       return patch({ state: "on", calendar, linked: 0, waiting: count });
     },
-    disableExport: async () => patch({ state: "off", paused: null, calendar: null, linked: 0, waiting: 0, failed: 0 }),
+    disableExport: async () => patch({ state: "off", paused: null, calendar: null, linked: 0, waiting: 0, failed: 0, unwritten: 0 }),
     async syncExport() {
       const deleted = fresh ? items.slice(0, 2) : [];
       fresh = false;
@@ -205,13 +213,13 @@ export function createSampleExport(
       const event = events().find((e) => e.event_id === event_id && e.begin === begin);
       if (!event) throw new Error("calendar_unavailable");
       detail = { event, token: `d${++turn}` };
-      const writable = calendars.find((c) => c.id === event.calendar_id)!.writable;
+      const { writable, dingtalk } = calendars.find((c) => c.id === event.calendar_id)!;
       const guests = event_id === "102";
       return {
         token: detail.token, title: event.title, day: event.start_day, time: event.start_time,
-        calendar_name: event.calendar_name, writable, has_guests: guests,
+        calendar_name: event.calendar_name, writable, dingtalk, has_guests: guests,
         repeating: ["101", "106"].includes(event_id), series: event_id !== "106", can_delete: writable,
-        form: formOf(event), can_edit: writable, edit_reason: writable ? null : "calendar_readonly",
+        form: formOf(event), can_edit: writable, edit_reason: writable ? null : dingtalk ? "calendar_dingtalk" : "calendar_readonly",
         rule_locked: event_id === "106", remind_locked: event_id === "103",
       };
     },
@@ -251,6 +259,7 @@ export function createSampleExport(
       ].map(({ kind: _, ...item }, i) => ({ ...item, calendar_name: calendars[i % 2 ? 2 : 0].name })),
       kept: status.withdraw === 0 ? [] : [
         { title: "和导师对一下开题报告", reason: "calendar_guests" }, { title: "取快递", reason: "identity" },
+        { title: "交周报", reason: "calendar_dingtalk" },
       ],
     }),
     withdrawTodos: async () => ({ removed: status.withdraw, failed: 0, status: patch({ withdraw: 0 }) }),

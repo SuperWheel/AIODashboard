@@ -26,6 +26,8 @@ const now = new Date();
 now.setHours(14, 40, 0, 0);
 const today = localDay(now);
 const source = createSampleSystemSource("on");
+// 缺省只显示前三个，加上钉钉的，好看它的详情
+void source.setConnector("system_calendar", { calendars: ["11", "12", "13", "16"] });
 const special: SpecialDay = { ...demoDays()[0], date: today };
 if (new URLSearchParams(location.search).has("ask")) {
   void ensureReminderPermission(createSampleSystemSource("off"));

@@ -44,8 +44,8 @@ export function ExportSection({ exporting, view, flash, onOpenSettings }: {
       authorize: () => void exporting.reauthorize(),
       rewrite: () => exporting.show("rewrite"),
       retry: exporting.sync,
-    }[pause.action];
-    remark = <Remark action={pause.label} onAction={run}>{pause.text}</Remark>;
+    };
+    remark = <Remark action={pause.label} onAction={pause.action ? run[pause.action] : undefined}>{pause.text}</Remark>;
   }
   const todo = (row: RowKey, name: string, count: number, kind: Parameters<Exporting["show"]>[0], detail?: string) =>
     count > 0 && (
@@ -85,7 +85,8 @@ export function ExportSection({ exporting, view, flash, onOpenSettings }: {
         <Row row="system_export_count" name="已写好" detail={countText(status) || undefined} flash={flash}>
           <span className="mr-[6px] flex-none"><RowValue>{linked} 条</RowValue></span>
         </Row>
-        {unwritten > 0 && (
+        {/* 写到钉钉的日历时要先关掉再打开，从这里进去写不成 */}
+        {unwritten > 0 && status.paused !== "dingtalk" && (
           <LinkRow
             row="system_export_unwritten" name="还没写进去" detail="点开看清单，确认了才写" value={`${unwritten} 条`}
             flash={flash} onOpen={() => void exporting.writeRest()}

@@ -57,16 +57,22 @@ export function ExportSheets({ exporting, view }: { exporting: Exporting; view: 
       <Dialog open={!!close} title="不再写进系统日历" onClose={exporting.cancel}>
         {close && (
           <>
-            <div role="radiogroup" aria-label="已经写进去的怎么办" className="mb-[12px] flex flex-col">
-              <RadioRow
-                group="export-close" checked={!close.clear} title="保留已经写进去的"
-                detail="系统日历里的不动，之后不再同步" onChoose={() => exporting.setClear(false)}
-              />
-              <RadioRow
-                group="export-close" checked={close.clear} title="清除已经写进去的"
-                detail="只删 AIOlist 写的，其他日程不动" onChoose={() => exporting.setClear(true)}
-              />
-            </div>
+            {status?.paused === "dingtalk" ? (
+              <p className="mx-[10px] mt-[6px] mb-[16px] text-[15px] leading-[1.6] text-[var(--nx-ink-2)]">
+                以前写进钉钉日历的不会动，要删请到钉钉里删。
+              </p>
+            ) : (
+              <div role="radiogroup" aria-label="已经写进去的怎么办" className="mb-[12px] flex flex-col">
+                <RadioRow
+                  group="export-close" checked={!close.clear} title="保留已经写进去的"
+                  detail="系统日历里的不动，之后不再同步" onChoose={() => exporting.setClear(false)}
+                />
+                <RadioRow
+                  group="export-close" checked={close.clear} title="清除已经写进去的"
+                  detail="只删 AIOlist 写的，其他日程不动" onChoose={() => exporting.setClear(true)}
+                />
+              </div>
+            )}
             <DialogButtons
               confirm="关闭" disabled={busy}
               onConfirm={() => void exporting.close()} onClose={exporting.cancel}
@@ -108,12 +114,16 @@ function CalendarChoice({ step, busy, exporting }: {
     <Dialog open={!!step} title={empty ? "没有能写入的日历" : "写到哪个日历"} onClose={exporting.cancel}>
       {step && (empty ? (
         <p className="mx-[10px] mt-[6px] mb-[12px] text-[15px] leading-[1.6] text-[var(--nx-ink-2)]">
-          手机上还没有能写入的日历账号，先在系统日历里添加一个，再回来打开。
+          {step.blocked === "dingtalk"
+            ? "手机的默认日历是钉钉的日历，不能写进去，手机上也没有其他能写入的日历。先在系统日历里添加一个账号，再回来打开。"
+            : "手机上还没有能写入的日历账号，先在系统日历里添加一个，再回来打开。"}
         </p>
       ) : (
         <>
           <p className="mx-[10px] mt-0 mb-[6px] text-[13px] leading-[1.45] text-[var(--nx-ink-3)]">
-            没认出手机的默认日历，选一个。之后不会自动换。
+            {step.blocked === "dingtalk"
+              ? "手机的默认日历是钉钉的日历，不能写进去，请另选一个。之后不会自动换。"
+              : "没认出手机的默认日历，选一个。之后不会自动换。"}
           </p>
           <ScrollBox label="能写入的日历" height={341} showLast={0}>
             {step.choices.map((calendar) => (

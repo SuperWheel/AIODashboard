@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExportItemInfo, ExportStatus } from "./exportTypes";
 import {
-  blockedText, cloudText, countText, defaultScope, hasCode, keptText, noteText, pauseText, pendingMark, pendingText, ringText,
+  blockedText, cloudText, countText, defaultScope, deleteFailText, editFailText, hasCode, keptText, noteText, pauseText, pendingMark, pendingText, ringText,
   skippedText, writeText,
 } from "./exportText";
 import { alarmRow, enableReminder, NO_ALARM, readAlarm, remindWarning, type AlarmInfo } from "./alarm";
@@ -45,7 +45,7 @@ describe("文字", () => {
     expect(countText({ waiting: 0, failed: 0 })).toBe("");
   });
   it("只在本机的日历不说会同步到云端", () => {
-    const base = { id: "1", name: "本机", color: "#111111", account_name: "", visible: true, writable: true, primary: true };
+    const base = { id: "1", name: "本机", color: "#111111", account_name: "", visible: true, writable: true, primary: true, dingtalk: false };
     expect(cloudText({ ...base, account_type: "LOCAL" })).toContain("不会同步到云端");
     expect(cloudText({ ...base, account_type: "com.google" })).toBe("标题会随这个账号同步到云端。");
   });
@@ -54,6 +54,7 @@ describe("文字", () => {
     expect(pauseText(status({ state: "needs_permission" }))?.action).toBe("authorize");
     expect(pauseText(status({ state: "paused", paused: "empty" }))?.action).toBe("rewrite");
     expect(pauseText(status({ state: "paused", paused: "disconnected" }))?.action).toBe("retry");
+    expect(pauseText(status({ state: "paused", paused: "dingtalk" }))?.action).toBeNull();
   });
   it("认不出的原因有兜底，报错前面带着别的话也认得", () => {
     expect(noteText("没见过")).toBe("没有同步好，之后会再试");
@@ -70,9 +71,15 @@ describe("文字", () => {
     expect(keptText("calendar_guests")).toContain("有其他参与人");
     expect(keptText("没见过")).toBe("现在撤不回来");
   });
+  it("钉钉的：没改成、没删成、撤不回来都指到钉钉里", () => {
+    expect(editFailText("calendar_dingtalk")).toContain("要修改请到钉钉里改");
+    for (const text of [deleteFailText("calendar_dingtalk"), keptText("calendar_dingtalk")]) {
+      expect(text).toContain("要删请到钉钉里删");
+    }
+  });
   it("只读的写明改不了；有参与人的不拦；不重复的按整条处理", () => {
     const detail = {
-      token: "t", title: "", day: "2026-12-30", time: null, calendar_name: "", writable: false, has_guests: true,
+      token: "t", title: "", day: "2026-12-30", time: null, calendar_name: "", writable: false, dingtalk: false, has_guests: true,
       repeating: false, series: false, can_delete: false, can_edit: false, edit_reason: "calendar_readonly" as const,
       rule_locked: false, remind_locked: false, form: {
         title: "", location: "", all_day: true, start_day: "2026-12-30", start_time: null, end_day: "2026-12-30", end_time: null,
@@ -80,6 +87,7 @@ describe("文字", () => {
       },
     };
     expect(blockedText(detail)).toEqual({ text: "这个日历是只读的，AIOlist 改不了。", open: false });
+    expect(blockedText({ ...detail, dingtalk: true })).toEqual({ text: "这是钉钉的日程，要修改请到钉钉里改。", open: false });
     expect(blockedText({ ...detail, writable: true })).toMatchObject({ open: true });
     expect(blockedText({ ...detail, writable: true, can_edit: true })?.text).toContain("请到系统日历里删");
     expect(blockedText({ ...detail, writable: true, can_edit: true, can_delete: true })).toBeNull();

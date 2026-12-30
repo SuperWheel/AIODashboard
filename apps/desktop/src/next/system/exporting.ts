@@ -9,8 +9,8 @@ import type { SystemCalendar, SystemSource } from "./types";
 
 /** 正在等用户决定的那一步 */
 export type ExportStep =
-  /** 默认日历定不下来，先选一个 */
-  | { kind: "calendar"; choices: SystemCalendar[]; picked: string | null }
+  /** 默认日历定不下来，或者是钉钉的写不了，先选一个 */
+  | { kind: "calendar"; choices: SystemCalendar[]; blocked: ExportPreview["blocked"]; picked: string | null }
   /** included 是勾上的可能重复的几条；changed：刚才的清单已经过时，这是重新取的 */
   | { kind: "preview"; preview: ExportPreview; included: string[]; changed: boolean }
   | { kind: "close"; clear: boolean }
@@ -121,7 +121,7 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
     const next = await source.previewExport(calendar);
     if (next.token === null) {
       calendar = undefined;
-      return set({ step: { kind: "calendar", choices: next.choices, picked: null } });
+      return set({ step: { kind: "calendar", choices: next.choices, blocked: next.blocked, picked: null } });
     }
     const known = next.duplicates.map(({ item }) => itemKey(item));
     set({ step: { kind: "preview", preview: next, included: keep.filter((key) => known.includes(key)), changed } });

@@ -110,6 +110,7 @@ describe("系统连接页的几种状态", () => {
     expect(text).toContain("工作 work@example.com · 可以写入");
     expect(text).toContain("中国节假日 holiday@example.com · 只读");
     expect(text).toContain("通讯录里的生日 本机 · 只读");
+    expect(text).toContain("钉钉日历 me@example.com · 只读 · 钉钉");
     expect(html.match(/type="checkbox"[^>]*checked=""/g)).toHaveLength(3);
     const empty = await page("empty", (c) => c.setShow(true));
     expect(empty.text).toMatch(/还没有日历账号.*返回了空白信息.*权限管理/);
