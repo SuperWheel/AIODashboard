@@ -2,16 +2,17 @@ import { relativeDay } from "../model/schedule";
 import { AskDialog } from "../settings/Dialog";
 import { RadioRow } from "../settings/model/choices";
 import ConfirmDialog from "../todo/ConfirmDialog";
-import type { EventActions, EventActionsView } from "./eventActions";
+import type { EventActions, EventActionsView, EventAskKind } from "./eventActions";
+import { calendarLabel } from "./events";
 import type { EventDetail } from "./exportTypes";
-import { deleteBlocked, DELETE_WARNING } from "./exportText";
+import { blockedText, DELETE_WARNING, GUESTS_DELETE, GUESTS_EDIT } from "./exportText";
 
 interface PartProps {
   view: EventActionsView;
-  actions: Pick<EventActions, "ask" | "setScope" | "cancel" | "confirm" | "load">;
+  actions: Pick<EventActions, "ask" | "setScope" | "cancel" | "confirm" | "load" | "confirmGuests" | "cancelGuests">;
 }
 
-/** 详情最下面的「转成待办」「删除」，或不能删的原因。 */
+/** 详情最下面的「转成待办」「删除」，和改不了、删不了的原因。 */
 export function EventButtons({ view, actions, onOpenCalendar }: PartProps & { onOpenCalendar: () => void }) {
   const { detail, failed } = view;
   if (failed && !detail) {
@@ -22,7 +23,7 @@ export function EventButtons({ view, actions, onOpenCalendar }: PartProps & { on
     );
   }
   if (!detail) return null;
-  const blocked = deleteBlocked(detail);
+  const blocked = blockedText(detail);
   return (
     <div className="flex flex-col gap-[4px]">
       <div className="flex gap-[10px]">
@@ -33,7 +34,7 @@ export function EventButtons({ view, actions, onOpenCalendar }: PartProps & { on
         >
           转成待办
         </button>
-        {!blocked && (
+        {detail.can_delete && (
           <button
             type="button"
             onClick={() => actions.ask("delete")}
@@ -72,12 +73,13 @@ function Note({ children, action, onAction }: { children: string; action?: strin
 const SCOPES = {
   convert: [["once", "只这一次"], ["series", "整个系列"]],
   delete: [["once", "只删这一次"], ["series", "删整个系列"]],
+  edit: [["once", "只改这一次"], ["series", "改整个系列"]],
 } as const;
 
 /** 重复的才有得选。系列转不了、删不了时只写原因。 */
-function ScopeRows({ kind, detail, view, actions }: PartProps & { kind: "convert" | "delete"; detail: EventDetail }) {
+function ScopeRows({ kind, detail, view, actions }: PartProps & { kind: EventAskKind; detail: EventDetail }) {
   if (!detail.repeating) return null;
-  if (!detail.series) {
+  if (!detail.series && kind !== "edit") {
     return (
       <p className="m-0">
         这是重复日程，{kind === "convert" ? "它的重复规则 AIOlist 写不了，只能转这一次。" : "只能删这一次。"}
@@ -101,7 +103,7 @@ function ScopeRows({ kind, detail, view, actions }: PartProps & { kind: "convert
 
 /** 转之前、删之前的确认。盖在详情上面。 */
 export function EventAsks({ view, actions, today }: PartProps & { today: string }) {
-  const { ask, detail, busy } = view;
+  const { ask, detail, guests, busy } = view;
   const linked = ask?.scope === "series";
   return (
     <>
@@ -117,12 +119,31 @@ export function EventAsks({ view, actions, today }: PartProps & { today: string 
             <p className="m-0">「{detail.title.trim() || "没有标题"}」会存进 AIOlist，并同步到你的其他设备。</p>
             <ScopeRows kind="convert" detail={detail} view={view} actions={actions} />
             <p className="m-0 text-[13px] text-[var(--nx-ink-3)]">
-              {!linked ? "转过来的这一次，和系统日历里原来的不再关联。"
-                : deleteBlocked(detail) ? "只从系统日历读，在 AIOlist 里改了不会写回去。"
+              {!linked ? "转过来的这一次，和系统日历里原来的各改各的。"
+                : !detail.writable || detail.has_guests ? "只从系统日历读，在 AIOlist 里改了不会写回去。"
                   : "两边的标题、时间、地点会互相同步。以后删掉这条待办，系统日历里原来的也会删。"}
             </p>
           </div>
         )}
+      </AskDialog>
+      <AskDialog
+        open={ask?.kind === "edit" && !!detail}
+        title="编辑重复日程"
+        confirm="继续"
+        onConfirm={() => void actions.confirm()}
+        onClose={actions.cancel}
+      >
+        {detail && <ScopeRows kind="edit" detail={detail} view={view} actions={actions} />}
+      </AskDialog>
+      <AskDialog
+        open={!!guests}
+        title="通知参与人？"
+        confirm="保存"
+        zIndex={46}
+        onConfirm={() => void actions.confirmGuests()}
+        onClose={actions.cancelGuests}
+      >
+        <p className="m-0">{GUESTS_EDIT}</p>
       </AskDialog>
       <ConfirmDialog
         open={ask?.kind === "delete" && !!detail}
@@ -138,11 +159,12 @@ export function EventAsks({ view, actions, today }: PartProps & { today: string 
                 {detail.title.trim() || "没有标题"}
               </span>
               <span className="nx-num mt-[3px] block text-[13px]">
-                {relativeDay(detail.day, today)} {detail.time ?? "全天"} · {detail.calendar_name}
+                {relativeDay(detail.day, today)} {detail.time ?? "全天"} · {calendarLabel(detail.calendar_name)}
               </span>
             </p>
             <ScopeRows kind="delete" detail={detail} view={view} actions={actions} />
             <p className="m-0">{DELETE_WARNING}</p>
+            {detail.has_guests && <p className="m-0">{GUESTS_DELETE}</p>}
           </div>
         )}
       </ConfirmDialog>

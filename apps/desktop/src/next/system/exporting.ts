@@ -2,9 +2,9 @@ import { singleFlight } from "../home/singleFlight";
 import { hideNotice, showNotice, type NoticeAction } from "../shell/Notice";
 import { feedOf } from "./feed";
 import {
-  itemKey, itemRef, type ExportItem, type ExportPreview, type ExportStatus,
+  itemKey, itemRef, type DaysPreview, type ExportItem, type ExportPreview, type ExportStatus, type WithdrawPreview,
 } from "./exportTypes";
-import { deletedText, hasCode, pendingMark, pendingText } from "./exportText";
+import { deletedText, hasCode, pendingMark, pendingText, withdrawHint, withdrawnText } from "./exportText";
 import type { SystemCalendar, SystemSource } from "./types";
 
 /** 正在等用户决定的那一步 */
@@ -18,7 +18,12 @@ export type ExportStep =
   | { kind: "missing" }
   | { kind: "deletes"; picked: string[] }
   | { kind: "conflicts" }
-  | { kind: "notes" };
+  | { kind: "notes" }
+  /** 以前写进去的待办 */
+  | { kind: "withdraw"; preview: WithdrawPreview; changed: boolean }
+  /** skipped 是去掉勾选的 */
+  | { kind: "days"; preview: DaysPreview; skipped: string[]; changed: boolean }
+  | { kind: "daysClose"; remove: boolean };
 
 export interface ExportView {
   status: ExportStatus | null;
@@ -27,26 +32,30 @@ export interface ExportView {
   step: ExportStep | null;
   /** 刚才没拿到写日历的权限。blocked 要去系统设置里开 */
   refused: "denied" | "blocked" | null;
+  /** 打开「读入特殊日」时没拿到日历权限 */
+  daysRefused: "denied" | "blocked" | null;
   busy: boolean;
 }
 
 type Notify = (text: string, action?: NoticeAction) => void;
 
-const START: ExportView = { status: null, failed: false, step: null, refused: null, busy: false };
+const START: ExportView = { status: null, failed: false, step: null, refused: null, daysRefused: null, busy: false };
 /** 提示过哪一批等决定的事。只存编号 */
 const HINTED_KEY = "aio-next-export-hinted";
+/** 旧待办只提示一次，条数变了也不再提 */
+const WITHDRAW_KEY = "aio-next-export-withdraw-hinted";
 
-function hinted(): string {
+function hinted(key = HINTED_KEY): string {
   try {
-    return localStorage.getItem(HINTED_KEY) ?? "";
+    return localStorage.getItem(key) ?? "";
   } catch {
     return "";
   }
 }
-function noteHinted(mark: string) {
+function noteHinted(mark: string, key = HINTED_KEY) {
   try {
-    if (mark) localStorage.setItem(HINTED_KEY, mark);
-    else localStorage.removeItem(HINTED_KEY);
+    if (mark) localStorage.setItem(key, mark);
+    else localStorage.removeItem(key);
   } catch {
     // 记不住就下次再提示
   }
@@ -118,6 +127,20 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
     set({ step: { kind: "preview", preview: next, included: keep.filter((key) => known.includes(key)), changed } });
   }
 
+  async function previewDays(changed: boolean, skipped: string[] = []) {
+    const next = await source.previewDays();
+    if (next.access !== "granted") {
+      return set({ step: null, daysRefused: next.access === "blocked" ? "blocked" : "denied" });
+    }
+    const known = next.items.map(({ key }) => key);
+    set({ daysRefused: null, step: { kind: "days", preview: next, skipped: skipped.filter((key) => known.includes(key)), changed } });
+  }
+
+  const showWithdraw = (changed = false) =>
+    busy("清单没有取出来，再试一次", async () => {
+      set({ step: { kind: "withdraw", preview: await source.previewWithdraw(), changed } });
+    });
+
   async function authorize(): Promise<boolean> {
     const { access, write } = await source.requestExport();
     if (access === "granted" && write === "granted") {
@@ -148,13 +171,28 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
   let openPage: () => void = () => {};
   /** 「系统连接」页开着，要决定的事就在眼前，不用再提示 */
   let onPage = false;
+  /** 点了旧待办的提示，页面打开后接着打开那个抽屉 */
+  let toWithdraw = false;
+  function hintWithdraw(status: ExportStatus) {
+    if (status.withdraw === 0 || hinted(WITHDRAW_KEY)) return;
+    noteHinted("1", WITHDRAW_KEY);
+    if (onPage) return;
+    notice(withdrawHint(status.withdraw), {
+      label: "去看看",
+      run: () => {
+        toWithdraw = true;
+        openPage();
+      },
+    });
+  }
   const sync = singleFlight(async () => {
     try {
       const seen = writes;
       const { deleted, changed, status } = await source.syncExport();
-      // 没开启、电脑上：什么都不用做
       if (seen === writes) accept(status);
-      if (status.state === "off" || status.state === "mobile_only") return;
+      if (status.state === "mobile_only") return;
+      // 写入和读入都没开，就只剩旧待办要提示
+      if (status.state === "off" && !status.days.on) return hintWithdraw(status);
       // 系统日程那份自己听着日历变化，这里只管 AIOlist 的条目有没有变
       if (changed || deleted.length > 0) dataChanged();
       if (deleted.length > 0) {
@@ -163,8 +201,9 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
       const mark = pendingMark(status);
       if (mark !== hinted()) {
         noteHinted(mark);
-        if (mark && !onPage) notice(pendingText(status), { label: "去处理", run: () => openPage() });
+        if (mark && !onPage) return notice(pendingText(status), { label: "去处理", run: () => openPage() });
       }
+      hintWithdraw(status);
     } catch {
       console.warn("[next] 系统日历没有同步成");
     }
@@ -188,7 +227,11 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
     /** 「系统连接」页打开时调用，返回关上时要调用的 */
     enterPage() {
       onPage = true;
-      if (view.status && pendingText(view.status)) hideNotice(pendingText(view.status));
+      if (toWithdraw) void showWithdraw().then(() => { toWithdraw = false; });
+      if (view.status) {
+        if (pendingText(view.status)) hideNotice(pendingText(view.status));
+        hideNotice(withdrawHint(view.status.withdraw));
+      }
       return () => {
         onPage = false;
         set({ step: null });
@@ -209,6 +252,13 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
     setOn(on: boolean) {
       if (!on) return set({ refused: null, step: { kind: "close", clear: false } });
       calendar = undefined;
+      return busy("清单没有取出来，再试一次", async () => {
+        if (await authorize()) await preview(false);
+      });
+    },
+    /** 「还没写进去」的，走同一张清单，写到现在的日历 */
+    writeRest() {
+      calendar = view.status?.calendar?.id;
       return busy("清单没有取出来，再试一次", async () => {
         if (await authorize()) await preview(false);
       });
@@ -299,6 +349,61 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
       });
     },
     restore,
+
+    showWithdraw: () => showWithdraw(),
+    withdraw() {
+      const { step } = view;
+      if (step?.kind !== "withdraw" || step.preview.token === null) return Promise.resolve();
+      const { token } = step.preview;
+      return busy("没有撤回成，再试一次", async () => {
+        try {
+          const { removed, failed, status } = await source.withdrawTodos(token);
+          settle(status);
+          notice(withdrawnText(removed, failed));
+        } catch (error) {
+          if (!hasCode(error, "preview_changed")) throw error;
+          return set({ step: { kind: "withdraw", preview: await source.previewWithdraw(), changed: true } });
+        }
+        set({ step: null });
+        dataChanged();
+      });
+    },
+
+    /** 打开时先列出找到的，确认了才读入；关闭先问已经读入的怎么办 */
+    setDays(on: boolean) {
+      if (!on) return set({ daysRefused: null, step: { kind: "daysClose", remove: false } });
+      return busy("系统日历没有读出来，再试一次", () => previewDays(false));
+    },
+    toggleDay(key: string) {
+      const { step } = view;
+      if (step?.kind !== "days") return;
+      set({ step: { ...step, skipped: step.skipped.includes(key) ? step.skipped.filter((k) => k !== key) : [...step.skipped, key] } });
+    },
+    confirmDays() {
+      const { step } = view;
+      if (step?.kind !== "days" || step.preview.token === null) return Promise.resolve();
+      const { preview: { token, items }, skipped } = step;
+      return busy("没有读入成，再试一次", async () => {
+        try {
+          settle(await source.confirmDays(token, skipped));
+        } catch (error) {
+          if (!hasCode(error, "preview_changed")) throw error;
+          return previewDays(true, skipped);
+        }
+        set({ step: null });
+        dataChanged();
+        const count = items.length - skipped.length;
+        notice(count > 0 ? `已读入 ${count} 个特殊日` : "已打开，以后加的会自动读进来");
+      });
+    },
+    setRemoveDays(remove: boolean) {
+      if (view.step?.kind === "daysClose") set({ step: { kind: "daysClose", remove } });
+    },
+    closeDays() {
+      const { step } = view;
+      if (step?.kind !== "daysClose") return Promise.resolve();
+      return resolve("没有关掉，再试一次", () => source.disableDays(step.remove ? "remove" : "keep"));
+    },
   };
 }
 

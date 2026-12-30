@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExportItemInfo, ExportStatus } from "./exportTypes";
 import {
-  cloudText, countText, defaultScope, deleteBlocked, hasCode, noteText, pauseText, pendingMark, pendingText, ringText,
+  blockedText, cloudText, countText, defaultScope, hasCode, keptText, noteText, pauseText, pendingMark, pendingText, ringText,
   skippedText, writeText,
 } from "./exportText";
 import { alarmRow, enableReminder, NO_ALARM, readAlarm, remindWarning, type AlarmInfo } from "./alarm";
@@ -15,7 +15,7 @@ import { NOT_ON } from "./permission";
 const item = (id: string) => ({ kind: "todo" as const, id, title: id, day: null, time: null, repeat: false });
 const status = (patch: Partial<ExportStatus> = {}): ExportStatus => ({
   state: "on", paused: null, calendar: null, system_rings: true, linked: 0, waiting: 0, failed: 0,
-  missing: [], deletes: [], conflicts: [], notes: [], ...patch,
+  missing: [], deletes: [], conflicts: [], notes: [], unwritten: 0, withdraw: 0, days: { on: false, count: 0 }, ...patch,
 });
 const info = (patch: Partial<ExportItemInfo> = {}): ExportItemInfo => ({
   linked: true, origin: "aiolist", note: null, alarm: null, alarm_supported: true, reminded_by: "system", ...patch,
@@ -32,11 +32,11 @@ beforeEach(() => {
 describe("文字", () => {
   it("跳过的按原因合并，可能重复的不重复算", () => {
     const skipped = [
-      { item: item("a"), reason: "undated" }, { item: item("b"), reason: "undated" },
+      { item: item("a"), reason: "past" }, { item: item("b"), reason: "past" },
       { item: item("c"), reason: "duplicate" }, { item: item("d"), reason: "以后新加的" },
     ];
     expect(skippedText({ skipped, duplicates: [{ item: item("c"), matches: [] }] }))
-      .toBe("跳过 3 条：没有日期 2 条、现在写不了 1 条");
+      .toBe("跳过 3 条：已经过去 2 条、现在写不了 1 条");
     expect(skippedText({ skipped: [], duplicates: [] })).toBe("");
   });
   it("条数、排队和失败", () => {
@@ -66,14 +66,23 @@ describe("文字", () => {
     const waiting = status({ missing: [{ ...item("2"), title: "私事" }, item("1")] });
     expect(pendingMark(waiting)).toBe("|1,2|");
   });
-  it("只读的先说只读；不重复的按整条处理", () => {
+  it("撤不回来的原因有兜底", () => {
+    expect(keptText("calendar_guests")).toContain("有其他参与人");
+    expect(keptText("没见过")).toBe("现在撤不回来");
+  });
+  it("只读的写明改不了；有参与人的不拦；不重复的按整条处理", () => {
     const detail = {
       token: "t", title: "", day: "2026-12-30", time: null, calendar_name: "", writable: false, has_guests: true,
-      repeating: false, series: false, can_delete: false,
+      repeating: false, series: false, can_delete: false, can_edit: false, edit_reason: "calendar_readonly" as const,
+      rule_locked: false, remind_locked: false, form: {
+        title: "", location: "", all_day: true, start_day: "2026-12-30", start_time: null, end_day: "2026-12-30", end_time: null,
+        reminders: [], repeat: "none" as const, repeat_interval: 1, repeat_weekdays: [],
+      },
     };
-    expect(deleteBlocked(detail)).toMatchObject({ open: false });
-    expect(deleteBlocked({ ...detail, writable: true })).toMatchObject({ open: true });
-    expect(deleteBlocked({ ...detail, writable: true, has_guests: false, can_delete: true })).toBeNull();
+    expect(blockedText(detail)).toEqual({ text: "这个日历是只读的，AIOlist 改不了。", open: false });
+    expect(blockedText({ ...detail, writable: true })).toMatchObject({ open: true });
+    expect(blockedText({ ...detail, writable: true, can_edit: true })?.text).toContain("请到系统日历里删");
+    expect(blockedText({ ...detail, writable: true, can_edit: true, can_delete: true })).toBeNull();
     expect([defaultScope({ repeating: true }), defaultScope({ repeating: false })]).toEqual(["once", "series"]);
   });
 });
@@ -170,8 +179,29 @@ describe("删除由系统日程转来的待办", () => {
   });
 });
 
+describe("删除从系统日历读入的特殊日", () => {
+  const day = (id: string, source: "aiolist" | "system", source_readonly = false) => ({ id, source, source_readonly });
+  it("自己建的不查；读入的写明原来的也会删，只读日历里的留着", async () => {
+    const source = createSampleSystemSource("on", "days");
+    const [look, remove] = [vi.spyOn(source, "exportItem"), vi.spyOn(source, "confirmDeletes")];
+    const originals = createOriginals(source, vi.fn());
+    expect((await originals.checkDays([day("1", "aiolist")])).detail).toBe("");
+    expect(look).not.toHaveBeenCalled();
+    const one = await originals.checkDays([day("2", "system")]);
+    expect(one.detail).toContain("这个是从系统日历读入的，系统日历里原来的日程也会删掉");
+    await one.after();
+    expect(remove).toHaveBeenCalledExactlyOnceWith([{ kind: "special_day", id: "2" }]);
+    const kept = await originals.checkDays([day("3", "system", true)]);
+    expect(kept.detail).toBe("系统日历里原来的日程在只读日历里，不会跟着删。");
+    await kept.after();
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect((await originals.checkDays([day("1", "aiolist"), day("2", "system"), day("3", "system", true)])).detail)
+      .toMatch(/其中 1 个是从系统日历读入的.*另有 1 个/);
+  });
+});
+
 describe("存好之后的提示", () => {
-  const value = { ...EMPTY_TODO, title: "交表", reminders: [0] };
+  const value = { ...EMPTY_TODO, kind: "event" as const, title: "开会", reminders: [0] };
   const off = { supported: true, access: "blocked", exact: true };
   const run = async (state: ExportStatus["state"], partly = "", reminders = [0]) => {
     const notice = vi.fn();
@@ -185,6 +215,12 @@ describe("存好之后的提示", () => {
     expect(await run("off")).toEqual([NOT_ON]);
     expect(await run("on")).toEqual([]);
     expect(await run("off", "", [])).toEqual([]);
+  });
+  it("待办不写进系统日历，写入开着也要说不会提醒", async () => {
+    const notice = vi.fn();
+    const source = { reminderStatus: async () => off, requestReminder: async () => off, exportStatus: async () => status() };
+    await afterSave(source as never, { ...value, kind: "todo" }, "", notice);
+    expect(notice).toHaveBeenCalledExactlyOnceWith(NOT_ON);
   });
   it("写进系统日历但那边不会弹时，照样说不会提醒", async () => {
     const notice = vi.fn();

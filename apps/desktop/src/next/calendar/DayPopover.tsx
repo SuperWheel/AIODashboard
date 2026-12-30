@@ -95,7 +95,7 @@ function PopoverSystem({ event, today, now, onOpen }: {
   now: Date;
   onOpen: RowActions["onOpenSystem"];
 }) {
-  const sub = [rowTime(event, today), stateText(event, now), event.calendar_name].filter(Boolean).join(" · ");
+  const sub = [rowTime(event, today), stateText(event, now), "系统日历"].filter(Boolean).join(" · ");
   return (
     <li className="flex flex-none">
       <button

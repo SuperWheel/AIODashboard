@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import type { SpecialDay } from "../days/types";
 import { todoIds } from "../model/repeat";
 import { showNotice } from "../shell/Notice";
 import { exportingOf } from "./exporting";
@@ -18,35 +19,52 @@ export interface OriginalCheck {
 export interface Originals {
   /** ids 是待办的编号。查不到、出错、超时都当普通待办 */
   check(ids: string[]): Promise<OriginalCheck>;
+  /** 要删的特殊日。从系统日历读入的，原来的日程也会删；来自只读日历的不会 */
+  checkDays(days: DaySource[]): Promise<OriginalCheck>;
 }
 
 const PLAIN: OriginalCheck = { detail: "", after: async () => {} };
-const NONE: Originals = { check: async () => PLAIN };
+const NONE: Originals = { check: async () => PLAIN, checkDays: async () => PLAIN };
+
+export type DaySource = Pick<SpecialDay, "id" | "source" | "source_readonly">;
+interface Found {
+  id: string;
+  note: string | null;
+}
 
 export function createOriginals(source: SystemSource, notice: (text: string) => void = showNotice): Originals {
-  const lookup = async (id: string) => {
+  const lookup = async (kind: ItemRef["kind"], id: string): Promise<Found | null> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const slow = new Promise<null>((done) => { timer = setTimeout(done, LOOKUP_MS, null); });
-    const info = await Promise.race([source.exportItem("todo", id).catch(() => null), slow]);
+    const info = await Promise.race([source.exportItem(kind, id).catch(() => null), slow]);
     clearTimeout(timer);
     return info?.origin === "system" ? { id, note: info.note } : null;
   };
+  const answer = (kind: ItemRef["kind"], total: number, found: Found[]): OriginalCheck => {
+    if (found.length === 0) return PLAIN;
+    const items = found.filter((item) => !keepsOriginal(item)).map(({ id }): ItemRef => ({ kind, id }));
+    return {
+      detail: originalsText(total, found, kind === "special_day"),
+      async after() {
+        if (items.length === 0) return;
+        try {
+          exportingOf(source).accept(await source.confirmDeletes(items));
+        } catch {
+          const what = kind === "special_day" ? "特殊日" : "待办";
+          notice(`${what}删了，系统日历里原来的日程没有删成，可以到「系统连接」里再删`);
+        }
+      },
+    };
+  };
   return {
     async check(ids) {
-      const found = (await Promise.all(ids.map(lookup))).filter((item) => item !== null);
-      if (found.length === 0) return PLAIN;
-      const items = found.filter((item) => !keepsOriginal(item)).map(({ id }): ItemRef => ({ kind: "todo", id }));
-      return {
-        detail: originalsText(ids.length, found),
-        async after() {
-          if (items.length === 0) return;
-          try {
-            exportingOf(source).accept(await source.confirmDeletes(items));
-          } catch {
-            notice("待办删了，系统日历里原来的日程没有删成，可以到「系统连接」里再删");
-          }
-        },
-      };
+      const found = await Promise.all(ids.map((id) => lookup("todo", id)));
+      return answer("todo", ids.length, found.filter((item) => item !== null));
+    },
+    async checkDays(days) {
+      const found = days.filter((day) => day.source === "system").map(async ({ id, source_readonly }) =>
+        source_readonly ? { id, note: "calendar_readonly" } : await lookup("special_day", id) ?? { id, note: null });
+      return answer("special_day", days.length, await Promise.all(found));
     },
   };
 }

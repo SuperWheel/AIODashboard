@@ -89,16 +89,16 @@ export function visibleLines(count: number, rowHeight: number): { shown: number;
   return { shown, more: count - shown };
 }
 
-/** 特殊日名称前面的图标和它右边的间距 */
+/** 特殊日、系统日程前面的图标和它右边的间距 */
 export const LINE_ICON = { size: 10, gap: 2 };
 /** 条目左右各留的内边距，同 .cal-line */
 const LINE_PADDING = 2;
 
 /**
- * 特殊日名称能用的宽度。三个字比图标右边剩下的宽不到 1px，
+ * 前面带图标时文字能用的宽度。三个字比图标右边剩下的宽不到 1px，
  * 画板里让它压进右内边距、不渐隐，所以把那 2px 也算上。
  */
-export function specialLineWidth(lineWidth: number): number {
+export function iconLineWidth(lineWidth: number): number {
   return lineWidth - LINE_ICON.size - LINE_ICON.gap + LINE_PADDING;
 }
 

@@ -5,11 +5,14 @@ import { Popup, Presence } from "../motion";
 export function Dialog({
   open,
   title,
+  zIndex = 40,
   onClose,
   children,
 }: {
   open: boolean;
   title: string;
+  /** 盖在编辑面板上时要比它高 */
+  zIndex?: number;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -19,7 +22,7 @@ export function Dialog({
       variant="dialog"
       label={title}
       onClose={onClose}
-      zIndex={40}
+      zIndex={zIndex}
       className="nx-soft-glass flex max-h-[calc(100%-44px)] w-[calc(100%-44px)] min-w-0 flex-col overflow-y-auto rounded-[28px] p-[12px]"
     >
       <div className="flex flex-none items-center gap-[12px] pl-[10px]">
@@ -40,17 +43,18 @@ export function Dialog({
 }
 
 /** 动手前先说清楚会发生什么，两个按钮。 */
-export function AskDialog({ open, title, confirm, cancel = "取消", onConfirm, onClose, children }: {
+export function AskDialog({ open, title, confirm, cancel = "取消", zIndex, onConfirm, onClose, children }: {
   open: boolean;
   title: string;
   confirm: string;
   cancel?: string;
+  zIndex?: number;
   onConfirm: () => void;
   onClose: () => void;
   children: ReactNode;
 }) {
   return (
-    <Dialog open={open} title={title} onClose={onClose}>
+    <Dialog open={open} title={title} zIndex={zIndex} onClose={onClose}>
       <div className="mx-[10px] mt-[6px] mb-[16px] text-[15px] leading-[1.6] text-[var(--nx-ink-2)] [overflow-wrap:anywhere]">
         {children}
       </div>

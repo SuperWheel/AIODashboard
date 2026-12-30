@@ -19,6 +19,10 @@ export interface SpecialDay {
   color: string;
   note: string | null;
   reminders: DayReminder[];
+  /** system：从系统日历读入的 */
+  source: "aiolist" | "system";
+  /** 来自只读的日历：名称、日期、重复改不了 */
+  source_readonly: boolean;
 }
 
 export interface DaysSnapshot {
@@ -30,7 +34,7 @@ export interface DaysSnapshot {
 }
 
 /** 面板里能填的内容 */
-export type DayInput = Omit<SpecialDay, "id">;
+export type DayInput = Omit<SpecialDay, "id" | "source" | "source_readonly">;
 
 /** 真实实现见 ./source，示例见 ./demo/source。 */
 export interface DaysSource {

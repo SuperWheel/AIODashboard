@@ -9,6 +9,17 @@ export interface CalendarEntry {
   kind: EntryKind;
   /** 只有 event 有：日程自己的颜色 */
   color?: string;
+  /** 这一天里排在哪：全天的为空，之后按钟点，没有钟点的和做完的在最后。没给按空算 */
+  at?: string;
+}
+
+/** 格子里的一条系统日程。内容没变时要沿用同一个数组，格子才不会重画，见 systemLines */
+export interface SystemLine {
+  key: string;
+  label: string;
+  color: string;
+  at: string;
+  ended: boolean;
 }
 
 /** 月汇总里的一天。没有任何安排的日子可以不返回。特殊日不在这里，由页面另外合进来。 */

@@ -1,20 +1,21 @@
 import { memo, type CSSProperties } from "react";
 import { Presence } from "../motion";
 import { dayTitle } from "./dates";
-import { LINE_ICON, numberLift, overflowsLine, specialLineWidth, visibleLines, workLevel } from "./layout";
+import { iconLineWidth, LINE_ICON, numberLift, overflowsLine, visibleLines, workLevel } from "./layout";
 import { coverColor, DEFAULT_EVENT_COLOR } from "../days/color";
 import { KindIcon } from "../days/icons";
 import { KIND_LABEL } from "../days/text";
 import type { DayView } from "../days/types";
-import type { CalendarDay } from "./types";
+import { CalendarIcon } from "../home/icons";
+import type { CalendarDay, SystemLine } from "./types";
 
 interface DayCellProps {
   day: string;
   info: CalendarDay | undefined;
   /** 没有就不给，免得每次都是新数组 */
   specials?: DayView[];
-  /** 当天有几个系统日程。只传条数，日程重读后没变的格子不用重画 */
-  systemEvents?: number;
+  /** 当天的系统日程。没有就不给；重读后内容没变的要传同一个数组，格子就不用重画 */
+  systemEvents?: SystemLine[];
   inMonth: boolean;
   isToday: boolean;
   selected: boolean;
@@ -40,6 +41,26 @@ function describe(
   if (parts.length === (isToday ? 2 : 1)) parts.push("没有安排");
   return parts.join("，");
 }
+
+/** 整月展开时写的几条：特殊日在前，其余按时间，AIOlist 的和系统日历的混着排。 */
+function linesOf(info: CalendarDay | undefined, specials: DayView[], system: SystemLine[]) {
+  const own = (info?.entries ?? []).map(({ id, label, kind, color, at = "" }) =>
+    // 色块上是白字，自选的颜色太浅时压深一点
+    ({ id, label, kind: kind as string, color: color && coverColor(color), at, icon: null, tint: undefined }));
+  const theirs = system.map(({ key, label, color, at, ended }) => ({
+    id: key, label, kind: ended ? "done" : "event", color: ended ? undefined : color, at,
+    icon: <CalendarIcon size={LINE_ICON.size} />, tint: undefined,
+  }));
+  return [
+    ...specials.map(({ day: s }) => ({
+      id: s.id, label: s.name, kind: "special", color: s.color, at: "",
+      icon: <KindIcon kind={s.kind} size={LINE_ICON.size} />, tint: s.color,
+    })),
+    ...[...own, ...theirs].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
+  ];
+}
+
+const NONE: never[] = [];
 
 /** 还没做完、系统日程、特殊日，前两种一天各一个。 */
 function Dots({ open, system, specials, onJade }: {
@@ -68,7 +89,7 @@ function Dots({ open, system, specials, onJade }: {
 }
 
 export default memo(function DayCell({
-  day, info, specials = [], systemEvents = 0, inMonth, isToday, selected, offWeek, fullRow, lineWidth, onPick,
+  day, info, specials = NONE, systemEvents = NONE, inMonth, isToday, selected, offWeek, fullRow, lineWidth, onPick,
 }: DayCellProps) {
   const number = Number(day.slice(8));
   const strong = isToday || selected;
@@ -79,21 +100,17 @@ export default memo(function DayCell({
       ? "var(--nx-ink)"
       : inMonth ? "var(--nx-ink-2)" : "var(--nx-ink-done)";
 
-  const lines = fullRow ? [
-    ...specials.map(({ day: s }) => ({ id: s.id, label: s.name, kind: "special", color: s.color, special: s })),
-    // 色块上是白字，自选的颜色太浅时压深一点
-    ...(info?.entries ?? []).map((e) => ({ ...e, color: e.color && coverColor(e.color), special: undefined })),
-  ] : [];
+  const lines = fullRow ? linesOf(info, specials, systemEvents) : NONE;
   const { shown, more } = visibleLines(lines.length, fullRow ?? 0);
   const open = (info?.open ?? 0) > 0;
-  const system = systemEvents > 0;
+  const system = systemEvents.length > 0;
   const lift = numberLift(open || system, specials.length > 0);
   const fullColor = selected ? "#fff" : inMonth || isToday ? "var(--nx-ink)" : "var(--nx-ink-done)";
 
   return (
     <button
       type="button"
-      aria-label={describe(day, info, specials, systemEvents, isToday)}
+      aria-label={describe(day, info, specials, systemEvents.length, isToday)}
       aria-current={isToday ? "date" : undefined}
       aria-pressed={selected}
       onClick={(e) => onPick(day, e.currentTarget)}
@@ -130,17 +147,15 @@ export default memo(function DayCell({
             {lines.slice(0, shown).map((line) => (
               <span
                 key={line.id}
-                className={`cal-line cal-line-${line.kind}`}
+                className={`cal-line cal-line-${line.kind} ${line.icon ? "cal-line-icon" : ""}`.trimEnd()}
                 style={line.color ? ({ "--c": line.color } as CSSProperties) : undefined}
               >
-                {line.special && (
-                  <span className="flex flex-none" style={{ color: line.special.color }}>
-                    <KindIcon kind={line.special.kind} size={LINE_ICON.size} />
-                  </span>
+                {line.icon && (
+                  <span className="flex flex-none" style={line.tint ? { color: line.tint } : undefined}>{line.icon}</span>
                 )}
                 <span
                   className={`cal-line-text ${
-                    overflowsLine(line.label, line.special ? specialLineWidth(lineWidth) : lineWidth) ? "cal-line-fade" : ""
+                    overflowsLine(line.label, line.icon ? iconLineWidth(lineWidth) : lineWidth) ? "cal-line-fade" : ""
                   }`}
                 >
                   {line.label}

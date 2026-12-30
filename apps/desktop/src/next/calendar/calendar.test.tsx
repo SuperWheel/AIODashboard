@@ -27,6 +27,7 @@ const today = "2026-12-26";
 const specials = daysOn([{
   id: "anniversary", name: "在一起", kind: "anniversary", date: "2023-12-27",
   repeat: "yearly", note: null, color: "#C4588F", reminders: [],
+  source: "aiolist", source_readonly: false,
 }], day, today);
 const info: CalendarDay = {
   day, total: 4, open: 2, done: 1, events: 1,

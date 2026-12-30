@@ -20,8 +20,8 @@ export interface DaysPageProps {
   onNewDay(kind: DayKind): void;
   /** 详情里点了编辑 */
   onEditDay(id: string): void;
-  /** 弹确认窗，用户同意才返回 true；删除由本页接着做 */
-  onConfirmDelete(ids: string[]): Promise<boolean>;
+  /** 弹确认窗，用户同意才返回真；删除由本页接着做，给了函数的删成后调用 */
+  onConfirmDelete(ids: string[]): Promise<boolean | (() => void)>;
 }
 
 /** 列表本身，或正在挑首页卡片 / 挑要删除的 */
@@ -97,8 +97,9 @@ export default function DaysPage({ model, onBack, backRef, onNewDay, onEditDay, 
     if (confirming.current) return;
     confirming.current = true;
     try {
-      if (!(await onConfirmDelete(chosen))) return;
-      model.remove(chosen);
+      const agreed = await onConfirmDelete(chosen);
+      if (!agreed) return;
+      model.remove(chosen, agreed === true ? undefined : agreed);
       setMode(LIST);
     } finally {
       confirming.current = false;

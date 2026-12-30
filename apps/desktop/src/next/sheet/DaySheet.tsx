@@ -12,7 +12,7 @@ import { TrashIcon } from "./icons";
 import { DateWheels, TimeWheels } from "./pickers";
 import type { DayFormValue, DayKind, SheetCarry, SheetKind } from "./types";
 import {
-  Card, Choices, Divider, GrowingText, Pill, Reveal, Row, Sheet, SheetContent, TypeTabs, useAccordion, useSheetValue, ValueRow,
+  Card, Choices, Divider, GrowingText, LockNote, Pill, Reveal, Row, Sheet, SheetContent, TypeTabs, useAccordion, useSheetValue, ValueRow,
 } from "./ui";
 
 export type DayPanel = "color" | "date" | "repeat" | "remind";
@@ -32,6 +32,8 @@ export interface DaySheetProps {
   onDelete?(): void;
   /** 不传就不显示那排类型 */
   onSwitchType?(kind: SheetKind, carry: SheetCarry): void;
+  /** 从系统日历读入的；readonly 时名称、日期、重复改不了 */
+  origin?: { readonly: boolean };
   hideRepeat?: boolean;
   hideRemind?: boolean;
   saving?: boolean;
@@ -55,7 +57,8 @@ export function DaySheet(props: DaySheetProps) {
 }
 
 export function DayForm(props: DaySheetProps & { title: string }) {
-  const { kind, mode = "new", onSwitchType } = props;
+  const { kind, mode = "new", onSwitchType, origin } = props;
+  const locked = !!origin?.readonly;
   const [now] = useState(() => props.now ?? new Date());
   const today = localDay(now);
   const [value, setValue] = useSheetValue<DayFormValue>(() => ({
@@ -93,6 +96,11 @@ export function DayForm(props: DaySheetProps & { title: string }) {
         />
       )}
 
+      {origin && (
+        <LockNote>
+          {locked ? "来自系统日历。它所在的日历是只读的，名称、日期和重复改不了，其他照常" : "来自系统日历，名称、日期和重复改了会写回去"}
+        </LockNote>
+      )}
       <Card>
         <div className="flex min-h-[58px] items-center gap-[10px] px-[18px]">
           <span className="flex flex-none" style={{ color: value.color }}>
@@ -102,10 +110,11 @@ export function DayForm(props: DaySheetProps & { title: string }) {
             aria-label="名称"
             value={value.title}
             placeholder={PLACEHOLDERS[kind]}
+            readOnly={locked}
             enterKeyHint="done"
             onChange={(e) => patch({ title: e.target.value })}
             onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && e.currentTarget.blur()}
-            className="h-[58px] min-w-0 flex-1 bg-transparent text-[18px] leading-[1.3] font-semibold text-ellipsis"
+            className="h-[58px] min-w-0 flex-1 bg-transparent text-[18px] leading-[1.3] font-semibold text-ellipsis read-only:text-[#A9AFBA]"
           />
         </div>
         <Divider />
@@ -134,7 +143,7 @@ export function DayForm(props: DaySheetProps & { title: string }) {
               </>
             )}
           </span>
-          <Pill open={panel === "date"} label={`日期：${value.date}`} onClick={() => toggle("date")}>
+          <Pill open={panel === "date"} disabled={locked} label={`日期：${value.date}`} onClick={() => toggle("date")}>
             {value.date.replaceAll("-", "/")}
           </Pill>
         </Row>
@@ -148,7 +157,7 @@ export function DayForm(props: DaySheetProps & { title: string }) {
         </Reveal>
         {!props.hideRepeat && (
           <>
-            <ValueRow label="重复" tall value={REPEAT_TEXT[value.repeat]} open={panel === "repeat"} onClick={() => toggle("repeat")} />
+            <ValueRow label="重复" tall value={REPEAT_TEXT[value.repeat]} open={panel === "repeat"} disabled={locked} onClick={() => toggle("repeat")} />
             <Reveal open={panel === "repeat"} last>
               <Choices
                 label="重复"

@@ -5,7 +5,7 @@ import type { SystemEvent } from "./types";
 
 /**
  * 当天清单里的一行系统日程。版式和特殊日那一行一致：图标在勾选框那一格，不能打勾也不能左滑。
- * 右边写所属日历，和 AIOlist 自己的日程区分开。
+ * 右边固定写「系统日历」，和 AIOlist 自己的日程区分开；在哪个日历里，点开详情能看到。
  */
 export default function SystemEventRow({ event, now, dated, onOpen }: {
   event: SystemEvent;
@@ -45,7 +45,7 @@ export default function SystemEventRow({ event, now, dated, onOpen }: {
         <span className="nx-num truncate text-[13px] leading-[1.3] text-[var(--nx-ink-3)]">{sub}</span>
       </span>
       <span className="ml-[8px] max-w-[84px] flex-none truncate text-[12px] leading-[1.3] text-[var(--nx-ink-3)]">
-        {event.calendar_name}
+        系统日历
       </span>
     </button>
   );

@@ -40,7 +40,8 @@ export default function SystemPage({
   useEffect(() => exporting.enterPage(), [exporting]);
 
   // 后台还在写：排队的条数跟着变，写不动时也不一直问
-  const writing = exportView.status?.state === "on" && exportView.status.waiting > 0;
+  const { status } = exportView;
+  const writing = !!status && (status.state === "on" || status.days.on) && status.waiting > 0;
   useEffect(() => {
     if (!writing) return;
     let left = 15;

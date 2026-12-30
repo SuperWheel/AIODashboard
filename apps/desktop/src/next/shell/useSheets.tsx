@@ -188,6 +188,11 @@ function SheetLayer({ store, latest, loadAlarm }: {
       const { detail, after } = await originals.check([id]);
       await askDelete(title, () => todo.setDeleted(id, true), detail, () => void after());
     };
+    const deleteDay = async (day: SpecialDay) => {
+      const { days, originals } = latest.current;
+      const { detail, after } = await originals.checkDays([day]);
+      await askDelete(dayDeleteQuestion(1), () => days.remove([day.id]), detail, () => void after());
+    };
     const shared = { session: which, saving, now: currentTime(), onClose: close };
     const todoProps = { ...shared, tags, onCreateTag, alarm };
     const saveNew = (value: TodoFormValue) => save(() => createTodo(latest.current.todo, value), value);
@@ -225,7 +230,8 @@ function SheetLayer({ store, latest, loadAlarm }: {
             const patch = dayChanges(day, value);
             if (Object.keys(patch).length > 0) await latest.current.days.edit(day.id, patch);
           }, value) : saveNewDay}
-          onDelete={day ? () => void askDelete(dayDeleteQuestion(1), () => latest.current.days.remove([day.id])) : undefined}
+          origin={day?.source === "system" ? { readonly: day.source_readonly } : undefined}
+          onDelete={day ? () => void deleteDay(day) : undefined}
         />
         <ConfirmDialog
           open={!!question}

@@ -165,6 +165,7 @@ describe("搜索", () => {
     expect(await search("on", "系统日历")).toEqual([
       ["系统日历", "已开启", "connector_system_calendar"], ["写进系统日历", "已关闭", "system_export"], ["系统连接", "系统日历已开启", "system"],
     ]);
+    expect(await search("on", "特殊日")).toContainEqual(["读入特殊日", "已关闭", "system_days"]);
     expect(await search("on", "写进")).toEqual([["写进系统日历", "已关闭", "system_export"]]);
     expect(await search("mobile_only", "写进")).toEqual([]);
     expect(await search("on", "锁屏")).toEqual([["锁屏显示标题", "已关闭", "reminder_show_title"]]);
@@ -187,10 +188,10 @@ describe("系统日程的行和详情", () => {
   const [first, second, , , holiday] = sampleEvents("2026-12-30");
   const row = (event: typeof first) => renderToStaticMarkup(<SystemEventRow event={event} now={now} onOpen={noop} />);
 
-  it("没有勾选框，写时间、地点和所属日历；结束的变淡", () => {
+  it("没有勾选框，写时间、地点，右边固定写「系统日历」；结束的变淡", () => {
     const html = row(second);
     expect(html).not.toContain("checkbox");
-    expect(textOf(html)).toMatch(/14:00–15:30 · 进行中 · 望京 SOHO T1 28 层 2805 会议室 工作$/);
+    expect(textOf(html)).toMatch(/14:00–15:30 · 进行中 · 望京 SOHO T1 28 层 2805 会议室 系统日历$/);
     expect(html).not.toContain("data-ended");
     expect(row(first)).toContain("data-ended");
     expect(textOf(row(first))).toContain("09:30–10:30 · 已结束");
@@ -210,7 +211,8 @@ describe("系统日程的行和详情", () => {
     expect(render(null)).toBe("");
     const text = textOf(render(second));
     expect(text).toContain("在系统日历里打开");
-    expect(text).toContain("今天 14:00–15:30 进行中 工作 地点：望京 SOHO T1");
+    expect(text).toContain("今天 14:00–15:30 进行中 系统日历 地点：望京 SOHO T1");
+    expect(text).toContain("来自系统日历「工作」");
     expect(render(second).match(/<button/g)).toHaveLength(2);
     expect(textOf(render(holiday))).not.toContain("地点");
   });
@@ -234,6 +236,10 @@ it("命令名和参数与接口约定一致", async () => {
   await s.takeMissed();
   await s.takeOpened();
   const item = { kind: "todo" as const, id: "tdo_1", title: "只留在这边", day: null, time: null, repeat: false };
+  const form = {
+    title: "周会", location: "", all_day: false, start_day: "2026-12-30", start_time: "10:00", end_day: "2026-12-30",
+    end_time: "11:00", reminders: [15], repeat: "weekly" as const, repeat_interval: 1, repeat_weekdays: [3],
+  };
   await s.exportStatus();
   await s.requestExport();
   await s.previewExport();
@@ -248,9 +254,15 @@ it("命令名和参数与接口约定一致", async () => {
   await s.exportItem("todo", "tdo_1");
   await s.eventDetail({ event_id: "9007199254740993", calendar_id: "11", begin: 1 });
   await s.convertEvent("d1", "series");
-  await s.deleteEvent("d1", "once");
+  await s.deleteEvent("d1", "once", false);
+  await s.editEvent("d1", "series", form, true);
   await s.confirmDeletes([item]);
   await s.keepOriginals([item]);
+  await s.previewWithdraw();
+  await s.withdrawTodos("w1");
+  await s.previewDays();
+  await s.confirmDays("s1", ["k1"]);
+  await s.disableDays("remove");
   const items = [{ kind: "todo", id: "tdo_1" }];
   expect(call.mock.calls).toEqual([
     ["connector_list"],
@@ -280,8 +292,14 @@ it("命令名和参数与接口约定一致", async () => {
     ["system_export_item", { kind: "todo", id: "tdo_1" }],
     ["system_calendar_detail", { eventId: "9007199254740993", calendarId: "11", begin: 1 }],
     ["system_calendar_convert", { token: "d1", scope: "series" }],
-    ["system_calendar_delete", { token: "d1", scope: "once" }],
+    ["system_calendar_delete", { token: "d1", scope: "once", guestsConfirmed: false }],
+    ["system_calendar_edit", { token: "d1", scope: "series", form, guestsConfirmed: true }],
     ["system_calendar_confirm_delete", { items }],
     ["system_calendar_keep_original", { items }],
+    ["system_todo_withdraw_preview"],
+    ["system_todo_withdraw", { token: "w1" }],
+    ["system_days_preview"],
+    ["system_days_confirm", { token: "s1", skip: ["k1"] }],
+    ["system_days_disable", { mode: "remove" }],
   ]);
 });

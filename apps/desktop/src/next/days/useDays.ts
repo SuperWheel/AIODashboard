@@ -14,7 +14,8 @@ export interface DaysModel {
   reload(): void;
   reorder(ids: string[]): void;
   pickHome(ids: string[] | null): void;
-  remove(ids: string[]): void;
+  /** done 在删成之后调用 */
+  remove(ids: string[], done?: () => void): void;
 }
 
 /** 总览和全部特殊日页共用一份：在外面调用一次，两边都传进去。 */
@@ -81,10 +82,13 @@ export function useDays(source: DaysSource, today: string, refreshKey = 0): Days
     [change, source],
   );
   const remove = useCallback(
-    (ids: string[]) =>
+    (ids: string[], done?: () => void) =>
       change(
         (s) => ({ ...s, days: s.days.filter((d) => !ids.includes(d.id)) }),
-        () => source.remove(ids),
+        async () => {
+          await source.remove(ids);
+          done?.();
+        },
         "没能删除，已恢复原样",
       ),
     [change, source],

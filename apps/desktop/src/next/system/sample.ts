@@ -18,7 +18,8 @@ export type Scenario =
 const CALENDARS: SystemCalendar[] = [
   ["11", "工作", "work@example.com", "#2f7fd8", true],
   ["12", "个人", "me@example.com", "#c4588f", true],
-  ["13", "家庭", "me@example.com", "#c08424", true],
+  // 有的手机给的是系统内部的名字
+  ["13", "calendar_displayname_local", "account_name_local", "#c08424", true],
   ["14", "中国节假日", "holiday@example.com", "#d2553b", false],
   ["15", "通讯录里的生日", "", "#ffd666", false],
 ].map(([id, name, account_name, color, writable]) => ({
@@ -59,7 +60,9 @@ export function createSampleSystemSource(
   scenario: Scenario = fromAddress(), exporting: ExportScenario = exportFromAddress(),
 ): SystemSource {
   const gone = new Set<string>();
-  const allEvents = () => sampleEvents(localDay(currentTime())).filter((e) => !gone.has(e.event_id));
+  const edits = new Map<string, Partial<SystemEvent>>();
+  const allEvents = () => sampleEvents(localDay(currentTime()))
+    .filter((e) => !gone.has(e.event_id)).map((e) => ({ ...e, ...edits.get(e.key) }));
   const on = ["on", "needs_permission", "error", "reselect"].includes(scenario);
   let access: Access = ["off", "denied"].includes(scenario) ? "unasked"
     : scenario === "blocked" ? "blocked"
@@ -91,7 +94,8 @@ export function createSampleSystemSource(
     return { access, calendars, suggested: calendars.filter((c) => c.writable).map((c) => c.id) };
   };
   return {
-    ...createSampleExport(scenario === "mobile_only" ? "mobile_only" : exporting, CALENDARS, allEvents, (id) => void gone.add(id)),
+    ...createSampleExport(scenario === "mobile_only" ? "mobile_only" : exporting, CALENDARS, allEvents, (id) => void gone.add(id),
+      (key, patch) => void edits.set(key, { ...edits.get(key), ...patch })),
     connectors: async () => [calendarInfo(), {
       id: "system_todo", name: "系统待办", summary: "连接手机上的待办清单", state: "unsupported",
       note: "还不支持",

@@ -3,11 +3,10 @@ import { DEFAULT_EVENT_COLOR } from "../days/color";
 import type { DayView } from "../days/types";
 import { formatShortDay, monthOf, weekdayOrder, type WeekStart } from "../model/day";
 import { DURATION, EASE, SnapCalendar, SwipePager, type CalendarView } from "../motion";
-import type { SystemEvent } from "../system/types";
 import DayCell from "./DayCell";
 import { type calendarPages, WEEKDAYS } from "./dates";
 import { CARD_RADIUS, CLIP_BLEED, FOOTER_HEIGHT, fullGrid, gridRange, isFullSettled, legendHasSystem, monthMorph, ROW_HEIGHT } from "./layout";
-import type { CalendarDay } from "./types";
+import type { CalendarDay, SystemLine } from "./types";
 
 type Page = ReturnType<typeof calendarPages>["current"];
 interface GridProps {
@@ -15,7 +14,7 @@ interface GridProps {
   days: ReadonlyMap<string, CalendarDay>;
   specials: ReadonlyMap<string, DayView[]>;
   /** 每天的系统日程，没开启时是空的 */
-  systemEvents: ReadonlyMap<string, SystemEvent[]>;
+  systemEvents: ReadonlyMap<string, SystemLine[]>;
   space: number;
   width: number;
   onPick: (day: string, cell: HTMLElement) => void;
@@ -45,7 +44,7 @@ const Grid = memo(function Grid({
           day={day}
           info={days.get(day)}
           specials={specials.get(day)}
-          systemEvents={systemEvents.get(day)?.length}
+          systemEvents={systemEvents.get(day)}
           inMonth={monthOf(day) === page.cursor.month}
           isToday={day === today}
           selected={day === page.cursor.selected}

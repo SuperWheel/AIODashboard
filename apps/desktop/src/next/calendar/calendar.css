@@ -30,10 +30,12 @@
 .nx .cal-line-event { color: #fff; background: var(--c); }
 .nx .cal-line-late { color: var(--nx-late); background: color-mix(in srgb, var(--nx-late-box) 13%, #fff); }
 .nx .cal-line-done { color: var(--nx-ink-3); background: rgb(20 24 33 / 0.055); }
-.nx .cal-line-special {
+.nx .cal-line-icon {
   display: flex;
   align-items: center;
   gap: 2px;
+}
+.nx .cal-line-special {
   font-weight: 700;
   color: color-mix(in srgb, var(--c) 74%, #141821);
   background: color-mix(in srgb, var(--c) 16%, #fff);
