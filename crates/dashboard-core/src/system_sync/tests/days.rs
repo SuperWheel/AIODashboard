@@ -290,7 +290,10 @@ fn t30_empty_errors_and_permission_loss_do_not_delete_bulk_requires_confirmation
         p.state().blank = fault == 0;
         p.state().offline = fault == 1;
         p.state().permitted = fault != 2;
-        s.perform(&e, Request::Sync).unwrap();
+        let status = &s.perform(&e, Request::Sync).unwrap()["status"];
+        // 只开了读入，读不出来也要让用户看到
+        assert_eq!(status["state"], "off");
+        assert!(status["paused"].is_string(), "{fault}");
         assert_eq!(a.links().len(), 5);
         assert_eq!(service::list(&a.db).unwrap().len(), 5);
     }

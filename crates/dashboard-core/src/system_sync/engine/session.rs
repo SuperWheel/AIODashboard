@@ -259,7 +259,12 @@ fn status<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<ExportStatus>
         out.calendar = cal;
         out.system_rings = e.phone.permissions().is_ok_and(|p| p.rings);
         out.unwritten = e.unwritten()?;
-    } else if !out.days.on {
+    } else if out.days.on {
+        // 没开写入时没有 needs_permission 这个状态，读不出来统一按不可用显示。
+        out.paused = s
+            .pause
+            .map(|p| if p == "permission" { "unavailable" } else { p });
+    } else {
         return Ok(out);
     }
     let jobs = db::jobs(e.db)?;
