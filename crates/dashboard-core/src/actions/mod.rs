@@ -170,7 +170,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     let color = json!({"type":"string","description":"颜色中文名或 #RRGGBB"});
     add(
         "connector.list",
-        "查看系统连接和开启状态",
+        "查看连接和开启状态",
         json!({}),
         &[],
         PhoneQuery,

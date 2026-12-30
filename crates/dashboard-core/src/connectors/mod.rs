@@ -1,9 +1,13 @@
 pub(crate) mod calendar;
+mod hub;
+#[cfg(test)]
+mod hub_tests;
 #[cfg(test)]
 mod tests;
 
 pub use calendar::{agenda_for_assistant, range, AssistantAgenda, AssistantEvent, CalendarRange};
 pub use dashboard_domain::system::{Access, ConnectorState, SystemCalendar, SystemEvent};
+pub use hub::{connect, hub, request, stop, Grant, GrantStatus, HubEntry, Phase};
 
 use crate::{log_activity, todo_service, CoreError, CoreResult};
 use chrono::Utc;
@@ -68,6 +72,14 @@ pub struct Registration {
     pub status: fn(&Connection, Option<&dyn SystemBridge>) -> CoreResult<ConnectorState>,
     #[serde(skip)]
     pub note: Option<&'static str>,
+    #[serde(skip)]
+    pub glyph: &'static str,
+    #[serde(skip)]
+    pub grants: &'static [Grant],
+    #[serde(skip)]
+    pub access: hub::GrantAccess,
+    #[serde(skip)]
+    lifecycle: Option<&'static hub::Lifecycle>,
 }
 
 pub fn registry() -> Vec<Registration> {
@@ -75,7 +87,11 @@ pub fn registry() -> Vec<Registration> {
         Registration {
             id: CALENDAR,
             name: "系统日历",
-            summary: "在 AIOlist 里查看手机日历的日程",
+            summary: "读写手机日历里的日程和特殊日",
+            glyph: "calendar",
+            grants: hub::CALENDAR_GRANTS,
+            access: hub::calendar_access,
+            lifecycle: Some(&hub::CALENDAR_LIFECYCLE),
             platforms: &["android"],
             permissions: &["READ_CALENDAR", "WRITE_CALENDAR"],
             tools: {
@@ -105,7 +121,11 @@ pub fn registry() -> Vec<Registration> {
         Registration {
             id: "system_todo",
             name: "系统待办",
-            summary: "连接手机上的待办清单",
+            summary: "和手机自带的待办互相同步",
+            glyph: "todo",
+            grants: &[],
+            access: |_, _| Ok(vec![]),
+            lifecycle: None,
             platforms: &["android"],
             permissions: &[],
             tools: vec![],
@@ -221,10 +241,17 @@ fn enabled(c: &Connection, key: &str) -> CoreResult<bool> {
 }
 
 fn status(bridge: Option<&dyn SystemBridge>, show: bool) -> ConnectorState {
-    match bridge {
+    calendar_state(show, bridge.map(|b| move || b.calendar_access()))
+}
+
+fn calendar_state(
+    show: bool,
+    access: Option<impl FnOnce() -> CoreResult<Access>>,
+) -> ConnectorState {
+    match access {
         None => ConnectorState::MobileOnly,
         Some(_) if !show => ConnectorState::Off,
-        Some(b) => match b.calendar_access() {
+        Some(read) => match read() {
             Ok(Access::Granted) => ConnectorState::On,
             Ok(_) => ConnectorState::NeedsPermission,
             Err(_) => ConnectorState::Error,
@@ -347,6 +374,9 @@ pub fn set(
         .map(|ids| resolve(bridge, ids))
         .transpose()?;
     todo_service::write(c, |tx| {
+        if let Some(show) = patch.show {
+            hub::preserve_connection(tx, show)?;
+        }
         let mut keys = vec![];
         let mut detail = json!({});
         for (key, value, name) in [

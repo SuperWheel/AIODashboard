@@ -11,7 +11,7 @@ use url::form_urlencoded::Serializer;
 pub(super) fn section(key: &str) -> &'static str {
     match key {
         "model" => "模型服务",
-        "system" => "系统连接",
+        "system" => "连接",
         "sync" => "同步",
         "appearance" => "外观",
         "data" => "数据",

@@ -7,6 +7,11 @@ internal fun systemAccess(granted: Boolean, asked: Boolean, rationale: Boolean) 
     else -> "blocked"
 }
 
+// 同组已有授权时，系统可以直接补授另一项，即使此前不再弹窗。
+internal fun shouldRequest(states: List<String>, otherGranted: Boolean = false) =
+    states.any { it != "granted" } &&
+        (otherGranted || "granted" in states || "blocked" !in states)
+
 internal fun notificationAccess(permission: String?, enabled: Boolean, channelEnabled: Boolean) = when {
     !channelEnabled -> "blocked"
     permission != null && permission != "granted" -> permission
