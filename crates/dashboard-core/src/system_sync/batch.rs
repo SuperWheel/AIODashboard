@@ -102,7 +102,9 @@ pub fn first_batch<T: TimeZone>(
             }
         }
         let c = next_start(c, today, &completed)?;
-        if c.time.start().is_some_and(|d| d < today) {
+        if c.time.start().is_some_and(|d| d < today)
+            && !(matches!(c.time, Time::Special { .. }) && c.repeat.is_some())
+        {
             return Err(Skip::Past);
         }
         let p = to_write(&c, zone, tz)?;

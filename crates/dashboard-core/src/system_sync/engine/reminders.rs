@@ -323,20 +323,22 @@ pub fn verified_reminders(
         return Ok(keys);
     }
     let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(target) = settings_repo::get(c, TARGET)?
+    let target = settings_repo::get(c, TARGET)?
         .map(|s| decode::<Option<SystemCalendar>>(&s))
         .transpose()?
-        .flatten()
-    else {
-        return Ok(keys);
-    };
-    let links = db::links(c, &target.id)?
-        .into_iter()
-        .filter(|l| {
-            l.state == "linked" && l.origin == "aiolist" && l.note.is_none() && l.event_id.is_some()
-        })
-        .collect::<Vec<_>>();
-    if links.is_empty() {
+        .flatten();
+    let mut groups = BTreeMap::<String, Vec<Record>>::new();
+    for l in db::all(c)? {
+        if l.state == "linked"
+            && l.origin == "aiolist"
+            && l.note.is_none()
+            && l.event_id.is_some()
+            && (target.as_ref().is_some_and(|t| t.id == l.calendar_id) || legacy(&l))
+        {
+            groups.entry(l.calendar_id.clone()).or_default().push(l);
+        }
+    }
+    if groups.is_empty() {
         return Ok(keys);
     }
     let access = phone.permissions()?;
@@ -344,63 +346,73 @@ pub fn verified_reminders(
         return Ok(keys);
     }
     let calendars = phone.calendars()?;
-    let Some(cal) = default_calendar(&calendars, Some(&target)).filter(|v| v.visible) else {
-        return Ok(keys);
-    };
-    let ids = links
-        .iter()
-        .filter_map(|l| l.event_id.clone())
-        .collect::<Vec<_>>();
-    let batch = phone.entries(cal, &ids)?;
-    if !batch.calendar || batch.live_count == 0 {
-        return Ok(keys);
-    }
-    let mut entries = BTreeMap::new();
-    for e in batch.entries {
-        if e.calendar_id != cal.id
-            || !ids.contains(&e.event_id)
-            || entries.insert(e.event_id.clone(), e).is_some()
-        {
-            return Err(unavailable());
-        }
-    }
-    for l in links {
-        let Ok(b) = base(&l) else { continue };
-        let Some(e) = entries.get(&b.actual.event_id) else {
+    for (id, links) in groups {
+        let Some(cal) = calendars
+            .iter()
+            .find(|v| v.id == id && v.visible && v.writable)
+        else {
             continue;
         };
-        if !belongs(&l, cal)?
-            || !matches_link(&l, &b, e)
-            || *e != b.actual
-            || e.has_guests
-            || e.cancelled
-            || e.deleted
-            || b.pending.is_some()
-            || b.readonly
-            || db::queued(c, &l.key)?
-        {
+        let target_matches = target
+            .as_ref()
+            .is_some_and(|t| default_calendar(std::slice::from_ref(cal), Some(t)).is_some());
+        let ids = links
+            .iter()
+            .filter_map(|l| l.event_id.clone())
+            .collect::<Vec<_>>();
+        let batch = phone.entries(cal, &ids)?;
+        if !batch.calendar || batch.live_count == 0 {
             continue;
         }
-        let Ok(Some(i)) = LocalItems.get(c, &l.key) else {
-            continue;
-        };
-        if i.content != b.source
-            || i.done != b.done
-            || i.completed != b.completed
-            || i.child
-            || i.deleted
-            || i.content.reminders.minutes.is_empty()
-        {
-            continue;
+        let mut entries = BTreeMap::new();
+        for e in batch.entries {
+            if e.calendar_id != cal.id
+                || !ids.contains(&e.event_id)
+                || entries.insert(e.event_id.clone(), e).is_some()
+            {
+                return Err(unavailable());
+            }
         }
-        let Ok(minutes) = remind::encode(&i.content) else {
-            continue;
-        };
-        if minutes.len() == i.content.reminders.minutes.len()
-            && matching(e, &minutes).len() == minutes.len()
-            && (!i.content.reminders.alarm || e.alarm == Some(true))
-        {
-            keys.insert(l.key);
+        for l in links {
+            let Ok(b) = base(&l) else { continue };
+            let Some(e) = entries.get(&b.actual.event_id) else {
+                continue;
+            };
+            let legacy = matches!(b.source.time, Time::Todo { .. });
+            if (!target_matches && !legacy)
+                || !belongs(&l, cal)?
+                || !matches_link(&l, &b, e)
+                || *e != b.actual
+                || e.has_guests
+                || e.cancelled
+                || e.deleted
+                || b.pending.is_some()
+                || b.readonly
+                || !legacy && db::queued(c, &l.key)?
+            {
+                continue;
+            }
+            let Ok(Some(i)) = LocalItems.get(c, &l.key) else {
+                continue;
+            };
+            if i.content != b.source
+                || i.done != b.done
+                || i.completed != b.completed
+                || i.child
+                || i.deleted
+                || i.content.reminders.minutes.is_empty()
+            {
+                continue;
+            }
+            let Ok(minutes) = remind::encode(&i.content) else {
+                continue;
+            };
+            if minutes.len() == i.content.reminders.minutes.len()
+                && matching(e, &minutes).len() == minutes.len()
+                && (!i.content.reminders.alarm || e.alarm == Some(true))
+            {
+                keys.insert(l.key);
+            }
         }
     }
     Ok(keys)

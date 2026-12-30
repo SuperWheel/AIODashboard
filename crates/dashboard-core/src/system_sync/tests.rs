@@ -436,7 +436,7 @@ fn t51_t52_t53_special_days() {
         kind: SpecialDayKind::Countdown,
         day: date("2027-02-28"),
     };
-    assert_eq!(to_write(&c, "UTC", &Utc).unwrap_err(), Skip::Countdown);
+    roundtrip(&c);
 }
 
 fn variant(n: u8) -> Content {
@@ -655,6 +655,7 @@ pub(super) fn calendar() -> SystemCalendar {
         writable: true,
         visible: true,
         primary: true,
+        birthday: false,
     }
 }
 #[test]
@@ -776,7 +777,9 @@ fn t15_t53_preview() {
         child: true,
         ..make(sample())
     });
-    let mut existing = saved(write(&birthday()));
+    let mut existing = saved(write(
+        &next_start(&birthday(), date("2027-01-01"), &[]).unwrap(),
+    ));
     existing.title = "小明生日 🎂".into();
     let plan = first_batch(
         &items,
@@ -876,7 +879,7 @@ fn t53_duplicate_uses_local_day_for_timed_entries() {
     let mut e = saved(write(&sample()));
     e.title = "小明生日".into();
     e.begin = east()
-        .with_ymd_and_hms(2027, 2, 28, 1, 0, 0)
+        .with_ymd_and_hms(2026, 2, 28, 1, 0, 0)
         .unwrap()
         .timestamp_millis();
     e.end = Some(e.begin + 1800000);

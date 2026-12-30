@@ -30,6 +30,8 @@ pub struct SystemCalendar {
     pub writable: bool,
     pub visible: bool,
     pub primary: bool,
+    #[serde(default)]
+    pub birthday: bool,
 }
 
 #[derive(Serialize)]

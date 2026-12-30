@@ -22,6 +22,8 @@ pub struct SpecialDayOccurrence {
 pub struct SpecialDayView {
     #[serde(flatten)]
     pub special_day: SpecialDay,
+    pub source: &'static str,
+    pub source_readonly: bool,
     pub occurrence: SpecialDayOccurrence,
     pub elapsed_days: Option<i64>,
     pub is_past: bool,
@@ -172,6 +174,8 @@ pub(crate) fn project(
         let start = parse_day(&d.day)?;
         let date = next(start, d.repeat == SpecialDayRepeat::Yearly, today)?;
         views.push(SpecialDayView {
+            source: "aiolist",
+            source_readonly: false,
             occurrence: occurrence(&d, start, date, today),
             elapsed_days: (start <= today).then_some((today - start).num_days()),
             is_past: date < today,

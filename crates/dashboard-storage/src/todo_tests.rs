@@ -57,7 +57,7 @@ fn explicit_directory_and_version_ceiling() -> rusqlite::Result<()> {
     assert!(migrate(&c).is_err());
     drop(c);
     let msg = open_in_dir(&dir).unwrap_err().to_string();
-    assert!(msg.contains("21") && msg.contains("20"), "{msg}");
+    assert!(msg.contains("22") && msg.contains("21"), "{msg}");
     std::fs::remove_dir_all(dir).unwrap();
     Ok(())
 }
@@ -804,7 +804,7 @@ fn t21_v19_preserves_rows_and_recovers_latest_valid_alarm() -> rusqlite::Result<
     migrate(&c)?;
     migrate(&c)?;
     unchanged(&c, "original", "todos")?;
-    assert_eq!(checked_version(&c)?, 20);
+    assert_eq!(checked_version(&c)?, 21);
     assert_eq!(
         sync_repo::clocks(&c, "M8")?["remind_alarm"].0,
         "0000000000002:00000:dev"
@@ -813,5 +813,28 @@ fn t21_v19_preserves_rows_and_recovers_latest_valid_alarm() -> rusqlite::Result<
         assert_eq!(todo_repo::get(&c, id)?.unwrap().remind_alarm, id == "M8");
     }
     system_link_repo::clear(&c)?;
+    Ok(())
+}
+
+#[test]
+fn t34_upgrade_v20_preserves_data_and_clears_skips() -> rusqlite::Result<()> {
+    let c = v18()?;
+    kind_fixture::seed_v18(&c)?;
+    c.execute_batch(SCHEMA_V19)?;
+    c.execute_batch(system_link_repo::SCHEMA_V20_TODOS)?;
+    c.execute_batch(system_link_repo::SCHEMA_V20)?;
+    c.execute_batch("PRAGMA user_version=20; CREATE TEMP TABLE original AS SELECT * FROM todos")?;
+    let key = system_link_repo::Key::todo("M8");
+    system_link_repo::enqueue(&c, &key)?;
+    migrate(&c)?;
+    migrate(&c)?;
+    unchanged(&c, "original", "todos")?;
+    assert_eq!(checked_version(&c)?, 21);
+    assert!(system_link_repo::queued(&c, &key)?);
+    system_link_repo::skip_day(&c, "a", "7", chrono::Utc::now())?;
+    assert!(system_link_repo::day_skipped(&c, "a", "7")?);
+    assert!(!system_link_repo::day_skipped(&c, "b", "7")?);
+    system_link_repo::clear(&c)?;
+    assert!(!system_link_repo::day_skipped(&c, "a", "7")?);
     Ok(())
 }

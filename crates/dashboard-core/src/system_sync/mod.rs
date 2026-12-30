@@ -6,6 +6,7 @@ pub use engine::*;
 mod writer;
 pub use writer::*;
 mod batch;
+mod days;
 mod entry;
 mod guard;
 mod merge;
@@ -108,7 +109,6 @@ pub enum Note {
 #[serde(rename_all = "snake_case")]
 pub enum Skip {
     Undated,
-    Countdown,
     InvalidTime,
     InvalidRepeat,
     InvalidReminders,
