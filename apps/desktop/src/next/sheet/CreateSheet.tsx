@@ -23,7 +23,7 @@ export function CreateSheet({
   initial?: SheetCarry;
   onSaveTodo(value: TodoFormValue): void;
   onSaveDay(value: DayFormValue): void;
-} & Pick<TodoSheetProps, "tags" | "onCreateTag" | "onClose" | "hideRemind" | "alarm" | "saving" | "now">) {
+} & Pick<TodoSheetProps, "tags" | "onCreateTag" | "onClose" | "hideRemind" | "alarm" | "onEnableRemind" | "saving" | "now">) {
   const [choice, setChoice] = useState<{
     kind: SheetKind;
     carry: SheetCarry;

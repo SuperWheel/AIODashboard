@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Collapse } from "../motion";
-import { alarmRow, remindWarning, type AlarmInfo } from "../system/alarm";
+import { alarmRow, remindWarning, type AlarmInfo, type AlarmNeed } from "../system/alarm";
 import { AddButton, ChipGrid, Drawer, DrawerContent, DrawerLabel, ExpandRow, Segments, Stepper } from "./Drawer";
 import {
   addReminder, canAddReminder, customMinutes, customReminders, leadText, MAX_REMINDERS, momentText, REMIND_PRESETS,
@@ -14,7 +14,7 @@ export interface RemindFormProps {
   /** 提醒的时刻从它往前算：日程是开始，待办是到期 */
   schedule: Schedule;
   /** 不给就没有「闹钟提醒」 */
-  alarm?: { on: boolean; /** 这一条原来就开着 */ saved: boolean; info: AlarmInfo };
+  alarm?: { on: boolean; /** 这一条原来就开着 */ saved: boolean; info: AlarmInfo; /** 点「去开启」 */ onEnable?(need: AlarmNeed): void };
   onChange(reminders: number[], alarm: boolean): void;
 }
 
@@ -127,6 +127,16 @@ export function RemindForm({ value, schedule, alarm, onChange }: RemindFormProps
               <Switch label="闹钟提醒" checked={ringing && list.length > 0} disabled={ring.disabled} onChange={setRinging} />
             )}
           </div>
+          {ring.lack && (
+            <div className="-mt-[6px] flex min-h-[32px] items-center justify-between gap-[4px] pr-[4px] pb-[8px] pl-[18px] text-[13px] leading-[1.3] text-[var(--nx-late)]">
+              <span role="status">{ring.lack.text}</span>
+              {alarm?.onEnable && (
+                <button type="button" onClick={() => alarm.onEnable?.(ring.lack!.need)} className="-my-[6px] min-h-[44px] flex-none px-[10px] text-[14px] font-semibold text-[var(--aci)]">
+                  去开启
+                </button>
+              )}
+            </div>
+          )}
         </Card>
       )}
     </DrawerContent>

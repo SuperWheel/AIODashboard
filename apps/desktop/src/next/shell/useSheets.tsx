@@ -11,7 +11,7 @@ import { todoRef } from "../model/repeat";
 import { toTaskItem } from "../model/tasks";
 import { CreateSheet, DaySheet, TodoSheet } from "../sheet";
 import type { DayFormValue, TodoFormValue } from "../sheet";
-import { enableReminder, readAlarm } from "../system/alarm";
+import { enableAlarm, readAlarm, type AlarmNeed } from "../system/alarm";
 import type { Originals } from "../system/originals";
 import ConfirmDialog from "../todo/ConfirmDialog";
 import { createTodo, saveTodo, toTodoForm } from "../todo/form";
@@ -55,15 +55,21 @@ export function useSheets(
     void readAlarm(latest.current.system, id).then((alarm) => store.setAlarm(which, alarm));
   }, [store]);
 
-  // 去系统设置打开通知再回来，「现在不会提醒」要跟着消失
+  /** 权限可能变了，给现在打开的面板重读一次。只换说明，填了的都不动 */
+  const reloadAlarm = useCallback(() => {
+    const content = store.getSnapshot().sheet?.content;
+    if (content?.kind === "editTodo") loadAlarm(content.id);
+    else if (content?.kind === "newTodo" || content?.kind === "create") loadAlarm();
+  }, [store, loadAlarm]);
+
+  // 去系统设置打开权限再回来，缺权限的说明要跟着消失
   useEffect(() => {
     const back = () => {
-      const content = store.getSnapshot().sheet?.content;
-      if (document.visibilityState === "visible" && content?.kind === "editTodo") loadAlarm(content.id);
+      if (document.visibilityState === "visible") reloadAlarm();
     };
     document.addEventListener("visibilitychange", back);
     return () => document.removeEventListener("visibilitychange", back);
-  }, [store, loadAlarm]);
+  }, [reloadAlarm]);
 
   /** 打开新建面板并预填，仍要用户自己点保存。initial.kind 是 event 时打开的是「新建日程」 */
   const fillTodo = useCallback((initial?: Partial<TodoFormValue>) => {
@@ -130,16 +136,16 @@ export function useSheets(
     }
   }, [store, loadTags, dropPreviews, show, loadAlarm]);
 
-  const layer = useMemo(() => <SheetLayer store={store} latest={latest} loadAlarm={loadAlarm} />, [store, loadAlarm]);
+  const layer = useMemo(() => <SheetLayer store={store} latest={latest} reloadAlarm={reloadAlarm} />, [store, reloadAlarm]);
   return { open, newTodo, fillTodo, newEvent, editTodo, newDay, editDay, confirm, layer };
 }
 
 type Latest = Pick<AppSources, "todo" | "days" | "system"> & { originals: Originals; onSaved(): void };
 
-function SheetLayer({ store, latest, loadAlarm }: {
+function SheetLayer({ store, latest, reloadAlarm }: {
   store: ReturnType<typeof createSheetStore>;
   latest: { current: Latest };
-  loadAlarm(id: string): void;
+  reloadAlarm(): void;
 }) {
   const { sheet, saving, tags: loaded, alarm, question } = useSyncExternalStore(
     store.subscribe, store.getSnapshot, store.getSnapshot,
@@ -194,7 +200,8 @@ function SheetLayer({ store, latest, loadAlarm }: {
       await askDelete(dayDeleteQuestion(1), () => days.remove([day.id]), detail, () => void after());
     };
     const shared = { session: which, saving, now: currentTime(), onClose: close };
-    const todoProps = { ...shared, tags, onCreateTag, alarm };
+    const onEnableRemind = (need: AlarmNeed) => void enableAlarm(latest.current.system, need, reloadAlarm);
+    const todoProps = { ...shared, tags, onCreateTag, alarm, onEnableRemind };
     const saveNew = (value: TodoFormValue) => save(() => createTodo(latest.current.todo, value), value);
     const saveNewDay = (value: DayFormValue) => save(() => latest.current.days.create(toDayInput(value)), value);
     const edit = content?.kind === "editTodo" ? content : null;
@@ -210,7 +217,6 @@ function SheetLayer({ store, latest, loadAlarm }: {
           initial={edit?.before ?? (content?.kind === "newTodo" ? content.initial : undefined)}
           subtask={edit?.subtask}
           onSave={edit ? (value) => save(() => saveTodo(latest.current.todo, edit.id, edit.before, value, edit.occurrence), value) : saveNew}
-          onEnableRemind={edit ? () => void enableReminder(latest.current.system).then(() => loadAlarm(edit.id)) : undefined}
           onDelete={edit ? () => void deleteTodo(edit.id, edit.question) : undefined}
         />
         <CreateSheet
@@ -243,7 +249,7 @@ function SheetLayer({ store, latest, loadAlarm }: {
         </ConfirmDialog>
       </>
     );
-  }, [sheet, saving, tags, alarm, question, store, latest, loadAlarm, onCreateTag]);
+  }, [sheet, saving, tags, alarm, question, store, latest, reloadAlarm, onCreateTag]);
 }
 
 /** 没读出来的图片不挡着打开面板，只是没有预览。 */

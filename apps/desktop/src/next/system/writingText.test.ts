@@ -4,8 +4,9 @@ import {
   blockedText, cloudText, countText, defaultScope, deleteFailText, editFailText, hasCode, keptText, noteText, pauseText, pendingMark, pendingText, ringText,
   skippedText, writeText,
 } from "./exportText";
-import { alarmRow, enableReminder, NO_ALARM, readAlarm, remindWarning, type AlarmInfo } from "./alarm";
+import { alarmRow, enableAlarm, enableReminder, NO_ALARM, readAlarm, remindWarning, type AlarmInfo } from "./alarm";
 import { createExporting } from "./exporting";
+import type { ReminderStatus } from "./types";
 import { createOriginals, LOOKUP_MS } from "./originals";
 import { createSampleSystemSource } from "./sample";
 import { afterSave, MAY_LATE, partlyText } from "../shell/saved";
@@ -112,12 +113,13 @@ describe("等决定的事只提示一次", () => {
   });
 });
 
-describe("闹钟提醒", () => {
-  const ready: AlarmInfo = { supported: true, connected: true, item: null, notify: "granted" };
+describe("日程的闹钟提醒", () => {
+  const ready: AlarmInfo = { kind: "event", supported: true, connected: true, item: null, notify: "granted", exact: true };
   const row = (patch: object) => alarmRow({ on: true, saved: false, reminders: 1, info: ready, ...patch });
   it("手机不支持：没开过的不显示，开着的只写普通提醒", () => {
-    expect(row({ on: false, info: NO_ALARM })).toBeNull();
-    expect(row({ info: NO_ALARM })).toEqual({ toggle: false, disabled: true, note: "这台手机只有普通提醒" });
+    const none: AlarmInfo = { ...NO_ALARM, kind: "event" };
+    expect(row({ on: false, info: none })).toBeNull();
+    expect(row({ info: none })).toEqual({ toggle: false, disabled: true, note: "这台手机只有普通提醒" });
   });
   it("没有提醒时不能开", () => expect(row({ reminders: 0 })).toMatchObject({ toggle: true, disabled: true }));
   it("没接系统日历能开，写明现在只弹通知", () => {
@@ -131,6 +133,11 @@ describe("闹钟提醒", () => {
     expect(row({ reminders: 2 })?.note).toBe("只有最晚的那个按闹钟方式提醒");
     for (const on of [true, false]) for (const connected of [true, false]) for (const reminders of [0, 1, 2]) {
       expect(row({ on, reminders, info: { ...ready, connected } })?.note).not.toContain("响");
+    }
+  });
+  it("手机的权限不影响日程的说明", () => {
+    for (const patch of [{ notify: "denied" }, { exact: false }] as const) {
+      expect(row({ info: { ...ready, ...patch } })).toEqual(row({}));
     }
   });
   it("编辑时：没存下闹钟写「只有普通提醒」，没人提醒写「现在不会提醒」并能开启", () => {
@@ -159,6 +166,103 @@ describe("闹钟提醒", () => {
     };
     expect(await ask("blocked")).toEqual([0, [["notification"]]]);
     expect(await ask("denied")).toEqual([1, []]);
+  });
+});
+
+describe("T46 待办的闹钟提醒", () => {
+  // 系统日历不支持闹钟、也没连接，都不影响待办
+  const ready: AlarmInfo = { kind: "todo", supported: false, connected: false, item: null, notify: "granted", exact: true };
+  const row = (patch: Partial<AlarmInfo> = {}, more = {}) =>
+    alarmRow({ on: true, saved: false, reminders: 1, info: { ...ready, ...patch }, ...more });
+  const on = { toggle: true, disabled: false, note: "到点由 AIOlist 像闹钟一样响，最多响 5 分钟" };
+
+  it("手机上都有开关，写明怎么响；连没连系统日历都一样", () => {
+    expect(row()).toEqual(on);
+    expect(row({ supported: true, connected: true })).toEqual(on);
+    expect(row({}, { on: false })).toEqual({ ...on, note: "打开后，到点由 AIOlist 像闹钟一样响" });
+    expect(row({}, { reminders: 0 })).toEqual({ toggle: true, disabled: true, note: "先选一个提醒" });
+  });
+  it("几个提醒时只有最晚的那个响", () => {
+    expect(row({}, { reminders: 2 })?.note).toBe("到点由 AIOlist 像闹钟一样响，最多响 5 分钟；只限最晚的那个，其他只弹通知");
+  });
+  it("没有通知权限写明不会响，没有精确权限写明可能晚；都缺时先说通知", () => {
+    const silent = { text: "没有通知权限，现在不会响", need: "notification" };
+    for (const notify of ["unasked", "denied", "blocked"] as const) {
+      expect(row({ notify })).toEqual({ ...on, lack: silent });
+      expect(row({ notify, exact: false })?.lack).toEqual(silent);
+    }
+    expect(row({ exact: false })).toEqual({ ...on, lack: { text: "没有「闹钟和提醒」权限，可能晚几分钟", need: "exact_alarm" } });
+  });
+  it("没打开或没选提醒时不说缺权限", () => {
+    const none = { notify: "denied", exact: false } as const;
+    expect(row(none, { on: false })?.lack).toBeUndefined();
+    expect(row(none, { reminders: 0 })?.lack).toBeUndefined();
+  });
+  it("电脑上：没开过的不显示，开着的只写普通提醒", () => {
+    expect(row({ notify: null, exact: false }, { on: false })).toBeNull();
+    expect(row({ notify: null, exact: false })).toEqual({ toggle: false, disabled: true, note: "这台手机只有普通提醒" });
+  });
+  it("哪种情况都不提系统日历", () => {
+    for (const notify of ["granted", "denied", null] as const) for (const exact of [true, false])
+      for (const open of [true, false]) for (const reminders of [0, 1, 2]) for (const saved of [true, false]) {
+        const text = JSON.stringify(row({ notify, exact, supported: true, item: info({ alarm: false }) }, { on: open, reminders, saved }));
+        expect(text).not.toContain("系统日历");
+      }
+  });
+  it("编辑时：没人提醒照旧写并能开启，不再写「只有普通提醒」", () => {
+    const warn = (patch: Partial<AlarmInfo>) =>
+      remindWarning({ alarm: true, coming: true, info: { ...ready, supported: true, connected: true, ...patch } });
+    expect(warn({ item: info({ reminded_by: "none" }), notify: "denied" })).toEqual({ text: "现在不会提醒", enable: true });
+    expect(warn({ item: info({ note: "alarm_unavailable" }) })).toBeNull();
+    expect(warn({ item: info({ alarm: false }) })).toBeNull();
+  });
+
+  const phone = (access: "granted" | "denied" | "blocked", exact: boolean) => {
+    const now = { supported: true, access, exact, scheduled: 0, next: null } as ReminderStatus;
+    const broken = async () => { throw new Error("no command"); };
+    return {
+      now,
+      exportStatus: broken, exportItem: broken,
+      reminderStatus: async () => ({ ...now }),
+      requestReminder: vi.fn(async () => { now.access = "granted"; return { ...now }; }),
+      // 用户在系统设置里打开了
+      openSettings: vi.fn(async (kind: string) => {
+        if (kind === "exact_alarm") now.exact = true;
+        else now.access = "granted";
+      }),
+    };
+  };
+  const lackAfter = async (source: ReturnType<typeof phone>) => {
+    const read = async () => alarmRow({ on: true, saved: false, reminders: 1, info: await readAlarm(source) })?.lack;
+    const before = await read();
+    let after: ReturnType<typeof read> | undefined;
+    await enableAlarm(source, before!.need, () => { after = read(); }, vi.fn());
+    return [before?.need, await after];
+  };
+  it("缺通知权限点「去开启」：直接问，被系统拒绝过的去系统设置，之后重新读", async () => {
+    const asked = phone("denied", true);
+    expect(await lackAfter(asked)).toEqual(["notification", undefined]);
+    expect(asked.requestReminder).toHaveBeenCalledTimes(1);
+    expect(asked.openSettings).not.toHaveBeenCalled();
+    const blocked = phone("blocked", true);
+    expect(await lackAfter(blocked)).toEqual(["notification", undefined]);
+    expect(blocked.openSettings).toHaveBeenCalledExactlyOnceWith("notification");
+  });
+  it("缺「闹钟和提醒」权限点「去开启」：打开那一页设置，之后重新读", async () => {
+    const source = phone("granted", false);
+    expect(await lackAfter(source)).toEqual(["exact_alarm", undefined]);
+    expect(source.openSettings).toHaveBeenCalledExactlyOnceWith("exact_alarm");
+    expect(source.requestReminder).not.toHaveBeenCalled();
+  });
+  it("两项都缺：打开通知以后接着说另一项", async () => {
+    expect(await lackAfter(phone("denied", false))).toMatchObject(["notification", { need: "exact_alarm" }]);
+  });
+  it("系统设置打不开时说一声，也重新读", async () => {
+    const source = { ...phone("granted", false), openSettings: async () => { throw new Error("no"); } };
+    const [reread, notice] = [vi.fn(), vi.fn()];
+    await enableAlarm(source, "exact_alarm", reread, notice);
+    expect(notice).toHaveBeenCalledExactlyOnceWith("系统设置没有打开");
+    expect(reread).toHaveBeenCalledTimes(1);
   });
 });
 

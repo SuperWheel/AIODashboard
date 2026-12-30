@@ -207,7 +207,7 @@ it("灰掉的胶囊点不了", () => {
 });
 
 describe("闹钟提醒", () => {
-  const info = { supported: true, connected: true, item: null, notify: "granted" as const };
+  const info = { kind: "event" as const, supported: true, connected: true, item: null, notify: "granted" as const, exact: true };
 
   it("点「确定」才写回，和提醒一起交出去", () => {
     const form = drive([15], report, { on: false, saved: false, info });
