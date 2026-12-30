@@ -57,3 +57,4 @@ openspec/
 | [025-reminder-default-off](changes/025-reminder-default-off/proposal.md) | 默认不提醒，随时能取消提醒；助手只在用户要求时加提醒（推翻 023 的默认准时） | 已完成；模拟器走查过，真机和用户验收待做 | 2026-12-30 |
 | [024-system-calendar-round2](changes/024-system-calendar-round2/proposal.md) | 系统日历第二轮：导入的日程可编辑、待办不再写成日程、特殊日双向同步、待办闹钟由 AIOlist 自己响 | 已完成；模拟器走查过，真机和用户验收待做 | 2026-12-31 |
 | [027-system-todo-connector](changes/027-system-todo-connector/proposal.md) | 和手机自带的待办同步：先检查手机能不能接，再做小米 / 荣耀；滴答清单走官方 MCP（取代 020 第 6 片） | 不做（用户 2026-12-30 决定），留作资料 | — |
+| [028-dingtalk-connector](changes/028-dingtalk-connector/proposal.md) | 接入钉钉日程：只读显示，修改到钉钉里做 | 提案（用户已定只读，等确认钉钉里有没有入口） | — |
