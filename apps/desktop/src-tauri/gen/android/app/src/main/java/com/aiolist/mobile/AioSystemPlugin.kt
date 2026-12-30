@@ -113,7 +113,7 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
         if (name != permission.POST_NOTIFICATIONS) {
             observe()
             return JSObject().put("access", access(permission.READ_CALENDAR))
-                .put("write", if (granted(permission.WRITE_CALENDAR)) "granted" else "denied")
+                .put("write", access(permission.WRITE_CALENDAR))
                 .put("rings", calendarRings())
         }
         val post = if (Build.VERSION.SDK_INT >= 33) access(permission.POST_NOTIFICATIONS) else null
@@ -165,7 +165,8 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
             val legacy = name == permission.POST_NOTIFICATIONS && Build.VERSION.SDK_INT < 33
             val permissions = if (name == permission.WRITE_CALENDAR)
                 arrayOf(permission.READ_CALENDAR, permission.WRITE_CALENDAR) else arrayOf(name)
-            if (legacy || permissions.any { access(it) == "blocked" } || permissions.all(::granted)) {
+            val otherGranted = name == permission.READ_CALENDAR && granted(permission.WRITE_CALENDAR)
+            if (legacy || !shouldRequest(permissions.map(::access), otherGranted)) {
                 finishRequest(name, false)
                 return
             }

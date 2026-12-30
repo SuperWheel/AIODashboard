@@ -43,13 +43,14 @@ export interface DayExtras {
   notes?: string;
 }
 
-/** 「模型服务」和「系统连接」是单独一页，其余是同一页里的分组，落在组里的第一行 */
+/** 「模型服务」「连接」和系统日历的详情是单独一页，其余是同一页里的分组，落在组里的第一行 */
 const SETTING_ROWS = new Map<string, RowKey>([
   ["model", "model_service"],
   ["sync", "status"],
   ["appearance", "accent"],
   ["data", "version"],
   ["system", "system"],
+  ["calendar", "system_export"],
   ["reminder", "reminder_access"],
 ]);
 const SCOPES: readonly StatsScope[] = ["week", "month", "year"];

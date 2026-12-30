@@ -5,6 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SystemAccessTest {
+    @Test fun partialCalendarGrantAllowsAnotherRequestEvenWhenBlocked() {
+        assertTrue(shouldRequest(listOf("granted", "blocked")))
+        assertTrue(shouldRequest(listOf("blocked", "granted")))
+        assertTrue(shouldRequest(listOf("blocked"), otherGranted = true))
+        assertTrue(shouldRequest(listOf("unasked", "denied")))
+        assertFalse(shouldRequest(listOf("blocked", "denied")))
+        assertFalse(shouldRequest(listOf("blocked")))
+        assertFalse(shouldRequest(listOf("granted", "granted")))
+    }
+
     @Test fun accessReflectsPromptHistoryAndSettings() {
         assertEquals("granted", systemAccess(true, false, false))
         assertEquals("granted", systemAccess(true, true, false))

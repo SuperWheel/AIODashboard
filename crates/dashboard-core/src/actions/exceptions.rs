@@ -67,11 +67,13 @@ const SECRETS: &[&str] = &[
 const MODEL: &[&str] = &["assistant_model_set", "assistant_thinking_set"];
 const SWITCHES: &[&str] = &[
     "connector_set",
+    "connector_connect",
+    "connector_stop",
     "system_export_confirm",
     "system_export_disable",
 ];
 const MOBILE: &[&str] = &[
-    "system_calendar_request",
+    "connector_request",
     "system_export_request",
     "reminder_request",
     "system_calendar_open",
@@ -85,8 +87,8 @@ const MOBILE_REASON: &str =
 const DELETE: &str = "删除的确认卡片还没做好，请先在应用里操作。";
 pub fn exceptions() -> &'static [Exception] {
     &[
-        entry!(Assistant, UserOnly, "系统连接开关", SWITCHES, SWITCH_REASON),
-        entry!(Cli, UserOnly, "系统连接开关", SWITCHES, SWITCH_REASON),
+        entry!(Assistant, UserOnly, "连接开关", SWITCHES, SWITCH_REASON),
+        entry!(Cli, UserOnly, "连接开关", SWITCHES, SWITCH_REASON),
         entry!(Assistant, UiOnly, "手机系统操作", MOBILE, MOBILE_REASON),
         entry!(Cli, UiOnly, "手机系统操作", MOBILE, MOBILE_REASON),
         entry!(

@@ -53,7 +53,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// 查看系统连接和本机关联
+    /// 查看连接和本机关联
     Connector {
         #[command(subcommand)]
         cmd: connector_cmd::ConnectorCmd,

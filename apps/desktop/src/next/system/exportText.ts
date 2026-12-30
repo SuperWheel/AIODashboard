@@ -144,7 +144,7 @@ export function exportValue(status: ExportStatus): string {
 }
 export function exportItems(status: ExportStatus | null): SettingItem[] {
   if (!status || status.state === "mobile_only") return [];
-  return [{ key: "system_export", name: EXPORT, group: "system", value: exportValue(status), row: "system_export" }];
+  return [{ key: "system_export", name: EXPORT, group: "system", parent: "系统日历", value: exportValue(status), row: "system_export" }];
 }
 
 /* ---------- 系统日程的详情 ---------- */

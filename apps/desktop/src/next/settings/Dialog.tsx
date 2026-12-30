@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Check, Close } from "../home/icons";
 import { Popup, Presence } from "../motion";
+import { DANGER } from "../todo/danger";
 
 export function Dialog({
   open,
@@ -40,11 +41,12 @@ export function Dialog({
 }
 
 /** 动手前先说清楚会发生什么，两个按钮。 */
-export function AskDialog({ open, title, confirm, cancel = "取消", onConfirm, onClose, children }: {
+export function AskDialog({ open, title, confirm, cancel = "取消", danger, onConfirm, onClose, children }: {
   open: boolean;
   title: string;
   confirm: string;
   cancel?: string;
+  danger?: boolean;
   onConfirm: () => void;
   onClose: () => void;
   children: ReactNode;
@@ -54,14 +56,16 @@ export function AskDialog({ open, title, confirm, cancel = "取消", onConfirm, 
       <div className="mx-[10px] mt-[6px] mb-[16px] text-[15px] leading-[1.6] text-[var(--nx-ink-2)] [overflow-wrap:anywhere]">
         {children}
       </div>
-      <DialogButtons confirm={confirm} cancel={cancel} onConfirm={onConfirm} onClose={onClose} />
+      <DialogButtons confirm={confirm} cancel={cancel} danger={danger} onConfirm={onConfirm} onClose={onClose} />
     </Dialog>
   );
 }
 
-export function DialogButtons({ confirm, cancel = "取消", disabled, onConfirm, onClose }: {
+export function DialogButtons({ confirm, cancel = "取消", danger = false, disabled, onConfirm, onClose }: {
   confirm: string;
   cancel?: string;
+  /** 做了找不回来的，确认按钮用红色 */
+  danger?: boolean;
   disabled?: boolean;
   onConfirm: () => void;
   onClose: () => void;
@@ -79,7 +83,8 @@ export function DialogButtons({ confirm, cancel = "取消", disabled, onConfirm,
         type="button"
         disabled={disabled}
         onClick={onConfirm}
-        className="nx-btn-primary h-[48px] flex-1 rounded-[24px] text-[16px] font-semibold disabled:cursor-default disabled:opacity-45"
+        className={`${danger ? "" : "nx-btn-primary "}h-[48px] flex-1 rounded-[24px] text-[16px] font-semibold disabled:cursor-default disabled:opacity-45`}
+        style={danger ? DANGER : undefined}
       >
         {confirm}
       </button>

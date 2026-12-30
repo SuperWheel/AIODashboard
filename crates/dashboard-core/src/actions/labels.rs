@@ -1,6 +1,6 @@
 pub fn action_label(name: &str) -> Option<&'static str> {
     Some(match name {
-        "connector.list" => "查看系统连接",
+        "connector.list" => "查看连接",
         "system_calendar.agenda" => "查询系统日程",
         "system_calendar.export" => "写进系统日历",
         "system_calendar.to_todo" => "转成待办",

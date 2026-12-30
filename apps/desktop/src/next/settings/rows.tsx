@@ -31,7 +31,7 @@ interface RowProps {
 const ROW =
   "relative isolate box-border flex min-h-[52px] w-full items-center gap-[12px] rounded-[18px] py-[7px] pr-[8px] pl-[10px] text-left";
 
-function Highlight({ active }: { active: boolean }) {
+export function Highlight({ active }: { active: boolean }) {
   return (
     <Presence
       as="span"
@@ -93,7 +93,7 @@ export function LinkRow({
   flash,
   value,
   onOpen,
-}: RowProps & { value?: string; onOpen: () => void }) {
+}: RowProps & { value?: ReactNode; onOpen: () => void }) {
   return (
     <button
       type="button"

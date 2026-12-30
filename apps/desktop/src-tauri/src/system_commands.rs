@@ -5,7 +5,7 @@ use crate::{
 };
 use dashboard_core::{
     connectors::{
-        self, Access, CalendarList, CalendarRange, ConnectorDetail, ConnectorInfo, Patch,
+        self, CalendarList, CalendarRange, ConnectorDetail, ConnectorInfo, HubEntry, Patch,
     },
     CoreResult,
 };
@@ -19,7 +19,43 @@ async fn blocking<T: Send + 'static>(
     let host = host.inner().clone();
     tauri::async_runtime::spawn_blocking(move || f(&host).map_err(message))
         .await
-        .map_err(|_| "系统连接调用失败".to_string())?
+        .map_err(|_| "连接调用失败".to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn connector_hub(host: State<'_, Arc<Host>>) -> R<Vec<HubEntry>> {
+    blocking(host, |h| {
+        Ok(connectors::hub(
+            &dashboard_storage::open_default()?,
+            h.phone(),
+        ))
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn connector_request(host: State<'_, Arc<Host>>, id: String) -> R<HubEntry> {
+    blocking(host, move |h| {
+        connectors::request(&dashboard_storage::open_default()?, h.phone(), &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn connector_connect(host: State<'_, Arc<Host>>, id: String) -> R<HubEntry> {
+    blocking(host, move |h| {
+        connectors::connect(&dashboard_storage::open_default()?, h.phone(), &id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn connector_stop(
+    host: State<'_, Arc<Host>>,
+    id: String,
+    clear: bool,
+) -> R<HubEntry> {
+    blocking(host, move |h| h.stop(&id, clear)).await
 }
 
 #[tauri::command]
@@ -52,11 +88,6 @@ pub(crate) async fn connector_set(
         connectors::set(&dashboard_storage::open_default()?, h.bridge(), &id, patch)
     })
     .await
-}
-
-#[tauri::command]
-pub(crate) async fn system_calendar_request(host: State<'_, Arc<Host>>) -> R<Access> {
-    blocking(host, Host::calendar_request).await
 }
 
 #[tauri::command]

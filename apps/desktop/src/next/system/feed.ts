@@ -1,6 +1,7 @@
 import { singleFlight } from "../home/singleFlight";
 import { addDays } from "../model/day";
 import { eventsByDay } from "./events";
+import { noteSynced } from "./hub/synced";
 import {
   MAX_RANGE_DAYS, SYSTEM_CALENDAR, type ConnectorState, type SystemEvent, type SystemSource,
 } from "./types";
@@ -72,6 +73,7 @@ export function createEventFeed(source: Pick<SystemSource, "connectors" | "event
           byDay: state === "on" ? eventsByDay([...events.values()], asked.from, asked.to) : EMPTY,
           failed: false,
         });
+        if (state === "on") noteSynced();
       }
     } catch {
       // 报错里可能带着日程内容，不写日志

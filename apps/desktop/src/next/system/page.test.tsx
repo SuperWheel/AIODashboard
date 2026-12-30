@@ -1,19 +1,24 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { MotionRoot } from "../motion";
 import { buildCatalog } from "../settings/catalog";
 import { searchSettings } from "../settings/match";
 import { DEFAULTS, parsePreferences } from "../settings/preferences";
+import { CalendarPicker } from "./CalendarPicker";
 import { createSystemController, type SystemController } from "./controller";
 import { exportingOf } from "./exporting";
 import { exportItems } from "./exportText";
-import { connectorDetail, systemItems } from "./describe";
+import { systemItems } from "./describe";
+import { createHubController, type HubController } from "./hub/controller";
+import { DetailPage } from "./hub/DetailPage";
+import { HubStack } from "./hub/HubStack";
+import { ReminderGroup } from "./ReminderGroup";
 import { createSampleSystemSource, sampleEvents, type Scenario } from "./sample";
 import { tauriSystemSource } from "./source";
 import SystemEventDialog from "./SystemEventDialog";
 import SystemEventRow from "./SystemEventRow";
-import SystemPage from "./SystemPage";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => null) }));
 // 静态渲染不执行浏览器布局副作用。
@@ -26,77 +31,150 @@ const noop = () => {};
 /** 去掉标签，只看文字 */
 const textOf = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
-async function page(scenario: Scenario, act: (c: SystemController) => unknown = noop, showTitle = false) {
+async function open(scenario: Scenario) {
   const source = createSampleSystemSource(scenario, "off");
   const controller = createSystemController(source, noop);
   const exporting = exportingOf(source);
-  await Promise.all([controller.load(), exporting.load()]);
-  await act(controller);
-  const html = renderToStaticMarkup(
-    <MotionRoot>
-      <SystemPage controller={controller} view={controller.getSnapshot()}
-        exporting={exporting} exportView={exporting.getSnapshot()} flash={null} onFlashed={noop}
-        showTitle={showTitle} onShowTitle={noop} onBack={noop} />
-    </MotionRoot>,
+  const hub = createHubController(source, { system: controller, exporting, notice: noop });
+  await Promise.all([controller.load(), exporting.load(), hub.load()]);
+  return { source, controller, exporting, hub };
+}
+function draw(node: ReactNode) {
+  const html = renderToStaticMarkup(<MotionRoot>{node}</MotionRoot>);
+  const button = (label: string) => html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0] ?? "";
+  return {
+    html, text: textOf(html), button,
+    toggle: (label: string) => /aria-checked="(true|false)"/.exec(button(label))?.[1],
+    disabled: (label: string) => button(label).includes('disabled=""'),
+  };
+}
+async function stack(scenario: Scenario, act: (hub: HubController) => unknown = noop) {
+  const { controller, exporting, hub } = await open(scenario);
+  await act(hub);
+  return draw(
+    <HubStack hub={hub} hubView={hub.getSnapshot()} controller={controller} view={controller.getSnapshot()}
+      exporting={exporting} exportView={exporting.getSnapshot()} flash={null} onFlashed={noop} onBack={noop} />,
   );
-  const toggle = (label: string) =>
-    /aria-checked="(true|false)"/.exec(html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0] ?? "")?.[1];
-  const disabled = (label: string) =>
-    (html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0] ?? "").includes('disabled=""');
-  return { html, text: textOf(html), toggle, disabled, view: controller.getSnapshot(), exportView: exporting.getSnapshot() };
+}
+/** 系统日历的详情 */
+async function page(scenario: Scenario, act: (c: SystemController) => unknown = noop) {
+  const { controller, exporting, hub } = await open(scenario);
+  await act(controller);
+  return draw(
+    <DetailPage entry={hub.getSnapshot().entries![0]} hub={hub} hubView={hub.getSnapshot()}
+      controller={controller} view={controller.getSnapshot()}
+      exporting={exporting} exportView={exporting.getSnapshot()} flash={null} onFlashed={noop} />,
+  );
+}
+async function reminder(scenario: Scenario, showTitle = false) {
+  const { controller } = await open(scenario);
+  return draw(
+    <ReminderGroup controller={controller} view={controller.getSnapshot()} flash={null}
+      showTitle={showTitle} onShowTitle={noop} />,
+  );
 }
 const SHOW = "在日历里显示系统日程";
+const WRITE = "写进系统日历";
 const ASSISTANT = "让助手看系统日程";
 
-describe("系统连接页的几种状态", () => {
+describe("连接页", () => {
   it.each([
-    ["off", "未开启"], ["on", "已开启"], ["needs_permission", "需要授权"],
-    ["mobile_only", "只在手机上可用"], ["error", "出错"],
-  ] as const)("%s 写「%s」，系统待办写「还不支持」", async (scenario, state) => {
-    const { text } = await page(scenario);
-    expect(text).toContain(`系统日历 在 AIOlist 里查看手机日历的日程 ${state} 系统待办`);
-    expect(text).toContain("还不支持");
+    ["off", "可连接 系统日历 读写手机日历里的日程和特殊日 连接"],
+    ["on", "已连接 · 1 系统日历 正常"],
+    ["readonly", "已连接 · 1 系统日历 修改日历没开，现在只读不写"],
+    ["paused", "可连接 系统日历 已停用，数据都保留着 重新连接"],
+    ["mobile_only", "可连接 系统日历 读写手机日历里的日程和特殊日 仅手机可用"],
+    ["error", "已连接 · 1 系统日历 系统日历没有读出来"],
+    ["reselect", "已连接 · 1 系统日历 手机上的日历有变化，要重新选"],
+  ] as const)("%s：%s", async (scenario, want) => {
+    const { text } = await stack(scenario);
+    expect(text).toContain(want);
+    expect(text).toContain("每个连接默认关闭，由你逐个开启。");
+    // 登记了但还不支持的不显示
+    expect(text).not.toContain("系统待办");
+    expect(text.includes("一键开启")).toBe(scenario === "readonly");
   });
 
-  it("没开启时助手的开关不能用，写清只读取", async () => {
-    const { text, toggle, disabled } = await page("off");
-    expect([toggle(SHOW), toggle(ASSISTANT), disabled(ASSISTANT)]).toEqual(["false", "false", true]);
-    expect(text).toContain("这个开关只读取，不会改动系统日历里的日程。");
+  it("差授权时写清是哪个连接的哪一项", async () => {
+    expect((await stack("readonly")).text).toContain("还有 1 项授权没开 系统日历 · 修改日历 一键开启");
+    expect((await stack("needs_permission")).text).toContain("还有 2 项授权没开 系统日历 · 读取日历、修改日历");
+  });
+
+  it("读不出来时能重试", async () => {
+    const { controller, exporting, source } = await open("on");
+    source.hub = async () => { throw new Error(); };
+    const hub = createHubController(source, { system: controller, exporting, notice: noop });
+    await hub.load();
+    const { text } = draw(
+      <HubStack hub={hub} hubView={hub.getSnapshot()} controller={controller} view={controller.getSnapshot()}
+        exporting={exporting} exportView={exporting.getSnapshot()} flash={null} onFlashed={noop} onBack={noop} />,
+    );
+    expect(text).toMatch(/没有读出来有哪些连接。 重试$/);
+  });
+
+  it("连接前的抽屉列出要申请的；没开全时说还差几项和后果", async () => {
+    const ask = await stack("denied", (hub) => hub.start("system_calendar"));
+    expect(ask.text).toContain("连接系统日历 读写手机日历里的日程和特殊日 会向你申请这 2 项 读取日历 把手机日历里的日程和特殊日显示进来 修改日历");
+    expect(ask.text).toContain("第一次往系统日历里写之前，会先给你一张清单确认。 连接并开启");
+    const gap = await stack("denied", async (hub) => {
+      await hub.start("system_calendar");
+      await hub.grant();
+    });
+    expect(gap.text).toContain("还差 2 项 ! 读取日历 没开，现在读不到系统日程");
+    expect(gap.text).toMatch(/去开启$/);
+    // 必需的还没有，不能先只读连接
+    expect(gap.text).not.toContain("先只读连接");
+  });
+
+  it("不出现内部用词，画板里没做的也不画", async () => {
+    for (const scenario of ["off", "on", "readonly", "paused", "mobile_only", "error"] as const) {
+      const text = (await stack(scenario)).text + (await page(scenario)).text;
+      expect(text).not.toMatch(/连接器|MCP|bridge|即将|自动同步|系统连接/i);
+    }
+  });
+});
+
+describe("系统日历的详情", () => {
+  it("已连接：授权都打勾，能更换日历，写入说明先看清单", async () => {
+    const { text, toggle, disabled } = await page("on");
+    expect(text).toContain("授权 2 / 2 已开启");
+    expect(text).not.toContain("去开启");
+    expect([toggle(SHOW), toggle(WRITE), toggle(ASSISTANT), disabled(ASSISTANT)]).toEqual(["true", "false", "false", false]);
+    expect(text).toContain("更换日历 已选 3 个");
+    expect(text).toContain("打开后先给你看清单");
+  });
+
+  it("差修改日历：写入的开关不能动，写明先开哪一项", async () => {
+    const { text, toggle, disabled, button } = await page("readonly");
+    expect(text).toContain("授权 1 / 2 已开启");
+    expect(text).toContain("! 修改日历 没开，现在只读不写 去开启");
+    expect(button("去开启修改日历")).not.toBe("");
+    expect([toggle(WRITE), disabled(WRITE), toggle(SHOW), disabled(SHOW)]).toEqual(["false", true, "true", false]);
+    expect(text).toContain("先开启「修改日历」才能打开");
+  });
+
+  it("权限被撤回：三个开关都显示为关", async () => {
+    const { text, toggle, disabled } = await page("needs_permission", (c) => c.acceptAssistant());
+    expect([SHOW, WRITE, ASSISTANT].map(toggle)).toEqual(["false", "false", "false"]);
+    expect([SHOW, WRITE, ASSISTANT].every(disabled)).toBe(true);
+    expect(text).toContain("先开启「读取日历」才能打开");
     expect(text).not.toContain("更换日历");
   });
 
-  it("已开启时能更换日历，助手那一行写明会发出什么", async () => {
-    const { text, toggle, disabled } = await page("on");
-    expect([toggle(SHOW), toggle(ASSISTANT), disabled(ASSISTANT)]).toEqual(["true", "false", false]);
-    expect(text).toContain("更换日历 已选 3 个");
-    expect(text).toContain("标题、时间、地点会发给当前的模型服务");
+  it("停用着：没有设置，「重新连接」能点", async () => {
+    const { text, html } = await page("paused");
+    expect(text).toContain("已停用 数据都保留着，重新连接后接着用 重新连接 授权");
+    expect(html).not.toContain('role="switch"');
+    expect(html).not.toContain('disabled=""');
   });
 
-  it("权限被撤回、日历对不上、出错时各给一个按钮", async () => {
-    expect((await page("needs_permission")).text).toContain("重新授权");
+  it("日历对不上、出错时各给一个按钮；读不到时助手那一项打不开，开着的要能关", async () => {
     const reselect = await page("reselect");
     expect(reselect.text).toContain("重新选日历");
     expect(reselect.disabled(ASSISTANT)).toBe(true);
     expect((await page("error")).text).toContain("系统日历没有读出来。 重试");
-    // 读不到时不能打开助手那一项，已经开着的要能关
-    const revoked = await page("needs_permission", (c) => c.acceptAssistant());
-    expect([revoked.toggle(ASSISTANT), revoked.disabled(ASSISTANT)]).toEqual(["true", false]);
-  });
-
-  it("被拒时说明原因；不再弹窗时给去系统设置的按钮", async () => {
-    const ask = async (c: SystemController) => {
-      await c.setShow(true);
-      await c.acceptPurpose();
-    };
-    const once = await page("denied", ask);
-    expect(once.text).toContain("你没有允许读取日历，所以没有打开");
-    expect(once.text).not.toContain("去系统设置打开");
-    const twice = await page("denied", async (c) => {
-      await ask(c);
-      await ask(c);
-    });
-    expect(twice.text).toContain("去系统设置打开");
-    expect(twice.toggle(SHOW)).toBe("false");
+    const on = await page("error", (c) => c.acceptAssistant());
+    expect([on.toggle(ASSISTANT), on.disabled(ASSISTANT)]).toEqual(["true", false]);
   });
 
   it("打开助手的开关前，说明会发出什么、不发什么", async () => {
@@ -111,37 +189,33 @@ describe("系统连接页的几种状态", () => {
     expect(text).toContain("中国节假日 holiday@example.com · 只读");
     expect(text).toContain("通讯录里的生日 本机 · 只读");
     expect(html.match(/type="checkbox"[^>]*checked=""/g)).toHaveLength(3);
-    const empty = await page("empty", (c) => c.setShow(true));
+    const { controller } = await open("empty");
+    await controller.setShow(true);
+    const empty = draw(<CalendarPicker step={controller.getSnapshot().step as never} saving={false}
+      onToggle={noop} onFinish={noop} onOpenSettings={noop} onClose={noop} />);
     expect(empty.text).toMatch(/还没有日历账号.*返回了空白信息.*权限管理/);
     expect(empty.text).not.toContain("完成");
-  });
-
-  it("不出现内部用词；电脑上没有写进系统日历", async () => {
-    for (const scenario of ["off", "on", "needs_permission", "mobile_only", "error"] as const) {
-      const { text } = await page(scenario);
-      expect(text).not.toMatch(/连接器|MCP|bridge|即将/i);
-      expect(text.includes("写进系统日历")).toBe(scenario !== "mobile_only");
-    }
   });
 });
 
 describe("提醒", () => {
   it("没开通知、没有准时权限时说清楚后果", async () => {
-    const { text, toggle } = await page("off");
-    expect(text).toContain("现在不会提醒 开启");
-    expect(text).toContain("可能晚几分钟 开启");
-    expect(text).toContain("锁屏只显示「有一个提醒」");
-    expect(text).toContain("请在系统设置里允许自启动");
+    const { text, toggle, button } = await reminder("off");
+    expect(text).toContain("现在不会提醒");
+    expect(toggle("提醒通知")).toBe("false");
+    expect(text).toContain("没开时提醒可能晚几分钟 去开启");
+    expect(button("去开启准时提醒")).not.toBe("");
+    expect(text).toContain("请在系统设置里允许自启动。 打开系统设置");
     expect(toggle("锁屏显示标题")).toBe("false");
-    expect((await page("blocked")).text).toContain("现在不会提醒 去设置");
   });
 
-  it("都开着时只写已开启；电脑上整段只有一句", async () => {
-    const on = await page("on", noop, true);
+  it("都开着时只写已开启；电脑上整组只有一句", async () => {
+    const on = await reminder("on", true);
     expect(on.text).not.toContain("现在不会提醒");
-    expect(on.toggle("锁屏显示标题")).toBe("true");
-    const desktop = await page("mobile_only");
-    expect(desktop.text).toMatch(/提醒 只在手机上可用$/);
+    expect(on.text).toContain("准时提醒 已开启");
+    expect([on.toggle("提醒通知"), on.toggle("锁屏显示标题")]).toEqual(["true", "true"]);
+    const desktop = await reminder("mobile_only");
+    expect(desktop.text).toBe("提醒 只在手机上可用");
     expect(desktop.html).not.toContain('role="switch"');
   });
 
@@ -154,17 +228,21 @@ describe("提醒", () => {
 
 describe("搜索", () => {
   const search = async (scenario: Scenario, query: string) => {
-    const { view, exportView } = await page(scenario);
+    const { controller, exporting, hub } = await open(scenario);
+    const { entries } = hub.getSnapshot();
     const items = buildCatalog({
       preferences: DEFAULTS, accentName: "", syncValue: "", server: "", tokenSet: false, version: "",
-      classic: false, system: [...systemItems(view, false), ...exportItems(exportView.status)],
+      classic: false, system: [...systemItems(controller.getSnapshot(), entries, false), ...exportItems(exporting.getSnapshot().status)],
     });
     return searchSettings(items, query).map(({ item }) => [item.name, item.value, item.row]);
   };
   it("子页里的几行都能搜到，电脑上没有的不列", async () => {
-    expect(await search("on", "系统日历")).toEqual([
-      ["系统日历", "已开启", "connector_system_calendar"], ["写进系统日历", "已关闭", "system_export"], ["系统连接", "系统日历已开启", "system"],
+    expect((await search("on", "系统日历")).slice(0, 2)).toEqual([
+      ["系统日历", "已连接", "connector_system_calendar"], ["写进系统日历", "已关闭", "system_export"],
     ]);
+    expect(await search("on", "管理连接")).toEqual([["管理连接", "已连接 1 个", "system"]]);
+    // 没连接时没有详情，里面的行不列
+    expect(await search("off", "助手看")).toEqual([]);
     expect(await search("on", "写进")).toEqual([["写进系统日历", "已关闭", "system_export"]]);
     expect(await search("mobile_only", "写进")).toEqual([]);
     expect(await search("on", "锁屏")).toEqual([["锁屏显示标题", "已关闭", "reminder_show_title"]]);
@@ -172,14 +250,6 @@ describe("搜索", () => {
     expect(await search("mobile_only", "锁屏")).toEqual([]);
     expect(await search("mobile_only", "助手看")).toEqual([]);
   });
-});
-
-it("补充的话和状态重复时不写两遍", () => {
-  const info = { id: "a", name: "甲", summary: "一句说明", state: "mobile_only" as const };
-  expect(connectorDetail({ ...info, note: "只在手机上可用" })).toBe("一句说明");
-  expect(connectorDetail({ ...info, note: null })).toBe("一句说明");
-  expect(connectorDetail({ ...info, note: "换台手机试试" })).toBe("一句说明。换台手机试试");
-  expect(connectorDetail({ ...info, note: "只在手机上可用。换台手机试试" })).toBe("一句说明。换台手机试试");
 });
 
 describe("系统日程的行和详情", () => {
@@ -223,7 +293,10 @@ it("命令名和参数与接口约定一致", async () => {
   await s.connectors();
   await s.connector("system_calendar");
   await s.setConnector("system_calendar", { show: false });
-  await s.requestCalendar();
+  await s.hub();
+  await s.requestConnector("system_calendar");
+  await s.connect("system_calendar");
+  await s.stop("system_calendar", true);
   await s.calendars();
   await s.events("2026-12-01", "2026-12-31");
   await s.openEvent({ event_id: "9007199254740993", begin: 1, end: 2 });
@@ -256,7 +329,10 @@ it("命令名和参数与接口约定一致", async () => {
     ["connector_list"],
     ["connector_show", { id: "system_calendar" }],
     ["connector_set", { id: "system_calendar", patch: { show: false } }],
-    ["system_calendar_request"],
+    ["connector_hub"],
+    ["connector_request", { id: "system_calendar" }],
+    ["connector_connect", { id: "system_calendar" }],
+    ["connector_stop", { id: "system_calendar", clear: true }],
     ["system_calendar_calendars"],
     ["system_calendar_range", { from: "2026-12-01", to: "2026-12-31" }],
     ["system_calendar_open", { eventId: "9007199254740993", begin: 1, end: 2 }],

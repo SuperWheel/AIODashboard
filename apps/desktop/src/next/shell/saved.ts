@@ -5,7 +5,7 @@ import { showNotice, type NoticeAction } from "./Notice";
 
 export const MAY_LATE = "已保存，提醒可能晚几分钟";
 const LATE_KEY = "aio-next-reminder-late";
-/** 只说一次，之后在「系统连接」页能看到 */
+/** 只说一次，之后在设置页的「提醒」里能看到 */
 function firstLate(): boolean {
   try {
     if (localStorage.getItem(LATE_KEY)) return false;

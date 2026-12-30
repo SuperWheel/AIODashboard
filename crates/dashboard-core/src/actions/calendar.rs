@@ -88,7 +88,7 @@ pub(super) fn query(
         "system_calendar.agenda" => {
             refs.events.clear();
             if !connectors::assistant_enabled(c)? {
-                let msg = "未开启「让助手看系统日程」，请在系统连接中自行开启";
+                let msg = "未开启「让助手看系统日程」，请在设置的「连接」里自行开启";
                 add("系统日历".into(), msg.into(), json!({"message":msg}));
             } else {
                 let day = args["day"].as_str().ok_or_else(|| invalid("缺少日期"))?;
@@ -166,10 +166,10 @@ pub(crate) fn is_calendar(payload: &DraftPayload) -> bool {
 fn blocked(reason: &str) -> DraftPayload {
     DraftPayload::Blocked {
         template: "blocked".into(),
-        title: Some("系统连接".into()),
+        title: Some("连接".into()),
         reason: reason.into(),
         url: "aiolist://settings/system".into(),
-        label: "系统连接".into(),
+        label: "连接".into(),
     }
 }
 fn stale() -> CoreError {

@@ -1,5 +1,5 @@
 use dashboard_core::{
-    connectors::{Access, RawInstance, SystemBridge, SystemCalendar},
+    connectors::{self, Access, HubEntry, RawInstance, SystemBridge, SystemCalendar},
     reminder_plan,
     system_sync::{
         CalendarAccess, EntryBatch, EntryWrite, Guard, Request, Session, SystemCalendarWriter,
@@ -109,7 +109,7 @@ fn start_worker(
 }
 
 fn unavailable() -> CoreError {
-    CoreError::Unavailable("系统连接调用失败".into())
+    CoreError::Unavailable("连接调用失败".into())
 }
 
 #[cfg(any(test, target_os = "android"))]
@@ -185,9 +185,21 @@ pub(crate) enum SettingsKind {
 }
 
 impl Host {
+    pub(crate) fn phone(&self) -> Option<&dyn SystemCalendarWriter> {
+        self.bridge().map(|_| self as &dyn SystemCalendarWriter)
+    }
+
+    pub(crate) fn stop(&self, id: &str, clear: bool) -> CoreResult<HubEntry> {
+        let c = dashboard_storage::open_default()?;
+        let entry = connectors::stop(&c, &self.session, self.phone(), id, clear)?;
+        #[cfg(target_os = "android")]
+        let _ = self.changes.try_send(());
+        Ok(entry)
+    }
+
     pub(crate) fn export(&self, req: Request) -> CoreResult<serde_json::Value> {
         let c = dashboard_storage::open_default()?;
-        let phone = self.bridge().map(|_| self as &dyn SystemCalendarWriter);
+        let phone = self.phone();
         #[cfg(target_os = "android")]
         let wake = req.mutates()
             && (!matches!(req, Request::Sync) || dashboard_core::system_sync::enabled(&c)?);
@@ -229,10 +241,6 @@ impl Host {
     #[cfg(not(target_os = "android"))]
     fn call<T: DeserializeOwned>(&self, _name: &str, _args: impl Serialize) -> CoreResult<T> {
         Err(CoreError::Unavailable("只在手机上可用".into()))
-    }
-
-    pub(crate) fn calendar_request(&self) -> CoreResult<Access> {
-        Ok(self.request_access(false)?.access)
     }
 
     pub(crate) fn calendar_open(&self, event_id: String, begin: i64, end: i64) -> CoreResult<()> {
