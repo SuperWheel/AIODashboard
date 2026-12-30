@@ -107,7 +107,7 @@ describe("validateManifest（与 Rust validate 对齐）", () => {
   });
 });
 
-describe("host 工具（与 Rust extract_host/validate_host 对齐）", () => {
+describe("host 工具（与 Rust validate_host 对齐）", () => {
   it("isValidHost", () => {
     expect(isValidHost("api.github.com")).toBe(true);
     expect(isValidHost("https://api.example.com")).toBe(false);

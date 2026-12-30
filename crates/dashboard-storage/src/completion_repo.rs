@@ -1,6 +1,6 @@
 //! Completion Repository：打卡账本（append-only）。
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use dashboard_domain::{id_prefix, new_id, CompletionKind, CompletionRecord};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
@@ -191,60 +191,4 @@ pub fn latest_uncompensated_positive_any_day(
         map_record,
     )
     .optional()
-}
-
-/// 某任务指定记录是否已被补偿。
-pub fn is_compensated(conn: &Connection, record_id: &str) -> rusqlite::Result<bool> {
-    let n: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM completion_records WHERE compensates_record_id = ?1",
-        params![record_id],
-        |r| r.get(0),
-    )?;
-    Ok(n > 0)
-}
-
-/// 一组任务当日的净计数（今日总览批量取数）。
-pub fn day_counts_for_tasks(
-    conn: &Connection,
-    logical_day: &str,
-) -> rusqlite::Result<Vec<(String, i64)>> {
-    let mut stmt = conn.prepare(
-        "SELECT task_id, COALESCE(SUM(value), 0) FROM completion_records
-         WHERE logical_day = ?1 GROUP BY task_id",
-    )?;
-    let rows = stmt.query_map(params![logical_day], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-    })?;
-    rows.collect()
-}
-
-/// 近 N 个逻辑日内，每日「完成打卡任务数」（用于统计/错过提示等聚合）。
-pub fn completed_task_counts_between(
-    conn: &Connection,
-    from_day: &str,
-    to_day: &str,
-) -> rusqlite::Result<Vec<(String, i64)>> {
-    let mut stmt = conn.prepare(
-        "SELECT logical_day, COUNT(DISTINCT task_id) FROM completion_records
-         WHERE logical_day >= ?1 AND logical_day <= ?2 AND value > 0
-         GROUP BY logical_day",
-    )?;
-    let rows = stmt.query_map(params![from_day, to_day], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-    })?;
-    rows.collect()
-}
-
-/// 时间段内产生的正向打卡总数（兼容旧「今日完成」统计语义）。
-pub fn count_adds_between(
-    conn: &Connection,
-    from: DateTime<Utc>,
-    to: DateTime<Utc>,
-) -> rusqlite::Result<i64> {
-    conn.query_row(
-        "SELECT COUNT(*) FROM completion_records
-         WHERE value > 0 AND created_at >= ?1 AND created_at < ?2",
-        params![write_time(from), write_time(to)],
-        |r| r.get(0),
-    )
 }

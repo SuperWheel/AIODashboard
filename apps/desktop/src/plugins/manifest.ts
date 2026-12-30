@@ -28,7 +28,7 @@ export function isValidHost(host: string): boolean {
   return host.split(".").every((seg) => seg.length > 0 && SEG_RE.test(seg));
 }
 
-/** 从 URL 提取小写 host（仅支持 http/https，端口剥掉）。与 Rust extract_host 对齐。 */
+/** 从 URL 提取小写 host（仅支持 http/https，端口剥掉）。 */
 export function extractHost(url: string): string | null {
   try {
     const u = new URL(url);

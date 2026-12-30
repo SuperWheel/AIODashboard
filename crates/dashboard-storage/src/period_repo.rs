@@ -235,18 +235,6 @@ pub fn reopen_activity_closed_on(
 
 // ---------- 归属区间 ----------
 
-pub fn list_memberships(
-    conn: &Connection,
-    task_id: &str,
-) -> rusqlite::Result<Vec<MembershipPeriod>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {MEMBERSHIP_COLS} FROM task_library_membership_periods WHERE task_id = ?1
-         ORDER BY start_day ASC"
-    ))?;
-    let rows = stmt.query_map(params![task_id], map_membership)?;
-    rows.collect()
-}
-
 /// 某日生效的归属（一个任务同日最多一个重要日）。
 pub fn membership_on(
     conn: &Connection,
@@ -299,20 +287,6 @@ pub fn close_open_membership(
     )
 }
 
-/// 某日重要日的全部有效直属任务 id。
-pub fn library_task_ids_on(
-    conn: &Connection,
-    library_id: &str,
-    day: &str,
-) -> rusqlite::Result<Vec<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT task_id FROM task_library_membership_periods
-         WHERE library_id = ?1 AND start_day <= ?2 AND (end_day IS NULL OR end_day > ?2)",
-    )?;
-    let rows = stmt.query_map(params![library_id, day], |r| r.get::<_, String>(0))?;
-    rows.collect()
-}
-
 /// 重要日当前（开放区间）直属任务 id。
 pub fn library_current_task_ids(
     conn: &Connection,
@@ -323,36 +297,6 @@ pub fn library_current_task_ids(
          WHERE library_id = ?1 AND end_day IS NULL",
     )?;
     let rows = stmt.query_map(params![library_id], |r| r.get::<_, String>(0))?;
-    rows.collect()
-}
-
-/// 某日重要日归属记录（供重要日热力图逐日聚合）。
-pub fn memberships_covering(
-    conn: &Connection,
-    library_id: &str,
-    day: &str,
-) -> rusqlite::Result<Vec<MembershipPeriod>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {MEMBERSHIP_COLS} FROM task_library_membership_periods
-         WHERE library_id = ?1 AND start_day <= ?2 AND (end_day IS NULL OR end_day > ?2)"
-    ))?;
-    let rows = stmt.query_map(params![library_id, day], map_membership)?;
-    rows.collect()
-}
-
-/// 列出某任务在 [from_day, to_day] 范围内与任一重要日相关的归属区间（供批量计算）。
-pub fn memberships_in_range(
-    conn: &Connection,
-    task_id: &str,
-    from_day: &str,
-    to_day: &str,
-) -> rusqlite::Result<Vec<MembershipPeriod>> {
-    let mut stmt = conn.prepare(&format!(
-        "SELECT {MEMBERSHIP_COLS} FROM task_library_membership_periods
-         WHERE task_id = ?1 AND start_day <= ?3 AND (end_day IS NULL OR end_day > ?2)
-         ORDER BY start_day ASC"
-    ))?;
-    let rows = stmt.query_map(params![task_id, from_day, to_day], map_membership)?;
     rows.collect()
 }
 

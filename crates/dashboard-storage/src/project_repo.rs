@@ -88,11 +88,3 @@ pub fn update(conn: &Connection, id: &str, name: &str, description: &str) -> rus
 pub fn delete(conn: &Connection, id: &str) -> rusqlite::Result<usize> {
     conn.execute("DELETE FROM projects WHERE id = ?1", params![id])
 }
-
-pub fn open_task_count(conn: &Connection, project_id: &str) -> rusqlite::Result<i64> {
-    conn.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE project_id=?1 AND status = 'active'",
-        params![project_id],
-        |r| r.get(0),
-    )
-}

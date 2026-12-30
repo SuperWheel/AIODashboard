@@ -92,26 +92,6 @@ pub fn list_activity(
     Ok(activity_repo::list(conn, limit, actor_filter)?)
 }
 
-/// 解析期限输入：
-/// - `YYYY-MM-DD`：按本地时区当天 23:59:59
-/// - RFC3339 完整时间戳
-pub fn parse_due_input(s: &str) -> CoreResult<DateTime<Utc>> {
-    use chrono::{Local, NaiveDate, TimeZone};
-    if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
-        let naive = d.and_hms_opt(23, 59, 59).unwrap();
-        let local = Local
-            .from_local_datetime(&naive)
-            .earliest()
-            .ok_or_else(|| CoreError::Validation(format!("无效的本地日期: {s}")))?;
-        return Ok(local.with_timezone(&Utc));
-    }
-    DateTime::parse_from_rfc3339(s)
-        .map(|d| d.with_timezone(&Utc))
-        .map_err(|_| {
-            CoreError::Validation(format!("无法解析日期 '{s}'（支持 YYYY-MM-DD 或 RFC3339）"))
-        })
-}
-
 #[cfg(test)]
 mod tests {
     #[test]

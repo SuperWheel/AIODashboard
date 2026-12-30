@@ -267,12 +267,6 @@ pub fn validate_host(host: &str) -> CoreResult<()> {
     }
 }
 
-pub fn extract_host(raw: &str) -> Option<String> {
-    crate::plugin_network::parse_url(raw)
-        .ok()?
-        .host_str()
-        .map(str::to_owned)
-}
 pub fn check_network_allowed(allowlist: &[String], raw: &str) -> CoreResult<()> {
     crate::plugin_network::allowed_url(allowlist, raw).map(|_| ())
 }

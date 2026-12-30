@@ -65,10 +65,6 @@ pub fn ensure_registered(
     get_registration(conn, plugin_id)
 }
 
-pub fn list_plugins(conn: &rusqlite::Connection) -> CoreResult<Vec<PluginRegistration>> {
-    Ok(plugin_repo::list_registrations(conn)?)
-}
-
 pub fn get_registration(
     conn: &rusqlite::Connection,
     plugin_id: &str,
