@@ -50,7 +50,7 @@ pub struct TodoFields {
     color: Option<String>,
     #[arg(long)]
     location: Option<String>,
-    /// 提前 0–527040 分钟，0 表示准时。可重复传入或用逗号分隔，去重后最多 5 个
+    /// 新建默认不提醒，编辑时省略不改。提前 0–527040 分钟，0 表示准时，只有日期按当天 09:00 起算。可重复传入或用逗号分隔，去重后最多 5 个
     #[arg(
         long,
         value_name = "分钟,…",
@@ -58,10 +58,10 @@ pub struct TodoFields {
         allow_negative_numbers = true
     )]
     remind: Option<Vec<i64>>,
-    /// 不提醒。新建时有日期的条目默认准时提醒，只有日期时按当天 09:00 起算
+    /// 新建时不提醒，编辑时清空已有提醒并关闭闹钟。与 --remind 互斥
     #[arg(long, conflicts_with = "remind")]
     no_remind: bool,
-    /// 使用系统日历闹钟提醒，传 false 可关闭
+    /// 使用系统日历闹钟提醒，传 false 可关闭。新建有日期且只开闹钟时准时提醒
     #[arg(long,num_args=0..=1,default_missing_value="true")]
     remind_alarm: Option<bool>,
     #[arg(long, value_name = "名称或ID")]
@@ -194,7 +194,7 @@ pub enum TodoCmd {
         /// 子任务标题，可重复
         #[arg(long = "child", value_name = "标题", conflicts_with_all = ["stdin", "parent"])]
         children: Vec<String>,
-        /// 读取 JSON 数组，每项含 title，可选 kind、schedule、color、reminders（分钟数组）、remind_alarm、repeat、repeat_interval、repeat_weekdays、location、tag_id、parent_id、notes、links、children
+        /// 读取 JSON 数组，每项含 title，可选 kind、schedule、color、reminders（分钟数组，默认不提醒）、remind_alarm、repeat、repeat_interval、repeat_weekdays、location、tag_id、parent_id、notes、links、children
         #[arg(long, conflicts_with_all = ["title", "fields", "parent", "notes", "links"])]
         stdin: bool,
     },

@@ -256,15 +256,15 @@ pub fn normalize_reminders(mut minutes: Vec<i64>) -> CoreResult<Vec<i64>> {
     Ok(minutes)
 }
 
-/// None 为缺省，Some(None) 为显式 null。inline_child 指随父任务一同创建。
+/// None 为缺省，Some(None) 为显式 null。
 pub fn create_reminders(
     s: &Schedule,
-    inline_child: bool,
+    remind_alarm: bool,
     given: Option<Option<Vec<i64>>>,
 ) -> CoreResult<Vec<i64>> {
     match given {
         Some(values) => normalize_reminders(values.unwrap_or_default()),
-        None if !inline_child && schedule::dates(s).is_some() => Ok(vec![0]),
+        None if remind_alarm && schedule::dates(s).is_some() => Ok(vec![0]),
         None => Ok(vec![]),
     }
 }

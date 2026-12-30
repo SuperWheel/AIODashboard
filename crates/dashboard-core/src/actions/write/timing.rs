@@ -86,12 +86,11 @@ pub(in crate::actions) fn create_schedule(a: &mut Value, panel: bool) -> CoreRes
         a["color"] = json!(kind::DEFAULT_EVENT_COLOR);
     }
     a["kind"] = json!(kind);
-    if !panel {
-        a["reminders"] = json!(kind::create_reminders(
-            &s,
-            false,
-            a.get("reminders").map(decode).transpose()?
-        )?);
+    if !panel && a.get("reminders").is_none() {
+        let reminders = kind::create_reminders(&s, a["remind_alarm"] == true, None)?;
+        if !reminders.is_empty() {
+            a["reminders"] = json!(reminders);
+        }
     }
     Ok(s)
 }

@@ -140,6 +140,8 @@ export function createDemoSource(
     // 没说类型、起止都填又带着子任务的，按待办算，到期取结束
     const span = !params.kind && kind === "todo" && given.start && given.end;
     const schedule = checkSchedule(kind, span ? { ...given, start: null, all_day: false } : given, Boolean(parentId));
+    // 没说提醒就不提醒；只说了要闹钟、又有日期的，按「准时」
+    const reminders = checkReminders(params.reminders ?? (params.remindAlarm && firstDay(schedule) ? [0] : []));
     const todo: Todo = {
       id: `todo-${todos.length}`,
       kind,
@@ -151,9 +153,8 @@ export function createDemoSource(
       repeat_weekdays: repeatWeekdays ?? [],
       location: location ?? "",
       color: params.color === undefined ? null : checkColor(kind, params.color),
-      // 没说要不要提醒时，有日期的带一个「准时」
-      reminders: checkReminders(params.reminders ?? (firstDay(schedule) ? [0] : [])),
-      remind_alarm: params.remindAlarm ?? false,
+      reminders,
+      remind_alarm: Boolean(params.remindAlarm) && reminders.length > 0,
       tag_id: tagId ?? null,
       parent_id: parentId ?? null,
       status: options.doneOn ? "done" : "open",
@@ -394,7 +395,7 @@ export function createDemoSource(
       }
       if (location !== undefined) todo.location = location;
       if (tagId !== undefined) todo.tag_id = tagId;
-      if (patch.remindAlarm !== undefined) todo.remind_alarm = patch.remindAlarm;
+      todo.remind_alarm = Boolean(patch.remindAlarm ?? todo.remind_alarm) && reminders.length > 0;
       return rowOf(todo);
     },
     async setDone(id, done) {

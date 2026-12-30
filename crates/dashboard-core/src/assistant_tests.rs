@@ -911,7 +911,7 @@ fn d5_revision_filters_and_remaps() {
         r.draft["actions"],
         json!([action(
             "todo.create",
-            json!({"title":"新建","kind":"todo","reminders":[],"schedule":Schedule::default()})
+            json!({"title":"新建","kind":"todo","schedule":Schedule::default()})
         )])
     );
     assert_eq!(r.omitted.len(), 1);
@@ -1439,7 +1439,7 @@ fn g12_fields() {
         &c,
         None,
         json!({"actions":[
-            action("todo.create",json!({"title":"甲","kind":"event","schedule":{"start":{"day":"2026-12-31"},"all_day":true}})),
+            action("todo.create",json!({"title":"甲","kind":"event","reminders":[0],"schedule":{"start":{"day":"2026-12-31"},"all_day":true}})),
             action("todo.update",json!({"target":"t1","title":"改","schedule":null})),
             special("birthday"),
             action("settings.update",json!({"accent":"blue"}))

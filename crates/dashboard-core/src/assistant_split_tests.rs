@@ -35,7 +35,7 @@ fn j1_create_event_and_undo() {
     assert_eq!(field(&d, "kind").text, item.object);
     assert_eq!(field(&d, "color").text, "湖蓝");
     assert_eq!(field(&d, "color").value, "#4C97D8");
-    assert_eq!(field(&d, "reminders").text, "准时");
+    assert!(!item.fields.iter().any(|f| f.key == "reminders"));
     assert_eq!(field(&d, "location").text, "一楼");
     assert_eq!(field(&d, "schedule").value["end"]["time"], "16:00");
     assert!(created(&c).is_empty());
@@ -59,11 +59,32 @@ fn j2_due_defaults_and_validation() {
     );
     assert_eq!(field(&d, "schedule").label, "到期");
     assert!(!field(&d, "schedule").text.contains('前'));
-    assert_eq!(field(&d, "reminders").text, "准时（当天 09:00 起算）");
-    assert_eq!(d.payload.items()[0].args["reminders"], json!([0]));
+    assert!(d.payload.items()[0].args.get("reminders").is_none());
+    assert!(!d.payload.items()[0]
+        .fields
+        .iter()
+        .any(|f| f.key == "reminders"));
     commit(&c, &d);
-    assert_eq!(created(&c)[0].reminders, [0]);
+    assert!(created(&c)[0].reminders.is_empty());
     let d = propose(&c, None, one("todo.create", json!({"title":"无日期"})));
+    assert!(!d.payload.items()[0]
+        .fields
+        .iter()
+        .any(|f| f.key == "reminders"));
+    let d = propose(
+        &c,
+        None,
+        one(
+            "todo.create",
+            json!({"title":"准时","schedule":Schedule::due_on(TODAY),"reminders":[0]}),
+        ),
+    );
+    assert_eq!(field(&d, "reminders").text, "准时（当天 09:00 起算）");
+    let d = propose(
+        &c,
+        None,
+        one("todo.create", json!({"title":"静音","reminders":[]})),
+    );
     assert!(field(&d, "reminders").text.contains("填了到期时间才会提醒"));
     reject(
         &c,
@@ -276,8 +297,9 @@ fn j7_confirm_legacy_draft() {
 fn j8_queries_and_brief() {
     let _today = fixed_now(TODAY, 600);
     let c = db();
-    run(&c, "todo.create", event());
     let mut ended = event();
+    ended["reminders"] = json!([0]);
+    run(&c, "todo.create", ended.clone());
     ended["schedule"]["start"]["time"] = json!("08:00");
     run(&c, "todo.create", ended);
     let mut r = refs(&c);
@@ -398,7 +420,11 @@ fn j2_child_and_inactive_reminders() {
     assert_eq!(field(&d, "reminders").text, "准时");
     commit(&c, &d);
     let c = db();
-    timed(&c);
+    run(
+        &c,
+        "todo.create",
+        json!({"title":"报告","schedule":{"end":{"day":TODAY,"time":"15:00"}},"reminders":[0]}),
+    );
     reject(
         &c,
         "todo.update",
@@ -461,4 +487,124 @@ fn j6b_stale_complete_and_reopen() {
             matches!(confirm(&c,&d.draft_id,&ids(&d)), Err(CoreError::Conflict(s)) if s.contains("重新提议"))
         );
     }
+}
+
+#[test]
+fn r025_b1_omitted_reminders_stay_off_card_and_undo() {
+    for args in [
+        json!({"title":"报告","schedule":Schedule::due_on(TODAY)}),
+        event(),
+        json!({"title":"无日期","remind_alarm":true}),
+    ] {
+        let c = db();
+        let d = propose(&c, None, one("todo.create", args));
+        let item = &d.payload.items()[0];
+        for key in ["reminders", "remind_alarm"] {
+            assert!(item.args.get(key).is_none());
+            assert!(!item.fields.iter().any(|f| f.key == key));
+        }
+        assert!(!item.url.as_ref().unwrap().contains("remind="));
+        let a = commit(&c, &d);
+        let t = created(&c).pop().unwrap();
+        assert!(t.reminders.is_empty());
+        assert!(!t.remind_alarm);
+        assert!(undo(&c, &a).unwrap().kept.is_empty());
+        assert!(todo::show(&c, &t.id).is_err());
+    }
+}
+
+#[test]
+fn r025_b2_explicit_reminders_match_card() {
+    for (minutes, label) in [(0, "准时"), (15, "提前 15 分钟")] {
+        let c = db();
+        let mut args = event();
+        args["reminders"] = json!([minutes]);
+        let d = propose(&c, None, one("todo.create", args));
+        assert_eq!(field(&d, "reminders").text, label);
+        commit(&c, &d);
+        assert_eq!(created(&c)[0].reminders, [minutes]);
+    }
+}
+
+#[test]
+fn r025_b3_explicit_silence_overrides_alarm() {
+    for (value, alarm) in [(json!([]), false), (json!([]), true), (Value::Null, true)] {
+        let c = db();
+        let mut args = event();
+        args["reminders"] = value;
+        if alarm {
+            args["remind_alarm"] = json!(true);
+        }
+        let d = propose(&c, None, one("todo.create", args));
+        assert_eq!(field(&d, "reminders").text, "不提醒");
+        assert_eq!(d.payload.items()[0].args["reminders"], json!([]));
+        commit(&c, &d);
+        let t = created(&c).pop().unwrap();
+        assert!(t.reminders.is_empty());
+        assert!(!t.remind_alarm);
+    }
+}
+
+#[test]
+fn r025_b4_clear_and_undo_reminders_and_alarm() {
+    let _today = fixed_day(TODAY);
+    for clear in [json!([]), Value::Null] {
+        for alarm in [false, true] {
+            let c = db();
+            let t = run(
+                &c,
+                "todo.create",
+                json!({"title":"报告","schedule":{"end":{"day":TODAY,"time":"15:00"}},"reminders":[0],"remind_alarm":alarm}),
+            );
+            let get = || todo::get_todo(&c, t["id"].as_str().unwrap()).unwrap();
+            let d = update(&c, json!({"reminders":clear}));
+            let f = field(&d, "reminders");
+            assert_eq!(f.before_text.as_deref(), Some("准时"));
+            assert_eq!(f.text, "不提醒");
+            if alarm {
+                assert_eq!(field(&d, "remind_alarm").text, "关闭闹钟提醒");
+            }
+            let a = commit(&c, &d);
+            assert!(get().reminders.is_empty());
+            assert!(!get().remind_alarm);
+            assert!(undo(&c, &a).unwrap().kept.is_empty());
+            assert_eq!(get().reminders, [0]);
+            assert_eq!(get().remind_alarm, alarm);
+        }
+    }
+}
+
+#[test]
+fn r025_b5_alarm_only_shows_on_time_and_alarm() {
+    let c = db();
+    let mut args = event();
+    args["remind_alarm"] = json!(true);
+    let d = propose(&c, None, one("todo.create", args));
+    assert_eq!(field(&d, "reminders").text, "准时");
+    assert!(field(&d, "remind_alarm").text.starts_with("15:00 闹钟提醒"));
+    assert_eq!(d.payload.items()[0].args["reminders"], json!([0]));
+    commit(&c, &d);
+    let t = created(&c).pop().unwrap();
+    assert_eq!(t.reminders, [0]);
+    assert!(t.remind_alarm);
+}
+
+#[test]
+fn r025_b6_confirm_protocol_19_card_keeps_on_time() {
+    let c = db();
+    let m = start_turn(&c, None, "旧", AssistantSource::Typed).unwrap();
+    let reply = save_reply(&c, &m.message_id, "确认", None, vec![], None).unwrap();
+    let d: AssistantDraft = serde_json::from_value(json!({
+        "draft_id":"old19","session_id":m.session_id,"message_id":reply.message_id,
+        "kind":"items","template":"single","status":"pending","created_at":m.created_at,
+        "settled_item_ids":[],"items":[{
+            "item_id":"i","object":"待办","verb":"新建","action":"todo.create","title":"报告",
+            "fields":[{"key":"reminders","label":"提醒","type":"choice","value":[0],"text":"准时","before":null}],
+            "args":{"kind":"todo","title":"报告","schedule":{"end":{"day":TODAY,"time":"15:00"}},"reminders":[0]},
+            "before":{}
+        }]
+    })).unwrap();
+    assistant_repo::insert_draft(&c, &d).unwrap();
+    commit(&c, &d);
+    assert_eq!(created(&c)[0].reminders, [0]);
 }

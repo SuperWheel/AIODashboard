@@ -27,6 +27,49 @@ fn last(c: &Connection) -> Value {
 }
 
 #[test]
+fn r025_a1_children_without_reminders() {
+    let c = db();
+    let parent = add(
+        &c,
+        json!({"title":"项目","schedule":Schedule::due_on(DEC29),
+        "reminders":[0],"children":[{"title":"随建"}]}),
+    );
+    assert!(show(&c, &parent.id).unwrap().view.children[0]
+        .todo
+        .reminders
+        .is_empty());
+    let child = add(
+        &c,
+        json!({"title":"另建","parent_id":parent.id,"schedule":Schedule::due_on(DEC29)}),
+    );
+    assert!(child.reminders.is_empty());
+}
+
+#[test]
+fn r025_a2_alarm_default_requires_date_and_omitted_reminders() {
+    let c = db();
+    for schedule in [json!(Schedule::due_on(DEC29)), interval()] {
+        let t = add(
+            &c,
+            json!({"title":"闹钟","schedule":schedule,"remind_alarm":true}),
+        );
+        assert_eq!(t.reminders, [0]);
+        assert!(t.remind_alarm);
+        for r in [json!([]), Value::Null] {
+            let t = add(
+                &c,
+                json!({"title":"静音","schedule":schedule,"remind_alarm":true,"reminders":r}),
+            );
+            assert!(t.reminders.is_empty());
+            assert!(!t.remind_alarm);
+        }
+    }
+    let t = add(&c, json!({"title":"无日期","remind_alarm":true}));
+    assert!(t.reminders.is_empty());
+    assert!(!t.remind_alarm);
+}
+
+#[test]
 fn d1_due_defaults_and_audit() {
     let c = db();
     fixtures::observe_snapshots(&c);
@@ -41,7 +84,7 @@ fn d1_due_defaults_and_audit() {
         let t = add(&c, json!({"title":"任务","schedule":s}));
         assert_eq!(t.kind, Task);
         assert_eq!(t.schedule, s);
-        assert_eq!(t.reminders, if i == 2 { vec![] } else { vec![0] });
+        assert!(t.reminders.is_empty());
         assert_eq!(list_activity(&c, 10, None).unwrap().len(), i + 1);
         assert_eq!(fixtures::refreshes(&c), i + 1);
     }
@@ -73,7 +116,7 @@ fn d2_event_batch_fills_end_color_and_details() {
     assert_eq!(rows[0].color.as_deref(), Some("#ABCDEF"));
     assert_eq!(rows[0].reminders, [0, 15]);
     assert_eq!(rows[1].color.as_deref(), Some("#4C97D8"));
-    assert_eq!(rows[1].reminders, [0]);
+    assert!(rows[1].reminders.is_empty());
     assert_eq!(
         todo_repo::get(&c, &rows[1].id).unwrap().unwrap().color,
         None
@@ -163,7 +206,11 @@ fn d5_mixed_completion_rejected_at_proposal() {
 #[test]
 fn d6_independent_edits_and_clears() {
     let c = db();
-    let id = add(&c, json!({"title":"任务","schedule":Schedule::on(DEC29)})).id;
+    let id = add(
+        &c,
+        json!({"title":"任务","schedule":Schedule::on(DEC29),"reminders":[0]}),
+    )
+    .id;
     let t = update(
         &c,
         &id,
@@ -194,7 +241,11 @@ fn d6_independent_edits_and_clears() {
 fn d7_conversion_preserves_completion_records_and_color() {
     let _clock = context_service::fixed_now(DEC29, 600);
     let c = db();
-    let id = add(&c, json!({"title":"任务","schedule":Schedule::on(DEC29)})).id;
+    let id = add(
+        &c,
+        json!({"title":"任务","schedule":Schedule::on(DEC29),"reminders":[0]}),
+    )
+    .id;
     let done = set_done(&c, &id, true, None, Actor::Cli).unwrap().todo;
     let e = update(&c, &id, json!({"kind":"event"})).unwrap();
     assert_eq!(e.status, TodoStatus::Open);

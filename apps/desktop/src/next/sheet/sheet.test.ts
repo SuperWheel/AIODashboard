@@ -237,9 +237,11 @@ describe("交给后端的取值", () => {
       kind: "todo", title: "交报告", schedule: dueAt(today), reminders: [0, 15], tagId: "tag_1", children: [{ title: "带稿子" }],
     });
   });
-  it("新建日程带类型和颜色；没选颜色不带，不提醒要写明", () => {
+  it("新建日程带类型和颜色；没选颜色不带；C6 没有提醒也不带", () => {
     const event: TodoFormValue = { ...EMPTY_TODO, kind: "event", title: "开会", schedule: meeting };
-    expect(toCreateParams(event)).toEqual({ kind: "event", title: "开会", schedule: meeting, reminders: [] });
+    expect(toCreateParams(event)).toEqual({ kind: "event", title: "开会", schedule: meeting });
+    expect(toCreateParams({ ...event, reminders: [0] }).reminders).toEqual([0]);
+    expect(toCreateParams({ ...EMPTY_TODO, title: "交报告", schedule: dueAt(today) })).not.toHaveProperty("reminders");
     expect(toCreateParams({ ...event, color: "#087F5B" }).color).toBe("#087F5B");
     expect(toCreateParams({ ...event, kind: "todo", schedule: dueAt(today), color: "#087F5B" })).not.toHaveProperty("color");
   });
@@ -258,6 +260,11 @@ describe("交给后端的取值", () => {
     expect(todoChanges(event, { ...event, reminders: [] }).patch).toEqual({ reminders: [] });
     const later = { ...meeting, end: { day: "2026-12-27", time: "17:00" } };
     expect(todoChanges(event, { ...event, schedule: later }).patch).toEqual({ schedule: later });
+  });
+  it("C6 编辑时清空提醒传空的，没动提醒不传", () => {
+    const before: TodoFormValue = { ...EMPTY_TODO, title: "交报告", schedule: dueAt(today), reminders: [0, 15] };
+    expect(todoChanges(before, { ...before, reminders: [] }).patch).toEqual({ reminders: [] });
+    expect(todoChanges(before, { ...before, schedule: dueAt("2026-12-30") }).patch).toEqual({ schedule: dueAt("2026-12-30") });
   });
   it("编辑只带改了的字段，子任务和附件分开列", () => {
     const before: TodoFormValue = {

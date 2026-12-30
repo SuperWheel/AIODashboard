@@ -115,11 +115,23 @@ describe("待办和日程面板", () => {
     expect(saveDisabled(html)).toBe(false);
   });
 
-  it("K2.4 填了日期、没说提醒的，写「准时」", () => {
+  it("C1 填了日期、没说提醒的，待办和日程都写「不提醒」，没有清空的叉", () => {
     const html = board("GlassTodoNew", { initial: { title: "交报告", schedule: dueAt("2026-12-28") } });
-    expect(cardWith(">提醒<", html)).toContain(">准时<");
+    expect(cardWith(">提醒<", html)).toContain(">不提醒<");
+    expect(html).not.toContain("清空提醒");
+    const event = board("GlassTodoNew", { initial: { kind: "event", title: "开会" } });
+    expect(cardWith(">提醒<", event)).toContain(">不提醒<");
+    expect(event).not.toContain("清空提醒");
     expect(html).toContain("到期时间：没填");
     expect(html).toContain('aria-label="清空到期"');
+  });
+
+  it("C3 C4 带着提醒打开的面板照填，有清空的叉；没有到期日期的没有", () => {
+    const initial = { title: "交报告", schedule: dueAt("2026-12-28"), reminders: [15] };
+    const html = board("GlassTodoNew", { initial });
+    expect(cardWith(">提醒<", html)).toContain(">提前 15 分钟<");
+    expect(html).toContain('aria-label="清空提醒"');
+    expect(board("GlassTodoNew", { initial: { title: "交报告", reminders: [15] } })).not.toContain("清空提醒");
   });
 
   it("K2.5 编辑有子任务的待办，「日程」不可选并写明原因；子任务没有切换", () => {

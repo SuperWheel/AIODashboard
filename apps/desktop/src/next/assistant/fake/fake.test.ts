@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  scheduleOf, SpeechError, type AssistantClient, type AssistantEvent, type Draft, type ItemsDraft, type SendRequest,
+  scheduleOf, SpeechError, type AssistantClient, type AssistantEvent, type CardField, type Draft, type ItemsDraft, type SendRequest,
 } from "../client";
+import { parseLink } from "../../links/parse";
 import { dueAt } from "../../model/schedule";
 import { createFakeClient } from "./fakeClient";
 import { createFakeSpeech } from "./fakeSpeech";
@@ -151,20 +152,20 @@ describe("createFakeClient", () => {
     ]);
   });
 
-  it("说清起止的是日程：时间、湖蓝、准时都写在卡片上，确认后写进去", async () => {
+  it("说清起止的是日程：时间、湖蓝都写在卡片上；C7 没说提醒就没有那一行，确认后不提醒", async () => {
     const store = memoryStore();
     const api = createFakeClient({ now, delay: async () => {}, store });
     const { draft } = await items(api, request("明天下午三点到四点开评审会"));
     expect(draft).toMatchObject({ template: "single", items: [{ object: "日程", verb: "新建", title: "开评审会" }] });
     expect(draft.items[0].fields.map((f) => [f.label, f.text])).toEqual([
-      ["标题", "开评审会"], ["时间", "明天 15:00–16:00"], ["颜色", "湖蓝"], ["提醒", "准时"],
+      ["标题", "开评审会"], ["时间", "明天 15:00–16:00"], ["颜色", "湖蓝"],
     ]);
     await api.confirm(draft.draft_id, all(draft).item_ids);
-    expect(await store.todos()).toMatchObject([{ kind: "event", title: "开评审会", reminders: [0], color: "#4C97D8" }]);
+    expect(await store.todos()).toMatchObject([{ kind: "event", title: "开评审会", reminders: [], color: "#4C97D8" }]);
   });
 
   it("换类型和改提醒写着改前改后，撤销恢复原值", async () => {
-    const report = fakeTodo("report", "交报告", dueAt("2026-12-26", "15:00"));
+    const report = fakeTodo("report", "交报告", dueAt("2026-12-26", "15:00"), [0]);
     const store = memoryStore([report]);
     const api = createFakeClient({ now, delay: async () => {}, store });
     const { draft, id } = await items(api, request("把交报告改成日程"));
@@ -182,6 +183,60 @@ describe("createFakeClient", () => {
     expect(remind.draft.items[0].fields).toMatchObject([
       { label: "提醒", value: [15, 1440], text: "提前 15 分钟、提前 1 天", before_text: "准时" },
     ]);
+  });
+
+  const remind = (fields: CardField[]) => fields.find((f) => f.label === "提醒");
+
+  it.each([
+    ["明天下午三点交报告", "交报告", undefined],
+    ["别忘了明天下午三点交报告", "别忘了交报告", undefined],
+    ["明天下午三点提醒我交报告", "交报告", [0]],
+    ["明天下午三点交报告，到点叫我", "交报告", [0]],
+    ["明天下午三点交报告，别忘了提醒我", "交报告", [0]],
+    ["明天下午三点交报告，提前 15 分钟提醒", "交报告", [15]],
+    ["明天下午三点交报告提前半小时提醒我", "交报告", [30]],
+    ["明天下午三点交报告，不用提醒", "交报告", []],
+    ["明天下午三点交报告不提醒", "交报告", []],
+    ["明天下午三点交报告不需要提醒", "交报告", []],
+    ["明天下午三点交报告，取消提醒", "交报告", []],
+    ["提醒我买牛奶", "买牛奶", undefined],
+  ])("C7 新建时的提醒：%s", async (said, title, reminders) => {
+    const store = memoryStore();
+    const api = createFakeClient({ now, delay: async () => {}, store });
+    const { draft } = await items(api, request(said));
+    expect(draft.items).toMatchObject([{ verb: "新建", title }]);
+    const [item] = draft.items;
+    expect(remind(item.fields)?.value).toEqual(reminders);
+    if (reminders?.length === 0) expect(remind(item.fields)?.text).toBe("不提醒");
+    // 「打开面板」带过去的也一样
+    const link = parseLink(item.url!);
+    expect(link && "reminders" in link ? link.reminders : []).toEqual(reminders ?? []);
+    await api.confirm(draft.draft_id, all(draft).item_ids);
+    expect(await store.todos()).toMatchObject([{ title, reminders: reminders ?? [] }]);
+  });
+
+  it.each(["取消明天交报告的提醒", "交报告不用提醒了", "把交报告的提醒取消"])("C7 对已有待办清空提醒：%s", async (said) => {
+    const report = fakeTodo("report", "交报告", dueAt("2026-12-26", "15:00"), [0]);
+    const store = memoryStore([report]);
+    const api = createFakeClient({ now, delay: async () => {}, store });
+    const { draft } = await items(api, request(said));
+    expect(draft.items).toMatchObject([
+      { verb: "修改", target_id: "report", fields: [{ label: "提醒", value: [], text: "不提醒", before_text: "准时" }] },
+    ]);
+    const commit = await api.confirm(draft.draft_id, all(draft).item_ids);
+    expect(await store.todos()).toEqual([{ ...report, reminders: [] }]);
+    await api.undo(commit.commit_id);
+    expect(await store.todos()).toEqual([report]);
+  });
+
+  it("C7 改期不动提醒：草稿里说过的留着，已有的卡片上不写", async () => {
+    const store = memoryStore([fakeTodo("exam", "去体检", dueAt("2026-12-26"), [0])]);
+    const api = createFakeClient({ now, delay: async () => {}, store });
+    const { draft, id } = await items(api, request("明天下午三点交报告，提前 15 分钟提醒"));
+    const moved = await items(api, request("报告改到后天，体检改到周天", id, all(draft)));
+    expect(moved.draft.items.map((i) => remind(i.fields)?.value)).toEqual([[15], undefined]);
+    await api.confirm(moved.draft.draft_id, all(moved.draft).item_ids);
+    expect((await store.todos()).map((t) => t.reminders)).toEqual([[0], [15]]);
   });
 
   it("单个生日、设置修改各出一张单项卡", async () => {

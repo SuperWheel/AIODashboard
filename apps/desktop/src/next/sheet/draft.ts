@@ -14,8 +14,6 @@ import { EMPTY_TODO } from "./value";
 export interface TodoDraft {
   fields: Omit<TodoFormValue, "kind" | "schedule">;
   time: ScheduleDraft;
-  /** 用户自己选过提醒，之后就不再替他选「准时」 */
-  touched: boolean;
   /** 切换之前那种类型填的内容。arrived 是切过来时算出的时间，没再动过才能原样切回去 */
   other: (Pick<TodoFormValue, "reminders" | "repeat"> & { time: ScheduleDraft; arrived: ScheduleDraft }) | null;
 }
@@ -39,24 +37,15 @@ export function startDraft({ mode, initial, presetDate, subtask, today, nowTime 
   const kind = subtask ? "todo" : initial?.kind ?? (filled ? kindOf(filled) : given);
   const preset = kind === "event" ? presetSchedule(presetDate ?? today, nowTime) : presetDate ? dueAt(presetDate) : schedule;
   const time = pickRepeat(draftOf(filled ?? (mode === "new" ? preset : schedule), kind), fields.repeat, today);
-  const auto = mode === "new" && !initial?.reminders;
-  return {
-    fields: { ...fields, reminders: auto && dated(time) ? [0] : fields.reminders },
-    time,
-    touched: mode === "new" && !auto,
-    other: null,
-  };
+  return { fields, time, other: null };
 }
 
-/** 换时间。填上日期时提醒自动选「准时」，日期清掉时提醒和重复一起清空。 */
+/** 换时间。日期清掉时提醒和重复一起清空；填上日期不替用户选提醒。 */
 export function setTime(draft: TodoDraft, time: ScheduleDraft): TodoDraft {
   const { reminders, remind_alarm, repeat } = draft.fields;
-  const [before, after] = [dated(draft.time), dated(time)];
-  let next = reminders;
-  if (before && !after) next = [];
-  if (!before && after && !draft.touched && reminders.length === 0) next = [0];
+  const cleared = dated(draft.time) && !dated(time);
   return { ...draft, time, fields: {
-    ...draft.fields, reminders: next, remind_alarm: remind_alarm && !(before && !after), repeat: repeatAfter(time, repeat),
+    ...draft.fields, reminders: cleared ? [] : reminders, remind_alarm: remind_alarm && !cleared, repeat: repeatAfter(time, repeat),
   } };
 }
 
@@ -66,7 +55,7 @@ export function pickRule(draft: TodoDraft, repeat: RepeatRule, today: string): T
 }
 
 export function pickReminders(draft: TodoDraft, reminders: number[], remind_alarm = false): TodoDraft {
-  return { ...draft, touched: true, fields: { ...draft.fields, reminders, remind_alarm } };
+  return { ...draft, fields: { ...draft.fields, reminders, remind_alarm } };
 }
 
 /** 切换「待办｜日程」。切过去没动时间就切回来的，原来填的时间还在。 */
@@ -80,8 +69,7 @@ export function switchType(draft: TodoDraft, kind: TodoKind, today: string, nowT
   let next = { reminders, repeat };
   if (!dated(time)) next = { reminders: [], repeat };
   // 从没有日期的那边过来，提醒和重复都空着，用切换之前那一边的
-  else if (!dated(draft.time))
-    next = { reminders: draft.touched ? other?.reminders ?? [] : [0], repeat: other?.repeat ?? repeat };
+  else if (!dated(draft.time)) next = { reminders: other?.reminders ?? [], repeat: other?.repeat ?? repeat };
   return { ...draft, time, fields: { ...draft.fields, ...next }, other: { time: draft.time, reminders, repeat, arrived: time } };
 }
 

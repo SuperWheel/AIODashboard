@@ -818,7 +818,11 @@ fn h8_event_and_todo_exchange_then_convert() {
     }))
     .unwrap();
     let e = create(&a, &event, Actor::Cli).unwrap();
-    let t = create(&b, &planned("任务"), Actor::Cli).unwrap();
+    let task = CreateTodoInput {
+        reminders: Some(Some(vec![0])),
+        ..planned("任务")
+    };
+    let t = create(&b, &task, Actor::Cli).unwrap();
     sync_agenda(PLAN_DAY);
     assert_eq!(get_todo(&a, &t.id).unwrap(), t);
     assert_eq!(get_todo(&b, &e.id).unwrap(), e);

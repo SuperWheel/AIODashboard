@@ -1,6 +1,6 @@
 import type { TodoKind, TodoRepeat } from "../api/types";
 import { NO_REPEAT, sameRepeat, type RepeatRule } from "../model/repeat";
-import { canRemind, EMPTY_SCHEDULE } from "./schedule";
+import { EMPTY_SCHEDULE } from "./schedule";
 import type { Schedule, SheetImage, TodoFormValue } from "./types";
 
 export const LOCATION_MAX = 200;
@@ -88,8 +88,7 @@ export function toCreateParams(value: TodoFormValue): TodoCreateParams {
     ...((schedule.start || schedule.end) && { schedule }),
     ...(value.repeat.unit !== "none" && repeatParams(value.repeat)),
     ...(value.location && { location: value.location }),
-    // 有日期又没给提醒时，后端会补一个「准时」，所以不提醒也要写明
-    ...((reminders.length > 0 || canRemind(schedule)) && { reminders }),
+    ...(reminders.length > 0 && { reminders }),
     ...(value.remind_alarm && { remindAlarm: true }),
     ...(value.tag_id && { tagId: value.tag_id }),
     ...(value.links.length > 0 && { links: value.links.map((l) => l.url) }),

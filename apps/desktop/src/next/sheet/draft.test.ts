@@ -16,20 +16,27 @@ const turn = (draft: TodoDraft, kind: "todo" | "event") => switchType(draft, kin
 const daily: RepeatRule = { unit: "daily", interval: 1, weekdays: [] };
 
 describe("打开面板时填好什么", () => {
-  it("新建待办什么都不填；新建日程是今天下一个整点起一小时，提醒「准时」", () => {
+  it("C1 新建待办什么都不填；新建日程是今天下一个整点起一小时，都不提醒", () => {
     expect(formValue(start())).toMatchObject({ kind: "todo", schedule: { start: null, end: null }, reminders: [] });
     expect(formValue(start({ initial: { kind: "event" } }))).toMatchObject({
-      kind: "event", schedule: event(today, "15:00", "16:00"), reminders: [0], color: null,
+      kind: "event", schedule: event(today, "15:00", "16:00"), reminders: [], color: null,
     });
+  });
+  it("C1 日历预填了日期的，待办和日程都不提醒", () => {
+    const presetDate = "2026-12-28";
+    expect(formValue(start({ presetDate }))).toMatchObject({ schedule: dueAt(presetDate), reminders: [] });
+    expect(formValue(start({ initial: { kind: "event" }, presetDate })).reminders).toEqual([]);
   });
   it("从日历某一天进来，日程从那天开始", () => {
     const value = formValue(start({ initial: { kind: "event", title: "开会" }, presetDate: "2026-12-28" }));
     expect(value).toMatchObject({ title: "开会", schedule: event("2026-12-28", "15:00", "16:00") });
   });
-  it("预填了日期又没说提醒的，是「准时」；说了的照填", () => {
+  it("C3 预填了日期又没说提醒的，不提醒；说了的照填", () => {
     const schedule = dueAt("2026-12-28", "15:00");
-    expect(start({ initial: { schedule } }).fields.reminders).toEqual([0]);
+    expect(start({ initial: { schedule } }).fields.reminders).toEqual([]);
     expect(start({ initial: { schedule, reminders: [15] } }).fields.reminders).toEqual([15]);
+    const meeting = { kind: "event" as const, schedule: event(today, "15:00", "16:00"), reminders: [0, 15] };
+    expect(formValue(start({ initial: meeting })).reminders).toEqual([0, 15]);
   });
   it("编辑时原样，不自动补提醒", () => {
     const initial = { kind: "todo" as const, title: "交报告", schedule: dueAt(today), reminders: [] };
@@ -69,13 +76,18 @@ describe("K2.3 切换类型", () => {
     expect(formValue(again).schedule).toEqual(dueAt("2026-12-28", "16:00"));
   });
 
-  it("没有到期时间的切过去预填一小时，提醒补「准时」；切回来又都没有", () => {
+  it("C2 没有到期时间的切过去预填一小时，不提醒；切回来又都没有，选过的提醒再切过去还在", () => {
     const changed = turn(start(), "event");
-    expect(formValue(changed)).toMatchObject({ schedule: event(today, "15:00", "16:00"), reminders: [0] });
+    expect(formValue(changed)).toMatchObject({ schedule: event(today, "15:00", "16:00"), reminders: [] });
     const back = turn(changed, "todo");
     expect(formValue(back)).toEqual(formValue(start()));
     const picked = pickReminders(changed, [15]);
     expect(formValue(turn(turn(picked, "todo"), "event")).reminders).toEqual([15]);
+  });
+
+  it("C2 编辑没有到期时间的待办，切成日程也不提醒", () => {
+    const undated = start({ mode: "edit", initial: { title: "交报告" } });
+    expect(formValue(turn(undated, "event")).reminders).toEqual([]);
   });
 
   it("子任务和颜色切回来还在，但不会存到另一种类型上", () => {
@@ -100,25 +112,28 @@ describe("K2.3 切换类型", () => {
 describe("K2.4 到期、提醒和重复的联动", () => {
   const dated = (draft: TodoDraft) => setTime(draft, setDueDay(draft.time, "2026-12-28"));
 
-  it("填上到期日期时自动选「准时」，清掉时提醒和重复都清空", () => {
-    const filled = dated(start());
-    expect(filled.fields.reminders).toEqual([0]);
+  it("C1 C2 填上到期日期不选提醒；清掉时选过的提醒和重复都清空，再填也不回来", () => {
+    expect(dated(start()).fields.reminders).toEqual([]);
+    const filled = pickReminders(dated(start()), [15]);
     const cleared = setTime(pickRule(filled, daily, today), clearDue(filled.time));
     expect(cleared.fields).toMatchObject({ reminders: [], repeat: NO_REPEAT });
+    expect(dated(cleared).fields.reminders).toEqual([]);
   });
-  it("只选钟点时日期补成今天，也会自动选「准时」", () => {
+  it("C1 只选钟点时日期补成今天，不选提醒", () => {
     const draft = start();
     const filled = setTime(draft, setDueTime(draft.time, "15:00", ctx));
-    expect(formValue(filled)).toMatchObject({ schedule: dueAt(today, "15:00"), reminders: [0] });
+    expect(formValue(filled)).toMatchObject({ schedule: dueAt(today, "15:00"), reminders: [] });
   });
-  it("用户自己选过提醒的不再自动补；换个日期也不补", () => {
+  it("C2 取消过提醒的，换个日期、清掉再填都不补；选过的换日期还在", () => {
     const none = pickReminders(dated(start()), []);
     expect(setTime(none, setDueDay(none.time, "2026-12-30")).fields.reminders).toEqual([]);
     const cleared = setTime(none, clearDue(none.time));
     expect(dated(cleared).fields.reminders).toEqual([]);
+    const picked = pickReminders(dated(start()), [15]);
+    expect(setTime(picked, setDueDay(picked.time, "2026-12-30")).fields.reminders).toEqual([15]);
   });
-  it("没有到期时间时选重复，日期填成今天，提醒跟着选「准时」", () => {
-    expect(formValue(pickRule(start(), daily, today))).toMatchObject({ repeat: daily, schedule: dueAt(today), reminders: [0] });
+  it("C1 没有到期时间时选重复，日期填成今天，不选提醒", () => {
+    expect(formValue(pickRule(start(), daily, today))).toMatchObject({ repeat: daily, schedule: dueAt(today), reminders: [] });
     expect(formValue(pickRule(start(), NO_REPEAT, today)).schedule.end).toBeNull();
   });
 });
@@ -155,6 +170,13 @@ describe("闹钟提醒", () => {
     expect(toCreateParams(on).remindAlarm).toBe(true);
     expect(todoChanges(formValue(due), on).patch).toEqual({ remindAlarm: true });
     expect(todoChanges(on, formValue(due)).patch).toEqual({ remindAlarm: false });
+  });
+  it("C6 提醒去掉后保存：新建不带提醒和闹钟，编辑传空的并关掉闹钟，没动提醒的不传", () => {
+    const on = pickReminders(due, [15], true);
+    const none = formValue(pickReminders(on, [], false));
+    expect(toCreateParams(none)).toEqual({ kind: "todo", title: "交表", schedule: dueAt("2026-12-28", "15:00") });
+    expect(todoChanges(formValue(on), none).patch).toEqual({ reminders: [], remindAlarm: false });
+    expect(todoChanges(formValue(on), { ...formValue(on), title: "交表格" }).patch).toEqual({ title: "交表格" });
   });
   it("提醒去掉、日期去掉都不再响；再填回日期也不会自己打开", () => {
     const on = pickReminders(due, [15], true);
