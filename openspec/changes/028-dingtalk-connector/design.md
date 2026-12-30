@@ -1,6 +1,4 @@
-# Design 028（草案）
-
-> 返回字段的名字要等第 1 片的结构报告，本文凡是写「待核对」的都以它为准。
+# Design 028（草案，只读）
 
 ## 整体
 
@@ -8,198 +6,184 @@
 连接页 / 日历页 / 助手
         │  Tauri command（只转参数）
 dashboard-core::dingtalk
-  ├─ link      粘贴、检查、停用、断开、状态
-  ├─ feed      刷新、换算、去重、范围
-  ├─ edit      凭据、保存前重读、三方比对、读回
-  └─ api       trait DingTalkCalendar：list / get / update，只有这三个
-        ├─ McpCalendar    用 mcp_client（推荐）
-        ├─ OpenCalendar   开放平台（备选，先不做）
-        └─ FakeCalendar   测试用
-dashboard-core::mcp_client    Streamable HTTP 客户端，与钉钉无关
+  ├─ link      填写、检查、停用、断开、状态
+  ├─ feed      刷新、窗口、老例会、去重
+  └─ api       trait DingTalkCalendar：list / get，只有这两个
+        ├─ CalDavCalendar   推荐
+        ├─ McpCalendar      备选，先不做
+        └─ FakeCalendar     测试用
+dashboard-core::caldav        只会读的小客户端
+dashboard-core::ical          解析和展开，纯函数
 dashboard-storage::dingtalk_repo    本机表的 SQL
 ```
 
 ## 决策
 
-### 决策 1：先用 MCP 广场地址，开放平台作备选
+### 决策 1：走 CalDAV，不走 MCP 广场
 
-- **选择**：默认实现 `McpCalendar`。`DingTalkCalendar` 这层不出现 MCP 的概念，备选只换实现。
-- **理由**：
+- **选择**：默认实现 `CalDavCalendar`。
+- **理由**：用户定了只读。CalDAV 的短处只在改日程；它在钉钉里就能开通，凭证管得更窄，有两份真实账号的读取记录。对比表见 [proposal.md](proposal.md)。
+- **后果**：重复日程要自己展开，解析要自己做，工作量比 MCP 大。MCP 会替我们展开，但返回字段没有文档，日历服务也没有人公开记录过。
+- **换路的条件**：用户的钉钉里没有入口，或对照时发现成批缺日程。`DingTalkCalendar` 这一层不出现 CalDAV 的概念，换实现不动上面。
 
-| | MCP 地址 | 开放平台 |
-|---|---|---|
-| 用户要做的 | 复制一个地址 | 建应用、开权限、发布，填两串凭证，还要查到自己的 `unionId` |
-| 凭证能做什么 | 一个人的日历 | 一个应用，取决于授权范围 |
-| 能改的字段 | 标题、时间、地点 | 再加提醒 |
-| 增量、更新时间 | 没有增量；更新时间待核对 | 都有 |
-| 文档 | 有工具名，没有返回字段 | 完整 |
-| 改时间时关掉通知 | 没有参数 | 有参数，效果未验证 |
-
-  本包按范围现读，编辑前重读，用不到增量，更新时间也只是多一重保险。所以 MCP 缺的几样不挡路，省下的是用户最难做的那一步。
-- **后果**：工具没有稳定承诺，由决策 4 兜底。第 0 步失败，或结构报告里没有组织者，就停下来问用户要不要换备选。
-
-### 决策 2：改的是钉钉里原来那条，不建副本
-
-- **选择**：和 024 决策 1 相同。凭据里记下打开时的内容；保存时重读，用 `system_sync::merge(打开时, 用户填的, 重读到的)` 得出要提交的字段。`conflicts` 不为空就不提交，返回两边的值。
-- **理由**：进了待办表就会产生同步记录，违反 C1；还要处理离线队列、删除判断、来回触发，020 最难的部分都得再来一遍。
-- **后果**：离线不能改（C2）。和 024 不同的一点：同一字段冲突时先问用户，不默认听 AIOlist，因为对面可能是同事改的。
-- **否决**：用 `system_calendar_links` 存关联。它的编号列是整数，钉钉的是字符串；而且本方案不需要长期关联。
-
-### 决策 3：自己写一个小的 MCP 客户端
-
-- **选择**：`mcp_client` 用已有的 `ureq`，只做 `initialize`、`notifications/initialized`、`tools/list`、`tools/call`。应答是 JSON 或 SSE 都能读。服务给了会话编号就带上，会话失效时重新握手一次。
-- 限制：连接 10 秒、整次 20 秒、应答 2 MB、不跟随跳转、只用 https、主机白名单。测试时才允许本机地址，写法和 `dashboard-assistant/src/model.rs` 的 `local` 相同。
-- **理由**：只用四个方法，不值得加依赖。以后接别的 MCP 服务可以直接用。
-- **后果**：不支持服务端主动推送、采样、资源等。
-
-### 决策 4：工具要先核对才能用
-
-- **选择**：连接时、之后每天第一次使用前读 `tools/list`，和代码里写好的预期比对：
-
-| 用途 | 工具名 | 必须认识的参数 |
-|---|---|---|
-| 列表 | `list_calendar_events` | `startTime`、`endTime`、`cursor`、`limit`、`calendarId` |
-| 详情，可以没有 | `get_calendar_detail` | `eventId`、`calendarId` |
-| 日历本，可以没有 | `list_calendars` | 无 |
-| 更新，可以没有 | `update_calendar_event` | `eventId`、`calendarId`、`summary`、`startDateTime`、`endDateTime`、`timeZone`、`isAllDay`、`location` |
-
-- 参数缺失、类型变了，或者多出不认识的必填项：列表对不上就不能连；更新对不上就只读。
-- 没有详情工具：重读时用列表查那条日程当天的范围，按编号找。找不到按「读不到」处理。
-- 没有日历本工具：只查主日历，并在连接详情写明「只包含主日历」。有的话取本人拥有的几本，分别查。
-- **后果**：对方改名后，我们先停写，不会写错。
-
-### 决策 5：没有新建和删除的路径
+### 决策 2：只有列表和详情
 
 - **选择**：
 
 ```rust
 pub(crate) trait DingTalkCalendar {
-    fn list(&self, range: &Range) -> Result<Page, ApiError>;
-    fn get(&self, id: &EventRef) -> Result<Option<Remote>, ApiError>;
-    fn update(&self, permit: UpdatePermit, patch: &Patch) -> Result<(), ApiError>;
+    /// 一段时间里有哪些条目；`since` 是上次的变化标记，没变就返回 Unchanged
+    fn list(&self, range: &Range, since: Option<&Tag>, with_content: bool) -> Result<Listing, ApiError>;
+    /// 按编号取内容
+    fn get(&self, ids: &[ItemRef]) -> Result<Vec<Item>, ApiError>;
 }
 ```
 
-- `UpdatePermit` 的字段私有，只有 `edit` 在核对完凭据、组织者、参与人确认之后才能造出来，用一次就没了。`Patch` 只有标题、时间、地点三项。
-- `mcp_client` 的调用入口只在模块内可见，工具名是枚举，没有「传一个字符串就调用」的入口。
-- **理由**：用户的核心要求是「只有钉钉的日程能够同步回去」。写不出这样的代码，比靠检查拦住更可靠。
+- `caldav` 的请求方法是 `enum Method { Propfind, Report }`，没有接受字符串的入口。检查连接、列出日历也只用 `PROPFIND`，放在 `link` 里，不进这个 trait。
+- **理由**：「必须去钉钉里改」由类型保证，不靠运行时检查。实测里删除是真生效的，更不能留口子。
+- **去掉的**：上一版的更新方法、编辑凭据、保存前重读、冲突选择、参与人确认、`dingtalk.edit`。
 
-### 决策 6：地址存密钥库，错误先脱敏
+### 决策 3：新增三个依赖
 
-- **选择**：用 `SecretStore`，编号 `dingtalk`，存 `Bound{origin, key}` 同样形状的内容，取出时核对主机。界面提示用 `Secret::hint` 之外的固定文字「已保存」，不露头尾。
-- `ureq` 的错误在转成文字时会带完整地址（`error.rs` 的 `Display`），所以在 `mcp_client` 里就换成自己的错误类型，原错误不往外传、不进日志。
-- 账号标识：保存时随机生成一个编号，只用来判断本机表里的内容是不是这个地址读来的。换了地址就换编号并清表。不对地址取散列。
-- **后果**：换新地址后要重新读一次。
+| 用途 | 选择 | 理由 |
+|---|---|---|
+| 展开重复规则 | `rrule` 0.14 | 规则种类多，自己写容易错。MIT 或 Apache-2.0 |
+| 时区 | `chrono-tz` 0.10 | `rrule` 本来就要它 |
+| 读 XML 应答 | `roxmltree` 0.21 | 只读、小 |
 
-### 决策 7：V22 一张本机表，只做显示缓存
+- iCalendar 的行格式自己解析：折行、转义、带时区的时间、全天日期。要的字段很少，不再加库。
+- `rrule` 最近一次发版是 2025 年 4 月，不算活跃。用独立写的答案逐日对照（T10），发现错就在外面包一层或换掉。
+- **否决**：把钉钉的规则转成 022 的重复规则再展开。022 表达不了截止、次数、例外和「每月最后一个周五」。
+
+### 决策 4：窗口加老例会
+
+- **选择**：分两部分读。
+
+| 部分 | 范围 | 怎么读 |
+|---|---|---|
+| 窗口 | 过去 30 天到未来 180 天 | 一次查询，带内容 |
+| 老例会 | 2014-12 到窗口开始 | 每段最多 600 天，只要编号和版本；没见过或版本变了的再按编号取内容，每批 50 条 |
+
+- 取到的旧条目：仍在重复的，存下来；其余只记编号和版本，标题等一概不存，下次就不用再取。
+- 先显示窗口，老例会读完再补上，期间写「正在找以前的例会」。
+- **理由**：钉钉只在第一次发生的那段时间返回重复日程。起点取 2014-12，因为钉钉是那时发布的，Glance 也这样做。
+- **后果**：第一次连接要多读一会儿，日程多的人可能要取很多条。以后只取有变化的。
+
+### 决策 5：先问标记，再读内容
+
+- **选择**：每次刷新先读变化标记（`ctag`）。没变就结束。变了就读窗口，再列一遍老例会的编号。
+- 间隔 5 分钟；距上次完整读取超过 1 小时，即使标记没变也读一遍，防止标记漏报。
+- 不用标准的增量接口，钉钉总是返回空。
+- **理由**：钉钉里改动后要 30–60 秒才能读到，更密没有意义。上一版定 15 分钟，是因为 MCP 每次都要整段重读。
+
+### 决策 6：密码存密钥库，错误先脱敏
+
+- **选择**：用 `SecretStore`，编号 `dingtalk`，存 `{origin, user, password}`，取出时核对主机。
+- `caldav` 把网络库的错误换成自己的错误类型，原错误不往外传。用户名会出现在网址路径里（`/dav/u_…/`），所以网址也不进错误和日志。
+- 账号标识：保存时随机生成，只用来判断本机表里的内容是不是这个账号读来的。换账号就换标识并清表。
+
+### 决策 7：V22 一张本机表
 
 ```sql
-CREATE TABLE dingtalk_events (
-  account      TEXT NOT NULL,
-  calendar_id  TEXT NOT NULL,
-  event_id     TEXT NOT NULL,
-  instance     TEXT NOT NULL,      -- 这一次的开始时间，重复日程每次一行
-  title        TEXT NOT NULL,
-  location     TEXT NOT NULL DEFAULT '',
-  all_day      INTEGER NOT NULL CHECK(all_day IN (0,1)),
-  start_at     TEXT NOT NULL,      -- 有钟点的存 UTC；全天存日期
-  end_at       TEXT NOT NULL,      -- 全天的已换算成含当天
-  organizer    TEXT NOT NULL CHECK(organizer IN ('self','other','unknown')),
-  guests       TEXT NOT NULL CHECK(guests IN ('yes','no','unknown')),
-  recurring    INTEGER NOT NULL CHECK(recurring IN (0,1)),
-  fetched_at   TEXT NOT NULL,
-  PRIMARY KEY(account, calendar_id, event_id, instance)
+CREATE TABLE dingtalk_items (
+  account    TEXT NOT NULL,
+  calendar   TEXT NOT NULL,
+  item       TEXT NOT NULL,
+  version    TEXT NOT NULL,
+  kind       TEXT NOT NULL CHECK(kind IN ('single','series','old')),
+  content    TEXT,             -- JSON：标题、地点、起止、时区、规则、去掉的几次、改过的几次
+  fetched_at TEXT NOT NULL,
+  PRIMARY KEY(account, calendar, item),
+  CHECK((kind = 'old') = (content IS NULL))
 );
-CREATE INDEX idx_dingtalk_events_start ON dingtalk_events(start_at);
 ```
 
-- 刷新时在一个事务里替换整个范围。翻页没翻完就不进事务。
-- 这张表丢了、空了都没有后果，重新读就有。所以不需要 020 的「读空不算删除」。
-- 设置键 `connector.dingtalk.connected`、`.assistant`、`.calendars`、`.last_refresh`、`.report`，存本机设置。`.report` 只有字段名和类型。
-- **后果**：以明文存在应用自己的数据库里，和待办一样。
+- `old` 是已经过去的单次日程，只记编号和版本。
+- 不存说明、参与人、会议链接、原始文本。
+- 展开在读取时做，不存每一次。条目最多几百条，不需要更多索引。
+- 设置键 `connector.dingtalk.connected`、`.assistant`、`.calendars`、`.tag`、`.last_refresh`、`.report`，只在本机。
+- **后果**：以明文存在应用自己的数据库里，和待办一样。丢了重新读就有。
 
-### 决策 8：刷新只在用户看得到的时候
+### 决策 8：去重放在显示层
 
-- **选择**：前端在启动、回到前台、打开日历页时调用 `dingtalk_refresh(force:false)`，核心判断间隔和是否已有一次在跑。不接 020 的后台线程。
-- **后果**：应用关着时不更新。
-
-### 决策 9：去重放在显示层
-
-- **选择**：`calendar::merge_feeds` 纯函数，按（标题去首尾空格、开始、结束、是否全天）分组，两边各一条才折叠。AIOlist 写出的系统条目已由 020 隐藏，不参与。
-- **理由**：两边没有可靠的共同编号。钉钉有 `iCalUid`，系统日历那边是否保留要看是哪个 App 导入的，留作以后的改进。
+- **选择**：纯函数，按（标题去首尾空格、开始、结束、是否全天）分组，两边各一条才折叠。
 - **后果**：同一时间两条同名日程会都显示，宁可多显示也不藏错。
 
-### 决策 10：写的结果分四种
+### 决策 9：系统日历里的钉钉日历在核心层拦
 
-| 结果 | 界面 |
-|---|---|
-| `saved` | 已保存到钉钉 |
-| `conflict` | 列出两边的值，让用户选。选完用新的重读内容再保存一次 |
-| `partial` | 写明哪一项和提交的不一样 |
-| `unsure` | 不确定有没有保存，请到钉钉看一下 |
+- **选择**：`SystemCalendar` 读进来时算出 `foreign: Option<Foreign>`，`Foreign::DingTalk` 时按不可写处理，走 024 已有的只读路径；`default_calendar` 和已固定的目标都排除它。
+- 安卓插件的核对也加这一条：核心传来的可写标志为假时，编辑、删除、写入一律拒绝。
+- **理由**：钉钉对改动返回成功但不生效，读回核对只能事后发现；删除则真的生效，组织者删除还会取消所有人的。
+- **后果**：名字里没有「钉钉」又没连接钉钉时认不出来，靠用户自己标。读回核对失败时，在提示里加一句「如果这是钉钉的日历，请标出来」。
+- 这一条和 CalDAV 无关，**可以作为 024 的后续单独先合并**。
 
-- 读回最多两次，中间隔 2 秒，防止对方更新有延迟。提交永远只有一次。
+### 决策 10：不做深链接
+
+- **选择**：文字说明加「打开钉钉」。
+- 官方 AppLink 清单没有日历和日程，能切到的页签只有消息、Ding、工作台。旧协议不再增加能力。
+- 「打开钉钉」用官方的页签链接 `https://applink.dingtalk.com/action/switchtab?index=0&name=im`，并指定只由钉钉处理。打不开就提示「手机上没有钉钉」。不查手机上装了什么，不加 `<queries>`，和 026 的约定一致。
+- **否决**：试探没有文档的地址。版本一升级就可能失效，或打开错的页面。
 
 ## 接口约定（Tauri 命令草案）
 
 ```ts
 interface DingTalkStatus {
-  phase: "available" | "connected" | "paused" | "needs_address" | "mobile_only";
-  can_write: boolean;
+  phase: "available" | "connected" | "paused" | "needs_login" | "mobile_only";
   last_refresh: string | null;
   incomplete: boolean;          // 上次没有读全
+  scanning: boolean;            // 正在找以前的例会
   assistant: boolean;
-  calendars: { id: string; name: string; selected: boolean }[];   // 空：只有主日历
+  calendars: { id: string; name: string; selected: boolean }[];
 }
 // dingtalk_status() → DingTalkStatus
-// dingtalk_connect(address) → DingTalkStatus     错误码：address_invalid | address_rejected | tool_missing | network
+// dingtalk_connect(user, password) → DingTalkStatus    错误码：login_rejected | no_calendar | network
 // dingtalk_stop(clear) → DingTalkStatus
 // dingtalk_settings(patch: { assistant?, calendars? }) → DingTalkStatus
 // dingtalk_report() → string
 // dingtalk_refresh(force) → DingTalkStatus
+// dingtalk_open_app() → boolean      false：没装或打不开
 
 interface DingTalkEvent {
   key: string; title: string; location: string | null;
   all_day: boolean; start_day: string; start_time: string | null;
   end_day: string; end_time: string | null;      // 含当天
   state: "upcoming" | "now" | "ended";
-  can_edit: boolean;
-  edit_reason: "not_organizer" | "organizer_unknown" | "recurring" | "readonly" | null;
-  guests: "yes" | "no" | "unknown";
+  repeat: string | null;        // 「每周二、周四」，看不懂的规则为「重复」
+  calendar_name: string;
 }
-// dingtalk_range(start_day, end_day) → { events: DingTalkEvent[]; live: boolean }
-// dingtalk_detail(key) → { event; token: string | null; form: { title, location, all_day, start_day, start_time, end_day, end_time } }
-// dingtalk_edit(token, form, guestsConfirmed, choice?: "mine" | "theirs")
-//   → { result: "saved" }
-//   | { result: "conflict"; token: string; fields: { field: "title"|"time"|"location"; mine: string; theirs: string }[] }
-//   | { result: "partial"; fields: string[] } | { result: "unsure" }
-//   错误码：event_guests | offline | not_organizer | event_gone | token_expired
+// dingtalk_range(start_day, end_day) → { events: DingTalkEvent[]; source: "stored" | "live" | "offline" }
+
+// SystemCalendar 增加 foreign: "dingtalk" | null
+// system_calendar_mark(id, foreign) → CalendarList
 ```
 
-`HubEntry`（026）给钉钉的 `grants` 为空，另加 `setup: "permission" | "address"`，界面据此决定点「连接」后打开什么。图标用共享笔记目录 `026-图标/dingtalk.png`，由 026 统一放进应用。
+详情直接用列表里的这一条，不再请求。
+
+`HubEntry`（026）给钉钉的 `grants` 为空，另加 `setup: "permission" | "account"`。图标 026 已经内置。
 
 ## 红线核对
 
 | 红线 | 本变更 |
 |---|---|
 | 1 SQL 只在 storage | 新表的读写都在 `dingtalk_repo.rs` |
-| 2 业务只在 core | 换算、比对、权限判断、间隔都在 core |
+| 2 业务只在 core | 解析、展开、去重、间隔、钉钉日历的判断都在 core |
 | 3 前端不碰数据库 | 只用上面的命令，也不直接联网 |
-| 4 活动日志和快照 | 连接、停用、断开、修改记 `dingtalk.*`，不记内容。快照里没有钉钉日程，不需要改内容（和 024 编辑系统日程一致） |
-| 5 Domain 零依赖 | 新类型只依赖 serde |
-| 6 时间 | 「今天」和范围只用 `local_today_range`；时区换算只在 `feed` 一处 |
+| 4 活动日志和快照 | 连接、停用、断开记 `dingtalk.*`，不记内容。快照里没有钉钉日程，不需要改 |
+| 5 Domain 零依赖 | 新类型只依赖 serde；`rrule` 等只加在 core |
+| 6 时间 | 「今天」和窗口只用 `local_today_range`；日程时区换算只在 `ical` 一处 |
 | 7 迁移只增不改 | `SCHEMA_V22` 只建新表 |
-| 8 协议 | 预计升到 22，只增加连接器和两个动作 |
+| 8 协议 | 预计升到 22，只增加一个连接器、一个只读动作 |
 | 9 禁 unwrap | 库代码不新增 |
 
 ## 风险
 
 | 风险 | 怎么防 |
 |---|---|
-| 地址泄露，别人能改日历 | 决策 6；连接详情写明「泄露了去广场重置」 |
-| 改了同事的会议，打扰别人 | 只有发起人能改；有参与人先确认；助手不能改 |
-| 覆盖别人刚改的内容 | 保存前重读，同字段冲突先问。重读和写入之间的一瞬间防不住，读回时能发现 |
-| 对方改了工具 | 决策 4，先停写 |
-| 钉钉标题里藏着给助手的指令 | 按不可信内容处理；写入都要用户确认 |
+| 漏掉老例会 | 决策 4；T11 用三年前开始的例会 |
+| 重复规则展开错 | 每种规则和独立答案逐日对照；看不懂的不猜，计数写出来 |
+| 密码泄露，别人能删日程 | 决策 6；连接详情写明「去钉钉重新生成」 |
+| 系统日历那边误删钉钉日程 | 决策 9，建议先合并 |
+| 钉钉改了服务的行为 | 读不全时保留上次内容并提示；结构报告帮助定位；备选可换 |
+| 公司关掉 CalDAV | 显示「需要重新填写」，断开随时可用 |
 | 公司不允许 | B2 由用户确认；默认不上传、不给助手 |
-| 公司管理员关掉广场服务 | 显示「需要重新粘贴地址」，保留上次内容，断开随时可用 |
+| 标题里藏着给助手的指令 | 按不可信内容处理；没有能写钉钉的动作 |
