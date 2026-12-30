@@ -67,6 +67,27 @@ class CalendarRulesTest {
         assertFalse(guard.copy(guestsConfirmed = true).confirmed)
     }
 
+    @Test fun onlyUnmarkedSeriesWithoutSyncIdsNeedExclusions() {
+        for (id in listOf(null, "")) {
+            assertTrue(seen.needsExclusion(id))
+            assertFalse(guard.needsExclusion(id))
+        }
+        assertFalse(seen.needsExclusion("synced"))
+    }
+
+    @Test fun exclusionPreservesExistingSegmentsAndRewritesTheOriginalSeriesTimes() {
+        val series = original.copy(begin = 0, end = null, duration = "P3600S")
+        val old = "19700102T000000Z,19700103T000000Z\n19700104T000000Z"
+        val rule = "FREQ=DAILY;COUNT=10"
+        assertEquals(mapOf("dtstart" to 0L, "duration" to "P3600S", "rrule" to rule,
+            "exdate" to "$old\n19700105T010203Z"), series.exclusionColumns(rule, old, 349_323_000L))
+        val allDay = original.copy(begin = 0, end = 86_400_000L)
+        for (empty in listOf(null, "")) {
+            assertEquals(mapOf("dtstart" to 0L, "dtend" to 86_400_000L, "rrule" to rule,
+                "exdate" to "19700102T000000Z"), allDay.exclusionColumns(rule, empty, 86_400_000L))
+        }
+    }
+
     @Test fun birthdayCalendarsUseAllNamesAndOnlyRecognizeContactOwners() {
         val google = "#contacts@group.v.calendar.google.com"
         val addressBook = "addressbook#contacts@local"

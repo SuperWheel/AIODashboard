@@ -281,7 +281,8 @@ fn status<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<ExportStatus>
         if !active {
             continue;
         }
-        if l.state == "linked" {
+        // 读入的特殊日另计在 days.count，不算写进去的。
+        if l.state == "linked" && !imported_day(&l) {
             out.linked += 1;
         }
         let Ok(Some(i)) = e.items.get(e.db, &l.key) else {

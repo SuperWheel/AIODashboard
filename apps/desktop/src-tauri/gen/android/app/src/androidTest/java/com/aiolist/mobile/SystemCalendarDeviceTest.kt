@@ -54,6 +54,70 @@ class SystemCalendarDeviceTest {
         assertEquals("calendar_guests", failure.code)
     }
 
+    private fun occurrences(): List<Pair<String, Long>> {
+        val rows = SystemCalendar(resolver).instances(JSONObject().put("from_ms", start - 1)
+            .put("to_ms", start + 6 * day - 1).put("calendars", JSONArray().put(id))).getJSONArray("instances")
+        return (0 until rows.length()).map {
+            val row = rows.getJSONObject(it)
+            row.getString("event_id") to row.getLong("begin")
+        }
+    }
+
+    private fun localExceptions() {
+        val series = ContentUris.parseId(checkNotNull(resolver.insert(Events.CONTENT_URI, ContentValues().apply {
+            put(Events.CALENDAR_ID, id.toLong())
+            put(Events.TITLE, "例会")
+            put(Events.DTSTART, start)
+            put(Events.DURATION, "P1800S")
+            put(Events.RRULE, "FREQ=DAILY;COUNT=6")
+            put(Events.EVENT_TIMEZONE, "UTC")
+        }))).toString()
+        fun seen(event: String, offset: Long) = args(event, JSONObject().put("seen",
+            JSONObject().put("title", "例会").put("begin", start + offset).put("end", end + offset)))
+        fun once(offset: Long) = seen(series, 0).put("original_begin", start + offset).apply {
+            getJSONObject("guard").put("guests_confirmed", true)
+        }
+        assertEquals(2, writer.setReminders(seen(series, 0)
+            .put("add", JSONArray(listOf(5, 30))).put("remove", JSONArray())).getInt("rows"))
+        checkNotNull(resolver.insert(Attendees.CONTENT_URI, ContentValues().apply {
+            put(Attendees.EVENT_ID, series.toLong())
+            put(Attendees.ATTENDEE_NAME, "小明")
+            put(Attendees.ATTENDEE_EMAIL, "guest@example.invalid")
+            put(Attendees.ATTENDEE_RELATIONSHIP, Attendees.RELATIONSHIP_ATTENDEE)
+            put(Attendees.ATTENDEE_TYPE, Attendees.TYPE_REQUIRED)
+            put(Attendees.ATTENDEE_STATUS, Attendees.ATTENDEE_STATUS_ACCEPTED)
+        }))
+        fun remaining(vararg days: Int) = days.map { series to start + it * day }
+        assertEquals(remaining(0, 1, 2, 3, 4, 5), occurrences())
+        checkGuests { writer.occurrence(seen(series, 0).put("original_begin", start + day)) }
+        assertEquals(0, writer.occurrence(once(day + 1)).getInt("rows"))
+        assertTrue(read(series).getJSONArray("entries").getJSONObject(0).isNull("exdate"))
+
+        val child = writer.occurrence(once(day)).getString("event_id")
+        val single = read(child).getJSONArray("entries").getJSONObject(0)
+        for (key in listOf("original_id", "original_begin", "marker", "rrule", "rdate", "duration")) {
+            assertTrue(key, single.isNull(key))
+        }
+        assertEquals("例会", single.getString("title"))
+        assertEquals(start + day, single.getLong("begin"))
+        assertEquals(end + day, single.getLong("end"))
+        assertTrue(single.getBoolean("has_guests"))
+        val alerts = single.getJSONArray("reminders")
+        assertEquals(listOf(5, 30), (0 until alerts.length()).map { alerts.getJSONObject(it).getInt("minutes") }.sorted())
+        assertEquals(0, writer.occurrence(once(day)).getInt("rows"))
+        assertEquals(remaining(0) + (child to start + day) + remaining(2, 3, 4, 5), occurrences())
+
+        assertEquals(1, writer.deleteOnce(once(2 * day)).getInt("rows"))
+        assertEquals(0, writer.deleteOnce(once(2 * day)).getInt("rows"))
+        assertEquals(remaining(0) + (child to start + day) + remaining(3, 4, 5), occurrences())
+        assertEquals(2, read(series).getInt("live_count"))
+        for ((event, offset) in listOf(series to 0L, child to day)) {
+            val remove = seen(event, offset)
+            remove.getJSONObject("guard").put("guests_confirmed", true)
+            assertEquals(1, writer.remove(remove).getInt("rows"))
+        }
+    }
+
     @Test fun localCalendarRoundTrip() {
         for (p in listOf(permission.READ_CALENDAR, permission.WRITE_CALENDAR)) {
             assertEquals(PackageManager.PERMISSION_GRANTED, app.checkSelfPermission(p))
@@ -118,6 +182,14 @@ class SystemCalendarDeviceTest {
                 alarms.getJSONObject(it).getInt("minutes")
             }.toSet())
 
+            // 有同步编号的系列仍由提供方维护例外和主条目的关系。
+            val synced = Events.CONTENT_URI.buildUpon()
+                .appendQueryParameter(CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+                .appendQueryParameter(Calendars.ACCOUNT_NAME, account)
+                .appendQueryParameter(Calendars.ACCOUNT_TYPE, type).build()
+            assertEquals(1, resolver.update(synced, ContentValues().apply {
+                put(Events._SYNC_ID, UUID.randomUUID().toString())
+            }, "${Events._ID}=?", arrayOf(event)))
             val once = args(event).put("original_begin", start + day)
             val child = writer.occurrence(once).getString("event_id")
             assertEquals(child, writer.occurrence(once).getString("event_id"))
@@ -141,12 +213,11 @@ class SystemCalendarDeviceTest {
             assertEquals(3, all.length())
             val deleted = (0 until all.length()).map { all.getJSONObject(it) }.single { it.getBoolean("cancelled") }
             assertEquals(start + 2 * day, deleted.getLong("original_begin"))
-            val instances = SystemCalendar(resolver).instances(JSONObject().put("from_ms", start - 1)
-                .put("to_ms", start + 4 * day - 1).put("calendars", JSONArray().put(id))).getJSONArray("instances")
-            assertEquals(setOf(start, start + day, start + 3 * day),
-                (0 until instances.length()).map { instances.getJSONObject(it).getLong("begin") }.toSet())
+            assertEquals(listOf(event to start, child to start + day, event to start + 3 * day,
+                event to start + 4 * day, event to start + 5 * day), occurrences())
             assertEquals(1, writer.remove(args(event)).getInt("rows"))
             assertEquals(0, marked().length())
+            localExceptions()
 
             // 本地未标记的日程用于验证带参与人的不改不删，没有参与人的可以删。
             val uri = checkNotNull(resolver.insert(Events.CONTENT_URI, ContentValues().apply {

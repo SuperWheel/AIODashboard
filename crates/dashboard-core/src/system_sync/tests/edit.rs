@@ -243,6 +243,7 @@ fn t4_series_moves_by_local_days_and_once_reuses_exception() {
     );
     assert_eq!(p.event(&id), original);
     let child = p.event("2");
+    assert_eq!(child.original_id.as_ref(), Some(&id));
     assert_eq!(child.original_begin, Some(at));
     assert_eq!(child.rrule, None);
     assert_eq!(child.title, "特例");
@@ -270,6 +271,109 @@ fn t4_series_moves_by_local_days_and_once_reuses_exception() {
     assert_eq!(after.duration.as_deref(), Some("PT3600S"));
     assert_eq!(after.rrule, original.rrule);
     assert_eq!(after.timezone, original.timezone);
+}
+
+#[test]
+fn local_once_edits_a_standalone_event_and_keeps_the_rest_of_the_series() {
+    let (a, p, s) = (Local::new(0), Phone::new(), Session::default());
+    let e = a.engine(&p);
+    p.state().no_sync_id = true;
+    let (id, at) = repeating(&p);
+    let mut original = p.event(&id);
+    let v = open(&s, &e, &id, at);
+    let patch = json!({"title":"本次会议","location":"三楼","start_time":"23:45","reminders":[10]});
+    assert_eq!(
+        s.perform(&e, edit(&v, "once", patch, false)).unwrap(),
+        json!({"saved":true,"changed":[]})
+    );
+    original.exdate = Some("20270108T155500Z".into());
+    assert_eq!(p.event(&id), original);
+    assert_eq!(open(&s, &e, &id, original.begin)["rule_locked"], true);
+    assert_eq!(p.state().events.len(), 2);
+    let child = p.event("2");
+    assert_eq!(child.original_id, None);
+    assert_eq!(child.original_begin, None);
+    assert_eq!(child.marker, None);
+    assert_eq!(child.rrule, None);
+    assert_eq!(child.rdate, None);
+    assert_eq!(child.exdate, None);
+    assert_eq!(child.title, "本次会议");
+    assert_eq!(child.location.as_deref(), Some("三楼"));
+    assert_eq!(child.begin, at - 600_000);
+    assert_eq!(child.end, Some(at + 1_800_000));
+    assert_eq!(child.reminders.len(), 1);
+    assert_eq!(child.reminders[0].minutes, 10);
+    assert!(p
+        .instances(at, at + 1, &[calendar().id])
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn once_deletion_excludes_local_date_or_cancels_synced_exception() {
+    for local in [true, false] {
+        let (a, p, s) = (Local::new(0), Phone::new(), Session::default());
+        let e = a.engine(&p);
+        p.state().no_sync_id = local;
+        let (id, at) = repeating(&p);
+        if local {
+            p.state().row(&id).exdate = Some("20270103T155500Z".into());
+        }
+        let mut original = p.event(&id);
+        let v = open(&s, &e, &id, at);
+        assert_eq!(
+            s.perform(&e, Request::Delete(token(&v), "once".into(), false))
+                .unwrap()["deleted"],
+            true
+        );
+        if local {
+            original.exdate = Some("20270103T155500Z\n20270108T155500Z".into());
+            assert_eq!(p.state().events.len(), 1);
+            assert!(p
+                .instances(at, at + 1, &[calendar().id])
+                .unwrap()
+                .is_empty());
+        } else {
+            let child = p.event("2");
+            assert_eq!(child.original_id.as_ref(), Some(&id));
+            assert_eq!(child.original_begin, Some(at));
+            assert!(child.cancelled);
+        }
+        assert_eq!(p.event(&id), original);
+    }
+}
+
+#[test]
+fn local_once_requires_guest_confirmation_before_excluding_the_date() {
+    for delete in [false, true] {
+        let (a, p, s) = (Local::new(0), Phone::new(), Session::default());
+        let e = a.engine(&p);
+        p.state().no_sync_id = true;
+        let (id, at) = repeating(&p);
+        p.state().row(&id).has_guests = true;
+        let v = open(&s, &e, &id, at);
+        let request = |confirmed| {
+            if delete {
+                Request::Delete(token(&v), "once".into(), confirmed)
+            } else {
+                edit(&v, "once", json!({"title":"会议"}), confirmed)
+            }
+        };
+        assert_eq!(
+            s.perform(&e, request(false)).unwrap()["reason"],
+            "calendar_guests"
+        );
+        assert_eq!(p.writes(), 0);
+        assert_eq!(p.event(&id).exdate, None);
+        assert_eq!(
+            s.perform(&e, request(true)).unwrap()[if delete { "deleted" } else { "saved" }],
+            true
+        );
+        assert_eq!(p.event(&id).exdate.as_deref(), Some("20270108T155500Z"));
+        if !delete {
+            assert!(p.event("2").has_guests);
+        }
+    }
 }
 
 #[test]

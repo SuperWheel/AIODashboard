@@ -395,11 +395,15 @@ pub(super) fn save<T: TimeZone>(
     if once {
         let id = e.phone.occurrence(&guard, seen.begin)?;
         current = e.one(&cal, &id)?;
-        if current.original_id.as_ref() != Some(&event.event_id)
-            || current.original_begin != Some(seen.begin)
-            || current.rrule.is_some()
-            || current.rdate.is_some()
-        {
+        let exception = current.original_id.as_ref() == Some(&event.event_id)
+            && current.original_begin == Some(seen.begin);
+        // 没有同步编号时，手机会把这一次拆成独立日程，此时还没应用用户的修改。
+        let standalone = current.original_id.is_none()
+            && current.original_begin.is_none()
+            && current.marker.is_none()
+            && current.begin == seen.begin
+            && current.title == event.title;
+        if (!exception && !standalone) || current.rrule.is_some() || current.rdate.is_some() {
             return Err(stale());
         }
         if current.has_guests && !guests_confirmed {

@@ -14,6 +14,7 @@ import android.provider.CalendarContract.Attendees
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.ExtendedProperties as Properties
+import android.provider.CalendarContract.Instances
 import android.provider.CalendarContract.Reminders as Alerts
 import app.tauri.plugin.JSObject
 import org.json.JSONArray
@@ -28,7 +29,8 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
     private class Book(val key: CalendarKey, val owner: String?, val writable: Boolean)
     private class Event(
         val identity: EventIdentity, val host: String?, val deleted: Boolean, val cancelled: Boolean,
-        val original: String?, val rule: String?, val extended: Boolean, val fields: JSONObject
+        val original: String?, val rule: String?, val extended: Boolean, val fields: JSONObject,
+        val syncId: String?
     )
     private class Property(val id: String, val raw: String?)
     private class Target(val book: Book, val event: Event, val proof: Evidence)
@@ -55,14 +57,16 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
                 if (isNull("end")) null else getLong("end"), optional("duration"),
                 get("all_day") as Boolean, text("timezone"), optional("rrule"))
         }
-        return ContentValues().apply {
-            for ((key, value) in entry.columns(update)) when (value) {
-                null -> putNull(key)
-                is Long -> put(key, value)
-                is Int -> put(key, value)
-                is String -> put(key, value)
-                else -> error("calendar_unavailable")
-            }
+        return entry.columns(update).contentValues()
+    }
+
+    private fun Map<String, Any?>.contentValues() = ContentValues().apply {
+        for ((key, value) in this@contentValues) when (value) {
+            null -> putNull(key)
+            is Long -> put(key, value)
+            is Int -> put(key, value)
+            is String -> put(key, value)
+            else -> error("calendar_unavailable")
         }
     }
 
@@ -88,7 +92,7 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
         Events.CUSTOM_APP_URI, Events.TITLE, Events.DTSTART, Events.DTEND, Events.DURATION,
         Events.ORGANIZER, Events.DELETED, Events.STATUS, Events.ORIGINAL_ID, Events.RRULE,
         Events.HAS_EXTENDED_PROPERTIES, Events.EVENT_LOCATION, Events.ALL_DAY, Events.EVENT_TIMEZONE,
-        Events.RDATE, Events.EXDATE, Events.EXRULE, Events.ORIGINAL_INSTANCE_TIME)
+        Events.RDATE, Events.EXDATE, Events.EXRULE, Events.ORIGINAL_INSTANCE_TIME, Events._SYNC_ID)
 
     private fun Cursor.event(): Event {
         val identity = EventIdentity(getString(0), getString(1), getString(2), getString(3),
@@ -103,7 +107,7 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
             .put("exrule", getString(19) ?: JSONObject.NULL)
             .put("original_begin", if (isNull(20)) JSONObject.NULL else getLong(20))
         return Event(identity, getString(8), getInt(9) != 0, getInt(10) == Events.STATUS_CANCELED,
-            getString(11), getString(12), getInt(13) != 0, fields)
+            getString(11), getString(12), getInt(13) != 0, fields, getString(21))
     }
 
     private fun events(calendar: String, where: String, vararg args: String): List<Event> = buildList {
@@ -304,14 +308,18 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
             .withExpectedCount(1).build()
 
     // 编号 URI 不允许附带筛选条件。先在同一批次中断言身份，再动日程或它的子表。
-    private fun Target.batch(operations: List<Operation>): ContentProviderResult? {
+    private fun Target.batch(
+        operations: List<Operation>, children: MutableList<Operation>.(Int) -> Unit = {}
+    ): ContentProviderResult? {
         val key = book.key
         val check = condition().applyTo(Operation.newAssertQuery(Events.CONTENT_URI))
             .withValue(Events._ID, event.identity.id).withExpectedCount(1).build()
         val batch = arrayListOf(checkBook(key), check)
         batch.addAll(operations)
+        val index = batch.lastIndex
+        batch.children(index)
         return try {
-            resolver.applyBatch(CalendarContract.AUTHORITY, batch).last()
+            resolver.applyBatch(CalendarContract.AUTHORITY, batch)[index]
         } catch (_: OperationApplicationException) {
             // 断言失败和提供方故障都可能抛出相同异常，重新核对后才能返回零行。
             val current = book(key.id)
@@ -352,6 +360,10 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
             val values = ContentValues().apply { put(Events.STATUS, Events.STATUS_CANCELED) }
             return rows(child.batch(listOf(child.change(values)))?.count ?: 0)
         }
+        // 没有同步编号时，提供方无法将例外关联到系列，会让其他各次一起消失。
+        if (guard.needsExclusion(target.event.syncId)) {
+            return target.exclude(begin, cancel)
+        }
         // 提供方根据原实例时刻和主条目时长生成起止时间，同时复制标记和提醒。
         val uri = ContentUris.withAppendedId(Events.CONTENT_EXCEPTION_URI, guard.id.toLong())
         val operation = Operation.newInsert(uri).withValue(Events.ORIGINAL_INSTANCE_TIME, begin)
@@ -359,6 +371,67 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
         val result = target.batch(listOf(operation.build())) ?: return rows(0)
         val id = inserted(result.uri)
         return if (cancel) rows(1) else created(id)
+    }
+
+    private fun instanceEnd(id: String, begin: Long): Long? {
+        val range = Instances.CONTENT_URI.buildUpon()
+        ContentUris.appendId(range, begin)
+        ContentUris.appendId(range, Math.addExact(begin, 1L))
+        val where = "${Instances.EVENT_ID}=? AND ${Instances.BEGIN}=?"
+        query(range.build(), arrayOf(Instances.END), where, id, begin.toString()).use { c ->
+            return if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+        }
+    }
+
+    private fun copyRows(uri: Uri, column: String, id: String, columns: Array<String>) = buildList {
+        query(uri, columns, "$column=?", id).use { c ->
+            while (c.moveToNext()) add(ContentValues().apply {
+                for ((i, key) in columns.withIndex()) {
+                    if (c.getType(i) == Cursor.FIELD_TYPE_INTEGER) put(key, c.getLong(i))
+                    else put(key, c.getString(i))
+                }
+            })
+        }
+    }
+
+    private fun Target.exclude(begin: Long, cancel: Boolean): JSObject {
+        val row = event.identity
+        val end = instanceEnd(row.id, begin) ?: return rows(0)
+        val old = event.fields.optional("exdate")
+        val values = row.exclusionColumns(checkNotNull(event.rule), old, begin).contentValues()
+        // 不能覆盖读取后另一次操作追加的排除日期。
+        val update = condition().apply {
+            same(Events._SYNC_ID, event.syncId)
+            same(Events.RRULE, event.rule)
+            same(Events.EXDATE, old)
+        }.applyTo(Operation.newUpdate(Events.CONTENT_URI)).withValues(values).withExpectedCount(1).build()
+        if (cancel) return rows(batch(listOf(update))?.count ?: 0)
+
+        val single = copyRows(Events.CONTENT_URI, Events._ID, row.id, arrayOf(
+            Events.CALENDAR_ID, Events.TITLE, Events.DESCRIPTION, Events.EVENT_LOCATION,
+            Events.ALL_DAY, Events.EVENT_TIMEZONE, Events.AVAILABILITY, Events.ACCESS_LEVEL,
+            Events.EVENT_COLOR_KEY, Events.EVENT_COLOR
+        )).singleOrNull() ?: return rows(0)
+        val alerts = copyRows(Alerts.CONTENT_URI, Alerts.EVENT_ID, row.id,
+            arrayOf(Alerts.METHOD, Alerts.MINUTES))
+        val attendees = copyRows(Attendees.CONTENT_URI, Attendees.EVENT_ID, row.id,
+            arrayOf(Attendees.ATTENDEE_NAME, Attendees.ATTENDEE_EMAIL, Attendees.ATTENDEE_RELATIONSHIP,
+                Attendees.ATTENDEE_TYPE, Attendees.ATTENDEE_STATUS))
+        single.apply {
+            if (getAsString(Events.EVENT_COLOR_KEY).isNullOrEmpty()) remove(Events.EVENT_COLOR_KEY)
+            else remove(Events.EVENT_COLOR)
+            put(Events.DTSTART, begin)
+            put(Events.DTEND, end)
+            if (alerts.isNotEmpty()) put(Events.HAS_ALARM, 1)
+        }
+        val insert = Operation.newInsert(Events.CONTENT_URI).withValues(single).build()
+        val result = batch(listOf(update, insert)) { index ->
+            for (alert in alerts) add(Operation.newInsert(Alerts.CONTENT_URI)
+                .withValues(alert).withValueBackReference(Alerts.EVENT_ID, index).build())
+            for (person in attendees) add(Operation.newInsert(Attendees.CONTENT_URI)
+                .withValues(person).withValueBackReference(Attendees.EVENT_ID, index).build())
+        } ?: return rows(0)
+        return created(inserted(result.uri))
     }
 
     fun setReminders(args: JSONObject): JSObject {

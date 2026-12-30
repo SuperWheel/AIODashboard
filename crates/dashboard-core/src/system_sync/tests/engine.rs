@@ -99,10 +99,54 @@ struct Cloud {
     normalize: bool,
     rewrite_title: bool,
     instance: Option<(String, i64)>,
+    no_sync_id: bool,
     alarm_fail: bool,
     fail_insert: bool,
 }
+fn exdate(at: i64) -> String {
+    DateTime::from_timestamp_millis(at)
+        .unwrap()
+        .format("%Y%m%dT%H%M%SZ")
+        .to_string()
+}
 impl Cloud {
+    fn exception(&mut self, g: &Guard, at: i64, cancel: bool) -> Option<String> {
+        if let Some(e) = self
+            .events
+            .values_mut()
+            .find(|e| e.original_id.as_ref() == Some(&g.event_id) && e.original_begin == Some(at))
+        {
+            if cancel {
+                e.cancelled = true;
+            }
+            return Some(e.event_id.clone());
+        }
+        let mut e = self.events[&g.event_id].clone();
+        assert!(!e.has_guests || g.guests_confirmed);
+        if self.no_sync_id && matches!(g.proof, Proof::Seen { .. }) {
+            let date = exdate(at);
+            self.row(&g.event_id).exdate = Some(match e.exdate.take() {
+                Some(old) if !old.is_empty() => format!("{old}\n{date}"),
+                _ => date,
+            });
+            if cancel {
+                return None;
+            }
+            e.rdate = None;
+            e.exrule = None;
+            e.marker = None;
+        } else {
+            e.original_id = Some(g.event_id.clone());
+            e.original_begin = Some(at);
+            e.cancelled = cancel;
+        }
+        e.end = Some(at + (e.finish().unwrap() - e.begin));
+        e.begin = at;
+        e.rrule = None;
+        e.duration = None;
+        Some(self.push(e))
+    }
+
     fn push(&mut self, mut e: SystemEntry) -> String {
         self.next += 1;
         let id = self.next.to_string();
@@ -147,6 +191,7 @@ impl Phone {
             normalize: false,
             rewrite_title: false,
             instance: None,
+            no_sync_id: false,
             alarm_fail: false,
             fail_insert: false,
         }))
@@ -206,6 +251,11 @@ impl SystemBridge for Phone {
                     std::iter::once(e.begin)
                         .chain(extra)
                         .filter(move |at| (a..b).contains(at))
+                        .filter(move |at| {
+                            !e.exdate
+                                .as_deref()
+                                .is_some_and(|dates| dates.lines().any(|date| date == exdate(*at)))
+                        })
                         .map(move |at| (e, at))
                 })
                 .map(|(e, at)| RawInstance {
@@ -342,9 +392,10 @@ impl SystemCalendarWriter for Phone {
         })
     }
     fn delete_once(&self, g: &Guard, at: i64) -> CoreResult<usize> {
-        let id = self.occurrence(g, at)?;
-        self.state().row(&id).cancelled = true;
-        Ok(1)
+        self.call(true, |s| {
+            s.exception(g, at, true);
+            1
+        })
     }
     fn set_reminders(&self, g: &Guard, add: &[i64], remove: &[String]) -> CoreResult<usize> {
         self.call(true, |s| {
@@ -363,22 +414,7 @@ impl SystemCalendarWriter for Phone {
         })
     }
     fn occurrence(&self, g: &Guard, at: i64) -> CoreResult<String> {
-        self.call(true, |s| {
-            if let Some(e) = s.events.values().find(|e| {
-                e.original_id.as_ref() == Some(&g.event_id) && e.original_begin == Some(at)
-            }) {
-                return e.event_id.clone();
-            }
-            let mut e = s.row(&g.event_id).clone();
-            assert!(!e.has_guests || g.guests_confirmed);
-            e.original_id = Some(g.event_id.clone());
-            e.original_begin = Some(at);
-            e.begin = at;
-            e.rrule = None;
-            e.end = e.finish();
-            e.duration = None;
-            s.push(e)
-        })
+        self.call(true, |s| s.exception(g, at, false).unwrap())
     }
     fn set_alarm(&self, g: &Guard, on: bool) -> CoreResult<Option<bool>> {
         self.call(true, |s| {

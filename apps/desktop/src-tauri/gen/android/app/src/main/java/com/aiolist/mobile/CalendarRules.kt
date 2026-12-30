@@ -1,6 +1,10 @@
 package com.aiolist.mobile
 
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 internal data class CalendarKey(val id: String, val type: String, val account: String, val name: String)
 
@@ -43,6 +47,8 @@ internal data class EventGuard(
 ) {
     val confirmed get() = proof is Evidence.Seen && guestsConfirmed
 
+    fun needsExclusion(syncId: String?) = proof is Evidence.Seen && syncId.isNullOrEmpty()
+
     fun matches(actual: CalendarKey, event: EventIdentity, app: String): Boolean {
         if (actual != calendar || event.calendarId != calendar.id || id != event.id) return false
         return when (proof) {
@@ -51,6 +57,19 @@ internal data class EventGuard(
                 proof.begin == event.begin && proof.end == event.finish()
         }
     }
+}
+
+private val exdateFormat = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'", Locale.ROOT)
+    .withZone(ZoneOffset.UTC)
+
+internal fun EventIdentity.exclusionColumns(rule: String, old: String?, at: Long): Map<String, Any> = buildMap {
+    val date = exdateFormat.format(Instant.ofEpochMilli(at))
+    put("exdate", if (old.isNullOrEmpty()) date else "$old\n$date")
+    // 只改排除日期不会触发系统重新展开系列。
+    put("dtstart", begin)
+    put("rrule", rule)
+    duration?.let { put("duration", it) }
+    end?.let { put("dtend", it) }
 }
 
 internal fun isGuest(email: String?, organizer: Boolean, owner: String?, host: String?) =
