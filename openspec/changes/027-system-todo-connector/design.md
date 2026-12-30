@@ -1,6 +1,6 @@
 # Design 027: 和手机自带的待办同步
 
-> 状态：草案。依据[调研](../../../docs/research/2026-12-30-system-todo.md)。标「B×」的随用户拍板结果改。
+> 状态：不做（用户 2026-12-30 决定，见 [proposal.md](proposal.md)），草案留作资料。依据[调研](../../../docs/research/2026-12-30-system-todo.md)。标「B×」的随用户拍板结果改。
 
 ## 总体结构
 
