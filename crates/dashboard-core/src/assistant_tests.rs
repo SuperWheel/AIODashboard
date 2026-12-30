@@ -1722,9 +1722,24 @@ fn t44_alarm_card_create_update_undo_and_reminder_title() {
     assert!(
         !text.contains("14:30 闹钟提醒")
             && text.contains("15:00 闹钟提醒")
-            && text.contains("连接系统日历后才按闹钟方式提醒，现在只弹通知")
+            && !text.contains("系统日历")
             && !text.contains("响铃")
     );
+    // 待办由 AIOlist 自己响，日程才要靠系统日历。
+    let event = propose(
+        &c,
+        None,
+        one(
+            "todo.create",
+            json!({"title":"日程","kind":"event","schedule":{"start":{"day":day(0),"time":"15:00"}},"reminders":[0],"remind_alarm":true}),
+        ),
+    );
+    assert!(event.payload.items()[0]
+        .fields
+        .iter()
+        .any(|v| v.key == "remind_alarm"
+            && v.text
+                .contains("连接系统日历后才按闹钟方式提醒，现在只弹通知")));
     commit(&c, &d);
     assert!(created(&c)[0].remind_alarm);
     let d = propose(

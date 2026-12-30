@@ -81,7 +81,7 @@ pub(super) fn query(
                 add(
                     i.title.clone(),
                     i.at.clone(),
-                    json!({"title":i.title,"at":i.at}),
+                    json!({"title":i.title,"at":i.at,"alarm":i.alarm}),
                 );
             }
         }

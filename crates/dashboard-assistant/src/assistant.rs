@@ -708,7 +708,7 @@ impl Handler<'_> {
         let mut unchanged = false;
         let mut say = p.say.map(|v| {
             if unverified_alarm(&v) {
-                "请确认闹钟提醒，写入结果以系统日历读回为准。".into()
+                "请确认闹钟提醒，确认后才会生效。".into()
             } else {
                 v
             }

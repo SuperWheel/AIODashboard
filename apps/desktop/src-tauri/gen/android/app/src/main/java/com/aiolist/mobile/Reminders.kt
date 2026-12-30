@@ -8,7 +8,11 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
 import com.aiodashboard.desktop.MainActivity
 import com.aiodashboard.desktop.R
 import java.io.File
@@ -16,11 +20,15 @@ import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.Executors
 
+private const val DISMISS = "com.aiolist.mobile.DISMISS_ALARM"
+private const val DELETED = "com.aiolist.mobile.ALARM_DELETED"
+
 internal class Reminders(private val context: Context) {
     companion object {
         // 广播、网页取走结果和冷启动的点击共用队列，不能各自改写同一份清单。
         val worker = Executors.newSingleThreadExecutor()
         private const val CHANNEL = "reminders"
+        private const val ALARM_CHANNEL = "todo_alarms"
         private const val OPEN = "com.aiolist.mobile.OPEN_REMINDER"
         private const val TICKET = "reminder_ticket"
 
@@ -40,7 +48,11 @@ internal class Reminders(private val context: Context) {
     private val alarms = checkNotNull(context.getSystemService(AlarmManager::class.java))
     private val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
 
-    fun exact() = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
+    fun exact() = try {
+        Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
+    } catch (_: SecurityException) {
+        false
+    }
 
     fun channelEnabled() =
         notifications.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
@@ -57,7 +69,13 @@ internal class Reminders(private val context: Context) {
             val pending = timer(key)
             if (precise) {
                 try {
-                    alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pending)
+                    if (key in changes.alarmKeys) {
+                        val show = PendingIntent.getActivity(context, 0,
+                            Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+                        alarms.setAlarmClock(AlarmManager.AlarmClockInfo(time, show), pending)
+                    } else {
+                        alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pending)
+                    }
                     continue
                 } catch (_: SecurityException) {
                     // 检查后仍可能被撤销精确权限。
@@ -115,32 +133,101 @@ internal class Reminders(private val context: Context) {
             PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    fun fire(key: String) {
-        val book = ReminderBook.read(file)
-        val now = System.currentTimeMillis()
-        val zone = ZoneId.systemDefault()
-        val item = book.ready(key, now, zone) ?: return
-        if (!notifications.areNotificationsEnabled() || !channelEnabled()) return
+    private fun action(key: String, action: String): PendingIntent {
+        val intent = Intent(context, ReminderReceiver::class.java).setAction(action).setIdentifier(key)
+        return PendingIntent.getBroadcast(context, 0, intent,
+            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun ensureAlarmChannel() {
+        if (notifications.getNotificationChannel(ALARM_CHANNEL) != null) return
+        // 系统设置可能仍指向已删除的铃声。
+        val alarm = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        val sound = runCatching {
+            RingtoneManager.openDefaultRingtoneUri(context, alarm)?.use { alarm }
+        }.getOrNull() ?: runCatching { RingtoneManager.getValidRingtoneUri(context) }.getOrNull()
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
         notifications.createNotificationChannel(
-            NotificationChannel(CHANNEL, "提醒", NotificationManager.IMPORTANCE_HIGH).apply {
-                setSound(null, null)
+            NotificationChannel(ALARM_CHANNEL, "闹钟提醒", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(sound, attributes)
                 enableVibration(true)
-            }
-        )
-        fun builder() = Notification.Builder(context, CHANNEL)
+            })
+    }
+
+    private fun post(
+        key: String, title: String, body: String, ticket: String, showTitle: Boolean,
+        ring: Boolean, quiet: Boolean = false
+    ) {
+        if (!ring) {
+            notifications.createNotificationChannel(
+                NotificationChannel(CHANNEL, "提醒", NotificationManager.IMPORTANCE_HIGH).apply {
+                    setSound(null, null)
+                    enableVibration(true)
+                })
+        }
+        fun builder() = NotificationCompat.Builder(context, if (ring) ALARM_CHANNEL else CHANNEL)
             .setSmallIcon(R.drawable.ic_reminder)
             .setAutoCancel(true)
-        val notification = builder().setContentTitle(item.title).setContentText(item.body)
-            .setContentIntent(click(book.posted(item, now)))
-            .setOnlyAlertOnce(true)
-        if (book.showTitle) {
+        val notification = builder().setContentTitle(title).setContentText(body)
+            .setContentIntent(click(ticket))
+            .setOnlyAlertOnce(!ring)
+            .setSilent(quiet)
+        if (ring) {
+            notification.setCategory(Notification.CATEGORY_ALARM)
+                .setTimeoutAfter(RING_DURATION)
+                .setDeleteIntent(action(key, DELETED))
+                .addAction(R.drawable.ic_reminder, "知道了", action(key, DISMISS))
+        }
+        if (showTitle) {
             notification.setVisibility(Notification.VISIBILITY_PUBLIC)
         } else {
             val public = builder().setContentTitle("有一个提醒")
                 .setVisibility(Notification.VISIBILITY_PUBLIC).build()
             notification.setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
         }
-        notifications.notify(key, 0, notification.build())
+        val built = notification.build()
+        if (ring) built.flags = built.flags or Notification.FLAG_INSISTENT
+        notifications.notify(key, 0, built)
+    }
+
+    fun fire(key: String) {
+        val book = ReminderBook.read(file)
+        val now = System.currentTimeMillis()
+        val item = book.ready(key, now, ZoneId.systemDefault()) ?: return
+        if (!notifications.areNotificationsEnabled()) return
+        if (item.alarm) ensureAlarmChannel()
+        val alarmEnabled = item.alarm && notifications.getNotificationChannel(ALARM_CHANNEL)
+            ?.importance != NotificationManager.IMPORTANCE_NONE
+        val channel = reminderChannel(item.alarm, channelEnabled(), alarmEnabled) ?: return
+        val ring = channel == ReminderChannel.ALARM
+        val ticket = book.posted(item, now, if (ring) SystemClock.elapsedRealtime() else null)
+        post(key, item.title, item.body, ticket, book.showTitle, ring)
+        book.save(file)
+    }
+
+    fun dismiss(key: String) {
+        notifications.cancel(key, 0)
+        val book = ReminderBook.read(file)
+        book.dismiss(key)
+        book.save(file)
+    }
+
+    fun deleted(key: String, elapsed: Long) {
+        val book = ReminderBook.read(file)
+        val quiet = book.deleted(key, elapsed)
+        book.save(file)
+        if (quiet != null && notifications.areNotificationsEnabled() && channelEnabled()) {
+            post(key, quiet.title, "", quiet.ticket, book.showTitle, ring = false, quiet = true)
+        }
+    }
+
+    fun stopRinging() {
+        val book = ReminderBook.read(file)
+        val keys = book.stopRinging()
+        if (keys.isEmpty()) return
+        for (key in keys) notifications.cancel(key, 0)
         book.save(file)
     }
 }
@@ -162,7 +249,15 @@ private fun BroadcastReceiver.runAsync(context: Context, work: (Reminders) -> Un
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val key = intent.identifier ?: return
-        runAsync(context) { it.fire(key) }
+        when (intent.action) {
+            DISMISS -> runAsync(context) { it.dismiss(key) }
+            DELETED -> {
+                // 超时和划掉都发 deleteIntent，取收到时刻以免队列等待跨过截止时间。
+                val elapsed = SystemClock.elapsedRealtime()
+                runAsync(context) { it.deleted(key, elapsed) }
+            }
+            null -> runAsync(context) { it.fire(key) }
+        }
     }
 }
 

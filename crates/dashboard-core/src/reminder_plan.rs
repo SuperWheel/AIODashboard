@@ -5,7 +5,7 @@ use crate::{
 };
 use crate::{logical_day::parse_day, preferences, schedule::clock_minute, special_day, CoreResult};
 use chrono::{Datelike, Days, NaiveDateTime, Timelike};
-use dashboard_domain::{SpecialDay, SpecialDayKind, SpecialDayRepeat};
+use dashboard_domain::{SpecialDay, SpecialDayKind, SpecialDayRepeat, TodoKind};
 use dashboard_storage::{special_day_repo, with_snapshot};
 use rusqlite::Connection;
 use serde::Serialize;
@@ -22,6 +22,7 @@ pub struct Candidate {
     pub id: String,
     pub occurrence: String,
     pub at: NaiveDateTime,
+    pub alarm: bool,
     pub title: String,
     pub body: String,
     pub link: String,
@@ -31,6 +32,7 @@ pub struct Candidate {
 pub struct Item {
     pub key: String,
     pub at: String,
+    pub alarm: bool,
     pub title: String,
     pub body: String,
     pub link: String,
@@ -60,6 +62,7 @@ pub fn build(candidates: Vec<Candidate>, now: NaiveDateTime) -> Vec<Item> {
         items.push(Item {
             key,
             at,
+            alarm: c.alarm,
             title: c.title,
             body: c.body,
             link: c.link,
@@ -76,6 +79,7 @@ pub fn build(candidates: Vec<Candidate>, now: NaiveDateTime) -> Vec<Item> {
         items.push(Item {
             key: format!("renew:{at}"),
             at,
+            alarm: false,
             title: "打开一次 AIOlist，后面的提醒才会继续".into(),
             body: String::new(),
             link: "aiolist://home".into(),
@@ -142,6 +146,7 @@ fn special_candidates(d: SpecialDay, now: NaiveDateTime, items: &mut Vec<Candida
                 id: d.id.clone(),
                 occurrence: day.to_string(),
                 at,
+                alarm: false,
                 title: d.name.clone(),
                 body: body(d.kind, year - start.year(), r.days_before),
                 link: format!("aiolist://days/{}", d.id),
@@ -156,6 +161,12 @@ fn todo_candidates(
     items: &mut Vec<Candidate>,
 ) {
     if !verified.contains(&Key::todo(&view.todo.id)) {
+        // 先在本次的全部时刻中选定，避免窗口截断后提前响。
+        let alarm_at = if view.todo.kind == TodoKind::Todo && view.todo.remind_alarm {
+            view.remind_times.iter().max()
+        } else {
+            None
+        };
         for text in &view.remind_times {
             let Ok(at) = NaiveDateTime::parse_from_str(text, FORMAT) else {
                 continue;
@@ -170,6 +181,7 @@ fn todo_candidates(
                 id: view.todo.id.clone(),
                 occurrence,
                 at,
+                alarm: alarm_at == Some(text),
                 title: view.todo.title.clone(),
                 body: String::new(),
                 link: format!("aiolist://todo/{}", view.todo.id),
@@ -290,6 +302,47 @@ mod tests {
     }
 
     #[test]
+    fn t42_alarm_only_on_last_time_of_each_enabled_todo_occurrence() {
+        let c = db();
+        let inputs = serde_json::from_value::<Vec<todo_service::CreateTodoInput>>(json!([
+            {"title":"重复","repeat":"weekly","schedule":{"end":{"day":"2027-01-01","time":"12:00"}},"reminders":[5,60],"remind_alarm":true},
+            {"title":"日程","kind":"event","schedule":{"start":{"day":"2027-01-02","time":"12:00"}},"reminders":[0],"remind_alarm":true},
+            {"title":"普通","schedule":{"end":{"day":"2027-01-03","time":"12:00"}},"reminders":[0]},
+            {"title":"跨窗口","schedule":{"end":{"day":"2027-01-31","time":"12:00"}},"reminders":[60,0],"remind_alarm":true}
+        ])).unwrap();
+        let rows = todo_service::create_batch(&c, &inputs, Actor::User).unwrap();
+        let now = time("2027-01-01T11:30");
+        let plan = current_plan(&c, now).unwrap();
+        assert_eq!(
+            plan.items[0].key,
+            format!("todo:{}:2027-01-01:2027-01-01T11:55", rows[0].id)
+        );
+        let items = serde_json::to_value(&plan.items).unwrap();
+        let mut alarms = Vec::new();
+        for item in items.as_array().unwrap() {
+            assert!(item["alarm"].is_boolean());
+            if item["alarm"] == true {
+                assert_eq!(item["title"], "重复");
+                alarms.push(item["at"].as_str().unwrap());
+            }
+        }
+        assert_eq!(
+            alarms,
+            [
+                "2027-01-01T11:55",
+                "2027-01-08T11:55",
+                "2027-01-15T11:55",
+                "2027-01-22T11:55",
+                "2027-01-29T11:55"
+            ]
+        );
+        for title in ["日程", "普通", "跨窗口"] {
+            assert!(plan.items.iter().any(|v| v.title == title));
+        }
+        assert!(plan.items.last().unwrap().key.starts_with("renew:"));
+    }
+
+    #[test]
     fn t54_t56_023_multiple_reminders_repeats_and_done() {
         let c = db();
         let inputs=serde_json::from_value::<Vec<todo_service::CreateTodoInput>>(json!([
@@ -343,6 +396,7 @@ mod tests {
         let plan = current_plan(&c, now).unwrap();
         assert!(!plan.show_title);
         assert_eq!(plan.items.len(), 7);
+        assert!(plan.items.iter().all(|v| !v.alarm));
         let birthday: Vec<_> = plan
             .items
             .iter()
@@ -372,6 +426,7 @@ mod tests {
             id: id.into(),
             occurrence: "2026-04-01".into(),
             at,
+            alarm: false,
             title: "标题".into(),
             body: "今天".into(),
             link: format!("aiolist://days/{id}"),
