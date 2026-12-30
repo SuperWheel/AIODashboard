@@ -47,9 +47,39 @@ class CalendarRulesTest {
         assertFalse(isGuest("host", false, "self", "host"))
         assertTrue(isGuest("another", false, "self", "host"))
         assertTrue(isGuest(null, false, null, null))
-        assertEquals("calendar_readonly", blockedBy(false, false))
-        assertEquals("calendar_guests", blockedBy(true, true))
-        assertNull(blockedBy(true, false))
+    }
+
+    @Test fun confirmationNeverOverridesReadOnlyAccess() {
+        for (confirmed in listOf(false, true)) {
+            assertEquals("calendar_readonly", blockedBy(false, false, confirmed))
+            assertEquals("calendar_readonly", blockedBy(false, true, confirmed))
+            assertNull(blockedBy(true, false, confirmed))
+        }
+        assertEquals("calendar_guests", blockedBy(true, true, false))
+        assertNull(blockedBy(true, true, true))
+    }
+
+    @Test fun onlySeenEvidenceCanConfirmGuestsIncludingForExceptions() {
+        assertFalse(seen.confirmed)
+        val confirmed = seen.copy(guestsConfirmed = true)
+        assertTrue(confirmed.confirmed)
+        assertTrue(confirmed.copy(id = "4").confirmed)
+        assertFalse(guard.copy(guestsConfirmed = true).confirmed)
+    }
+
+    @Test fun birthdayCalendarsUseAllNamesAndOnlyRecognizeContactOwners() {
+        val google = "#contacts@group.v.calendar.google.com"
+        val addressBook = "addressbook#contacts@local"
+        assertTrue(isBirthdayCalendar("BiRthDaySync", null, null, null, null))
+        assertTrue(isBirthdayCalendar(null, "家人生日", null, null, null))
+        assertTrue(isBirthdayCalendar(null, null, "calendar_displayname_birthday", null, null))
+        assertTrue(isBirthdayCalendar(null, null, null, "BIRTHDAYS", null))
+        assertTrue(isBirthdayCalendar(null, null, null, null, "生日提醒"))
+        assertTrue(isBirthdayCalendar(null, null, null, google.uppercase(), null))
+        assertTrue(isBirthdayCalendar(null, null, null, addressBook.uppercase(), null))
+        assertFalse(isBirthdayCalendar(null, null, null, null, null))
+        assertFalse(isBirthdayCalendar(google, addressBook, google, "x$addressBook", google))
+        assertFalse(isBirthdayCalendar("local", "节假日", "holiday", "x$google", "contacts"))
     }
 
     @Test fun insertAndUpdateOnlyUseApplicableTimeColumns() {
@@ -65,9 +95,12 @@ class CalendarRulesTest {
         assertEquals("FREQ=DAILY", recurring["rrule"])
         assertFalse("dtend" in recurring)
         val one = single.columns(update = true)
+        assertEquals(200L, one["dtend"])
         assertTrue(one.containsKey("duration") && one["duration"] == null)
         assertTrue(one.containsKey("rrule") && one["rrule"] == null)
         val many = series.columns(update = true)
+        assertEquals("FREQ=DAILY", many["rrule"])
+        assertEquals("P1D", many["duration"])
         assertTrue(many.containsKey("dtend") && many["dtend"] == null)
         for (row in listOf(insert, recurring, one, many)) {
             assertFalse("hasAlarm" in row || "description" in row)

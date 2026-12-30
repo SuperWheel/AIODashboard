@@ -18,17 +18,21 @@ internal class SystemCalendar(private val resolver: ContentResolver) {
     fun list(): JSObject {
         val columns = arrayOf(Calendars._ID, Calendars.ACCOUNT_TYPE, Calendars.ACCOUNT_NAME,
             Calendars.CALENDAR_DISPLAY_NAME, Calendars.CALENDAR_COLOR, Calendars.CALENDAR_ACCESS_LEVEL,
-            Calendars.VISIBLE, Calendars.IS_PRIMARY, Calendars.OWNER_ACCOUNT)
+            Calendars.VISIBLE, Calendars.IS_PRIMARY, Calendars.OWNER_ACCOUNT, Calendars.NAME)
         val rows = JSONArray()
         checkNotNull(resolver.query(Calendars.CONTENT_URI, columns, null, null, null)).use { c ->
             while (c.moveToNext()) {
+                val type = c.getString(1)
                 val account = c.getString(2)
-                val primary = if (c.isNull(7)) account != null && account == c.getString(8)
+                val displayName = c.getString(3)
+                val owner = c.getString(8)
+                val primary = if (c.isNull(7)) account != null && account == owner
                     else c.getInt(7) != 0
                 rows.put(JSObject().put("id", c.getLong(0).toString())
-                    .put("account_type", c.getString(1).orEmpty())
+                    .put("account_type", type.orEmpty())
                     .put("account_name", account.orEmpty())
-                    .put("name", c.getString(3).orEmpty())
+                    .put("name", displayName.orEmpty())
+                    .put("birthday", isBirthdayCalendar(type, displayName, c.getString(9), owner, account))
                     .put("color", color(c.getInt(4)))
                     .put("writable", c.getInt(5) >= Calendars.CAL_ACCESS_CONTRIBUTOR)
                     .put("visible", c.getInt(6) != 0)

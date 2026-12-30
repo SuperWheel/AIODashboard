@@ -254,6 +254,11 @@ class AioSystemPlugin(private val host: Activity) : Plugin(host) {
     }
 
     @Command
+    fun calendarDays(invoke: Invoke) = calendarCall(invoke) {
+        writer.days(invoke.getArgs())
+    }
+
+    @Command
     fun calendarInsert(invoke: Invoke) = calendarCall(invoke, write = true) {
         writer.create(invoke.getArgs())
     }

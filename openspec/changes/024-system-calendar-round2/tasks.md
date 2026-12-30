@@ -34,8 +34,8 @@
 
 ## 切片 4：安卓插件
 
-- [ ] `blockedBy` 三个参数和单元测试
-- [ ] `calendarDays` 查询；`calendarList` 返回 `birthday`
+- [x] `blockedBy` 三个参数和单元测试
+- [x] `calendarDays` 查询；`calendarList` 返回 `birthday`
 
 ## 切片 5：界面
 

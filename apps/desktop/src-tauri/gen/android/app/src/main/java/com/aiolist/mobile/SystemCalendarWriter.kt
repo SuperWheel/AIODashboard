@@ -19,6 +19,8 @@ import app.tauri.plugin.JSObject
 import org.json.JSONArray
 import org.json.JSONObject
 
+private const val EVENT_BATCH_SIZE = 400
+
 internal class CalendarRejected(val code: String) : Exception(code)
 
 internal class SystemCalendarWriter(private val resolver: ContentResolver, private val app: String) {
@@ -44,7 +46,7 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
             else proof.getJSONObject("seen").run {
                 Evidence.Seen(text("title"), getLong("begin"), getLong("end"))
             }
-        EventGuard(id("event_id"), key(), evidence)
+        EventGuard(id("event_id"), key(), evidence, guestsConfirmed = opt("guests_confirmed") == true)
     }
 
     private fun JSONObject.values(update: Boolean): ContentValues {
@@ -110,46 +112,70 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
         }
     }
 
-    private fun guests(book: Book, event: Event): Boolean {
-        val columns = arrayOf(Attendees.ATTENDEE_EMAIL, Attendees.ATTENDEE_RELATIONSHIP)
-        query(Attendees.CONTENT_URI, columns, "${Attendees.EVENT_ID}=?", event.identity.id).use { c ->
+    private fun eventFilter(column: String, ids: List<String>): String {
+        require(ids.size in 1..EVENT_BATCH_SIZE)
+        return "$column IN (${ids.joinToString(",") { "?" }})"
+    }
+
+    private fun guests(book: Book, events: List<Event>): Set<String> = buildSet {
+        val byId = events.associateBy { it.identity.id }
+        val ids = byId.keys.toList()
+        val columns = arrayOf(Attendees.EVENT_ID, Attendees.ATTENDEE_EMAIL, Attendees.ATTENDEE_RELATIONSHIP)
+        query(Attendees.CONTENT_URI, columns, eventFilter(Attendees.EVENT_ID, ids), *ids.toTypedArray()).use { c ->
             while (c.moveToNext()) {
-                if (isGuest(c.getString(0), c.getInt(1) == Attendees.RELATIONSHIP_ORGANIZER,
-                        book.owner, event.host)) return true
+                val id = c.getString(0)
+                if (isGuest(c.getString(1), c.getInt(2) == Attendees.RELATIONSHIP_ORGANIZER,
+                        book.owner, byId.getValue(id).host)) add(id)
             }
         }
-        return false
     }
 
-    private fun reminders(id: String): JSONArray {
-        val result = JSONArray()
-        val columns = arrayOf(Alerts._ID, Alerts.MINUTES, Alerts.METHOD)
-        query(Alerts.CONTENT_URI, columns, "${Alerts.EVENT_ID}=?", id).use { c ->
+    private fun reminders(ids: List<String>): Map<String, JSONArray> = buildMap {
+        val columns = arrayOf(Alerts.EVENT_ID, Alerts._ID, Alerts.MINUTES, Alerts.METHOD)
+        query(Alerts.CONTENT_URI, columns, eventFilter(Alerts.EVENT_ID, ids), *ids.toTypedArray()).use { c ->
             while (c.moveToNext()) {
-                result.put(JSONObject().put("id", c.getString(0)).put("minutes", c.getLong(1))
-                    .put("alert", c.getInt(2) == Alerts.METHOD_ALERT))
+                getOrPut(c.getString(0)) { JSONArray() }.put(JSONObject()
+                    .put("id", c.getString(1)).put("minutes", c.getLong(2))
+                    .put("alert", c.getInt(3) == Alerts.METHOD_ALERT))
             }
         }
-        return result
     }
 
-    private fun property(id: String): Property? {
-        query(Properties.CONTENT_URI, arrayOf(Properties._ID, Properties.VALUE),
-            "${Properties.EVENT_ID}=? AND ${Properties.NAME}=?", id, "agenda_info").use { c ->
-            if (!c.moveToFirst()) return null
-            check(c.count == 1)
-            return Property(c.getString(0), c.getString(1))
+    private fun properties(ids: List<String>): Map<String, Property> = buildMap {
+        if (ids.isEmpty()) return@buildMap
+        val columns = arrayOf(Properties.EVENT_ID, Properties._ID, Properties.VALUE)
+        val where = eventFilter(Properties.EVENT_ID, ids) + " AND ${Properties.NAME}=?"
+        query(Properties.CONTENT_URI, columns, where, *ids.toTypedArray(), "agenda_info").use { c ->
+            while (c.moveToNext()) {
+                check(put(c.getString(0), Property(c.getString(1), c.getString(2))) == null)
+            }
         }
     }
 
-    private fun alarm(event: Event): Boolean? = if (!alarmSupported) null else
-        event.extended && property(event.identity.id)?.raw?.let(::agendaInfo)?.on == true
+    private fun property(id: String) = properties(listOf(id))[id]
 
-    private fun entry(book: Book, event: Event) = event.fields
+    private fun alarm(event: Event, lookup: (String) -> Property? = ::property): Boolean? =
+        if (!alarmSupported) null else event.extended && lookup(event.identity.id)?.raw?.let(::agendaInfo)?.on == true
+
+    private fun entry(event: Event, guests: Boolean, reminders: JSONArray, alarm: Boolean?) = event.fields
         .put("deleted", event.deleted).put("cancelled", event.cancelled)
         .put("original_id", event.original ?: JSONObject.NULL).put("rrule", event.rule ?: JSONObject.NULL)
-        .put("has_guests", guests(book, event)).put("reminders", reminders(event.identity.id))
-        .put("alarm", alarm(event) ?: JSONObject.NULL)
+        .put("has_guests", guests).put("reminders", reminders)
+        .put("alarm", alarm ?: JSONObject.NULL)
+
+    private fun JSONArray.addEntries(book: Book, events: List<Event>) {
+        for (chunk in events.chunked(EVENT_BATCH_SIZE)) {
+            val guests = guests(book, chunk)
+            val reminders = reminders(chunk.map { it.identity.id })
+            val alarms = if (alarmSupported) {
+                properties(chunk.filter { it.extended }.map { it.identity.id })
+            } else emptyMap()
+            for (event in chunk) {
+                val id = event.identity.id
+                put(entry(event, id in guests, reminders[id] ?: JSONArray(), alarm(event, alarms::get)))
+            }
+        }
+    }
 
     fun entries(args: JSONObject): JSObject {
         val ref = args.optJSONObject("calendar") ?: args
@@ -169,9 +195,9 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
         val input = args.getJSONArray("ids")
         val ids = List(input.length()) { calendarId(input.get(it) as String).toString() }
         // 避开旧版提供方绑定参数个数上限，已软删除的行也要返回。
-        for (chunk in ids.distinct().chunked(400)) {
-            val where = "${Events._ID} IN (${chunk.joinToString(",") { "?" }})"
-            for (event in events(id, where, *chunk.toTypedArray())) result.put(entry(book, event))
+        for (chunk in ids.distinct().chunked(EVENT_BATCH_SIZE)) {
+            val where = eventFilter(Events._ID, chunk)
+            result.addEntries(book, events(id, where, *chunk.toTypedArray()))
         }
         // 扫描过程中账号可能退出，不能把前后的两本日历拼成一次成功的比对。
         if (book(id)?.key != book.key) return output.put("calendar", false)
@@ -183,9 +209,25 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
         val id = args.id("calendar_id")
         val result = JSONArray()
         val book = checkNotNull(book(id))
-        for (event in events(id, "${Events.CUSTOM_APP_PACKAGE}=? AND ${Events.DELETED}=0", app)) {
-            if (event.identity.marker(app) != null) result.put(entry(book, event))
+        val marked = events(id, "${Events.CUSTOM_APP_PACKAGE}=? AND ${Events.DELETED}=0", app)
+        result.addEntries(book, marked.filter { it.identity.marker(app) != null })
+        return JSObject().put("entries", result)
+    }
+
+    fun days(args: JSONObject): JSObject {
+        val id = args.id("calendar_id")
+        val all = args.get("all") as Boolean
+        val book = checkNotNull(book(id))
+        val where = "${Events.CALENDAR_ID}=? AND ${Events.DELETED}=0 AND ${Events.ALL_DAY}=1 AND " +
+            "${Events.ORIGINAL_ID} IS NULL" + if (all) "" else " AND ${Events.RRULE} LIKE ?"
+        val params = if (all) arrayOf(id) else arrayOf(id, "%FREQ=YEARLY%")
+        val cursor = resolver.query(Events.CONTENT_URI, eventColumns, where, params, "${Events._ID} ASC")
+        val days = checkNotNull(cursor).use { c ->
+            buildList { while (size < 500 && c.moveToNext()) add(c.event()) }
         }
+        val result = JSONArray()
+        result.addEntries(book, days)
+        check(book(id)?.key == book.key)
         return JSObject().put("entries", result)
     }
 
@@ -215,7 +257,7 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
         if (book.key != guard.calendar) return null
         val event = events(book.key.id, "${Events._ID}=?", guard.id).singleOrNull() ?: return null
         if (event.deleted || !guard.matches(book.key, event.identity, app)) return null
-        blockedBy(book.writable, guests(book, event))?.let {
+        blockedBy(book.writable, guard.id in guests(book, listOf(event)), guard.confirmed)?.let {
             throw CalendarRejected(it)
         }
         return Target(book, event, guard.proof)
@@ -327,7 +369,7 @@ internal class SystemCalendarWriter(private val resolver: ContentResolver, priva
         val ids = List(remove.length()) { calendarId(remove.get(it) as String).toString() }.distinct()
         val operations = mutableListOf<Operation>()
         if (ids.isNotEmpty()) {
-            val owned = reminders(guard.id)
+            val owned = reminders(listOf(guard.id))[guard.id] ?: return rows(0)
             val actual = List(owned.length()) { owned.getJSONObject(it).text("id") }.toSet()
             if (!actual.containsAll(ids)) return rows(0)
             for (id in ids) {

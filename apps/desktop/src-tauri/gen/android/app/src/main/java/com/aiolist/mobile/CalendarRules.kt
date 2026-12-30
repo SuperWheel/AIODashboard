@@ -4,6 +4,13 @@ import java.time.Duration
 
 internal data class CalendarKey(val id: String, val type: String, val account: String, val name: String)
 
+internal fun isBirthdayCalendar(
+    type: String?, displayName: String?, name: String?, owner: String?, account: String?
+): Boolean = listOfNotNull(type, displayName, name, owner, account).any {
+    it.contains("birthday", ignoreCase = true) || it.contains("生日")
+} || owner.equals("#contacts@group.v.calendar.google.com", ignoreCase = true) ||
+    owner?.startsWith("addressbook#contacts@", ignoreCase = true) == true
+
 internal sealed class Evidence {
     class Marker(val uri: String) : Evidence()
     class Seen(val title: String, val begin: Long, val end: Long) : Evidence()
@@ -31,7 +38,11 @@ internal data class EventIdentity(
     }
 }
 
-internal data class EventGuard(val id: String, val calendar: CalendarKey, val proof: Evidence) {
+internal data class EventGuard(
+    val id: String, val calendar: CalendarKey, val proof: Evidence, val guestsConfirmed: Boolean = false
+) {
+    val confirmed get() = proof is Evidence.Seen && guestsConfirmed
+
     fun matches(actual: CalendarKey, event: EventIdentity, app: String): Boolean {
         if (actual != calendar || event.calendarId != calendar.id || id != event.id) return false
         return when (proof) {
@@ -46,11 +57,10 @@ internal fun isGuest(email: String?, organizer: Boolean, owner: String?, host: S
     !organizer && (email.isNullOrBlank() ||
         (!email.equals(owner, ignoreCase = true) && !email.equals(host, ignoreCase = true)))
 
-// 删除带参与人的日程，日历服务可能会通知对方，用户确认了也不删。
-internal fun blockedBy(writable: Boolean, guests: Boolean): String? =
+internal fun blockedBy(writable: Boolean, guests: Boolean, confirmed: Boolean): String? =
     when {
         !writable -> "calendar_readonly"
-        guests -> "calendar_guests"
+        guests && !confirmed -> "calendar_guests"
         else -> null
     }
 
