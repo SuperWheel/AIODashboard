@@ -7,9 +7,10 @@ import { createSystemController } from "./controller";
 import { createEventActions } from "./eventActions";
 import { EventAsks, EventButtons } from "./EventAsks";
 import { createExporting } from "./exporting";
+import { createHubController } from "./hub/controller";
+import { DetailPage } from "./hub/DetailPage";
 import { createSampleSystemSource, sampleEvents } from "./sample";
 import type { ExportScenario } from "./sampleExport";
-import SystemPage from "./SystemPage";
 import type { SystemSource } from "./types";
 
 // 静态渲染点不了按钮：把画出来的按钮和选项记下来，用它们真正的回调来点。
@@ -87,10 +88,12 @@ async function page(scenario: ExportScenario, patch: Partial<SystemSource> = {})
   const exporting = createExporting(source, notice);
   const changed = vi.fn();
   exporting.onChanged(changed);
-  await Promise.all([controller.load(), exporting.load()]);
+  const hub = createHubController(source, { system: controller, exporting, notice: noop });
+  await Promise.all([controller.load(), exporting.load(), hub.load()]);
   const render = () => draw(
-    <SystemPage controller={controller} view={controller.getSnapshot()} exporting={exporting}
-      exportView={exporting.getSnapshot()} flash={null} onFlashed={noop} showTitle={false} onShowTitle={noop} onBack={noop} />,
+    <DetailPage entry={hub.getSnapshot().entries![0]} hub={hub} hubView={hub.getSnapshot()}
+      controller={controller} view={controller.getSnapshot()} exporting={exporting}
+      exportView={exporting.getSnapshot()} flash={null} onFlashed={noop} />,
   );
   return { source, exporting, notice, changed, render };
 }
@@ -173,6 +176,11 @@ describe("打开「写进系统日历」", () => {
     await t.render().click("确认开启");
     expect(t.source.confirmExport).toHaveBeenCalledTimes(1);
   });
+});
+
+it("写入开着才有「写入」那张卡", async () => {
+  expect((await page("off")).render().text).not.toContain("已写好");
+  expect((await page("on")).render().text).toMatch(/写入 写到 .*已写好/);
 });
 
 describe("关闭", () => {
@@ -276,7 +284,7 @@ describe("比对", () => {
     );
   });
 
-  it("系统连接页开着时不提示「去处理」，关上后没做完的那一步也收起", async () => {
+  it("系统日历的详情开着时不提示「去处理」，关上后没做完的那一步也收起", async () => {
     const t = await page("missing");
     const leave = t.exporting.enterPage();
     t.exporting.show("missing");

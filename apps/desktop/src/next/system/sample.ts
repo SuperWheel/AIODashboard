@@ -1,16 +1,20 @@
 import { currentTime } from "../model/clock";
 import { addDays, localDay } from "../model/day";
+import { createSampleHub } from "./hub/sample";
 import { createSampleExport, exportFromAddress, type ExportScenario } from "./sampleExport";
 import type {
-  Access, CalendarList, ConnectorDetail, ConnectorInfo, ConnectorSettings, ConnectorState,
+  Access, CalendarList, ConnectorDetail, ConnectorInfo, ConnectorPatch, ConnectorSettings, ConnectorState,
   ReminderStatus, SystemCalendar, SystemEvent, SystemSource,
 } from "./types";
 
 /** 地址栏 ?demo&system=… 能看的情况。缺省是没开启，可以从头走一遍 */
 export type Scenario =
   | "off" | "on" | "needs_permission" | "mobile_only" | "error"
-  /** 第一次拒绝，第二次起系统不再弹窗 */
+  /** 第一次拒绝，第二次起系统不再弹窗；blocked 去系统设置才打得开 */
   | "denied" | "blocked"
+  /** 已连接，但没有修改日历的权限；write_blocked 去系统设置才打得开 */
+  | "readonly" | "write_blocked"
+  | "paused"
   | "empty" | "reselect"
   /** 有错过的提醒 */
   | "missed";
@@ -60,17 +64,18 @@ export function createSampleSystemSource(
 ): SystemSource {
   const gone = new Set<string>();
   const allEvents = () => sampleEvents(localDay(currentTime())).filter((e) => !gone.has(e.event_id));
-  const on = ["on", "needs_permission", "error", "reselect"].includes(scenario);
+  const short = scenario === "readonly" || scenario === "write_blocked";
+  const on = short || ["on", "needs_permission", "error", "reselect"].includes(scenario);
   let access: Access = ["off", "denied"].includes(scenario) ? "unasked"
     : scenario === "blocked" ? "blocked"
       : scenario === "needs_permission" ? "denied" : "granted";
   let settings: ConnectorSettings = {
-    show: on, assistant: false, calendars: on && scenario !== "reselect" ? ["11", "12", "13"] : [],
+    show: on, assistant: false, calendars: (on && scenario !== "reselect") || scenario === "paused" ? ["11", "12", "13"] : [],
     needs_reselect: scenario === "reselect",
   };
   let reminder: ReminderStatus = {
     supported: scenario !== "mobile_only",
-    access: ["on", "missed"].includes(scenario) ? "granted" : scenario === "blocked" ? "blocked" : "unasked",
+    access: short || ["on", "missed"].includes(scenario) ? "granted" : scenario === "blocked" ? "blocked" : "unasked",
     exact: scenario === "on", scheduled: 0, next: null,
   };
   let missed = scenario === "missed";
@@ -90,22 +95,32 @@ export function createSampleSystemSource(
     const calendars = access === "granted" && scenario !== "empty" ? CALENDARS : [];
     return { access, calendars, suggested: calendars.filter((c) => c.writable).map((c) => c.id) };
   };
+  const request = () => {
+    if (scenario === "denied") access = access === "unasked" ? "denied" : "blocked";
+    else if (access !== "blocked") access = "granted";
+    return access;
+  };
+  const setConnector = async (_: string, patch: ConnectorPatch) => {
+    settings = { ...settings, ...patch, ...(patch.calendars && { needs_reselect: false }) };
+    return detail();
+  };
+  const exports = createSampleExport(scenario === "mobile_only" ? "mobile_only" : exporting, CALENDARS, allEvents, (id) => void gone.add(id));
+  const { hub, disableExport, openedSettings } = createSampleHub(exports, {
+    phase: scenario === "mobile_only" ? "mobile_only" : scenario === "paused" ? "paused" : on ? "connected" : "available",
+    write: scenario === "readonly" ? "denied" : scenario === "write_blocked" ? "blocked" : null,
+    detail, request, access: () => access,
+    allow: () => void (access = "granted"),
+    set: (patch) => void setConnector("", patch),
+    suggested: () => list().suggested,
+  });
   return {
-    ...createSampleExport(scenario === "mobile_only" ? "mobile_only" : exporting, CALENDARS, allEvents, (id) => void gone.add(id)),
+    ...exports, ...hub, disableExport,
     connectors: async () => [calendarInfo(), {
       id: "system_todo", name: "系统待办", summary: "连接手机上的待办清单", state: "unsupported",
       note: "还不支持",
     }],
     connector: async () => detail(),
-    setConnector: async (_, patch) => {
-      settings = { ...settings, ...patch, ...(patch.calendars && { needs_reselect: false }) };
-      return detail();
-    },
-    requestCalendar: async () => {
-      if (scenario === "denied") access = access === "unasked" ? "denied" : "blocked";
-      else if (access !== "blocked") access = "granted";
-      return access;
-    },
+    setConnector,
     calendars: async () => list(),
     events: async (from, to) => {
       if (state() !== "on") return { state: state(), events: [] };
@@ -115,7 +130,9 @@ export function createSampleSystemSource(
       return { state: "on", events };
     },
     openEvent: async () => {},
-    openSettings: async () => {},
+    openSettings: async (kind) => {
+      if (kind === "app") openedSettings();
+    },
     reminderStatus: async () => reminder,
     requestReminder: async () => {
       if (reminder.access !== "blocked") {
@@ -134,7 +151,8 @@ export function createSampleSystemSource(
 }
 
 const SCENARIOS: readonly Scenario[] = [
-  "off", "on", "needs_permission", "mobile_only", "error", "denied", "blocked", "empty", "reselect", "missed",
+  "off", "on", "needs_permission", "mobile_only", "error", "denied", "blocked", "readonly", "write_blocked", "paused",
+  "empty", "reselect", "missed",
 ];
 function fromAddress(): Scenario {
   const wanted = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("system");

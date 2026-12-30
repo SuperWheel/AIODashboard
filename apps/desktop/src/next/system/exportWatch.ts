@@ -41,7 +41,7 @@ export function watchExporting(
   };
 }
 
-/** 外壳用一次。onChanged：条目可能变了，各页重读；openPage：打开「系统连接」页。 */
+/** 外壳用一次。onChanged：条目可能变了，各页重读；openPage：打开系统日历的详情。 */
 export function useExportWatch(source: SystemSource, onChanged: () => void, openPage: () => void) {
   useEffect(() => exportingOf(source).setOpenPage(openPage), [source, openPage]);
   useEffect(() => exportingOf(source).onChanged(onChanged), [source, onChanged]);

@@ -13,6 +13,7 @@ describe("parseLink", () => {
     ["aiolist://settings/model", { to: "settings", row: "model_service" }],
     ["aiolist://settings/appearance", { to: "settings", row: "accent" }],
     ["aiolist://settings/system", { to: "settings", row: "system" }],
+    ["aiolist://settings/calendar", { to: "settings", row: "system_export" }],
     ["aiolist://settings/reminder", { to: "settings", row: "reminder_access" }],
     ["AIOLIST://settings/", { to: "settings" }],
   ])("%s", (url, target) => {

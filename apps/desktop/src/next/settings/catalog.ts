@@ -1,13 +1,14 @@
 import type { Preferences } from "./types";
 
-export type GroupKey = "sync" | "appearance" | "assistant" | "todo" | "system" | "about";
+export type GroupKey = "sync" | "appearance" | "assistant" | "todo" | "system" | "reminder" | "about";
 
 export const GROUPS: Record<GroupKey, string> = {
   sync: "同步",
   appearance: "外观",
   assistant: "助手",
   todo: "待办",
-  system: "系统连接",
+  system: "连接",
+  reminder: "提醒",
   about: "关于",
 };
 
@@ -26,8 +27,9 @@ export type RowKey =
   | "week_start"
   | "late_reminder"
   | "system"
-  // 下面几行在「系统连接」子页里
+  // 在连接页里
   | `connector_${string}`
+  // system_ 开头的在系统日历的详情里
   | "system_show"
   | "system_calendars"
   | "system_assistant"
@@ -41,8 +43,10 @@ export type RowKey =
   | "export"
   | "classic";
 
-/** 这一行在「系统连接」子页里，要打开子页才看得到 */
-export const inSystemPage = (row: RowKey) => /^(connector|system|reminder)_/.test(row);
+/** 这一行在连接页或它的详情里，要打开子页才看得到 */
+export const inHubPage = (row: RowKey) => /^(connector|system)_/.test(row);
+/** 这一行在系统日历的详情里 */
+export const inCalendarDetail = (row: RowKey) => row.startsWith("system_");
 
 /** 一条能被搜到的设置。 */
 export interface SettingItem {
@@ -90,7 +94,7 @@ export function buildCatalog(input: {
   exports?: boolean;
   /** 模型服务三行的取值 */
   model?: { service: string; model: string; thinking: string };
-  /** 「系统连接」和它子页里的几行 */
+  /** 「连接」「提醒」两组，和连接页、详情里的几行 */
   system?: SettingItem[];
 }): SettingItem[] {
   const { preferences: p, model } = input;

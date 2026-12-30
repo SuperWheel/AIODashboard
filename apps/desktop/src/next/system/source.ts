@@ -3,10 +3,13 @@ import { itemRef } from "./exportTypes";
 import type { SystemSource } from "./types";
 
 export const tauriSystemSource: SystemSource = {
+  hub: () => invoke("connector_hub"),
+  requestConnector: (id) => invoke("connector_request", { id }),
+  connect: (id) => invoke("connector_connect", { id }),
+  stop: (id, clear) => invoke("connector_stop", { id, clear }),
   connectors: () => invoke("connector_list"),
   connector: (id) => invoke("connector_show", { id }),
   setConnector: (id, patch) => invoke("connector_set", { id, patch }),
-  requestCalendar: () => invoke("system_calendar_request"),
   calendars: () => invoke("system_calendar_calendars"),
   events: (from, to) => invoke("system_calendar_range", { from, to }),
   openEvent: ({ event_id, begin, end }) =>

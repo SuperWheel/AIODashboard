@@ -5,6 +5,7 @@ import {
   itemKey, itemRef, type ExportItem, type ExportPreview, type ExportStatus,
 } from "./exportTypes";
 import { deletedText, hasCode, pendingMark, pendingText } from "./exportText";
+import { noteSynced } from "./hub/synced";
 import type { SystemCalendar, SystemSource } from "./types";
 
 /** 正在等用户决定的那一步 */
@@ -138,7 +139,7 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
     });
 
   function restore(items: ExportItem[]) {
-    return busy("没有恢复成，可以到系统连接页再看", async () => {
+    return busy("没有恢复成，可以到连接页再看", async () => {
       settle(await source.restoreDeleted(items.map(itemRef)));
       dataChanged();
       notice(`已恢复 ${items.length} 条`);
@@ -146,14 +147,21 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
   }
 
   let openPage: () => void = () => {};
-  /** 「系统连接」页开着，要决定的事就在眼前，不用再提示 */
+  /** 系统日历的详情开着，要决定的事就在眼前，不用再提示 */
   let onPage = false;
+  /** 等着知道成没成的「立即同步」 */
+  let askers: ((ok: boolean) => void)[] = [];
   const sync = singleFlight(async () => {
+    const asked = askers;
+    askers = [];
+    const answer = (ok: boolean) => asked.forEach((done) => done(ok));
     try {
       const seen = writes;
       const { deleted, changed, status } = await source.syncExport();
       // 没开启、电脑上：什么都不用做
       if (seen === writes) accept(status);
+      if (status.state === "on") noteSynced();
+      answer(true);
       if (status.state === "off" || status.state === "mobile_only") return;
       // 系统日程那份自己听着日历变化，这里只管 AIOlist 的条目有没有变
       if (changed || deleted.length > 0) dataChanged();
@@ -166,6 +174,7 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
         if (mark && !onPage) notice(pendingText(status), { label: "去处理", run: () => openPage() });
       }
     } catch {
+      answer(false);
       console.warn("[next] 系统日历没有同步成");
     }
   });
@@ -185,13 +194,13 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
     setOpenPage(open: () => void) {
       openPage = open;
     },
-    /** 「系统连接」页打开时调用，返回关上时要调用的 */
+    /** 系统日历的详情打开时调用，返回关上时要调用的 */
     enterPage() {
       onPage = true;
       if (view.status && pendingText(view.status)) hideNotice(pendingText(view.status));
       return () => {
         onPage = false;
-        set({ step: null });
+        set({ step: null, refused: null });
       };
     },
     load,
@@ -203,6 +212,11 @@ export function createExporting(source: SystemSource, notice: Notify = showNotic
     dataChanged,
     /** 启动、回到前台、系统日历有变化时调用。同时来几次只跑一次 */
     sync: () => sync(true),
+    /** 同步完才返回，返回成没成 */
+    syncNow: () => new Promise<boolean>((done) => {
+      askers.push(done);
+      sync(true);
+    }),
     cancel: () => set({ step: null }),
 
     /** 打开只是取清单，点「确认写入」才写；关闭先问留不留 */

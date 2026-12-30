@@ -8,8 +8,14 @@ export const TEXT_BUTTON =
   "min-h-[44px] self-start px-[10px] text-left text-[14px] font-semibold text-[var(--aci)]";
 
 /** 设置的子页：盖住底部导航栏，自己带背景，往上滚时标题收到中间。 */
-export default function SubPage({ title, hint, scrollRef, onBack, layers, children }: {
+export default function SubPage({ title, hint, head, corner, back = "返回设置", scrollRef, onBack, layers, children }: {
   title: string;
+  /** 代替大标题的一块，收起后仍是 title */
+  head?: ReactNode;
+  /** 右上角的按钮，46px */
+  corner?: ReactNode;
+  /** 返回按钮的名字 */
+  back?: string;
   /** 标题上面的一行小字 */
   hint?: ReactNode;
   scrollRef?: RefObject<HTMLDivElement>;
@@ -39,20 +45,29 @@ export default function SubPage({ title, hint, scrollRef, onBack, layers, childr
             {hint}
           </p>
         )}
-        <PinHeader className={`${PIN_BLEED} items-start gap-[14px]`}>
+        <PinHeader className={`${PIN_BLEED} items-start ${head ? "gap-[18px]" : "gap-[14px]"}`}>
           <PinPart to={{ y: ROW_LIFT, scale: ROUND_SCALE }}>
             <button
               type="button"
               data-press="icon"
-              aria-label="返回设置"
+              aria-label={back}
               onClick={onBack}
               className="nx-glass flex size-[46px] items-center justify-center rounded-full"
             >
               <Back />
             </button>
           </PinPart>
-          <PinPart swap="out" range={[0, 0.5]} to={{ y: -32, opacity: 0 }}>
-            <h1 className="m-0 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">{title}</h1>
+          {corner && (
+            <PinPart
+              to={{ y: ROW_LIFT, scale: ROUND_SCALE }}
+              origin="right center"
+              className="absolute top-[var(--nx-top)] right-[22px]"
+            >
+              {corner}
+            </PinPart>
+          )}
+          <PinPart swap="out" range={[0, 0.5]} to={{ y: -32, opacity: 0 }} className={head ? "w-full" : ""}>
+            {head ?? <h1 className="m-0 text-[32px] leading-[1.1] font-bold tracking-[-0.3px]">{title}</h1>}
           </PinPart>
           <PinPart
             swap="in"

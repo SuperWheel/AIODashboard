@@ -79,7 +79,7 @@ describe("文字", () => {
 });
 
 describe("等决定的事只提示一次", () => {
-  it("同一批不重复提示，点「去处理」打开系统连接页", async () => {
+  it("同一批不重复提示，点「去处理」打开系统日历的详情", async () => {
     const notice = vi.fn();
     const exporting = createExporting(createSampleSystemSource("on", "missing"), notice);
     const open = vi.fn();

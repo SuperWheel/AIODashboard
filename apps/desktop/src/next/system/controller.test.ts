@@ -1,13 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { createSystemController } from "./controller";
-import { describeSystem } from "./describe";
 import { feedOf } from "./feed";
 import { createSampleSystemSource, type Scenario } from "./sample";
 import type { SystemSource } from "./types";
 
 async function open(scenario: Scenario, patch: Partial<SystemSource> = {}) {
   const source = { ...createSampleSystemSource(scenario), ...patch };
-  for (const key of ["setConnector", "requestCalendar", "events", "openSettings", "requestReminder"] as const) {
+  for (const key of ["setConnector", "events", "openSettings", "requestReminder"] as const) {
     vi.spyOn(source, key);
   }
   const notice = vi.fn();
@@ -16,15 +15,17 @@ async function open(scenario: Scenario, patch: Partial<SystemSource> = {}) {
   return { source, controller, notice, view: controller.getSnapshot };
 }
 
-describe("打开系统日历", () => {
-  it("先说明用途，再请求权限，选好日历点「完成」才保存", async () => {
-    const { source, controller, view } = await open("off");
-    await controller.setShow(true);
-    expect(view().step).toEqual({ kind: "purpose" });
-    expect(source.requestCalendar).not.toHaveBeenCalled();
+/** 有权限，但还没选过日历 */
+async function fresh() {
+  const source = createSampleSystemSource("off");
+  await source.requestConnector("system_calendar");
+  return open("off", source);
+}
 
-    await controller.acceptPurpose();
-    expect(source.requestCalendar).toHaveBeenCalledTimes(1);
+describe("打开系统日历", () => {
+  it("没选过日历时先选，点「完成」才保存", async () => {
+    const { source, controller, view } = await fresh();
+    await controller.setShow(true);
     // 建议的预先勾上：节假日和生日是只读的，不勾
     expect(view().step).toMatchObject({ kind: "calendars", picked: ["11", "12", "13"] });
     controller.toggleCalendar("13");
@@ -37,16 +38,21 @@ describe("打开系统日历", () => {
       "system_calendar", { show: true, calendars: ["11", "12", "14"] },
     );
     expect(view()).toMatchObject({ step: null, calendar: { state: "on" } });
-    expect(describeSystem(view())).toBe("系统日历已开启");
+  });
+
+  it("选过日历的直接打开，不再问一遍", async () => {
+    const { source, controller, view } = await open("on");
+    await controller.setShow(false);
+    await controller.setShow(true);
+    expect(source.setConnector).toHaveBeenLastCalledWith("system_calendar", { show: true });
+    expect(view()).toMatchObject({ step: null, calendar: { state: "on", settings: { calendars: ["11", "12", "13"] } } });
   });
 
   it("中途关掉或一个都没选时不保存", async () => {
-    const { source, controller, view } = await open("off");
+    const { source, controller, view } = await fresh();
     await controller.setShow(true);
     controller.cancel();
-    expect(source.requestCalendar).not.toHaveBeenCalled();
     await controller.setShow(true);
-    await controller.acceptPurpose();
     for (const id of ["11", "12", "13"]) controller.toggleCalendar(id);
     await controller.finishCalendars();
     controller.cancel();
@@ -54,28 +60,12 @@ describe("打开系统日历", () => {
     expect(view().calendar?.settings.show).toBe(false);
   });
 
-  it("被拒就保持关闭；系统不再弹窗后改成去系统设置，不再问", async () => {
-    const { source, controller, view } = await open("denied");
+  it("权限刚被收回：保持关闭，说明要先打开哪一项", async () => {
+    const { source, controller, view, notice } = await open("blocked");
     await controller.setShow(true);
-    await controller.acceptPurpose();
-    expect(view()).toMatchObject({ refused: "denied", step: null, calendar: { settings: { show: false } } });
-    await controller.setShow(true);
-    await controller.acceptPurpose();
-    expect(view().refused).toBe("blocked");
-    await controller.setShow(true);
-    expect(view()).toMatchObject({ refused: "blocked", step: null });
-    expect(source.requestCalendar).toHaveBeenCalledTimes(2);
+    expect(notice).toHaveBeenCalledWith("没有日历权限，先把「读取日历」打开");
+    expect(view()).toMatchObject({ step: null, busy: false, calendar: { settings: { show: false } } });
     expect(source.setConnector).not.toHaveBeenCalled();
-  });
-
-  it("去系统设置打开权限后回来，不再说没有权限", async () => {
-    const { source, controller, view } = await open("blocked");
-    await controller.setShow(true);
-    expect(view().refused).toBe("blocked");
-    const list = await source.calendars();
-    source.calendars = async () => ({ ...list, access: "granted" });
-    await controller.load();
-    expect(view().refused).toBeNull();
   });
 
   it("列表是空的也给出那一步，由页面说明原因", async () => {
@@ -103,19 +93,10 @@ describe("打开之后", () => {
     expect(used.view().step).toMatchObject({ picked: ["14"] });
 
     const lost = await open("reselect");
-    expect(describeSystem(lost.view())).toBe("要重新选日历");
     await lost.controller.chooseCalendars();
     expect(lost.view().step).toMatchObject({ picked: ["11", "12", "13"] });
     await lost.controller.finishCalendars();
     expect(lost.view().calendar?.settings.needs_reselect).toBe(false);
-  });
-
-  it("权限被撤回后重新授权，原来选的日历还在", async () => {
-    const { source, controller, view } = await open("needs_permission");
-    expect(describeSystem(view())).toBe("系统日历需要授权");
-    await controller.reauthorize();
-    expect(view()).toMatchObject({ refused: null, calendar: { state: "on", settings: { calendars: ["11", "12", "13"] } } });
-    expect(source.setConnector).not.toHaveBeenCalled();
   });
 
   it("助手的开关：打开前先说明，同意才写", async () => {
@@ -161,14 +142,12 @@ describe("打开之后", () => {
 
   it("读不出来时记下，之前读到的留着", async () => {
     const down = async () => { throw new Error(); };
-    const never = await open("on", { connectors: down, connector: down, reminderStatus: down });
-    expect(never.view()).toMatchObject({ failed: true, connectors: null });
-    expect(describeSystem(never.view())).toBe("");
+    const never = await open("on", { connector: down, reminderStatus: down });
+    expect(never.view()).toMatchObject({ failed: true, calendar: null });
     const once = await open("on");
-    once.source.connectors = down;
+    once.source.connector = down;
     await once.controller.load();
-    expect(once.view()).toMatchObject({ failed: false });
-    expect(describeSystem(once.view())).toBe("系统日历已开启");
+    expect(once.view()).toMatchObject({ failed: false, calendar: { state: "on" } });
   });
 });
 

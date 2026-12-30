@@ -1,6 +1,7 @@
 import type { ExportSource } from "./exportTypes";
+import type { HubSource } from "./hub/types";
 
-/** 系统连接和提醒的命令输出，字段名与 020 design.md 的「接口约定」一致。 */
+/** 连接和提醒的命令输出，字段名与 020 design.md 的「接口约定」一致。 */
 export type ConnectorState =
   | "off" | "on" | "needs_permission" | "mobile_only" | "error" | "unsupported";
 
@@ -98,12 +99,10 @@ export interface MissedReminders {
 
 export type SettingsKind = "app" | "notification" | "exact_alarm";
 
-export interface SystemSource extends ExportSource {
+export interface SystemSource extends ExportSource, HubSource {
   connectors(): Promise<ConnectorInfo[]>;
   connector(id: string): Promise<ConnectorDetail>;
   setConnector(id: string, patch: ConnectorPatch): Promise<ConnectorDetail>;
-  /** 会弹出系统的权限窗口，只在用户打开开关时调用 */
-  requestCalendar(): Promise<Access>;
   calendars(): Promise<CalendarList>;
   /** 首尾都含，最多 MAX_RANGE_DAYS 天 */
   events(from: string, to: string): Promise<CalendarRange>;

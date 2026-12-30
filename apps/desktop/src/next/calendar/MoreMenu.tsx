@@ -1,5 +1,5 @@
-import type { KeyboardEvent } from "react";
 import { Popup } from "../motion";
+import { moveInMenu } from "../shell/menu";
 import { CalendarCompute, CalendarJump, Search } from "./icons";
 
 export type MoreAction = "search" | "jump" | "compute";
@@ -15,21 +15,12 @@ export default function MoreMenu({ anchor, onPick, onClose }: {
   onPick: (action: MoreAction) => void;
   onClose: () => void;
 }) {
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
-    event.preventDefault();
-    const items = [...event.currentTarget.querySelectorAll("button")];
-    const at = items.indexOf(document.activeElement as HTMLButtonElement);
-    items[at < 0 ? (step > 0 ? 0 : items.length - 1) : (at + step + items.length) % items.length].focus();
-  };
-
   return (
     <Popup
       open={!!anchor}
       anchor={anchor}
       onClose={onClose}
-      onKeyDown={onKeyDown}
+      onKeyDown={moveInMenu}
       variant="menu"
       label="更多"
       zIndex={30}

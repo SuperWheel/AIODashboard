@@ -43,7 +43,7 @@ export function createOriginals(source: SystemSource, notice: (text: string) => 
           try {
             exportingOf(source).accept(await source.confirmDeletes(items));
           } catch {
-            notice("待办删了，系统日历里原来的日程没有删成，可以到「系统连接」里再删");
+            notice("待办删了，系统日历里原来的日程没有删成，可以到「连接」里的系统日历再删");
           }
         },
       };

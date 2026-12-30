@@ -5,10 +5,12 @@ import { useClock } from "../home/useClock";
 import { useBack } from "../shell/back";
 import { showNotice } from "../shell/Notice";
 import { PIN_BLEED, PIN_ROW_OUT, PinCorner, PinTitle } from "../shell/PinTitle";
-import { describeSystem, systemItems } from "../system/describe";
+import { systemItems } from "../system/describe";
 import { exportItems } from "../system/exportText";
-import SystemPage from "../system/SystemPage";
-import type { SystemSource } from "../system/types";
+import { groupEntries, hubValue } from "../system/hub/grants";
+import { HubStack } from "../system/hub/HubStack";
+import { ReminderGroup } from "../system/ReminderGroup";
+import { SYSTEM_CALENDAR, type SystemSource } from "../system/types";
 import { useSystem } from "../system/useSystem";
 import {
   APP_NAME,
@@ -16,7 +18,8 @@ import {
   THEMES,
   WEEK_STARTS,
   buildCatalog,
-  inSystemPage,
+  inCalendarDetail,
+  inHubPage,
   nameOf,
   type RowKey,
 } from "./catalog";
@@ -57,7 +60,7 @@ export interface SettingsPageProps {
   systemSource: SystemSource;
   /** 变了就重新读设置：助手可能改过 */
   refreshKey?: number;
-  /** 打开时跳到哪一行，「模型服务」和「系统连接」直接打开子页。每次跳转传新的对象 */
+  /** 打开时跳到哪一行，「模型服务」「连接」和里面的行直接打开子页。每次跳转传新的对象 */
   focus?: { row?: RowKey } | null;
   /** 子页打开和关上时调用，外壳据此收起助手小球 */
   onSubpage?: (open: boolean) => void;
@@ -89,7 +92,13 @@ export default function SettingsPage({
   const system = useSystem(systemSource);
   const [sub, setSub] = useState<Sub | null>(null);
   const openModel = (from: RowKey) => setSub({ page: "model", from });
-  const openSystem = () => setSub({ page: "system", from: "system" });
+  const { hub, hubView } = system;
+  /** 详情里的行要把详情也打开 */
+  const openHub = useCallback((row?: RowKey) => {
+    if (row && inCalendarDetail(row)) hub.openDetail(SYSTEM_CALENDAR);
+    else hub.closeDetail();
+    setSub({ page: "system", from: "system" });
+  }, [hub]);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -158,6 +167,7 @@ export default function SettingsPage({
   const server = config ? serverHost(config.url) : "";
   const classic = onOpenClassic !== undefined;
   const exports = source.exportData !== undefined;
+  const calendarOn = groupEntries(hubView.entries ?? []).connected.some(({ id }) => id === SYSTEM_CALENDAR);
   const items = useMemo(
     () =>
       buildCatalog({
@@ -171,11 +181,12 @@ export default function SettingsPage({
         exports,
         model: modelText,
         system: [
-          ...systemItems(system.view, preferences.reminder_show_title),
-          ...exportItems(system.exportView.status),
+          ...systemItems(system.view, hubView.entries, preferences.reminder_show_title),
+          // 没连接时详情里没有这一行
+          ...(calendarOn ? exportItems(system.exportView.status) : []),
         ],
       }),
-    [preferences, sync.value, server, config, version, classic, exports, modelText, system.view, system.exportView.status],
+    [preferences, sync.value, server, config, version, classic, exports, modelText, system.view, system.exportView.status, hubView.entries, calendarOn],
   );
   const searching = query.trim() !== "";
   const hits = useMemo(() => searchSettings(items, query), [items, query]);
@@ -193,13 +204,13 @@ export default function SettingsPage({
   };
   const jump = (row: RowKey) => {
     exitSearch();
-    if (inSystemPage(row)) openSystem();
+    if (inHubPage(row)) openHub(row);
     setFlash(row);
   };
   const clearFlash = useCallback(() => setFlash(null), []);
   useEffect(() => {
     // 子页里的几行由子页自己亮
-    if (!flash || inSystemPage(flash)) return;
+    if (!flash || inHubPage(flash)) return;
     page.current
       ?.querySelector(`[data-setting="${flash}"]`)
       ?.scrollIntoView({ block: "center" });
@@ -212,14 +223,18 @@ export default function SettingsPage({
     const { row } = focus;
     setQuery("");
     if (row === "model_service") setSub({ page: "model", from: row });
-    else if (row === "system" || (row && inSystemPage(row))) setSub({ page: "system", from: "system" });
+    else if (row === "system" || (row && inHubPage(row))) openHub(row);
     else setSub(null);
     if (row && row !== "model_service" && row !== "system") setFlash(row);
-  }, [focus]);
+  }, [focus, openHub]);
 
-  const closeSub = useCallback(() => setSub(null), []);
+  const closeSub = useCallback(() => {
+    setSub(null);
+    hub.closeSheet();
+  }, [hub]);
   useBack(searching, exitSearch);
-  useBack(!!sub, closeSub);
+  // 详情开着时先回到连接页
+  useBack(!!sub, () => (sub?.page === "system" && hub.getSnapshot().detail ? hub.closeDetail() : closeSub()));
   const subpage = useRef(onSubpage);
   subpage.current = onSubpage;
   const subFrom = sub?.from;
@@ -241,8 +256,9 @@ export default function SettingsPage({
   const closeDialog = useCallback(() => setDialog(null), []);
   const openSync = (which: "server" | "token") => config && setDialog(which);
   // PageSwitch 切页时会形成层叠上下文，子页和弹层共用外壳挂载点。
-  const stack = (page: Sub["page"], children: ReactNode) => (
-    <PageStack open={sub?.page === page} base={null} onBack={closeSub} className="pointer-events-auto z-30">
+  // swipe：盖着第二层子页时，左缘右滑归那一层
+  const stack = (page: Sub["page"], children: ReactNode, swipe = true) => (
+    <PageStack open={sub?.page === page} base={null} onBack={swipe ? closeSub : undefined} className="pointer-events-auto z-30">
       {children}
     </PageStack>
   );
@@ -250,15 +266,8 @@ export default function SettingsPage({
     <div className="pointer-events-none contents">
       {stack("model", <ModelPage source={modelSource} state={modelState} onBack={closeSub} />)}
       {stack("system", (
-        <SystemPage
-          {...system}
-          flash={flash}
-          onFlashed={clearFlash}
-          showTitle={preferences.reminder_show_title}
-          onShowTitle={(reminder_show_title) => change({ reminder_show_title })}
-          onBack={closeSub}
-        />
-      ))}
+        <HubStack {...system} flash={flash} onFlashed={clearFlash} onBack={closeSub} />
+      ), !hubView.detail)}
     </div>
   );
 
@@ -327,6 +336,24 @@ export default function SettingsPage({
                 onOpen={() => openSync("token")}
               />
             </Group>
+
+            <Group group="system">
+              <LinkRow
+                row="system"
+                name="管理连接"
+                value={hubValue(hubView.entries).split(/(\d+)/).map((part, i) =>
+                  i % 2 ? <span key={i} className="nx-num">{part}</span> : part)}
+                flash={flash}
+                onOpen={() => openHub()}
+              />
+            </Group>
+            <ReminderGroup
+              controller={system.controller}
+              view={system.view}
+              flash={flash}
+              showTitle={preferences.reminder_show_title}
+              onShowTitle={(reminder_show_title) => change({ reminder_show_title })}
+            />
 
             <Group group="appearance">
               <Row row="accent" name="主题色" flash={flash}>
@@ -409,16 +436,6 @@ export default function SettingsPage({
                   onChange={(late_reminder) => change({ late_reminder })}
                 />
               </Row>
-            </Group>
-
-            <Group group="system">
-              <LinkRow
-                row="system"
-                name="系统连接"
-                value={describeSystem(system.view)}
-                flash={flash}
-                onOpen={openSystem}
-              />
             </Group>
 
             <Group group="about">

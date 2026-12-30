@@ -125,7 +125,7 @@ export default function NextApp({
   });
   useReminderWatch(sources.system, days.status === "ready", links.open);
   const { open: openLink } = links;
-  useExportWatch(sources.system, onDataChanged, useCallback(() => void openLink("aiolist://settings/system"), [openLink]));
+  useExportWatch(sources.system, onDataChanged, useCallback(() => void openLink("aiolist://settings/calendar"), [openLink]));
   const { focus, clearFocus } = links;
   // 用户自己换页就忘掉上次跳转停在哪里，否则再回来又会跳过去
   const goTo = useCallback((next: PageKey) => {
