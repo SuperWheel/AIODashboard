@@ -5,8 +5,8 @@
 | 文件 | 应用 | 来源 | SHA-256 前 16 位 |
 |---|---|---|---|
 | `dingtalk.png` | 钉钉（DingTalk Technology Co., Ltd.） | 苹果 App Store 公开条目 id 930368978 的图标，`is1-ssl.mzstatic.com` | `181c7f1363dba86a` |
-| `google_calendar.png` | Google 日历（Google LLC） | 苹果 App Store 公开条目 id 909319292 的图标，`is1-ssl.mzstatic.com` | `0f3f8af65d66a4ad` |
+| `system_calendar.png` | 系统日历（通用图标，所有手机都用这张） | 自己画的，不含任何商标；2026-12-30 用户同意用通用日历图 | — |
 
-没找到的：小米日历（`com.android.calendar` / `com.xiaomi.calendar`）在小米应用商店和 Google Play 都没有公开条目，没有官方下载来源。
+没用的：Google 日历的图标下载过但不内置（系统日历在不同手机上是不同的应用）；小米日历、小米笔记没有官方下载来源。
 
 这些图标是各自公司的商标，只用来标明「连接的是哪个应用」。

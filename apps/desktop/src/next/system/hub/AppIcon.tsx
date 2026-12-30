@@ -10,7 +10,7 @@ let preloaded = false;
 export function preloadIcons() {
   if (preloaded || typeof Image === "undefined") return;
   preloaded = true;
-  for (const { default: src } of Object.values(ICONS)) new Image().src = src;
+  for (const src of Object.values(ICONS)) new Image().src = src;
 }
 
 function Glyph({ name, size }: { name: string; size: number }) {

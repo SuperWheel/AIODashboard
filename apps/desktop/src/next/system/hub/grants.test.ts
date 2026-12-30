@@ -120,13 +120,8 @@ describe("同步时间", () => {
 });
 
 describe("应用图标", () => {
-  const icons = { a: { default: "a.png", brands: { xiaomi: "mi.png" } } };
-  it("默认、按品牌、没见过的品牌、没有图片", () => {
-    expect(iconFor("a", undefined, icons)).toBe("a.png");
-    expect(iconFor("a", " Xiaomi ", icons)).toBe("mi.png");
-    expect(iconFor("a", "别的", icons)).toBe("a.png");
-    expect(iconFor("b", "xiaomi", icons)).toBeNull();
-    expect(iconFor("system_calendar")).toMatch(/google_calendar.*\.png/);
+  it("有图的给图，没有的给空", () => {
+    expect(iconFor("system_calendar")).toMatch(/system_calendar.*\.png/);
     expect(iconFor("dingtalk")).toMatch(/dingtalk.*\.png/);
     expect(iconFor("system_todo")).toBeNull();
   });

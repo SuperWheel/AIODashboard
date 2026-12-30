@@ -65,7 +65,7 @@ connector_stop({ id, clear }) → HubEntry
 ```
 
 - `connector_list / connector_show` 的 JSON 字段不变，新字段在登记表里 `#[serde(skip)]`。
-- 图标：图片放 `apps/desktop/src/next/system/icons/`，「连接器 → 图标」在前端一张表里，留了按设备品牌选图的参数，现在只有默认项。没有图片的用底栏同款字形垫底。不查手机上装了什么，不加 `<queries>`。
+- 图标：图片放 `apps/desktop/src/next/system/icons/`，「连接器 → 图标」在前端一张表里，一个连接对一张图；系统日历所有手机都用一张自己画的通用日历图（用户原话：「这个都可以，你也可以找一张通用的日历的图片也可以」）。没有图片的用底栏同款字形垫底。不查手机上装了什么，不加 `<queries>`。
 
 ## 分步计划
 
