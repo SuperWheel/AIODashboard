@@ -307,7 +307,9 @@ fn reminder_prompt_explains_phone_notifications_and_calendar_delivery() {
     let prompt = f.last().1;
     let (rules, _) = prompt.split_once("<今天>").unwrap();
     assert!(rules.contains("允许通知权限") && rules.contains("手机到点会弹通知"));
-    assert!(rules.contains("由系统日历提醒"));
+    assert!(rules.contains(
+        "待办的提醒由手机通知弹，待办不会写进系统日历。已写入并核对的日程和特殊日由系统日历提醒。"
+    ));
     assert!(!rules.contains("只保存设置") && !rules.contains("响铃"));
 }
 

@@ -66,12 +66,14 @@
 //! - "19"：系统日历和本机提醒（020），数据库 V20。Todo 新增布尔值 `remind_alarm`，
 //!   默认 false，随 sync.protocol/v1 合并。旧客户端可跳过，升级时从已有操作补读。
 //!   偏好新增 `reminder_show_title`，默认 false。退出码、既有字段和同步协议版本不变。
+//! - "20"：系统日历第二轮（024），数据库 V21。特殊日视图新增 `source`（aiolist 或 system）
+//!   和 `source_readonly`。退出码和同步协议不变。
 
 pub mod sync;
 
 use serde::Serialize;
 
-pub const SCHEMA_VERSION: &str = "19";
+pub const SCHEMA_VERSION: &str = "20";
 
 /// 标准 Exit Code。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -220,9 +220,13 @@ pub fn enqueue_change(c: &Connection, k: &Key, received_at: Option<DateTime<Utc>
 }
 
 /// 比对补登记不能重置已有失败的次数和重试时间。
-pub fn ensure_queued(c: &Connection, k: &Key) -> Result<()> {
-    c.execute("INSERT INTO system_sync_queue(entity_type,entity_id) VALUES(?,?) ON CONFLICT(entity_type,entity_id) DO NOTHING",[&k.kind,&k.id])?;
-    Ok(())
+pub fn ensure_queued(c: &Connection, k: &Key) -> Result<bool> {
+    let added = c.execute(
+        "INSERT INTO system_sync_queue(entity_type,entity_id) VALUES(?,?)
+         ON CONFLICT(entity_type,entity_id) DO NOTHING",
+        [&k.kind, &k.id],
+    )?;
+    Ok(added > 0)
 }
 
 pub fn jobs(c: &Connection) -> Result<Vec<Job>> {
@@ -269,6 +273,13 @@ pub fn finish(c: &Connection, q: &Job) -> Result<bool> {
          FROM system_sync_queue WHERE entity_type=? AND entity_id=? AND generation=?",
         params![q.key.kind, q.key.id, q.generation],
     )? == 1)
+}
+pub fn discard_job(c: &Connection, k: &Key) -> Result<()> {
+    c.execute(
+        "DELETE FROM system_sync_queue WHERE entity_type=? AND entity_id=?",
+        [&k.kind, &k.id],
+    )?;
+    Ok(())
 }
 pub fn clear_queue(c: &Connection) -> Result<()> {
     c.execute("DELETE FROM system_sync_queue", [])?;
@@ -324,8 +335,30 @@ pub fn prune(c: &Connection, before: DateTime<Utc>) -> Result<usize> {
         [write_time(before)],
     )
 }
+pub const SCHEMA_V21: &str = r#"
+CREATE TABLE system_day_skips (
+    calendar_key TEXT NOT NULL,
+    event_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY(calendar_key,event_id)
+);
+"#;
+
+pub fn day_skipped(c: &Connection, calendar: &str, event: &str) -> Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM system_day_skips WHERE calendar_key=? AND event_id=?)",
+        [calendar, event],
+        |r| r.get(0),
+    )
+}
+
+pub fn skip_day(c: &Connection, calendar: &str, event: &str, now: DateTime<Utc>) -> Result<()> {
+    c.execute("INSERT INTO system_day_skips(calendar_key,event_id,created_at) VALUES(?,?,?) ON CONFLICT DO NOTHING",params![calendar,event,write_time(now)])?;
+    Ok(())
+}
+
 pub fn clear(c: &Connection) -> Result<()> {
-    c.execute_batch("DELETE FROM system_sync_conflicts; DELETE FROM system_calendar_links; DELETE FROM system_sync_queue;
+    c.execute_batch("DELETE FROM system_day_skips; DELETE FROM system_sync_conflicts; DELETE FROM system_calendar_links; DELETE FROM system_sync_queue;
         DELETE FROM app_settings WHERE key GLOB 'connector.calendar.*';")
 }
 #[cfg(test)]

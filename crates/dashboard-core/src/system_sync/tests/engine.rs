@@ -79,6 +79,7 @@ impl Items for Memory {
 }
 struct Cloud {
     cal: SystemCalendar,
+    extra: Vec<SystemCalendar>,
     events: BTreeMap<String, SystemEntry>,
     next: usize,
     permitted: bool,
@@ -125,6 +126,7 @@ impl Phone {
     fn new() -> Self {
         Self(Mutex::new(Cloud {
             cal: calendar(),
+            extra: vec![],
             events: BTreeMap::new(),
             next: 0,
             permitted: true,
@@ -180,7 +182,9 @@ impl SystemBridge for Phone {
             if s.absent {
                 vec![]
             } else {
-                vec![s.cal.clone()]
+                std::iter::once(s.cal.clone())
+                    .chain(s.extra.clone())
+                    .collect()
             }
         })
     }
@@ -230,11 +234,17 @@ impl SystemCalendarWriter for Phone {
     }
     fn entries(&self, c: &SystemCalendar, ids: &[String]) -> CoreResult<EntryBatch> {
         self.call(false, |s| EntryBatch {
-            calendar: !s.absent && s.cal.account_name == c.account_name,
+            calendar: !s.absent
+                && std::iter::once(&s.cal)
+                    .chain(&s.extra)
+                    .any(|v| v.id == c.id && v.account_name == c.account_name),
             live_count: if s.blank {
                 0
             } else {
-                s.events.values().filter(|e| !e.deleted).count()
+                s.events
+                    .values()
+                    .filter(|e| !e.deleted && e.calendar_id == c.id)
+                    .count()
             },
             entries: ids
                 .iter()
@@ -243,11 +253,27 @@ impl SystemCalendarWriter for Phone {
                 .collect(),
         })
     }
-    fn marked(&self, _: &str) -> CoreResult<Vec<SystemEntry>> {
+    fn days(&self, calendar_id: &str, all: bool) -> CoreResult<Vec<SystemEntry>> {
         self.call(false, |s| {
             s.events
                 .values()
-                .filter(|e| !s.blank && !e.deleted && e.marker.is_some())
+                .filter(|e| {
+                    !s.blank
+                        && e.calendar_id == calendar_id
+                        && e.all_day
+                        && (all || e.rrule.as_deref().is_some_and(|r| r.contains("YEARLY")))
+                })
+                .cloned()
+                .collect()
+        })
+    }
+    fn marked(&self, calendar_id: &str) -> CoreResult<Vec<SystemEntry>> {
+        self.call(false, |s| {
+            s.events
+                .values()
+                .filter(|e| {
+                    !s.blank && !e.deleted && e.calendar_id == calendar_id && e.marker.is_some()
+                })
                 .cloned()
                 .collect()
         })
@@ -344,6 +370,25 @@ impl SystemCalendarWriter for Phone {
         })
     }
 }
+fn timed(day: &str) -> Time {
+    let start = date(day).and_hms_opt(23, 55, 0).unwrap();
+    Time::Timed {
+        start,
+        end: start + Duration::minutes(30),
+    }
+}
+fn event_variant() -> Content {
+    Content {
+        time: timed("2027-01-01"),
+        ..variant(1)
+    }
+}
+fn event_schedule(day: &str) -> Schedule {
+    Schedule {
+        all_day: true,
+        ..Schedule::on(day)
+    }
+}
 struct Local {
     db: Connection,
     items: Memory,
@@ -356,6 +401,7 @@ impl Local {
         for i in 1..=n {
             let mut c = sample();
             c.title = format!("待办{i}");
+            c.time = timed("2027-01-01");
             items.add(&i.to_string(), c)
         }
         Self { db, items }
@@ -550,7 +596,7 @@ fn t22_t29_danger_stops_all_writes() {
     }
 }
 #[test]
-fn t27_t38_t39_t40_reminders_and_exceptions() {
+fn t27_t38_t39_t40_reminders_and_series() {
     let p = Phone::new();
     let a = Local::new(2);
     let e = a.engine(&p);
@@ -568,9 +614,10 @@ fn t27_t38_t39_t40_reminders_and_exceptions() {
         alert: true,
         minutes: 7,
     });
-    a.items.edit("1", |i| i.done = true);
+    a.items
+        .edit("1", |i| i.content.reminders.minutes = vec![1440]);
     a.queue("1");
-    a.items.edit("2", |i| i.completed.push(date("2027-01-02")));
+    a.items.edit("2", |i| i.content.reminders.minutes.clear());
     a.queue("2");
     run(&e);
     e.compare().unwrap();
@@ -579,15 +626,17 @@ fn t27_t38_t39_t40_reminders_and_exceptions() {
     assert!(actual.reminders.iter().any(|r| r.id == "user"));
     actual.reminders = original.reminders.clone();
     assert_eq!(actual, original);
-    assert!(p.event("3").reminders.is_empty());
-    assert_eq!(p.event("2").reminders.len(), 3);
-    a.items.edit("1", |i| i.done = false);
-    a.items.edit("2", |i| i.completed.clear());
+    assert!(p.event("2").reminders.is_empty());
+    assert_eq!(p.state().events.len(), 2);
+    a.items
+        .edit("1", |i| i.content.reminders.minutes = vec![0, 15, 1440]);
+    a.items
+        .edit("2", |i| i.content.reminders.minutes = vec![0, 15, 1440]);
     a.queue("1");
     a.queue("2");
     run(&e);
     assert_eq!(p.event("1").reminders.len(), 4);
-    assert_eq!(p.event("3").reminders.len(), 3);
+    assert_eq!(p.event("2").reminders.len(), 3);
     p.state().row("1").alarm = Some(false);
     e.compare().unwrap();
     assert_eq!(p.event("1").alarm, Some(true));
@@ -609,6 +658,7 @@ fn t27_t38_t39_t40_reminders_and_exceptions() {
     a.queue("2");
     run(&e);
     assert!(!p.state().events.contains_key("3"));
+    assert!(p.event("2").rrule.is_none());
 }
 #[test]
 fn t28_conflict_and_expiry() {
@@ -1032,9 +1082,9 @@ fn t48_t50_takeover_and_duplicate_order() {
     };
     e.now += Duration::days(1);
     a.items.edit("1", |i| {
-        i.content.time = Time::Todo {
-            day: Some(date("2027-01-03")),
-            clock: None,
+        i.content.time = Time::AllDay {
+            start: date("2027-01-03"),
+            end: date("2027-01-03"),
         }
     });
     assert_eq!(
@@ -1057,13 +1107,14 @@ fn t48_t50_takeover_and_duplicate_order() {
     assert_eq!(b.links()[0].event_id.as_deref(), Some("2"));
 }
 #[test]
-fn t18_t38_interrupt_completion_and_undo() {
+fn t18_t38_interrupt_reminder_edit_and_undo() {
     for step in 1..=8 {
         let a = Local::new(1);
         let p = Phone::new();
         let mut e = a.engine(&p);
         start(&e);
-        a.items.edit("1", |i| i.done = true);
+        a.items
+            .edit("1", |i| i.content.reminders.minutes = vec![1440]);
         a.queue("1");
         {
             let mut s = p.state();
@@ -1075,10 +1126,11 @@ fn t18_t38_interrupt_completion_and_undo() {
         run(&e);
         assert_eq!(
             a.items.item("1").content.reminders.minutes,
-            vec![0, 15, 1440],
+            vec![1440],
             "{step}"
         );
-        a.items.edit("1", |i| i.done = false);
+        a.items
+            .edit("1", |i| i.content.reminders.minutes = vec![0, 15, 1440]);
         a.queue("1");
         run(&e);
         assert_eq!(p.event("1").reminders.len(), 3, "{step}");
@@ -1131,7 +1183,7 @@ fn t30_only_one_occurrence_removed() {
     let a = Local::new(1);
     let p = Phone::new();
     let e = a.engine(&p);
-    a.items.edit("1", |i| i.content = variant(1));
+    a.items.edit("1", |i| i.content = event_variant());
     start(&e);
     p.state().row("1").exdate = Some("20270105T011500Z".into());
     e.compare().unwrap();
@@ -1176,7 +1228,7 @@ fn regression_reused_id_isolated() {
         s.clear();
         s.put(&sample());
     }
-    a.items.add("3", variant(1));
+    a.items.add("3", event_variant());
     a.queue("3");
     let _ = e.run(true, Coordination::Standalone, &BTreeMap::new());
     assert!(p.writes() > writes);
@@ -1236,10 +1288,7 @@ fn t38_one_shot_reschedule_and_t47_local_deletion() {
     start(&e);
     let start = p.event("2").begin;
     a.items.edit("1", |i| {
-        i.content.time = Time::Todo {
-            day: Some(date("2027-01-02")),
-            clock: Some("23:55".parse().unwrap()),
-        };
+        i.content.time = timed("2027-01-02");
         i.content.reminders.minutes = vec![15, 60];
     });
     a.queue("1");
@@ -1384,9 +1433,9 @@ fn regression_archived_reactivate_even_when_missing() {
             p.state().events.remove("1");
         }
         a.items.edit("1", |i| {
-            i.content.time = Time::Todo {
-                day: Some(date("2027-02-04")),
-                clock: None,
+            i.content.time = Time::AllDay {
+                start: date("2027-02-04"),
+                end: date("2027-02-04"),
             }
         });
         a.queue("1");
@@ -1448,7 +1497,7 @@ fn regression_exception_keeps_merging() {
     let a = Local::new(1);
     let p = Phone::new();
     let e = a.engine(&p);
-    a.items.edit("1", |i| i.content = variant(1));
+    a.items.edit("1", |i| i.content = event_variant());
     start(&e);
     p.state().row("1").exdate = Some("20270105T011500Z".into());
     e.compare().unwrap();
@@ -1504,15 +1553,12 @@ fn real_local_items_service_roundtrip_and_private_audit() {
     let c = &a.db;
     let p = Phone::new();
     let e = real(c, &p);
-    let input=from_value(json!({"title":"任务","schedule":{"end":{"day":"2027-01-02","time":"20:00"}},"reminders":[0,30],"remind_alarm":true})).unwrap();
+    let input=from_value(json!({"title":"任务","kind":"event","schedule":{"start":{"day":"2027-01-02","time":"20:00"}},"reminders":[0,30],"remind_alarm":true})).unwrap();
     let t = todos::create(c, &input, Actor::User).unwrap();
     let k = Key::todo(&t.id);
     assert!(matches!(
         LocalItems.get(c, &k).unwrap().unwrap().content.time,
-        Time::Todo {
-            day: Some(_),
-            clock: Some(_)
-        }
+        Time::Timed { .. }
     ));
     assert!(db::due(c, e.now, true).unwrap().is_empty());
     assert_eq!(p.state().calls, 0);
@@ -1525,10 +1571,10 @@ fn real_local_items_service_roundtrip_and_private_audit() {
         let input=from_value(json!({"name":kind,"day":"2027-01-03","kind":kind,"reminders":[{"time":"09:00","days_before":0}]})).unwrap();
         ids.push(days::create(c, &input, Actor::User).unwrap().id);
     }
-    assert_eq!(LocalItems.candidates(c).unwrap().len(), 5);
-    assert_eq!(db::due(c, e.now, true).unwrap().len(), 4);
+    assert_eq!(LocalItems.candidates(c).unwrap().len(), 6);
+    assert_eq!(db::due(c, e.now, true).unwrap().len(), 5);
     run(&e);
-    assert_eq!(a.links().len(), 5);
+    assert_eq!(a.links().len(), 6);
     assert_eq!(p.event("2").finish().unwrap() - p.event("2").begin, 3600000);
     assert_eq!(
         p.event("3").finish().unwrap() - p.event("3").begin,
@@ -1569,7 +1615,7 @@ fn real_local_items_service_roundtrip_and_private_audit() {
     run(&later);
     assert!(!LocalItems.get(c, &k).unwrap().unwrap().deleted);
     p.state().put(&sample());
-    let original = p.event("7");
+    let original = p.event("8");
     let converted = later
         .convert(&calendar(), &original, Scope::Series)
         .unwrap();
@@ -1591,7 +1637,8 @@ fn real_remote_queue_uses_receipt_and_local_wins() {
         &a.db,
         &todos::CreateTodoInput {
             title: "别处".into(),
-            schedule: Schedule::due_on("2027-01-02"),
+            kind: Some(dashboard_domain::TodoKind::Event),
+            schedule: event_schedule("2027-01-02"),
             ..Default::default()
         },
         Actor::User,
@@ -1642,7 +1689,8 @@ fn t55_real_verified_reminders_fall_back_and_recover() {
         c,
         &todos::CreateTodoInput {
             title: "双提醒".into(),
-            schedule: Schedule::due_on("2027-01-02"),
+            kind: Some(dashboard_domain::TodoKind::Event),
+            schedule: event_schedule("2027-01-02"),
             reminders: Some(Some(vec![0, 15])),
             ..Default::default()
         },
@@ -1955,7 +2003,8 @@ fn paired() -> (Local, Local, MemoryService, Key) {
         &a.db,
         &CreateTodoInput {
             title: "不进登记".into(),
-            schedule: Schedule::due_on("2030-01-02"),
+            kind: Some(dashboard_domain::TodoKind::Event),
+            schedule: event_schedule("2030-01-02"),
             ..Default::default()
         },
         dashboard_domain::Actor::User,
@@ -2193,7 +2242,7 @@ fn t8_t9_t10_calendar_cards() {
         .items()
         .is_empty());
     assert_eq!(p.writes(), 0);
-    let input=from_value(json!({"title":"本机任务","schedule":{"end":{"day":crate::context_service::local_today()}}})).unwrap();
+    let input=from_value(json!({"title":"本机任务","kind":"event","schedule":{"all_day":true,"start":{"day":crate::context_service::local_today()}}})).unwrap();
     todo_service::create(c, &input, Actor::User).unwrap();
     enable(&real(c, &p));
     let refs = actions::new_refs(&svc::todo_brief(c).unwrap());
@@ -2291,7 +2340,8 @@ fn session_reports_only_business_changes_and_keeps_writes_paused_without_access(
         c,
         &CreateTodoInput {
             title: "旧值".into(),
-            schedule: Schedule::due_on("2030-01-02"),
+            kind: Some(dashboard_domain::TodoKind::Event),
+            schedule: event_schedule("2030-01-02"),
             ..Default::default()
         },
         dashboard_domain::Actor::User,
@@ -2398,9 +2448,7 @@ fn review_offline_updates_and_deletes_without_exchange() {
     start(&e);
     let before = p.event("1");
     a.items.edit("1", |i| {
-        if let Time::Todo { day, .. } = &mut i.content.time {
-            *day = Some(date("2027-01-04"));
-        }
+        i.content.time = timed("2027-01-04");
         i.content.reminders.minutes = vec![30];
     });
     a.items.edit("2", |i| i.deleted = true);
@@ -2426,15 +2474,16 @@ fn review_mixed_offline_batch_only_defers_new_item() {
     let (a, _, mut service, new) = paired();
     let p = Phone::new();
     let e = a.engine(&p);
-    a.items.add("1", sample());
-    let mut other = sample();
+    let mut other = Content {
+        time: timed("2027-01-01"),
+        ..sample()
+    };
+    a.items.add("1", other.clone());
     other.title = "待删除".into();
     a.items.add("2", other);
     start(&e);
     a.items.edit("1", |i| {
-        if let Time::Todo { day, .. } = &mut i.content.time {
-            *day = Some(date("2027-01-03"));
-        }
+        i.content.time = timed("2027-01-03");
         i.content.reminders.minutes = vec![45];
     });
     a.items.edit("2", |i| i.deleted = true);
@@ -2484,7 +2533,8 @@ fn blocked_exchange(reopen: bool) {
         &c,
         &CreateTodoInput {
             title: "等待登记".into(),
-            schedule: Schedule::due_on("2030-01-02"),
+            kind: Some(dashboard_domain::TodoKind::Event),
+            schedule: event_schedule("2030-01-02"),
             ..Default::default()
         },
         dashboard_domain::Actor::User,
@@ -2665,3 +2715,8 @@ fn review_new_guests_or_readonly_clear_pending_deletion() {
         assert_eq!(p.writes(), 0);
     }
 }
+
+#[path = "days.rs"]
+mod days;
+#[path = "withdraw.rs"]
+mod withdraw;

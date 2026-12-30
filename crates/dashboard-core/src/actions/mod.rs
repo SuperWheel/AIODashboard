@@ -192,7 +192,7 @@ static ACTIONS: LazyLock<Vec<Action>> = LazyLock::new(|| {
     for (name, description) in [
         (
             "system_calendar.export",
-            "把待办写进系统日历 {targets:待办代号数组}",
+            "把日程或特殊日写进系统日历 {targets:日程或特殊日代号数组}",
         ),
         ("system_calendar.to_todo", "转成待办 {targets:日程代号数组}"),
         (

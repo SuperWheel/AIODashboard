@@ -91,7 +91,19 @@ fn resolve_many(
 }
 
 pub(crate) fn list_on(c: &Connection, today: &str) -> CoreResult<Vec<SpecialDayView>> {
-    special_day::project(rows(c, false)?, today, Local::now().time())
+    let mut views = special_day::project(rows(c, false)?, today, Local::now().time())?;
+    for view in &mut views {
+        set_source(c, view)?;
+    }
+    Ok(views)
+}
+
+fn set_source(c: &Connection, view: &mut SpecialDayView) -> CoreResult<()> {
+    if let Some(readonly) = crate::system_sync::day_source(c, &view.special_day.id)? {
+        view.source = "system";
+        view.source_readonly = readonly;
+    }
+    Ok(())
 }
 
 pub fn list(c: &Connection) -> CoreResult<Vec<SpecialDayView>> {
@@ -109,10 +121,12 @@ pub fn show(c: &Connection, id: &str) -> CoreResult<SpecialDayView> {
     let all = rows(c, true)?;
     let index = resolve(&all, id, false)?;
     let full = all[index].id.clone();
-    special_day::project(all, &local_today(), Local::now().time())?
+    let mut view = special_day::project(all, &local_today(), Local::now().time())?
         .into_iter()
         .find(|v| v.special_day.id == full)
-        .ok_or(CoreError::NotFound(full))
+        .ok_or(CoreError::NotFound(full))?;
+    set_source(c, &mut view)?;
+    Ok(view)
 }
 
 pub fn occurring_on(c: &Connection, day: &str) -> CoreResult<Vec<SpecialDayView>> {
@@ -127,6 +141,16 @@ pub(crate) fn change<'a>(
     actor: impl Into<Author<'a>>,
     action: &str,
 ) -> CoreResult<SpecialDay> {
+    if action == "special_day.edit"
+        && ["name", "day", "repeat"]
+            .iter()
+            .any(|field| patch.get(field).is_some())
+        && crate::system_sync::day_source(c, id)? == Some(true)
+    {
+        return Err(CoreError::Validation(
+            "这个特殊日来自只读的系统日历，名称、日期和重复改不了".into(),
+        ));
+    }
     local_change(c, SPECIAL_DAY, id, patch, actor, action)?
         .special_day
         .ok_or_else(|| CoreError::NotFound(id.into()))
@@ -152,6 +176,15 @@ pub(crate) fn insert(
     input: &CreateSpecialDayInput,
     actor: Author<'_>,
 ) -> CoreResult<SpecialDay> {
+    insert_with_id(tx, &new_id(id_prefix::SPECIAL_DAY), input, actor)
+}
+
+pub(crate) fn insert_with_id(
+    tx: &Connection,
+    id: &str,
+    input: &CreateSpecialDayInput,
+    actor: Author<'_>,
+) -> CoreResult<SpecialDay> {
     let repeat = input.repeat.unwrap_or_else(|| default_repeat(input.kind));
     let patch = json!({
         "kind":input.kind,"name":special_day::name(&input.name)?,"notes":input.notes,"day":input.day,
@@ -159,13 +192,7 @@ pub(crate) fn insert(
         "repeat":repeat,"reminders":special_day::reminders(input.reminders.clone())?,
         "sort_order":0,"home_rank":null,"deleted":false,
     });
-    change(
-        tx,
-        &new_id(id_prefix::SPECIAL_DAY),
-        patch,
-        actor,
-        "special_day.create",
-    )
+    change(tx, id, patch, actor, "special_day.create")
 }
 
 pub fn edit(
@@ -174,14 +201,22 @@ pub fn edit(
     input: &EditSpecialDay,
     actor: Actor,
 ) -> CoreResult<SpecialDay> {
-    write(c, |tx| edit_tx(tx, id, input, actor))
+    write(c, |tx| edit_tx(tx, id, input, Some(actor)))
 }
 
-pub(crate) fn edit_tx(
+pub(crate) fn apply_calendar_edit(
     tx: &Connection,
     id: &str,
     input: &EditSpecialDay,
-    actor: Actor,
+) -> CoreResult<SpecialDay> {
+    edit_tx(tx, id, input, None)
+}
+
+fn edit_tx(
+    tx: &Connection,
+    id: &str,
+    input: &EditSpecialDay,
+    user: Option<Actor>,
 ) -> CoreResult<SpecialDay> {
     let all = rows(tx, true)?;
     let d = &all[resolve(&all, id, false)?];
@@ -225,7 +260,19 @@ pub(crate) fn edit_tx(
     if patch == json!({}) {
         return Ok(d.clone());
     }
-    change(tx, &d.id, patch, actor, "special_day.edit")
+    match user {
+        Some(actor) => change(tx, &d.id, patch, actor, "special_day.edit"),
+        None => local_change(
+            tx,
+            SPECIAL_DAY,
+            &d.id,
+            patch,
+            Actor::System,
+            "special_day.edit",
+        )?
+        .special_day
+        .ok_or_else(|| CoreError::NotFound(d.id.clone())),
+    }
 }
 
 pub fn reorder(c: &Connection, ids: &[String], actor: Actor) -> CoreResult<Vec<SpecialDayView>> {

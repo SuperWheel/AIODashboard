@@ -101,7 +101,7 @@ pub fn with_snapshot<T, E: From<rusqlite::Error>>(
     Ok(result)
 }
 
-const MAX_VERSION: i64 = 20;
+const MAX_VERSION: i64 = 21;
 
 fn checked_version(conn: &Connection) -> rusqlite::Result<i64> {
     let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -291,6 +291,15 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
                 tx.execute_batch(system_link_repo::SCHEMA_V20)?;
                 todo_repo::backfill_alarm(tx)?;
                 tx.pragma_update(None, "user_version", 20)?;
+            }
+            Ok(())
+        })?;
+    }
+    if version < 21 {
+        with_tx(conn, |tx| -> rusqlite::Result<()> {
+            if checked_version(tx)? < 21 {
+                tx.execute_batch(system_link_repo::SCHEMA_V21)?;
+                tx.pragma_update(None, "user_version", 21)?;
             }
             Ok(())
         })?;

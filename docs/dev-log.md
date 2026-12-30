@@ -5,6 +5,50 @@
 
 ---
 
+## [2026-12-30] 024 待办撤回和特殊日双向同步（Rust）
+
+- 新待办不写进系统日历。旧待办冻结，撤回时逐条复核标记、参与人和日历写权限。已核对的提醒在撤回后交还 AIOlist。助手导出动作拒绝待办。
+- 三种特殊日均可写出。每年重复的用最近一次日期，系统改月日保留本机年份。读入按日历身份、名称与月日去重，复用关联和删除确认。仅开读入时也能双向比对。关闭读入的两种选择都不写系统日历。
+- 数据库 V20 升 V21，新增 `system_day_skips`，清空时一起删除。CLI 的 `meta.schema_version` 从 `"19"` 升到 `"20"`。特殊日视图增加 `source`（`aiolist` 或 `system`）和 `source_readonly`（布尔值），旧客户端可忽略这两个字段。退出码和同步协议不变。
+- 四包测试加 `--no-fail-fast` 跑完，810 通过、6 忽略、25 项因沙盒禁监听失败。系统同步串行复核 116 项通过，CLI 覆盖检查 6 项通过，另测 Tauri 特殊日返回值 1 项通过。工作区 Clippy 和格式检查通过。日历测试使用 Phone/Cloud，安卓和界面待相应切片联调。
+
+<details>
+<summary>25 个本地监听失败用例</summary>
+
+`crates/dashboard-assistant/src/model_tests.rs:33` 和 `crates/dashboard-core/src/plugin_network.rs:209` 在绑定 `127.0.0.1:0` 时均返回 `Operation not permitted`。
+
+```text
+model::tests::c2_official_list_overrides_defaults
+model::tests::c3_c4_only_conclusive_probes_survive_list_refresh
+model::tests::c5_old_providers_keep_selected_model_and_key
+model::tests::confirmed_list_survives_save_and_repeated_calls
+model::tests::e5_no_probe_before_or_after_consent_and_manual_probe_can_override
+model::tests::f12_commands_and_tamper
+model::tests::f15_probe_matrix
+model::tests::f16_deadline_and_partial_results
+model::tests::f16_limits
+model::tests::f17_ephemeral
+model::tests::f19_once
+model::tests::f20_anthropic_probe_header_and_redirect
+model::tests::f3_separate_credentials
+model::tests::f4_no_redirect
+model::tests::f5_debug_logging_blocks_unmasked_api_key
+model::tests::f8_official
+model::tests::f9_lists
+model::tests::regression_chat_recheck_deadline_and_connection_failure
+model::tests::regression_chat_recheck_fallback_and_scrubbing
+model::tests::regression_chat_rechecks_same_service_without_reading_body
+model::tests::regression_failed_list_invalidates_previous_success
+model::tests::regression_only_recheck_chat_auth_errors
+model::tests::regression_probe_only_stops_for_unverified_credentials
+model::tests::saved_models_recheck_once_after_restart
+plugin_network::tests::actual_http_success_redirect_and_timeout
+```
+
+</details>
+
+---
+
 ## [2026-12-30] 合并进 main 后 CI 失败：固定 CI 的 Rust 版本
 
 - 现象：`6abf4dd` 快进合并到 `main` 后，CI 的 Full gate 在第一步 `cargo fmt --check` 失败，报 `apps/desktop/src-tauri/src/assistant_commands.rs` 等处的宏排版差异。

@@ -97,9 +97,7 @@ fn set_deleted(c: &Connection, key: &Key, deleted: bool) -> CoreResult<()> {
             todos::delete_one(c, t.0, deleted, Actor::System.into())?;
         }
         "special_day" => {
-            let d = special_day_repo::get(c, &key.id)?
-                .filter(|d| d.kind != SpecialDayKind::Countdown)
-                .ok_or_else(invalid)?;
+            let d = special_day_repo::get(c, &key.id)?.ok_or_else(invalid)?;
             if d.deleted_at.is_some() != deleted {
                 days::change(
                     c,
@@ -121,19 +119,19 @@ fn set_deleted(c: &Connection, key: &Key, deleted: bool) -> CoreResult<()> {
 
 impl Items for LocalItems {
     fn candidates(&self, c: &Connection) -> CoreResult<Vec<Key>> {
-        let mut keys: Vec<_> = todo_repo::export_roots(c)?
-            .into_iter()
-            .map(Key::todo)
-            .collect();
-        keys.extend(
-            special_day_repo::list(c, false)?
-                .into_iter()
-                .filter(|d| d.kind != SpecialDayKind::Countdown)
-                .map(|d| Key {
-                    kind: "special_day".into(),
-                    id: d.id,
-                }),
-        );
+        let mut keys = Vec::new();
+        for id in todo_repo::export_roots(c)? {
+            if let Some(row) = todo_repo::get(c, &id)?.filter(|r| r.kind == TodoKind::Event) {
+                let has_children = !todo_repo::children(c, &id)?.is_empty();
+                if kind::effective(row.0, has_children).kind == TodoKind::Event {
+                    keys.push(Key::todo(id));
+                }
+            }
+        }
+        keys.extend(special_day_repo::list(c, false)?.into_iter().map(|d| Key {
+            kind: "special_day".into(),
+            id: d.id,
+        }));
         Ok(keys)
     }
     fn get(&self, c: &Connection, key: &Key) -> CoreResult<Option<Item>> {
@@ -183,9 +181,9 @@ impl Items for LocalItems {
                 }))
             }
             "special_day" => {
-                let Some(d) = special_day_repo::get(c, &key.id)?.filter(|d| {
-                    d.kind != SpecialDayKind::Countdown && !d.day.is_empty() && !d.name.is_empty()
-                }) else {
+                let Some(d) = special_day_repo::get(c, &key.id)?
+                    .filter(|d| !d.day.is_empty() && !d.name.is_empty())
+                else {
                     return Ok(None);
                 };
                 let day = parse_day(&d.day)?;
@@ -253,6 +251,12 @@ impl Items for LocalItems {
                 let Time::Special { day, .. } = source.time else {
                     return Err(invalid());
                 };
+                let day = if has(Field::Time) && source.repeat.is_some() {
+                    let d = special_day_repo::get(c, &key.id)?.ok_or_else(invalid)?;
+                    super::days::preserve_year(parse_day(&d.day)?, day).ok_or_else(invalid)?
+                } else {
+                    day
+                };
                 let edit = days::EditSpecialDay {
                     name,
                     day: has(Field::Time).then(|| day.to_string()),
@@ -264,7 +268,7 @@ impl Items for LocalItems {
                     reminders: has(Field::Reminders).then(|| special_reminders(&source.reminders)),
                     ..Default::default()
                 };
-                days::edit_tx(c, &key.id, &edit, Actor::System)?;
+                days::apply_calendar_edit(c, &key.id, &edit)?;
             }
             _ => return Err(invalid()),
         }

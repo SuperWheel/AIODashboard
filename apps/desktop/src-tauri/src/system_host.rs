@@ -190,7 +190,7 @@ impl Host {
         let phone = self.bridge().map(|_| self as &dyn SystemCalendarWriter);
         #[cfg(target_os = "android")]
         let wake = req.mutates()
-            && (!matches!(req, Request::Sync) || dashboard_core::system_sync::enabled(&c)?);
+            && (!matches!(req, Request::Sync) || dashboard_core::system_sync::sync_enabled(&c)?);
         let result = self.session.call(&c, phone, req);
         #[cfg(target_os = "android")]
         if wake {
@@ -377,6 +377,15 @@ impl SystemCalendarWriter for Host {
     }
     fn entries(&self, calendar: &SystemCalendar, ids: &[String]) -> CoreResult<EntryBatch> {
         self.call("calendarEntries", json!({"calendar":calendar,"ids":ids}))
+    }
+    fn days(&self, calendar_id: &str, all: bool) -> CoreResult<Vec<SystemEntry>> {
+        #[derive(Deserialize)]
+        struct Days {
+            entries: Vec<SystemEntry>,
+        }
+        Ok(self
+            .call::<Days>("calendarDays", json!({"calendar_id":calendar_id,"all":all}))?
+            .entries)
     }
     fn marked(&self, calendar_id: &str) -> CoreResult<Vec<SystemEntry>> {
         #[derive(Deserialize)]

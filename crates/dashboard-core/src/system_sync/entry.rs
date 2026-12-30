@@ -1,7 +1,7 @@
 use super::{parse_rrule, remind, Content, Field, Merge, Note, Skip, Time};
 use crate::{CoreError, CoreResult};
 use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
-use dashboard_domain::{SpecialDayKind, TodoRepeat};
+use dashboard_domain::TodoRepeat;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,10 +102,6 @@ pub fn to_write<T: TimeZone>(c: &Content, zone: &str, tz: &T) -> Result<WritePla
     };
     let all_day = c.time.all_day();
     let (begin, end) = match c.time {
-        Time::Special {
-            kind: SpecialDayKind::Countdown,
-            ..
-        } => return Err(Skip::Countdown),
         Time::Todo {
             clock: Some(clock), ..
         } => {
@@ -425,6 +421,12 @@ pub fn next_start(c: &Content, today: NaiveDate, completed: &[NaiveDate]) -> Res
     };
     let rule = series.rule()?;
     let mut next = rule.due(today);
+    if let Time::Special { kind, .. } = c.time {
+        let mut result = c.clone();
+        result.time = Time::Special { kind, day: next };
+        series.rule_at(result.time)?;
+        return Ok(result);
+    }
     while next < today || completed.contains(&next) {
         next = rule.after(next).ok_or(Skip::InvalidTime)?;
     }

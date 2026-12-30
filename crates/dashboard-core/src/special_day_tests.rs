@@ -62,7 +62,7 @@ fn t1_upgrade_v11_preserves_rows_and_is_idempotent() {
     assert_eq!(migration::version(&c), 11);
     let old = migration::old_rows(&c);
     dashboard_storage::migrate(&c).unwrap();
-    assert_eq!(migration::version(&c), 20);
+    assert_eq!(migration::version(&c), 21);
     assert!(list(&c).unwrap().is_empty());
     assert_eq!(migration::old_rows(&c), old);
     let before = c.total_changes();

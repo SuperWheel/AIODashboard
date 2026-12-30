@@ -12,6 +12,11 @@ pub enum Request {
     Preview(Option<String>),
     Confirm(String, Vec<Key>),
     Disable(String),
+    WithdrawPreview,
+    Withdraw(String),
+    DaysPreview,
+    DaysConfirm(String, Vec<String>),
+    DaysDisable(String),
     Sync,
     Background,
     Decide(Vec<Key>, String),
@@ -32,13 +37,23 @@ impl Request {
             Self::Status
                 | Self::RequestAccess
                 | Self::Preview(_)
+                | Self::WithdrawPreview
+                | Self::DaysPreview
                 | Self::Info(_)
                 | Self::Detail(..)
         )
     }
 }
 #[derive(Serialize, Default)]
+pub struct DaysStatus {
+    pub on: bool,
+    pub count: usize,
+}
+#[derive(Serialize, Default)]
 pub struct ExportStatus {
+    pub withdraw: usize,
+    pub unwritten: usize,
+    pub days: DaysStatus,
     pub state: &'static str,
     pub paused: Option<&'static str>,
     pub calendar: Option<SystemCalendar>,
@@ -61,6 +76,8 @@ struct Seen {
 }
 enum Ticket {
     List(Box<Preview>),
+    Withdraw(Vec<withdraw::Withdrawal>),
+    Days(days::DayPreview),
     Event(Box<Seen>),
 }
 #[derive(Default)]
@@ -193,29 +210,45 @@ fn text(c: &Content, field: &str) -> String {
     }
 }
 fn status<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<ExportStatus> {
-    let Some(cal) = e.target()? else {
-        return Ok(ExportStatus {
-            state: "off",
-            ..Default::default()
-        });
+    let cal = e.target()?;
+    let links = db::all(e.db)?;
+    let days = DaysStatus {
+        on: days_enabled(e.db)?,
+        count: links.iter().filter(|l| imported_day(l)).count(),
     };
     let mut out = ExportStatus {
-        state: match s.pause {
+        state: "off",
+        withdraw: links.iter().filter(|l| legacy(l)).count(),
+        days,
+        ..Default::default()
+    };
+    if cal.is_some() {
+        out.state = match s.pause {
             Some("permission") => "needs_permission",
             Some(_) => "paused",
             None => "on",
-        },
-        paused: s.pause.filter(|p| *p != "permission"),
-        calendar: Some(cal),
-        system_rings: e.phone.permissions().is_ok_and(|p| p.rings),
-        ..Default::default()
-    };
+        };
+        out.paused = s.pause.filter(|p| *p != "permission");
+        out.calendar = cal;
+        out.system_rings = e.phone.permissions().is_ok_and(|p| p.rings);
+        out.unwritten = e.unwritten()?;
+    } else if !out.days.on {
+        return Ok(out);
+    }
     let jobs = db::jobs(e.db)?;
     out.failed = jobs.iter().filter(|v| v.last_error.is_some()).count();
     out.waiting = jobs.len() - out.failed;
     let conflicts = db::conflicts(e.db)?;
     s.deletes.clear();
-    for l in db::all(e.db)? {
+    for l in links {
+        let active = if imported_day(&l) {
+            out.days.on
+        } else {
+            out.calendar.is_some()
+        };
+        if !active {
+            continue;
+        }
         if l.state == "linked" {
             out.linked += 1;
         }
@@ -496,7 +529,7 @@ fn originals<T: TimeZone>(
                 if db::by_item(tx, &l.key)?.as_ref() != Some(&l) {
                     return Err(stale());
                 }
-                e.unlink(&l)
+                e.skip_original(&l)
             })?;
         }
     }
@@ -506,9 +539,12 @@ fn originals<T: TimeZone>(
 fn prepare_sync<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<bool> {
     s.pause = None;
     s.wake = None;
-    let target = e.target()?.ok_or_else(invalid)?;
+    let target = e.target()?;
     let calendars = e.calendars(true)?;
-    if default_calendar(&calendars, Some(&target)).is_none() {
+    if target
+        .as_ref()
+        .is_some_and(|t| default_calendar(&calendars, Some(t)).is_none())
+    {
         s.pause = Some("disconnected");
         return Ok(false);
     }
@@ -520,7 +556,7 @@ fn prepare_sync<T: TimeZone>(e: &Engine<T>, s: &mut State) -> CoreResult<bool> {
             s.undelivered.insert(k, hash(&i)?);
         }
     }
-    if r.paused.contains(&target.id) {
+    if let Some(target) = target.filter(|t| r.paused.contains(&t.id)) {
         let raw = e.phone.entries(&target, &[])?;
         s.pause = Some(if !raw.calendar {
             "disconnected"
@@ -554,7 +590,7 @@ fn sync<'a, T: TimeZone>(
     foreground: bool,
     mut exchange: impl FnMut(&Connection) -> CoreResult<()>,
 ) -> CoreResult<Value> {
-    if !enabled(e.db)? {
+    if !sync_enabled(e.db)? {
         state.reset();
         return idle_sync(e, &state);
     }
@@ -565,6 +601,9 @@ fn sync<'a, T: TimeZone>(
         if !prepare_sync(e, locked.as_mut().ok_or_else(unavailable)?)? {
             return Ok(());
         }
+        if !enabled(e.db)? {
+            return Ok(());
+        }
         if settings_repo::get(e.db, "sync.url")?.is_some_and(|s| !s.is_empty()) {
             coordinated(e, foreground, |db| {
                 // 包括接手时的第二次交换。此时 run、register_owner 等都已释放 Engine 的轮次锁。
@@ -573,7 +612,7 @@ fn sync<'a, T: TimeZone>(
                 let current = session.state.lock().map_err(|_| unavailable())?;
                 let same = current.generation == generation;
                 locked = Some(current);
-                if !same || !enabled(db)? {
+                if !same || !sync_enabled(db)? {
                     return Err(stale());
                 }
                 network
@@ -584,7 +623,7 @@ fn sync<'a, T: TimeZone>(
         Ok(())
     })();
     let mut state = locked.ok_or_else(unavailable)?;
-    if state.generation != generation || !enabled(e.db)? {
+    if state.generation != generation || !sync_enabled(e.db)? {
         return idle_sync(e, &state);
     }
     let s = &mut *state;
@@ -720,12 +759,12 @@ impl Session {
         exchange: impl FnMut(&Connection) -> CoreResult<()>,
     ) -> CoreResult<Value> {
         use Request::*;
-        if matches!(req, Sync | Background) && !enabled(e.db)? {
+        if matches!(req, Sync | Background) && !sync_enabled(e.db)? {
             if let Ok(mut s) = self.state.try_lock() {
                 s.wake = None;
             }
             return Ok(
-                json!({"status":ExportStatus{state:"off",..Default::default()},"deleted":[],"changed":false}),
+                json!({"status":status(e,&mut State::default())?,"deleted":[],"changed":false}),
             );
         }
         // 后台等上一轮结束再检查期间新增的任务，前台重复同步直接返回。
@@ -769,11 +808,47 @@ impl Session {
                 })?;
                 s.reset();
             }
+            WithdrawPreview => {
+                let (mut v, rows) = e.withdraw_preview()?;
+                if !rows.is_empty() {
+                    v["token"] = json!(s.put(Ticket::Withdraw(rows)));
+                }
+                return Ok(v);
+            }
+            Withdraw(token) => {
+                let Ticket::Withdraw(rows) = s.take(&token)? else {
+                    return Err(stale());
+                };
+                let (removed, failed) = e.withdraw(rows)?;
+                return Ok(json!({"removed":removed,"failed":failed,"status":status(e,&mut s)?}));
+            }
+            DaysPreview => {
+                let access = e.request_calendar()?;
+                if access != Access::Granted {
+                    return Ok(json!({"access":access,"token":null,"items":[]}));
+                }
+                let preview = e.preview_days()?;
+                let items = preview.items();
+                return Ok(
+                    json!({"access":access,"token":s.put(Ticket::Days(preview)),"items":items}),
+                );
+            }
+            DaysConfirm(token, skip) => {
+                let Ticket::Days(preview) = s.take(&token)? else {
+                    return Err(stale());
+                };
+                e.confirm_days(preview, &skip)?;
+                s.reset();
+            }
+            DaysDisable(mode) => {
+                e.disable_days(&mode)?;
+                s.reset();
+            }
             Sync | Background => return sync(self, e, s, matches!(req, Sync), exchange),
             Decide(keys, choice) => {
                 distinct(&keys)?;
                 if keys != s.missing
-                    || !enabled(e.db)?
+                    || !sync_enabled(e.db)?
                     || s.shown_missing.as_ref() != Some(&hash(&missing_items(e, &keys)?)?)
                 {
                     return Err(stale());
@@ -804,7 +879,7 @@ impl Session {
             }
             Restore(keys) => {
                 distinct(&keys)?;
-                if !enabled(e.db)? {
+                if !sync_enabled(e.db)? {
                     return Err(stale());
                 }
                 for k in &keys {
@@ -823,7 +898,7 @@ impl Session {
                 }
             }
             Revert(id) => {
-                if !enabled(e.db)? {
+                if !sync_enabled(e.db)? {
                     return Err(stale());
                 }
                 e.revert(&id)?;

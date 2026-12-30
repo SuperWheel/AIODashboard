@@ -46,6 +46,9 @@ impl<T: TimeZone> Engine<'_, T> {
         else {
             return Ok(());
         };
+        if legacy(&l) {
+            return Ok(());
+        }
         if !belongs(&l, &target)? {
             return Err(identity());
         }
@@ -217,7 +220,15 @@ impl<T: TimeZone> Engine<'_, T> {
             return Ok(None);
         };
         let mut existing = db::by_item(self.db, k)?;
+        let todo = matches!(i.content.time, Time::Todo { .. }) && !i.deleted;
+        if todo && existing.as_ref().is_none_or(legacy) {
+            return Ok(None);
+        }
         if let Some(l) = &existing {
+            if imported_day(l) {
+                // 读入的特殊日只在比对时写回。
+                return Ok(None);
+            }
             if l.origin == "system"
                 && !self.calendars(true)?.iter().any(|c| {
                     c.id == l.calendar_id && calendar_key(c).as_ref().ok() == Some(&l.calendar_key)
@@ -235,7 +246,11 @@ impl<T: TimeZone> Engine<'_, T> {
                 return Ok(None);
             }
         }
-        if i.deleted || i.child || i.content.time.start().is_none() {
+        if i.deleted
+            || i.child
+            || i.content.time.start().is_none()
+            || todo && existing.as_ref().is_some_and(|l| l.origin == "aiolist")
+        {
             if let Some(l) = existing {
                 if l.origin == "system" {
                     let c = self.calendar(&l, true)?;
@@ -533,11 +548,36 @@ impl<T: TimeZone> Engine<'_, T> {
             self.state(l, "needs_check", Some("identity"))?;
             return Ok(Some(Creation::Review));
         }
+        if imported_day(l) {
+            b.readonly = !c.writable || e.has_guests;
+        }
         let readonly = b.readonly || !c.writable || e.has_guests;
-        let mut remote = entry::read_entry(&e, &b.logical, &b.managed, self.resolve, true)?;
-        let old = entry::read_entry(&b.actual, &b.logical, &b.managed, self.resolve, true)?;
+        let read = |entry: &SystemEntry| {
+            let row = if matches!(b.logical.time, Time::Special { .. }) {
+                crate::system_sync::days::annual_entry(entry)
+            } else {
+                std::borrow::Cow::Borrowed(entry)
+            };
+            entry::read_entry(&row, &b.logical, &b.managed, self.resolve, true)
+        };
+        let mut remote = read(&e)?;
+        let old = read(&b.actual)?;
         let mut ours = i.content.clone();
-        if i.content.time == b.source.time && i.content.repeat == b.source.repeat {
+        if let (Time::Special { day, .. }, Time::Special { day: prior, .. }) =
+            (ours.time, b.source.time)
+        {
+            use chrono::Datelike;
+            let same = day == prior
+                || (ours.repeat.is_some()
+                    && day.month() == prior.month()
+                    && day.day() == prior.day());
+            if same && ours.repeat.is_some() == b.source.repeat.is_some() {
+                ours.time = b.logical.time;
+                ours.repeat.clone_from(&b.logical.repeat);
+            } else {
+                ours = self.prepare(i).map_err(|_| invalid())?;
+            }
+        } else if i.content.time == b.source.time && i.content.repeat == b.source.repeat {
             ours.time = b.logical.time;
         }
         let mut recent = previous(l)?;
@@ -590,6 +630,12 @@ impl<T: TimeZone> Engine<'_, T> {
         if readonly {
             merged.to_system.clear();
             merged.conflicts.clear();
+        }
+        if matches!(ours.time, Time::Special { .. })
+            && merged.to_system.contains(&Field::Repeat)
+            && !merged.to_system.contains(&Field::Time)
+        {
+            merged.to_system.push(Field::Time);
         }
         let plan = self.plan(&merged.new_base)?;
         let update = entry_update(&e, &plan, &merged).map_err(|_| invalid())?;
@@ -688,6 +734,9 @@ impl<T: TimeZone> Engine<'_, T> {
                     return Err(CoreError::Conflict("item_changed".into()));
                 }
                 self.items.apply(tx, &l.key, &b.source, &merged.to_aio)?;
+                if matches!(b.source.time, Time::Special { .. }) {
+                    b.source = self.items.get(tx, &l.key)?.ok_or_else(invalid)?.content;
+                }
                 self.log("calendar.import", &l.key);
             }
             self.persist(l, &b)

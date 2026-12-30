@@ -183,10 +183,28 @@ pub(super) fn prepare(
 ) -> CoreResult<DraftPayload> {
     let export = name == "system_calendar.export";
     let delete = name == "system_calendar.delete";
-    if export && !ss::enabled(c)? {
-        return Ok(blocked(
-            "请先在手机上打开「写进系统日历」，核对清单并确认。",
-        ));
+    const TODO_REASON: &str = "待办不写进系统日历，只有日程和特殊日会写。";
+    if export && (!ss::enabled(c)? || phone().is_none()) {
+        for target in args["targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if let Ok(id) = refs.resolve(c, target) {
+                if LocalItems
+                    .get(c, &ss::Key::todo(id))?
+                    .is_some_and(|i| !i.deleted && matches!(i.content.time, ss::Time::Todo { .. }))
+                {
+                    return Ok(blocked(TODO_REASON));
+                }
+            }
+        }
+        return Ok(blocked(if ss::enabled(c)? {
+            "只在手机上可用"
+        } else {
+            "请先在手机上打开「写进系统日历」，核对清单并确认。"
+        }));
     }
     if !export && !connectors::assistant_enabled(c)? {
         return Ok(blocked("请先自行打开「让助手看系统日程」。"));
@@ -227,10 +245,10 @@ pub(super) fn prepare(
             };
             let item = LocalItems
                 .get(c, &key)?
-                .filter(|i| !i.deleted && !i.child && !i.done)
+                .filter(|i| !i.deleted)
                 .ok_or_else(stale)?;
-            if matches!(item.content.time, ss::Time::Todo { day: None, .. }) {
-                return Ok(blocked("请先给待办设置到期日期。"));
+            if matches!(item.content.time, ss::Time::Todo { .. }) {
+                return Ok(blocked(TODO_REASON));
             }
             row.title = item.content.title.clone();
             row.fields.push(write::field(

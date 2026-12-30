@@ -235,3 +235,32 @@ pub(crate) async fn system_calendar_keep_original(
 ) -> R<Value> {
     blocking(host, move |h| h.export(Request::KeepOriginal(items))).await
 }
+
+#[tauri::command]
+pub(crate) async fn system_todo_withdraw_preview(host: State<'_, Arc<Host>>) -> R<Value> {
+    blocking(host, move |h| h.export(Request::WithdrawPreview)).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_todo_withdraw(host: State<'_, Arc<Host>>, token: String) -> R<Value> {
+    blocking(host, move |h| h.export(Request::Withdraw(token))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_days_preview(host: State<'_, Arc<Host>>) -> R<Value> {
+    blocking(host, move |h| h.export(Request::DaysPreview)).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_days_confirm(
+    host: State<'_, Arc<Host>>,
+    token: String,
+    skip: Vec<String>,
+) -> R<Value> {
+    blocking(host, move |h| h.export(Request::DaysConfirm(token, skip))).await
+}
+
+#[tauri::command]
+pub(crate) async fn system_days_disable(host: State<'_, Arc<Host>>, mode: String) -> R<Value> {
+    blocking(host, move |h| h.export(Request::DaysDisable(mode))).await
+}
