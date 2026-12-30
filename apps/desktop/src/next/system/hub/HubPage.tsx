@@ -106,7 +106,11 @@ export function HubPage({ hub, view, system, exportView, flash, onFlashed, onBac
           {rest.map(row)}
         </section>
       )}
-      {entries && <p className={`${NOTE} mx-[12px] mt-[2px] flex-none`}>每个连接默认关闭，由你逐个开启。</p>}
+      {entries && (
+        <p className={`${NOTE} mx-[12px] mt-[2px] flex-none`}>
+          {connected.length + rest.length > 0 ? "每个连接默认关闭，由你逐个开启。" : "现在还没有可以连接的应用。"}
+        </p>
+      )}
     </SubPage>
   );
 }

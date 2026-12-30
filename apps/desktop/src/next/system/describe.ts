@@ -1,6 +1,6 @@
 import type { SettingItem } from "../settings/catalog";
 import type { SystemView } from "./controller";
-import { hubValue, phaseText } from "./hub/grants";
+import { groupEntries, hubValue, phaseText } from "./hub/grants";
 import type { HubEntry } from "./hub/types";
 import { SYSTEM_CALENDAR } from "./types";
 
@@ -9,9 +9,10 @@ const onOff = (on: boolean) => (on ? "已开启" : "已关闭");
 /** 「连接」和「提醒」两组能搜到的几行。页面里没有显示的不列。 */
 export function systemItems(view: SystemView, entries: readonly HubEntry[] | null, showTitle: boolean): SettingItem[] {
   const { calendar, reminder } = view;
+  const { connected, rest } = groupEntries(entries ?? []);
   const items: SettingItem[] = [
     { key: "system", name: "管理连接", group: "system", value: hubValue(entries), row: "system" },
-    ...(entries ?? []).map((entry): SettingItem => ({
+    ...[...connected, ...rest].map((entry): SettingItem => ({
       key: `connector_${entry.id}`, name: entry.name, group: "system", value: phaseText(entry.phase),
       row: `connector_${entry.id}`,
     })),

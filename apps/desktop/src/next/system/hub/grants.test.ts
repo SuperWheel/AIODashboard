@@ -13,8 +13,16 @@ const entry = (name: string, phase: Phase, grants: Grant[] = [], patch: Partial<
   ({ id: name, name, summary: "", glyph: "link", note: null, phase, state: "on", grants, written: 0, ...patch });
 
 describe("列表", () => {
+  it("还不支持的不显示：可连接可能是空的，两张卡都可能是空的", () => {
+    const soon = entry("c", "unsupported");
+    const on = entry("b", "connected");
+    expect(groupEntries([on, soon])).toEqual({ connected: [on], rest: [] });
+    expect(groupEntries([soon])).toEqual({ connected: [], rest: [] });
+    expect(groupEntries([])).toEqual({ connected: [], rest: [] });
+  });
+
   it("只有连着的进「已连接」，停用的和别的都在「可连接」，顺序不变", () => {
-    const list = [entry("a", "paused"), entry("b", "connected"), entry("c", "unsupported"), entry("d", "connected")];
+    const list = [entry("a", "paused"), entry("b", "connected"), entry("c", "available"), entry("d", "connected")];
     const { connected, rest } = groupEntries(list);
     expect([connected, rest].map((part) => part.map(({ name }) => name))).toEqual([["b", "d"], ["a", "c"]]);
   });

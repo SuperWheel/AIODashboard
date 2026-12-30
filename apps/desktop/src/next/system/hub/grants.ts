@@ -11,10 +11,11 @@ export const gapsOf = ({ grants }: Pick<HubEntry, "grants">): Grant[] =>
 /** 连过的才有详情 */
 export const hasDetail = (phase: Phase) => phase === "connected" || phase === "paused";
 
+/** 登记了但还不支持的不给用户看 */
 export function groupEntries(entries: readonly HubEntry[]): { connected: HubEntry[]; rest: HubEntry[] } {
   return {
     connected: entries.filter(({ phase }) => phase === "connected"),
-    rest: entries.filter(({ phase }) => phase !== "connected"),
+    rest: entries.filter(({ phase }) => phase !== "connected" && phase !== "unsupported"),
   };
 }
 

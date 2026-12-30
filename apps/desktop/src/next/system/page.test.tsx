@@ -79,17 +79,19 @@ const ASSISTANT = "让助手看系统日程";
 
 describe("连接页", () => {
   it.each([
-    ["off", "可连接 系统日历 读写手机日历里的日程和特殊日 连接 系统待办"],
-    ["on", "已连接 · 1 系统日历 正常 可连接 系统待办"],
-    ["readonly", "已连接 · 1 系统日历 修改日历没开，现在只读不写 可连接"],
-    ["paused", "可连接 系统日历 已停用，数据都保留着 重新连接 系统待办"],
-    ["mobile_only", "可连接 系统日历 读写手机日历里的日程和特殊日 仅手机可用 系统待办"],
-    ["error", "已连接 · 1 系统日历 系统日历没有读出来 可连接"],
-    ["reselect", "已连接 · 1 系统日历 手机上的日历有变化，要重新选 可连接"],
+    ["off", "可连接 系统日历 读写手机日历里的日程和特殊日 连接"],
+    ["on", "已连接 · 1 系统日历 正常"],
+    ["readonly", "已连接 · 1 系统日历 修改日历没开，现在只读不写"],
+    ["paused", "可连接 系统日历 已停用，数据都保留着 重新连接"],
+    ["mobile_only", "可连接 系统日历 读写手机日历里的日程和特殊日 仅手机可用"],
+    ["error", "已连接 · 1 系统日历 系统日历没有读出来"],
+    ["reselect", "已连接 · 1 系统日历 手机上的日历有变化，要重新选"],
   ] as const)("%s：%s", async (scenario, want) => {
     const { text } = await stack(scenario);
     expect(text).toContain(want);
-    expect(text).toContain("系统待办 和手机自带的待办互相同步 还不支持 每个连接默认关闭，由你逐个开启。");
+    expect(text).toContain("每个连接默认关闭，由你逐个开启。");
+    // 登记了但还不支持的不显示
+    expect(text).not.toContain("系统待办");
     expect(text.includes("一键开启")).toBe(scenario === "readonly");
   });
 
