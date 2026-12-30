@@ -132,6 +132,19 @@ interface DaysPreview {
 interface SpecialDayView { source: "aiolist" | "system"; source_readonly: boolean }
 ```
 
+### 钉钉的日历（切片 8）
+
+```ts
+interface SystemCalendar { /* 原有字段 */ dingtalk: boolean }   // 为真时 writable 一定是 false
+// EventDetail 增加 dingtalk: boolean；edit_reason 增加 "calendar_dingtalk"
+// 编辑、删除返回的 reason，撤回预览的 kept.reason，都增加 "calendar_dingtalk"
+// ExportPreview 增加 blocked: "dingtalk" | null   // 默认日历是钉钉的，calendar 和 token 为 null，choices 里没有它
+// ExportStatus.paused 增加 "dingtalk"            // 写入目标是钉钉的日历
+// 存进数据库的 note 仍用 "calendar_readonly"，不动迁移
+```
+
+判定放在 `SystemCalendar` 上，读日历列表的地方统一处理，不靠各处自己记得判断。
+
 ## 红线核对
 
 | 红线 | 本变更 |
