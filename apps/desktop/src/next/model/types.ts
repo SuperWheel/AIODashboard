@@ -65,7 +65,7 @@ export interface HeatCell {
   count: number;
   level: HeatLevel;
   isToday: boolean;
-  /** 今天之后的格子留空 */
+  /** 今天之后的格子照样画，用淡灰底、不描边 */
   isFuture: boolean;
 }
 
