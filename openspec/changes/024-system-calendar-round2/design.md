@@ -153,6 +153,7 @@ interface SystemCalendar { /* 原有字段 */ dingtalk: boolean }   // 为真时
 - Kotlin 的 `Reminder` 增加 `alarm`；清单文件升到版本 3，能读版本 2（没有的按 false）。只改了开关、时间没变，也要重新登记。
 - 到点登记用 `AlarmManager.setAlarmClock`；没有精确权限时用 `setAndAllowWhileIdle`。
 - 响铃用单独的通知渠道「闹钟提醒」：系统默认闹钟铃声、`USAGE_ALARM`、`CATEGORY_ALARM`，加 `FLAG_INSISTENT` 反复响。按钮「知道了」。5 分钟由 `setTimeoutAfter` 停。
+- 安卓对同一应用 1 秒内的第二次提示直接静音，被静音的闹钟之后也不会响。所以刚弹过会震动的普通提醒时，闹钟等够 1.2 秒再发；判断是纯函数 `alarmDelayMillis`。
 
 没选的做法：前台服务播放铃声加全屏页面，更像系统闹钟，但要 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`、`USE_FULL_SCREEN_INTENT` 三个权限，最后一个在安卓 14 起默认不给非闹钟应用。真机上通知方式不够响或被系统压掉时再考虑。
 
